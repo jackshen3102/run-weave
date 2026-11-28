@@ -268,29 +268,41 @@ Windows PTY 的 Codex / TraeX 在使用 Enter 提交的 `line`、`prompt_paste` 
 与验收结果可复现；更新提交前需重新完成同一套分析、签名与真实模型调用验收。
 
 仅当 macOS arm64 的 `agy` 报 `Eligibility check failed`，且海外代理出口正常时使用；
-出口仍为 `CN` 时先修代理。本流程实测于 `agy 1.5.18`，其他版本只在只读分析返回
-`status: unpatched` 并命中 `ValidateAndOnboardAccount` 时继续：
+出口仍为 `CN` 时先修代理。本流程实测于 `agy 1.5.18` 和 `1.5.19`，其他版本只在只读分析
+返回 `status: unpatched` 并命中 `ValidateAndOnboardAccount` 时继续。
+
+源码工作区通过托管守门器安装固定补丁、启动前检查与 macOS LaunchAgent。安装器保留官方
+`agy` 自动升级；升级替换二进制后，文件监听会重新分析，只有安全命中原资格分支时才原子修补、
+重新签名并保存最后一份可用版本。结构不兼容时不改写新版，启动器临时尝试最后一份可用版本：
 
 ```bash
 uname -m
 curl -fsSL https://ipinfo.io/country
 agy --version
 
-agy_unlock_dir="$(mktemp -d)/antigravity-hakimi"
-git clone https://github.com/cli117/antigravity-hakimi.git "$agy_unlock_dir"
-git -C "$agy_unlock_dir" checkout --detach 4a4225211fb0f8d0072dc28c9c9584dd2de0837d
-agy_bin="$(command -v agy)"
-node "$agy_unlock_dir/scripts/cli-unlock.js" --analyze --binary "$agy_bin" --json
-node "$agy_unlock_dir/scripts/cli-unlock.js" --apply --binary "$agy_bin" --json
+pnpm agy:guard install
+pnpm agy:guard status --json
 ```
 
-保留 apply 输出的 `backupPath`，退出全部旧 `agy` 进程后验收：
+安装器写入 `~/.runweave/agy-guard`、`~/.zshrc` 中带边界标记的 PATH 块和
+`~/Library/LaunchAgents/com.runweave.agy-guard.plist`；重复安装会更新托管脚本但继续固定已审计提交。
+日常诊断、立即重打和卸载入口分别为：
 
 ```bash
+pnpm agy:guard status --json
+pnpm agy:guard repair --json
+pnpm agy:guard uninstall --json
+```
+
+退出全部旧 `agy` 进程后验收：
+
+```bash
+agy_bin="$HOME/.local/bin/agy"
 codesign --verify --strict "$agy_bin"
 agy models
 agy --print-timeout 60s --disable-slash-commands --print 'Reply with exactly: AGY_OK'
 ```
 
-模型返回 `AGY_OK` 才算恢复。升级 `agy` 会覆盖补丁；回退时执行
-`cp "<backupPath>" "$agy_bin"`。
+模型返回 `AGY_OK` 才算恢复。守门器只能处理本地 `free-tier` 资格分支；Google 服务端直接按
+出口、账号地区或最低客户端版本拒绝时，最后可用版本也可能失效，须修复代理/账号条件或审核并
+更新固定补丁，不能把二进制状态当作真实模型调用成功。

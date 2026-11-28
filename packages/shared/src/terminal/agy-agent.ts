@@ -40,8 +40,11 @@ export function isNewerAgyContext(next: AgyAgentContext, previous?: AgyAgentCont
   if (!previous) return true;
   if (next.instanceId !== previous.instanceId) return next.startedAt > previous.startedAt;
   if (next.observedAt <= previous.observedAt) return false;
-  // Explicit SessionStart may establish a new conversation on the same pane instance.
-  return next.conversationId === previous.conversationId || next.event === "sessionstart";
+  // Explicit SessionStart may establish a new conversation on the same pane instance
+  // only when the previous conversation is idle; subagent SessionStart hooks fire
+  // while the parent conversation is still running or waiting (fullyIdle === false).
+  if (next.conversationId === previous.conversationId) return true;
+  return next.event === "sessionstart" && agyHookStatus(previous) === "idle";
 }
 
 export function agyHookStatus(context: AgyAgentContext): "running" | "idle" | null {

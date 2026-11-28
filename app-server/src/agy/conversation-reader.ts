@@ -36,15 +36,33 @@ type Thread = Pick<AppServerThreadRef, "agent" | "threadId"> &
   Partial<Pick<AppServerThreadRef, "cwd">>;
 
 export function extractAgyUserText(raw: string): string {
-  const userRequestMatch = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/.exec(raw);
-  const base = userRequestMatch ? userRequestMatch[1]! : raw;
-  return base
+  let trimmed = raw.trim();
+  for (;;) {
+    const next = trimmed
+      .replace(
+        /\s*<(ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>(?:(?!<\/?\1>)[\s\S])*?<\/\1>\s*$/,
+        "",
+      )
+      .trim();
+    if (next === trimmed) break;
+    trimmed = next;
+  }
+  const wrapped = /^<USER_REQUEST>\s*([\s\S]*)\s*<\/USER_REQUEST>$/.exec(trimmed);
+  if (wrapped) return wrapped[1]!.trim();
+  return trimmed
     .replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/g, "")
     .replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/g, "")
     .trim();
 }
 
-/** Read-only native AGY projection from transcript.jsonl. */
+function hasTruncatedContent(record: Record<string, unknown>): boolean {
+  return (
+    Array.isArray(record.truncated_fields) &&
+    record.truncated_fields.some((field) => field === "content")
+  );
+}
+
+/** Read-only native AGY projection from transcript_full.jsonl (fallback transcript.jsonl). */
 export class AgyConversationReader {
   constructor(private readonly sessions: AgySessionReader) {}
 
@@ -67,6 +85,7 @@ export class AgyConversationReader {
       { collector: TurnActionsCollector; commandIndex: number } | null
     > = [];
     let index = 0;
+    let contentTruncated = false;
 
     const collectorFor = (turn: ConversationTurn): TurnActionsCollector => {
       let collector = collectors.get(turn);
@@ -94,6 +113,7 @@ export class AgyConversationReader {
         const createdAt = readString(record.timestamp) ?? readString(record.created_at);
 
         if (source === "USER_EXPLICIT" && type === "USER_INPUT") {
+          if (hasTruncatedContent(record)) contentTruncated = true;
           const raw = readString(record.content) ?? "";
           const text = extractAgyUserText(raw);
           current = { id, messages: [] };
@@ -112,6 +132,7 @@ export class AgyConversationReader {
         }
 
         if (source === "MODEL" && type === "PLANNER_RESPONSE") {
+          if (hasTruncatedContent(record)) contentTruncated = true;
           const text = readString(record.content)?.trim();
           const toolCalls = Array.isArray(record.tool_calls)
             ? record.tool_calls
@@ -197,7 +218,7 @@ export class AgyConversationReader {
         last.inProgress = true;
       }
     }
-    return { ...result, turns };
+    return { ...result, partial: result.partial || contentTruncated, turns };
   }
 
   async summary(thread: Thread): Promise<AppServerThreadDetail | null> {

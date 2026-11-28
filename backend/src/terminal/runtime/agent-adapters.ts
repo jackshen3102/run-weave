@@ -1,6 +1,7 @@
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { resolveAgyConfiguration } from "@runweave/config-node/agy";
+import { resolveAgyConversationHierarchy } from "./agy-conversation-hierarchy";
 import { buildAgentResumeArgs } from "@runweave/shared/terminal/agent-resume";
 import { terminalShellName } from "@runweave/shared/terminal/shell";
 import { settingText } from "@runweave/config-node";
@@ -79,22 +80,24 @@ async function resolveAgyResumeTarget(threadId: string): Promise<string> {
   if (!UUID_PATTERN.test(normalized)) {
     throw new Error("Invalid agy conversation ID");
   }
+  const targetId = resolveAgyConversationHierarchy(normalized).rootConversationId;
   const { brainDirectory } = resolveAgyConfiguration();
   const rootReal = await realpath(brainDirectory).catch(() => null);
   if (!rootReal) {
     throw new Error("agy brain directory is unavailable");
   }
-  const sessionDir = path.join(brainDirectory, normalized);
-  const transcriptPath = path.join(sessionDir, ".system_generated", "logs", "transcript.jsonl");
-  const stat = await lstat(transcriptPath).catch(() => null);
-  if (!stat || stat.isSymbolicLink() || !stat.isFile()) {
-    throw new Error(`Saved agy conversation transcript not found: ${normalized}`);
+  const logsDir = path.join(brainDirectory, targetId, ".system_generated", "logs");
+  for (const filename of ["transcript_full.jsonl", "transcript.jsonl"]) {
+    const transcriptPath = path.join(logsDir, filename);
+    const stat = await lstat(transcriptPath).catch(() => null);
+    if (!stat || stat.isSymbolicLink() || !stat.isFile()) continue;
+    const resolved = await realpath(transcriptPath).catch(() => null);
+    if (!resolved || !resolved.startsWith(`${rootReal}${path.sep}`)) {
+      throw new Error("agy conversation transcript path is outside brain directory");
+    }
+    return targetId;
   }
-  const resolved = await realpath(transcriptPath).catch(() => null);
-  if (!resolved || !resolved.startsWith(`${rootReal}${path.sep}`)) {
-    throw new Error("agy conversation transcript path is outside brain directory");
-  }
-  return normalized;
+  throw new Error(`Saved agy conversation transcript not found: ${targetId}`);
 }
 
 const agyAdapter: AgentAdapter = {

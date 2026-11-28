@@ -88,6 +88,77 @@ function readAgyIdentity() {
   return { instanceId: `${agyPid}:${startedAt}`, startedAt };
 }
 
+function isAgySubagentConversation(payload, conversationId) {
+  const id =
+    typeof conversationId === "string" && conversationId.trim()
+      ? conversationId.trim()
+      : typeof payload?.conversationId === "string" && payload.conversationId.trim()
+        ? payload.conversationId.trim()
+        : typeof payload?.conversation_id === "string" && payload.conversation_id.trim()
+          ? payload.conversation_id.trim()
+          : null;
+  if (payload?.isSubagent === true || payload?.is_subagent === true) return true;
+  const parentId =
+    typeof payload?.parentConversationId === "string" && payload.parentConversationId.trim()
+      ? payload.parentConversationId.trim()
+      : typeof payload?.parent_conversation_id === "string" && payload.parent_conversation_id.trim()
+        ? payload.parent_conversation_id.trim()
+        : null;
+  if (parentId) return true;
+  const rootId =
+    typeof payload?.rootConversationId === "string" && payload.rootConversationId.trim()
+      ? payload.rootConversationId.trim()
+      : typeof payload?.root_conversation_id === "string" && payload.root_conversation_id.trim()
+        ? payload.root_conversation_id.trim()
+        : null;
+  if (rootId && id && rootId !== id) return true;
+  if (!id || !UUID_PATTERN.test(id)) return false;
+  const transcriptPath = payload?.transcriptPath ?? payload?.transcript_path;
+  const metaDir = resolveSessionMetaDir(transcriptPath, id);
+  if (!metaDir) return false;
+  const brainDir = path.dirname(metaDir);
+  const messagesDir = path.join(metaDir, ".system_generated", "messages");
+  try {
+    const entries = fs.readdirSync(messagesDir, { withFileTypes: true });
+    let checked = 0;
+    for (const entry of entries) {
+      if (checked >= 20) break;
+      if (!entry.isFile() || !entry.name.endsWith(".json") || entry.name === "read.json") {
+        continue;
+      }
+      checked += 1;
+      const msgPath = path.join(messagesDir, entry.name);
+      const stat = fs.lstatSync(msgPath);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 1024 * 1024) continue;
+      let parsed;
+      try {
+        parsed = JSON.parse(fs.readFileSync(msgPath, "utf8"));
+      } catch {
+        continue;
+      }
+      const sender = typeof parsed?.sender === "string" ? parsed.sender.trim() : "";
+      if (!sender || sender === id || !UUID_PATTERN.test(sender)) continue;
+      if (typeof parsed?.recipient === "string" && parsed.recipient.trim() !== id) continue;
+      const subagentRegPath = path.join(
+        brainDir,
+        sender,
+        ".system_generated",
+        "subagents",
+        `${id}.json`,
+      );
+      try {
+        const regStat = fs.lstatSync(subagentRegPath);
+        if (regStat.isFile() && !regStat.isSymbolicLink()) return true;
+      } catch {
+        // Not registered as a subagent of this sender.
+      }
+    }
+  } catch {
+    // Missing or unreadable messages directory.
+  }
+  return false;
+}
+
 function readAgyContext(payload, eventId) {
   const conversationId =
     typeof payload?.conversationId === "string" && payload.conversationId.trim()
@@ -96,6 +167,7 @@ function readAgyContext(payload, eventId) {
         ? payload.conversation_id.trim()
         : null;
   if (!conversationId || conversationId.length > 256) return null;
+  if (isAgySubagentConversation(payload, conversationId)) return null;
   const identity = readAgyIdentity();
   if (!identity) return null;
   const event = String(payload.hookEventName || payload.hook_event_name || "")
@@ -198,9 +270,20 @@ function writeAgyHookStdout(normalizedEvent) {
 
 function stripAgyPromptTags(text) {
   if (typeof text !== "string") return "";
-  const userRequestMatch = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/.exec(text);
-  const base = userRequestMatch ? userRequestMatch[1] : text;
-  return base
+  let trimmed = text.trim();
+  for (;;) {
+    const next = trimmed
+      .replace(
+        /\s*<(ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>(?:(?!<\/?\1>)[\s\S])*?<\/\1>\s*$/,
+        "",
+      )
+      .trim();
+    if (next === trimmed) break;
+    trimmed = next;
+  }
+  const wrapped = /^<USER_REQUEST>\s*([\s\S]*)\s*<\/USER_REQUEST>$/.exec(trimmed);
+  if (wrapped) return wrapped[1].trim();
+  return trimmed
     .replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/g, "")
     .replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/g, "")
     .trim();
@@ -217,6 +300,7 @@ function isAgyCompletionEligible(payload, normalizedEvent) {
 }
 
 module.exports = {
+  isAgySubagentConversation,
   readAgyContext,
   writeAgySessionMeta,
   writeAgyHookStdout,
