@@ -14343,5 +14343,109 @@
     "count": 1,
     "category": "runtime-context",
     "reason": "RUNWEAVE_PROJECT_ID：绑定实例的启动/进程上下文；不作为持久配置默认值；作用仅限此调用点。"
+  },
+  {
+    "file": "backend/src/terminal/runtime/agy-conversation-hierarchy.ts",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_BETTER_SQLITE3_NATIVE_BINDING",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "沿用 Backend 启动上下文中已选择的 SQLite 原生绑定，不作为用户持久配置。"
+  },
+  {
+    "file": "backend/src/terminal/runtime/agy-conversation-hierarchy.ts",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_BETTER_SQLITE3_PACKAGE_DIR",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "沿用 Backend 启动上下文中已选择的 SQLite 包目录，不作为用户持久配置。"
+  },
+  {
+    "file": "backend/src/terminal/runtime/agy-conversation-hierarchy.ts",
+    "kind": "file-io",
+    "expression": "readFileSync(msgPath)",
+    "count": 1,
+    "category": "external-protocol",
+    "reason": "只读 AGY 原生消息文件以解析父子会话关系，不把该文件作为 Runweave 配置。"
+  },
+  {
+    "file": "electron/resources/hooks/pi/bridge/runweave-hook-agy.cjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(msgPath)",
+    "count": 1,
+    "category": "external-protocol",
+    "reason": "只读 AGY 原生消息文件以过滤子 Agent Hook，不把该文件作为 Runweave 配置。"
+  },
+  {
+    "file": "electron/resources/hooks/runweave-hook-agy.cjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(msgPath)",
+    "count": 1,
+    "category": "external-protocol",
+    "reason": "只读 AGY 原生消息文件以过滤子 Agent Hook，不把该文件作为 Runweave 配置。"
+  },
+  {
+    "file": "packages/agent-bridge/hooks/runweave-hook-agy.cjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(msgPath)",
+    "count": 1,
+    "category": "external-protocol",
+    "reason": "只读 AGY 原生消息文件以过滤子 Agent Hook，不把该文件作为 Runweave 配置。"
+  },
+  {
+    "file": "plugins/toolkit/hooks/runweave-hook-agy.cjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(msgPath)",
+    "count": 1,
+    "category": "external-protocol",
+    "reason": "只读 AGY 原生消息文件以过滤子 Agent Hook，不把该文件作为 Runweave 配置。"
+  },
+  {
+    "file": "scripts/agents/agy-guard.mjs",
+    "kind": "environment",
+    "expression": "process.env.AGY_CLI_BIN",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "允许调用者显式指定本次安装使用的 AGY 二进制路径，不持久化为 Runweave 配置。"
+  },
+  {
+    "file": "scripts/agents/agy-guard.mjs",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_AGY_BIN",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "允许调用者显式指定本次安装使用的 AGY 二进制路径，不持久化为 Runweave 配置。"
+  },
+  {
+    "file": "scripts/agents/agy-guard.mjs",
+    "kind": "file-io",
+    "expression": "readFileSync(guardPaths.fingerprint)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取守门器自有指纹缓存以跳过重复修补，不作为业务配置来源。"
+  },
+  {
+    "file": "scripts/agents/agy-guard.mjs",
+    "kind": "file-io",
+    "expression": "readFileSync(guardPaths.shell)",
+    "count": 2,
+    "category": "migration",
+    "reason": "读取用户 shell 文件以幂等迁移或移除带边界标记的守门器 PATH 块。"
+  },
+  {
+    "file": "scripts/agents/agy-guard.mjs",
+    "kind": "file-io",
+    "expression": "readFileSync(target)",
+    "count": 1,
+    "category": "tooling",
+    "reason": "读取守门器自有 JSON 安装状态，不作为 Runweave 实例配置来源。"
+  },
+  {
+    "file": "scripts/agents/agy-guard.mjs",
+    "kind": "file-io",
+    "expression": "writeFileSync(temporary)",
+    "count": 1,
+    "category": "tooling",
+    "reason": "通过同目录临时文件原子写入守门器托管状态和脚本，避免升级中间态。"
   }
 ]

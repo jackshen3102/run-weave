@@ -5,6 +5,7 @@ import type { TerminalSessionManager, TerminalSessionRecord, TerminalPanelRecord
 import { getTerminalSessionAgent } from "../state/terminal-state-service";
 import type { TmuxService } from "../tmux/service";
 import { readClaudeConversationIdentity } from "../runtime/claude-conversation-identity";
+import { resolveAgyConversationHierarchy } from "../runtime/agy-conversation-hierarchy";
 
 export class TerminalConversationError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) { super(message); }
@@ -37,8 +38,12 @@ export function resolveConversationTarget(manager: TerminalSessionManager, sessi
 } {
   const { owner, selectedPanelId } = resolveConversationOwner(manager, sessionId, panelId);
   const agent = getTerminalSessionAgent(owner);
-  const threadId = owner.threadId ?? owner.lastThreadId;
+  const rawThreadId = owner.threadId ?? owner.lastThreadId;
   const provider = owner.threadId ? owner.threadProvider ?? "codex" : owner.lastThreadProvider;
+  const threadId =
+    rawThreadId && provider === "agy"
+      ? resolveAgyConversationHierarchy(rawThreadId).rootConversationId
+      : rawThreadId;
   if (threadId && provider && agent && provider !== agent) changed();
   return { agent, target: threadId && provider ? {
     terminalSessionId: sessionId, panelId: selectedPanelId ?? null, threadId, provider,

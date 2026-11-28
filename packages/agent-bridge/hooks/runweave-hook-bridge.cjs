@@ -8,6 +8,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { readClaudeContext } = require("./runweave-hook-claude.cjs");
 const {
+  isAgySubagentConversation,
   readAgyContext,
   writeAgySessionMeta,
   writeAgyHookStdout,
@@ -199,6 +200,13 @@ async function main() {
     payload.runweaveHookEventId = crypto.randomUUID();
     if (source === "claude") payload.claude = readClaudeContext(payload, payload.runweaveHookEventId);
     if (source === "agy") {
+      if (isAgySubagentConversation(payload, threadId)) {
+        appendDebugLog("hook bridge skipped agy subagent hook", {
+          threadId,
+          normalizedEvent,
+        });
+        return;
+      }
       payload.agy = readAgyContext(payload, payload.runweaveHookEventId);
       writeAgySessionMeta(payload);
     }

@@ -6,6 +6,7 @@ import {
 } from "@runweave/shared/terminal/agy-agent";
 import type { TerminalSessionManager } from "../manager/manager";
 import type { TerminalPanelRecord, TerminalSessionRecord } from "../manager/records";
+import { resolveAgyConversationHierarchy } from "../runtime/agy-conversation-hierarchy";
 
 const queues = new WeakMap<TerminalSessionManager, Map<string, Promise<unknown>>>();
 
@@ -40,10 +41,26 @@ export async function recordAgyHookContext(
   const owner = panel ?? session;
   const previous = owner.agy;
   const status = agyHookStatus(next);
+  // Subagent conversations run inside the same agy process and must never
+  // hijack the terminal/panel binding or emit terminal completions.
+  if (resolveAgyConversationHierarchy(next.conversationId).isSubagent) {
+    return {
+      accepted: false,
+      activityReplayAllowed: false,
+    };
+  }
+  const reclaimingFromSubagent = Boolean(
+    previous &&
+      previous.instanceId === next.instanceId &&
+      previous.conversationId !== next.conversationId &&
+      next.observedAt > previous.observedAt &&
+      resolveAgyConversationHierarchy(previous.conversationId)
+        .rootConversationId === next.conversationId,
+  );
   // Only SessionStart or active work may acquire a new instance/conversation.
   // A subagent conversationId or delayed Stop from an unbound process is ignored.
   if (
-    !isNewerAgyContext(next, previous) ||
+    (!reclaimingFromSubagent && !isNewerAgyContext(next, previous)) ||
     ((!previous || previous.instanceId !== next.instanceId) &&
       next.event !== "sessionstart" &&
       status !== "running")

@@ -1,4 +1,5 @@
 import { clearCodexContext } from "../runtime/codex-context";
+import { repairPersistedAgySubagentBindings } from "../runtime/agy-conversation-hierarchy";
 import { TerminalFeishuPolicy } from "../completion/feishu-policy";
 import type { TerminalMobileReplies } from "../completion/mobile-replies";
 import type { TerminalMobilePrompts } from "../questions/origin";
@@ -132,6 +133,11 @@ export abstract class TerminalManagerBase {
         this.panels.set(persisted.id, buildPanelRecord(persisted));
       }
     }
+    await repairPersistedAgySubagentBindings(
+      this.sessions.values(),
+      this.panels.values(),
+      this.sessionStore,
+    );
     for (const persisted of persistedPanelWorkspaces) {
       if (this.sessions.has(persisted.terminalSessionId)) {
         this.panelWorkspaces.set(
