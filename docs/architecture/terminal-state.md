@@ -59,10 +59,10 @@ Windows Hosted PTY 支持 Codex 和 TraeX，使用当前运行时的屏幕快照
 
 ## 独立消息旁聊
 
-桌面终端 Tab 右键菜单和 iOS 终端页提供「旁聊」；桌面右键未选中的 Tab 时先选择该终端，
+桌面终端顶栏「旁聊」按钮、Tab 右键菜单和 iOS 终端页提供「旁聊」；桌面右键未选中的 Tab 时先选择该终端，
 再按其当前 panel 打开旁聊，失败时显示原因。旁聊使用独立 HTTP 消息领域，入口见
 [共享合同](../../packages/shared/src/side-chat.ts)、[Backend 服务](../../backend/src/side-chat/service.ts)
-和[路由](../../backend/src/routes/side-chat.ts)。它不调用原生 `/side`、切换 displayed thread、
+和[路由](../../backend/src/routes/side-chat.ts)。上层对 AGY / Codex / Claude / Pi / Trae 统一提供只读旁聊：本地同源同模型 Codex 且存在已完成轮次时优先走 `native_fork`（原生 `thread/fork`）；其余来源、跨模型选择或首轮进行中统一走 `portable_snapshot`（经 App Server `includeActions=1` 拉取统一问答 + 轻量动作骨架 + 进行中轮次，经 `SideChatContextBuilder` 按 48 KiB 分区预算裁剪后在独立只读沙箱线程中运行）。支持 `POST /api/side-chats/:id/sync-context` 按需增量同步 16 KiB 主会话进展（下次提问时自动带入，不空烧模型轮次），以及回复级「填入主终端草稿」与 `POST /api/side-chats/:id/inject`（严格核对 `agent_idle` + 无草稿 + 身份一致后直发）。它不调用原生 `/side`、切换 displayed thread、
 创建终端或 pane，也不向终端 WS 发送消息。原 surface/socket/controller 保持挂载。
 原生 `/side` 与「Fork Codex 到新终端」仍按各自合同工作。
 

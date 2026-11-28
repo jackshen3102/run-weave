@@ -10,7 +10,9 @@ import { terminalTextAttachmentRequest } from "../../../services/terminal/sessio
 import type { TerminalTextAttachmentOperation } from "@runweave/shared/terminal/text-attachments";
 import {
   HANDOFF_INPUT_EVENT,
+  SIDE_CHAT_DRAFT_INSERT_EVENT,
   type HandoffInputGuard,
+  type SideChatDraftInsertDetail,
 } from "../../../features/terminal/input/handoff-guard";
 import { useMemoizedFn } from "ahooks";
 import { useEffect, useRef, useState } from "react";
@@ -493,11 +495,33 @@ export function useTerminalFloatingDraftController({
       setSending(false);
     };
   });
+  const handleSideChatDraftInsert = useMemoizedFn((event: Event) => {
+    const detail = (event as CustomEvent<SideChatDraftInsertDetail>).detail;
+    const currentPanelId = paneWorkspace?.activePanelId ?? null;
+    if (
+      !detail ||
+      detail.apiBase !== apiBase ||
+      detail.terminalSessionId !== terminalSessionId ||
+      (detail.panelId && currentPanelId && detail.panelId !== currentPanelId)
+    ) {
+      return;
+    }
+    detail.handled = insertDraft(detail.text);
+  });
   useEffect(() => {
     window.addEventListener(HANDOFF_INPUT_EVENT, guardHandoffInput);
-    return () =>
+    window.addEventListener(
+      SIDE_CHAT_DRAFT_INSERT_EVENT,
+      handleSideChatDraftInsert,
+    );
+    return () => {
       window.removeEventListener(HANDOFF_INPUT_EVENT, guardHandoffInput);
-  }, [guardHandoffInput]);
+      window.removeEventListener(
+        SIDE_CHAT_DRAFT_INSERT_EVENT,
+        handleSideChatDraftInsert,
+      );
+    };
+  }, [guardHandoffInput, handleSideChatDraftInsert]);
 
   const handleClose = useMemoizedFn(() => {
     richPaste.markInput();

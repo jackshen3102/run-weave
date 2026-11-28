@@ -290,7 +290,7 @@ async function assembleRuntimeServices(
   resources.defer("tmux-output-watcher", () => tmuxOutputWatcher.dispose());
   await terminalSessionManager.initialize();
   const sideChatStore = new SideChatStore(path.join(storagePaths.browserProfileDir, "side-chats.sqlite"));
-  sideChatService = new SideChatService(sideChatStore, terminalSessionManager, storagePaths.browserProfileDir);
+  sideChatService = new SideChatService(sideChatStore, terminalSessionManager, storagePaths.browserProfileDir, { ptyService, runtimeRegistry: terminalRuntimeRegistry, tmuxService, tmuxOutputWatcher, terminalStateService: terminalStateService ?? undefined });
   resources.defer("side-chat", () => sideChatService!.dispose());
   await sideChatService.recover();
   textAttachmentFiles = new TerminalTextAttachmentService(path.join(storagePaths.browserProfileDir, "terminal-text-attachments"));

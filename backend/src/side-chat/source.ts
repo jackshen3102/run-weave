@@ -1,105 +1,412 @@
 import { realpathSync } from "node:fs";
-import path from "node:path";
-import type { SideChatSourceRef, SideChatSourceSnapshot } from "@runweave/shared/side-chat";
+import type {
+  SideChatExecutorMode,
+  SideChatExecutorOption,
+  SideChatExecutorProvider,
+  SideChatSourceRef,
+  SideChatSourceSnapshot,
+} from "@runweave/shared/side-chat";
+import type { ConversationTurn } from "@runweave/shared/terminal/conversation";
 import type { TerminalSessionManager } from "../terminal/manager/manager";
-import type { TerminalPanelRecord } from "../terminal/manager/records";
-import { readCodexContext } from "../terminal/runtime/codex-context";
-import { getTerminalSessionAgent } from "../terminal/state/terminal-state-service";
+import { readTerminalConversation } from "../terminal/application/conversation";
+import type { TmuxService } from "../terminal/tmux/service";
+import {
+  buildSideChatContextDelta,
+  buildSideChatContextPackage,
+  type SideChatContextDelta,
+} from "./context-builder";
 import { SideChatError } from "./error";
-import { assertLocalSideChatEnvironment, SideChatProvider, type ProviderThread } from "./provider";
+import {
+  listSideChatExecutors,
+  resolveSideChatExecutionPlan,
+} from "./executor";
+import {
+  assertLocalSideChatEnvironment,
+  SideChatProvider,
+  type ProviderThread,
+} from "./provider";
+import {
+  assertSideChatSourceIdentity,
+  resolveSourceIdentity,
+  type ResolvedSourceIdentity,
+} from "./source-identity";
 
-export function sourceOwner(manager: TerminalSessionManager, terminalSessionId: string, panelId?: string) {
-  const terminal = manager.getSession(terminalSessionId);
-  if (!terminal) throw new SideChatError(404, "TERMINAL_NOT_FOUND", "来源终端不存在");
-  const id = panelId ?? manager.getPanelWorkspace(terminalSessionId)?.activePanelId;
-  const panel = id ? manager.getPanel(id) : undefined;
-  if (!panel || panel.terminalSessionId !== terminalSessionId) throw new SideChatError(422, "SOURCE_IDENTITY_UNAVAILABLE", "尚未确认来源终端面板");
-  return { terminal, panel };
+export {
+  assertSideChatSourceIdentity,
+  resolveSourceIdentity,
+  sideChatSourceStatus,
+  sourceKey,
+  sourceOwner,
+  type ResolvedSourceIdentity,
+} from "./source-identity";
+
+const PERMISSIONS_SUMMARY =
+  "来源项目只读；系统运行所需读取；临时目录禁用；无网络、MCP、Apps、Hooks、子 Agent、自动目标续接或提权";
+
+export interface ResolvedSideChatSource {
+  source: SideChatSourceSnapshot;
+  initialContextDocument: string | null;
+  executors: SideChatExecutorOption[];
+  recommendedExecutor: {
+    provider: SideChatExecutorProvider;
+    model: string | null;
+    mode: SideChatExecutorMode;
+  };
 }
-function primaryThread(panel: TerminalPanelRecord, observed: ReturnType<typeof readCodexContext>): string | null {
-  if (observed.managed) return observed.context?.primaryThreadId ?? null;
-  if (panel.threadProvider === "codex" && panel.threadId) return panel.threadId;
-  // Official CLIs keep running after completion moves the hook identity to lastThread*.
-  if (panel.lastThreadProvider === "codex" && panel.lastThreadStatus === "idle" &&
-      panel.terminalState?.agent === "codex" && panel.terminalState.state === "agent_idle") return panel.lastThreadId ?? null;
-  return null;
+
+function previewFromTurns(
+  turns: readonly ConversationTurn[],
+): Array<{ role: "user" | "assistant"; text: string }> {
+  const last = turns.at(-1);
+  if (!last) return [];
+  const items: Array<{ role: "user" | "assistant"; text: string }> = [];
+  for (const msg of last.messages) {
+    if (msg.text.trim()) {
+      items.push({ role: msg.role, text: msg.text.slice(0, 4000) });
+    }
+  }
+  if (!items.some((item) => item.role === "assistant") && last.actions) {
+    const summaryParts: string[] = [];
+    if (last.actions.editedFiles.length) {
+      summaryParts.push(`已编辑：${last.actions.editedFiles.slice(0, 6).join(", ")}`);
+    }
+    if (last.actions.commands.length) {
+      summaryParts.push(
+        `命令：${last.actions.commands.slice(-2).map((c) => c.command).join(" ; ")}`,
+      );
+    }
+    if (summaryParts.length) {
+      items.push({
+        role: "assistant",
+        text: `[进行中动作摘要] ${summaryParts.join(" · ")}`,
+      });
+    }
+  }
+  return items;
 }
-function identity(manager: TerminalSessionManager, terminalId: string, panelId?: string) {
-  const { terminal, panel } = sourceOwner(manager, terminalId, panelId);
-  const observed = readCodexContext(panel);
-  const generation = manager.getPanelAgentOperationGeneration(terminalId, panel.id);
-  if (observed.managed && generation && observed.context?.operationId !== generation.operationId)
-    throw new SideChatError(422, "SOURCE_GENERATION_UNCONFIRMED", "来源 Codex 启动代次尚未确认");
-  const primary = primaryThread(panel, observed);
-  if (observed.managed && (!observed.context || observed.context.closed))
-    throw new SideChatError(422, "SOURCE_IDENTITY_UNAVAILABLE", "主 Codex 身份尚未确认");
-  // A live managed observation is authoritative before the pane's reading projection catches up.
-  if (terminal.status !== "running" || panel.status !== "running")
-    throw new SideChatError(422, "SOURCE_NOT_RUNNING", "来源终端已退出，无法建立新的旁聊");
-  if (/^(ssh|mosh)(\s|$)/.test(path.basename(panel.activeCommand ?? "")))
-    throw new SideChatError(422, "SOURCE_REMOTE_SHELL", "请连接运行 Codex 的电脑后打开旁聊，不能从 SSH shell 推断远端会话");
-  if (getTerminalSessionAgent(panel) !== "codex")
-    throw new SideChatError(422, "SOURCE_NOT_CODEX", "当前终端面板未运行 Codex");
-  if (!primary)
-    throw new SideChatError(422, "SOURCE_IDENTITY_UNAVAILABLE", "尚未确认当前 Codex 主会话身份，请在该会话完成一轮对话后重试");
-  return { terminalSessionId: terminalId, panelId: panel.id, expectedPrimaryThreadId: primary, cwd: realpathSync(panel.cwd) };
+
+function codexNativeSnapshot(
+  thread: ProviderThread,
+  identity: ResolvedSourceIdentity,
+): SideChatSourceSnapshot | null {
+  if (thread.environments != null) {
+    assertLocalSideChatEnvironment(thread, identity.cwd);
+  }
+  const completedTurns = thread.turns.filter(
+    (turn) => turn.status === "completed",
+  );
+  const last = completedTurns.at(-1);
+  if (
+    !last ||
+    thread.id !== identity.expectedPrimaryThreadId ||
+    thread.ephemeral ||
+    realpathSync(thread.cwd) !== identity.cwd ||
+    !thread.model
+  ) {
+    return null;
+  }
+  const preview = (last.items ?? []).flatMap<{
+    role: "user" | "assistant";
+    text: string;
+  }>((item) => {
+    if (
+      item.type === "agentMessage" &&
+      item.text &&
+      item.phase !== "commentary"
+    ) {
+      return [{ role: "assistant" as const, text: item.text.slice(0, 4000) }];
+    }
+    const user = item as typeof item & {
+      content?: Array<{ type: string; text?: string }>;
+    };
+    if (item.type === "userMessage") {
+      return [
+        {
+          role: "user" as const,
+          text: (user.content ?? [])
+            .filter((part) => part.type === "text")
+            .map((part) => part.text ?? "")
+            .join("\n")
+            .slice(0, 4000),
+        },
+      ];
+    }
+    return [];
+  });
+  if (
+    !preview.some((item) => item.role === "user") ||
+    !preview.some((item) => item.role === "assistant")
+  ) {
+    return null;
+  }
+  return {
+    terminalSessionId: identity.terminalSessionId,
+    panelId: identity.panelId,
+    expectedPrimaryThreadId: identity.expectedPrimaryThreadId,
+    lastCompletedTurnId: last.id,
+    sourceProvider: "codex",
+    executorMode: "native_fork",
+    executorProvider: "codex",
+    turnNumber: thread.turns.findIndex((turn) => turn.id === last.id) + 1,
+    syncedCompletedTurnCount: completedTurns.length,
+    model: thread.model,
+    cwd: identity.cwd,
+    preview,
+    permissions: PERMISSIONS_SUMMARY,
+  };
 }
-export function sourceKey(ref: SideChatSourceRef): string {
-  return JSON.stringify([ref.terminalSessionId, ref.panelId, ref.expectedPrimaryThreadId]);
-}
-export async function resolveSideChatSource(manager: TerminalSessionManager, terminalId: string, panelId?: string, expected?: SideChatSourceRef): Promise<SideChatSourceSnapshot> {
-  const before = identity(manager, terminalId, panelId);
+
+async function tryResolveCodexNativeSource(
+  manager: TerminalSessionManager,
+  before: ResolvedSourceIdentity,
+  executors: SideChatExecutorOption[],
+  options?: {
+    expected?: SideChatSourceRef;
+    executorProvider?: SideChatExecutorProvider;
+    model?: string;
+    tmux?: TmuxService;
+  },
+): Promise<ResolvedSideChatSource | null> {
   const provider = new SideChatProvider(before.cwd);
   try {
     await provider.initialize();
-    const { thread } = await provider.read(before.expectedPrimaryThreadId).catch((error: unknown) => {
-      if (error instanceof SideChatError && error.code === "PROVIDER_REJECTED")
-        throw new SideChatError(422, "SOURCE_HISTORY_UNAVAILABLE", "来源历史无法读取，不能建立旁聊");
-      throw error;
+    const { thread } = await provider
+      .read(before.expectedPrimaryThreadId)
+      .catch(() => ({ thread: null as ProviderThread | null }));
+    if (!thread) return null;
+    const nativeSnap = codexNativeSnapshot(thread, before);
+    if (!nativeSnap) return null;
+    const plan = resolveSideChatExecutionPlan({
+      sourceProvider: "codex",
+      hasCompletedTurn: true,
+      sourceModel: nativeSnap.model,
+      requestedExecutor: options?.executorProvider,
+      requestedModel: options?.model,
+      executors,
     });
-    if (JSON.stringify(identity(manager, terminalId, panelId)) !== JSON.stringify(before)) throw new SideChatError(409, "SOURCE_CHANGED", "来源已变化，请重新打开旁聊");
-    const source = snapshot(thread, before);
-    if (expected && (source.expectedPrimaryThreadId !== expected.expectedPrimaryThreadId || source.lastCompletedTurnId !== expected.lastCompletedTurnId))
-      throw new SideChatError(409, "SOURCE_CHANGED", "来源完成轮次已更新，请重新打开旁聊");
-    return source;
-  } finally { await provider.close(); }
-}
-function snapshot(thread: ProviderThread, identity: { terminalSessionId: string; panelId: string; expectedPrimaryThreadId: string; cwd: string }): SideChatSourceSnapshot {
-  // 0.160.1 returns environments:null for stored thread/read, including live local TUIs.
-  // Local source ownership is established by the current terminal/panel identity and cwd;
-  // fork/resume must still return a verified, single local execution environment.
-  if (thread.environments != null) assertLocalSideChatEnvironment(thread, identity.cwd);
-  const last = thread.turns.filter(turn => turn.status === "completed").at(-1);
-  if (!last || thread.id !== identity.expectedPrimaryThreadId || thread.ephemeral || realpathSync(thread.cwd) !== identity.cwd || !thread.model)
-    throw new SideChatError(422, "SOURCE_BOUNDARY_UNAVAILABLE", "找不到完整、已完成的来源轮次");
-  const preview = (last.items ?? []).flatMap<{ role: "user" | "assistant"; text: string }>(item => {
-    if (item.type === "agentMessage" && item.text && item.phase !== "commentary") return [{ role: "assistant" as const, text: item.text.slice(0, 4000) }];
-    const user = item as typeof item & { content?: Array<{ type: string; text?: string }> };
-    if (item.type === "userMessage") return [{ role: "user" as const, text: (user.content ?? []).filter(part => part.type === "text").map(part => part.text ?? "").join("\n").slice(0, 4000) }];
-    return [];
-  });
-  if (!preview.some(item => item.role === "user") || !preview.some(item => item.role === "assistant"))
-    throw new SideChatError(422, "SOURCE_HISTORY_INCOMPLETE", "来源历史不完整，无法建立旁聊");
-  return { ...identity, lastCompletedTurnId: last.id, turnNumber: thread.turns.findIndex(turn => turn.id === last.id) + 1, model: thread.model, preview,
-    permissions: "来源项目只读；系统运行所需读取；临时目录禁用；无网络、MCP、Apps、Hooks、子 Agent、自动目标续接或提权" };
-}
-
-export function assertSideChatSourceIdentity(manager: TerminalSessionManager, source: SideChatSourceSnapshot): void {
-  const current = identity(manager, source.terminalSessionId, source.panelId);
-  if (current.expectedPrimaryThreadId !== source.expectedPrimaryThreadId || current.cwd !== source.cwd)
-    throw new SideChatError(409, "SOURCE_CHANGED", "来源主会话已变化");
-}
-
-export function sideChatSourceStatus(manager: TerminalSessionManager, source: SideChatSourceSnapshot): "running" | "idle" | "unavailable" | "unknown" {
-  try {
-    const { panel } = sourceOwner(manager, source.terminalSessionId, source.panelId);
-    const { managed, context } = readCodexContext(panel);
-    if (managed) {
-      if (!context || context.closed || context.primaryThreadId !== source.expectedPrimaryThreadId) return "unavailable";
-      if (context.displayedThreadId === context.primaryThreadId) return context.displayedRunning ? "running" : "idle";
-      return "unknown";
+    if (plan.executorMode !== "native_fork") return null;
+    const after = await resolveSourceIdentity(
+      manager,
+      before.terminalSessionId,
+      before.panelId,
+      options?.tmux,
+    );
+    if (JSON.stringify(after) !== JSON.stringify(before)) {
+      throw new SideChatError(409, "SOURCE_CHANGED", "来源已变化，请重新打开旁聊");
     }
-    if (primaryThread(panel, { managed, context }) !== source.expectedPrimaryThreadId || getTerminalSessionAgent(panel) !== "codex") return "unavailable";
-    return panel.terminalState?.state === "agent_running" ? "running" : panel.terminalState?.state === "agent_idle" ? "idle" : "unknown";
-  } catch { return "unavailable"; }
+    if (
+      options?.expected &&
+      (nativeSnap.expectedPrimaryThreadId !==
+        options.expected.expectedPrimaryThreadId ||
+        nativeSnap.lastCompletedTurnId !== options.expected.lastCompletedTurnId)
+    ) {
+      throw new SideChatError(
+        409,
+        "SOURCE_CHANGED",
+        "来源完成轮次已更新，请重新打开旁聊",
+      );
+    }
+    return {
+      source: nativeSnap,
+      initialContextDocument: null,
+      executors,
+      recommendedExecutor: {
+        provider: plan.executorProvider,
+        model: plan.model,
+        mode: plan.executorMode,
+      },
+    };
+  } finally {
+    await provider.close();
+  }
+}
+
+export async function resolveSideChatSource(
+  manager: TerminalSessionManager,
+  terminalId: string,
+  panelId?: string,
+  options?: {
+    expected?: SideChatSourceRef;
+    executorProvider?: SideChatExecutorProvider;
+    model?: string;
+    tmux?: TmuxService;
+  },
+): Promise<ResolvedSideChatSource> {
+  const before = await resolveSourceIdentity(
+    manager,
+    terminalId,
+    panelId,
+    options?.tmux,
+  );
+  const executors = await listSideChatExecutors();
+
+  if (
+    before.sourceProvider === "codex" &&
+    (!options?.executorProvider || options.executorProvider === "codex")
+  ) {
+    const nativeResolved = await tryResolveCodexNativeSource(
+      manager,
+      before,
+      executors,
+      options,
+    );
+    if (nativeResolved) return nativeResolved;
+  }
+
+  const conversation = await readTerminalConversation(
+    manager,
+    terminalId,
+    {
+      panelId: before.panelId,
+      expectedThreadId: before.expectedPrimaryThreadId,
+      includeActions: true,
+    },
+    AbortSignal.timeout(20_000),
+    options?.tmux,
+  ).catch((error: unknown) => {
+    throw new SideChatError(
+      422,
+      "SOURCE_HISTORY_UNAVAILABLE",
+      error instanceof Error && error.message
+        ? error.message
+        : "来源会话历史暂不可读，无法建立旁聊",
+    );
+  });
+
+  if (conversation.availability !== "available") {
+    throw new SideChatError(
+      422,
+      "SOURCE_HISTORY_UNAVAILABLE",
+      "来源会话记录尚未落盘或暂不可读，请稍后重试",
+    );
+  }
+  const visibleTurns = conversation.turns.filter(
+    (turn) => turn.messages.length > 0 || Boolean(turn.actions),
+  );
+  if (!visibleTurns.length) {
+    throw new SideChatError(
+      422,
+      "SOURCE_HISTORY_INCOMPLETE",
+      "来源会话暂无可投影的对话内容，请先发送一条指令后再试",
+    );
+  }
+
+  const after = await resolveSourceIdentity(
+    manager,
+    terminalId,
+    panelId,
+    options?.tmux,
+  );
+  if (JSON.stringify(after) !== JSON.stringify(before)) {
+    throw new SideChatError(409, "SOURCE_CHANGED", "来源已变化，请重新打开旁聊");
+  }
+
+  const pkg = buildSideChatContextPackage({
+    provider: before.sourceProvider,
+    threadId: before.expectedPrimaryThreadId,
+    cwd: before.cwd,
+    turns: visibleTurns,
+  });
+
+  const completedTurns = pkg.hasInProgress
+    ? visibleTurns.slice(0, -1)
+    : visibleTurns;
+  const lastCompleted = completedTurns.at(-1);
+  const lastCompletedTurnId = lastCompleted?.id ?? "in_progress";
+
+  if (
+    options?.expected &&
+    (before.expectedPrimaryThreadId !==
+      options.expected.expectedPrimaryThreadId ||
+      (options.expected.lastCompletedTurnId !== "in_progress" &&
+        lastCompletedTurnId !== options.expected.lastCompletedTurnId))
+  ) {
+    throw new SideChatError(
+      409,
+      "SOURCE_CHANGED",
+      "来源完成轮次已更新，请重新打开旁聊",
+    );
+  }
+
+  const plan = resolveSideChatExecutionPlan({
+    sourceProvider: before.sourceProvider,
+    hasCompletedTurn: completedTurns.length > 0,
+    sourceModel: null,
+    requestedExecutor: options?.executorProvider,
+    requestedModel: options?.model,
+    executors,
+  });
+
+  const preview = previewFromTurns(visibleTurns);
+  const source: SideChatSourceSnapshot = {
+    terminalSessionId: before.terminalSessionId,
+    panelId: before.panelId,
+    expectedPrimaryThreadId: before.expectedPrimaryThreadId,
+    lastCompletedTurnId,
+    sourceProvider: before.sourceProvider,
+    executorMode: "portable_snapshot",
+    executorProvider: plan.executorProvider,
+    turnNumber: visibleTurns.length,
+    syncedCompletedTurnCount: pkg.completedTurnCount,
+    syncedRevision: pkg.revision,
+    model: plan.model ?? "default",
+    cwd: before.cwd,
+    preview:
+      preview.length > 0
+        ? preview
+        : [{ role: "user", text: "（当前会话已投影动作骨架）" }],
+    permissions: PERMISSIONS_SUMMARY,
+  };
+
+  return {
+    source,
+    initialContextDocument: pkg.document,
+    executors,
+    recommendedExecutor: {
+      provider: plan.executorProvider,
+      model: plan.model,
+      mode: "portable_snapshot",
+    },
+  };
+}
+
+export async function readSideChatSourceDelta(
+  manager: TerminalSessionManager,
+  source: SideChatSourceSnapshot,
+  tmux?: TmuxService,
+): Promise<SideChatContextDelta> {
+  await assertSideChatSourceIdentity(manager, source, tmux);
+  const conversation = await readTerminalConversation(
+    manager,
+    source.terminalSessionId,
+    {
+      panelId: source.panelId,
+      expectedThreadId: source.expectedPrimaryThreadId,
+      includeActions: true,
+    },
+    AbortSignal.timeout(20_000),
+    tmux,
+  ).catch((error: unknown) => {
+    throw new SideChatError(
+      422,
+      "SOURCE_HISTORY_UNAVAILABLE",
+      error instanceof Error && error.message
+        ? error.message
+        : "无法读取主会话最新进展",
+    );
+  });
+  if (conversation.availability !== "available") {
+    throw new SideChatError(
+      422,
+      "SOURCE_HISTORY_UNAVAILABLE",
+      "主会话记录当前不可读",
+    );
+  }
+  return buildSideChatContextDelta({
+    provider: source.sourceProvider ?? "codex",
+    threadId: source.expectedPrimaryThreadId,
+    turns: conversation.turns,
+    fromCompletedTurnCount: source.syncedCompletedTurnCount ?? 0,
+    fromRevision: source.syncedRevision,
+  });
 }

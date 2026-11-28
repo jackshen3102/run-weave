@@ -10,10 +10,36 @@ export interface ConversationMessage {
   phase?: "commentary" | "final";
 }
 
+export interface ConversationTurnCommandAction {
+  /** Normalized single-line command text (truncated <= 240 chars). */
+  command: string;
+  /** Exit code when confirmed; null when unknown. */
+  exitCode?: number | null;
+  /** Trailing <= 512 bytes excerpt only when exitCode !== 0 or tool errored. */
+  failedExcerpt?: string;
+}
+
+export interface ConversationTurnActions {
+  /** Edited/created/deleted file paths (prefer relative to cwd, deduped, <= 24). */
+  editedFiles: string[];
+  /** Inspected/searched file paths (deduped, <= 24, never file contents). */
+  readFiles: string[];
+  /** Command summaries executed in this turn (<= 12). */
+  commands: ConversationTurnCommandAction[];
+  /** Explicit runtime errors or interrupt notices (<= 4, <= 240 chars each). */
+  errors?: string[];
+  /** Count of additional actions omitted beyond per-turn caps. */
+  omittedCount?: number;
+}
+
 export interface ConversationTurn {
   id: string;
   messages: ConversationMessage[];
   rawTurnId?: string;
+  /** Populated only when caller requests includeActions=true. */
+  actions?: ConversationTurnActions;
+  /** True when the turn is still in progress (no final settled answer yet). */
+  inProgress?: boolean;
 }
 
 export type ConversationAvailability =
@@ -40,6 +66,7 @@ export interface AppServerConversationResponse extends ConversationContent {
 export interface AppServerConversationQuery {
   provider?: AppServerAgentKind;
   handoffCwd?: string;
+  includeActions?: boolean;
 }
 
 export interface ConversationTarget {

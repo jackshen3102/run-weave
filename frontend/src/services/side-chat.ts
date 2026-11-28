@@ -1,7 +1,21 @@
-import type { CreateSideChatRequest, CreateSideChatResponse, SideChatCapabilities, SideChatMessagePage, SideChatOperation, SideChatSnapshot, SideChatWriteRequest, SideChatWriteResponse, SendSideChatRequest } from "@runweave/shared/side-chat";
+import type {
+  CreateSideChatRequest,
+  CreateSideChatResponse,
+  InjectSideChatToTerminalRequest,
+  InjectSideChatToTerminalResponse,
+  SideChatCapabilities,
+  SideChatMessagePage,
+  SideChatOperation,
+  SideChatSnapshot,
+  SideChatWriteRequest,
+  SideChatWriteResponse,
+  SendSideChatRequest,
+  SyncSideChatContextRequest,
+  SyncSideChatContextResponse,
+} from "@runweave/shared/side-chat";
 import { HttpError, requestJson } from "./http";
 export class SideChatApi {
-  constructor(private base: string, private token: string) {}
+  constructor(readonly base: string, private token: string) {}
   private request<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     return requestJson<T>(this.base, `/api/side-chats${path}`, { method: body === undefined ? "GET" : "POST", signal: signal ?? AbortSignal.timeout(25_000), cache: "no-store",
       headers: { Authorization: `Bearer ${this.token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
@@ -25,6 +39,12 @@ export class SideChatApi {
         !["accepted", "running"].includes(latest.currentTurn.state)) throw error;
       return this.request<SideChatWriteResponse>(path, { ...body, expectedVersion: latest.sideChat.version });
     }
+  }
+  syncContext(id: string, body: SyncSideChatContextRequest) {
+    return this.request<SyncSideChatContextResponse>(`/${encodeURIComponent(id)}/sync-context`, body);
+  }
+  injectToTerminal(id: string, body: InjectSideChatToTerminalRequest) {
+    return this.request<InjectSideChatToTerminalResponse>(`/${encodeURIComponent(id)}/inject`, body);
   }
   end(id: string, body: SideChatWriteRequest) { return this.request<SideChatWriteResponse>(`/${encodeURIComponent(id)}/end`, body); }
 }

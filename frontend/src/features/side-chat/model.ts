@@ -1,17 +1,40 @@
 import { create } from "zustand";
-import { SIDE_CHAT_BUSY_STATES, SIDE_CHAT_TEXT_MAX_BYTES, type SideChatCapabilities, type SideChatMessage, type SideChatOperation, type SideChatSnapshot } from "@runweave/shared/side-chat";
+import {
+  SIDE_CHAT_BUSY_STATES,
+  SIDE_CHAT_TEXT_MAX_BYTES,
+  type SideChatCapabilities,
+  type SideChatExecutorProvider,
+  type SideChatMessage,
+  type SideChatOperation,
+  type SideChatSnapshot,
+} from "@runweave/shared/side-chat";
 import { SideChatApi } from "../../services/side-chat";
 import { HttpError } from "../../services/http";
 
 interface Navigation { chatId: string | null; visible: boolean }
 interface Draft { text: string; start: number; end: number; revision: number }
 interface Pending { operationId: string; chatId: string | null; kind: SideChatOperation["kind"]; draft: Draft | null }
-interface State { capabilities: SideChatCapabilities | null; snapshot: SideChatSnapshot | null; draft: Draft; pending: Pending | null; loading: boolean; stale: boolean; error: string | null; unread: boolean; composing: boolean }
+interface State {
+  capabilities: SideChatCapabilities | null;
+  snapshot: SideChatSnapshot | null;
+  draft: Draft;
+  pending: Pending | null;
+  loading: boolean;
+  syncing: boolean;
+  syncNotice: string | null;
+  injectingMessageId: string | null;
+  selectedModel: string | null;
+  stale: boolean;
+  error: string | null;
+  unread: boolean;
+  composing: boolean;
+}
 const EMPTY_DRAFT: Draft = { text: "", start: 0, end: 0, revision: 0 };
 function read<T>(key: string, fallback: T): T { try { return JSON.parse(localStorage.getItem(key) ?? "null") as T ?? fallback; } catch { return fallback; } }
 function save(key: string, value: unknown): void { localStorage.setItem(key, JSON.stringify(value)); }
 const clientId = (() => { const key = "runweave.side-chat.client.v1"; const id = read<string | null>(key, null) ?? crypto.randomUUID(); try { save(key, id); } catch { /* In-memory editing still works. */ } return id; })();
 const navKey = "runweave.side-chat.navigation.v1";
+const preferredModelKey = "runweave.side-chat.preferred-model.v1";
 export const sideChatKey = (scope: string, terminalId: string) => JSON.stringify([scope, terminalId, clientId]);
 export const useSideChatNavigation = create<{ entries: Record<string, Navigation>; set: (key: string, next: Navigation) => void }>((set, get) => ({
   entries: read<Record<string, Navigation>>(navKey, {}),
@@ -28,8 +51,27 @@ export class SideChatModel {
   private nextView: boolean | null = null;
   constructor(readonly key: string, private api: SideChatApi, readonly terminalId: string, private panelId: string | null) {
     const chatId = this.navigation.chatId;
-    this.state = { capabilities: null, snapshot: chatId ? read(this.archiveKey(chatId), null) : null,
-      draft: chatId ? read(this.draftKey(chatId), EMPTY_DRAFT) : EMPTY_DRAFT, pending: read(this.pendingKey, null), loading: false, stale: true, error: null, unread: false, composing: false };
+    this.state = {
+      capabilities: null,
+      snapshot: chatId ? read(this.archiveKey(chatId), null) : null,
+      draft: chatId ? read(this.draftKey(chatId), EMPTY_DRAFT) : EMPTY_DRAFT,
+      pending: read(this.pendingKey, null),
+      loading: false,
+      syncing: false,
+      syncNotice: null,
+      injectingMessageId: null,
+      selectedModel: read<string | null>(preferredModelKey, null),
+      stale: true,
+      error: null,
+      unread: false,
+      composing: false,
+    };
+  }
+  get apiBase(): string { return this.api.base; }
+  get currentPanelId(): string | null { return this.panelId; }
+  setSelectedModel(model: string | null): void {
+    this.patch({ selectedModel: model });
+    try { save(preferredModelKey, model); } catch { /* In-memory preference still works. */ }
   }
   get navigation(): Navigation { return useSideChatNavigation.getState().entries[this.key] ?? { chatId: null, visible: false }; }
   updateApi(api: SideChatApi, panelId: string | null): void { this.api = api; this.panelId = panelId; }
@@ -59,10 +101,13 @@ export class SideChatModel {
     try { this.patch({ capabilities: await this.api.capabilities(this.terminalId, this.panelId) }); }
     catch (error) { if (error instanceof HttpError && error.status === 404) this.patch({ capabilities: null }); else this.patch({ error: String(error) }); }
   }
-  async open(): Promise<void> {
+  async open(options?: { executorProvider?: SideChatExecutorProvider; model?: string }): Promise<void> {
     if (this.state.loading) return;
-    if (this.navigation.chatId && this.state.snapshot?.sideChat.status !== "ended") { this.view(true); return; }
-    this.patch({ loading: true, error: null });
+    if (!options?.model && !options?.executorProvider && this.navigation.chatId && this.state.snapshot?.sideChat.status !== "ended") {
+      this.view(true);
+      return;
+    }
+    this.patch({ loading: true, error: null, syncNotice: null });
     let submittedId: string | undefined;
     try {
       const caps = await this.api.capabilities(this.terminalId, this.panelId); this.patch({ capabilities: caps });
@@ -71,13 +116,65 @@ export class SideChatModel {
       else {
         if (this.state.pending) { this.patch({ error: "上次创建结果待核对，请先查询操作" }); return; }
         const pending: Pending = { operationId: crypto.randomUUID(), chatId: null, kind: "create", draft: null }; submittedId = pending.operationId; this.pending(pending);
-        const result = await this.api.create({ operationId: pending.operationId, source: caps.source });
+        const chosenModel = options?.model ?? this.state.selectedModel ?? undefined;
+        const result = await this.api.create({
+          operationId: pending.operationId,
+          source: caps.source,
+          ...(options?.executorProvider ? { executorProvider: options.executorProvider } : {}),
+          ...(chosenModel ? { model: chosenModel } : {}),
+        });
         this.attach(result.sideChat.id);
         this.pending(result.operation.state === "unknown" ? { ...pending, chatId: result.sideChat.id } : null);
       }
       this.view(true); await this.refresh();
     } catch (error) { this.failure(error, submittedId); }
     finally { this.patch({ loading: false }); }
+  }
+  async syncContext(): Promise<void> {
+    const snapshot = this.state.snapshot;
+    if (!snapshot || this.state.syncing || this.busy || this.state.stale || snapshot.sideChat.status !== "active") return;
+    this.patch({ syncing: true, error: null, syncNotice: null });
+    try {
+      const result = await this.api.syncContext(snapshot.sideChat.id, {
+        operationId: crypto.randomUUID(),
+        expectedVersion: snapshot.sideChat.version,
+      });
+      const moreSuffix = result.hasMoreCompletedTurns
+        ? "（还有更多未同步轮次，可再次点击同步）"
+        : "";
+      const summary = result.addedCompletedTurns > 0
+        ? `已同步新增 ${result.addedCompletedTurns} 轮进展${result.includedInProgress ? "（含进行中状态）" : ""}${moreSuffix}，将在下次提问时自动带入`
+        : result.includedInProgress
+          ? "已同步主会话当前进行中进展，将在下次提问时自动带入"
+          : "主会话暂无新增轮次，当前上下文已是最新";
+      this.patch({ syncNotice: summary });
+      await this.refresh();
+    } catch (error) {
+      this.failure(error);
+    } finally {
+      this.patch({ syncing: false });
+    }
+  }
+  async injectToTerminal(messageId: string, prefixText?: string): Promise<{ delivered: boolean; error?: string }> {
+    const snapshot = this.state.snapshot;
+    if (!snapshot || this.state.injectingMessageId) return { delivered: false, error: "当前不可直发" };
+    this.patch({ injectingMessageId: messageId, error: null, syncNotice: null });
+    try {
+      await this.api.injectToTerminal(snapshot.sideChat.id, {
+        operationId: crypto.randomUUID(),
+        messageId,
+        mode: "send_when_idle",
+        ...(prefixText ? { prefixText } : {}),
+      });
+      this.patch({ syncNotice: "已将旁聊结论直发至主终端" });
+      return { delivered: true };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "直发失败，请改用「填入主终端草稿」";
+      this.patch({ error: message });
+      return { delivered: false, error: message };
+    } finally {
+      this.patch({ injectingMessageId: null });
+    }
   }
   private attach(chatId: string): void {
     useSideChatNavigation.getState().set(this.key, { chatId, visible: this.navigation.visible });

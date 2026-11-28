@@ -110,6 +110,18 @@ export class SideChatProvider {
     result.thread.turns = turns;
     return result;
   }
+  async startThread(model?: string, developerInstructions?: string): Promise<ThreadResponse> {
+    const result = await this.request("thread/start", {
+      ...this.options(developerInstructions),
+      ...(model ? { model } : {}),
+      ephemeral: false,
+    }) as ThreadResponse;
+    this.assertPermissions(result);
+    if (!result.thread.id || result.thread.ephemeral) {
+      throw new SideChatError(503, "SIDE_CHAT_THREAD_UNCONFIRMED", "独立旁聊线程身份未确认");
+    }
+    return result;
+  }
   async fork(threadId: string, lastTurnId: string, model?: string): Promise<ThreadResponse> {
     const result = await this.request("thread/fork", { ...this.options(), threadId, lastTurnId, model, ephemeral: false, deferGoalContinuation: true, excludeTurns: true }) as ThreadResponse;
     this.assertPermissions(result);
@@ -118,8 +130,8 @@ export class SideChatProvider {
       throw new SideChatError(503, "FORK_IDENTITY_UNCONFIRMED", "独立分支身份未确认");
     return result;
   }
-  async resume(threadId: string, model?: string): Promise<void> {
-    const result = await this.request("thread/resume", { ...this.options(), threadId, model, excludeTurns: true }) as ThreadResponse;
+  async resume(threadId: string, model?: string, developerInstructions?: string): Promise<void> {
+    const result = await this.request("thread/resume", { ...this.options(developerInstructions), threadId, ...(model ? { model } : {}), excludeTurns: true }) as ThreadResponse;
     this.assertPermissions(result);
     if (result.thread.id !== threadId) throw new Error("Side chat identity changed");
   }
@@ -144,7 +156,18 @@ export class SideChatProvider {
     } finally { clearTimeout(kill); clearTimeout(deadline); }
     this.child = null;
   }
-  private options() { return { cwd: this.cwd, runtimeWorkspaceRoots: [this.cwd], permissions: this.profile, approvalPolicy: "never", developerInstructions: BOUNDARY, config: this.threadConfig }; }
+  private options(developerInstructions?: string) {
+    return {
+      cwd: this.cwd,
+      runtimeWorkspaceRoots: [this.cwd],
+      permissions: this.profile,
+      approvalPolicy: "never",
+      developerInstructions: developerInstructions
+        ? `${BOUNDARY}\n\n${developerInstructions}`
+        : BOUNDARY,
+      config: this.threadConfig,
+    };
+  }
   private assertPermissions(result: ThreadResponse): void {
     assertLocalSideChatEnvironment(result.thread, this.cwd);
     if (result.approvalPolicy !== "never" || result.sandbox.type !== "readOnly" || result.sandbox.networkAccess !== false || result.activePermissionProfile?.id !== this.profile)

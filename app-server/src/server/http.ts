@@ -336,12 +336,14 @@ export function createHttpApp(options: {
     res.setHeader("Cache-Control", "no-store");
     const query = z.object({
       handoffCwd: z.string().min(1).max(8192).optional(),
+      includeActions: z.enum(["1", "true", "0", "false"]).optional(),
       provider: z.enum(["claude", "codex", "trae", "traecli", "traex", "pi", "agy", "unknown"]).optional(),
     }).strict().safeParse(req.query);
     if (!query.success) {
       res.status(400).json({ code: "INVALID_REQUEST", message: "无效会话来源参数" }); return;
     }
-    const { provider }: AppServerConversationQuery = query.data;
+    const provider: AppServerConversationQuery["provider"] = query.data.provider;
+    const includeActions = query.data.includeActions === "1" || query.data.includeActions === "true";
     const thread = options.eventCenter.getStateStore().getThread(req.params.threadId);
     const sameTraeReader = thread && provider && options.traeLifecycleReader.supports(thread.agent)
       && options.traeLifecycleReader.supports(provider);
@@ -358,6 +360,7 @@ export function createHttpApp(options: {
       const response = await options.conversations.read(
         thread ? { ...thread, agent: provider ?? thread.agent }
           : { agent: provider ?? "codex", threadId: req.params.threadId }, controller.signal, query.data.handoffCwd,
+        includeActions ? { includeActions: true } : undefined,
       );
       if (controller.signal.aborted) return;
       if (!thread && response.availability === "source_missing") {
