@@ -410,6 +410,10 @@ export async function collectNative(options: {
                   // Ignore missing metadata.
                 }
               }
+              const agyTimestamp = row.created_at ?? row.timestamp;
+              const agyId =
+                string(row.id) ||
+                (typeof row.step_index === "number" ? String(row.step_index) : undefined);
               if (row.source === "USER_EXPLICIT" && row.type === "USER_INPUT") {
                 const raw = string(row.content);
                 const userMatch = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/.exec(raw);
@@ -417,21 +421,21 @@ export async function collectNative(options: {
                   .replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/g, "")
                   .replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/g, "")
                   .trim();
-                add(row, "user", clean, row.timestamp, locator, string(row.id));
+                add(row, "user", clean, agyTimestamp, locator, agyId);
               } else if (row.source === "MODEL" && row.type === "PLANNER_RESPONSE") {
                 const content = string(row.content).trim();
-                if (content) add(row, "assistant", content, row.timestamp, locator, string(row.id));
+                if (content) add(row, "assistant", content, agyTimestamp, locator, agyId);
                 if (Array.isArray(row.tool_calls)) {
                   for (const [i, rawCall] of row.tool_calls.entries()) {
                     const call = object(rawCall);
                     const name = string(call.name);
                     const input = redact(typeof call.args === "string" ? call.args : JSON.stringify(call.args ?? ""));
-                    add(row, "tool", `工具：${name}\n参数：${input}`, row.timestamp, locator, `${string(row.id) || locator.byteOffset}:tool:${i}`);
+                    add(row, "tool", `工具：${name}\n参数：${input}`, agyTimestamp, locator, `${agyId || locator.byteOffset}:tool:${i}`);
                   }
                 }
               } else if (row.source === "MODEL" && row.type === "GENERIC") {
                 const output = redact(typeof row.content === "string" ? row.content : JSON.stringify(row.content ?? ""));
-                if (output.trim()) add(row, "tool", `结果：\n${output}`, row.timestamp, locator, string(row.id));
+                if (output.trim()) add(row, "tool", `结果：\n${output}`, agyTimestamp, locator, agyId);
               }
               return;
             }
