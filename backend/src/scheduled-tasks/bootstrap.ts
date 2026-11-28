@@ -28,6 +28,7 @@ export async function createScheduledTaskSubsystem(params: {
   terminalSessionManager: TerminalSessionManager;
   env?: NodeJS.ProcessEnv;
   terminalOptions: TerminalSessionCreationOptions;
+  tmuxShutdownPolicy?: "preserve" | "cleanup";
 }): Promise<ScheduledTaskSubsystem> {
   const env = params.env ?? process.env;
   try { configuration().requireDomain("scheduledTasks"); }
@@ -52,6 +53,7 @@ export async function createScheduledTaskSubsystem(params: {
     settingText("scheduledTasks.maxConcurrentRuns"),
     DEFAULT_MAX_CONCURRENT_RUNS,
   );
+  const preserveAcrossShutdown = params.tmuxShutdownPolicy === "preserve";
   const providerProbe = await probeScheduledProviders(env);
   const tmuxAvailable =
     (await params.terminalOptions.tmuxService?.isAvailable()) ?? false;
@@ -91,6 +93,10 @@ export async function createScheduledTaskSubsystem(params: {
         params.terminalSessionManager,
         params.terminalOptions,
         path.join(path.dirname(params.databasePath), "quick-input-classification"),
+        undefined,
+        undefined,
+        undefined,
+        preserveAcrossShutdown,
       ),
     );
     await runtime.initialize();

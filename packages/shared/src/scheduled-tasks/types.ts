@@ -76,6 +76,16 @@ export interface ScheduledTerminalBinding {
   error?: string;
 }
 
+export interface ScheduledExecutionLease {
+  kind: "quick-input-terminal";
+  survivesRestart: boolean;
+  terminalSessionId: string;
+  panelId: string;
+  operationId: string;
+  initialTurnCount: number;
+  deadlineAt: number;
+}
+
 export type ScheduledExecutionContext =
   | { kind: "task-workspace"; cwd: string }
   | { kind: "project"; cwd: string; projectId: string }
@@ -129,6 +139,8 @@ export interface ScheduledRun {
   } | null;
   /** Backend confirms the execution owner has released this thread. */
   recoverable: boolean;
+  /** Active execution lease persisted while a restart-aware provider owns the run. */
+  executionLease?: ScheduledExecutionLease | null;
   terminalBinding: ScheduledTerminalBinding | null;
 }
 

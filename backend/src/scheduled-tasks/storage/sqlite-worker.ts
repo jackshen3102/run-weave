@@ -22,6 +22,14 @@ function execute(command: ScheduledTaskWorkerCommand) {
         command.ownerId,
         command.threadId,
       );
+    case "set-run-execution-lease":
+      return database.setRunExecutionLease(
+        command.runId,
+        command.ownerId,
+        command.executionLease,
+      );
+    case "adopt-restartable-runs":
+      return database.adoptRestartableRuns(command.currentOwnerId);
     case "finish-execution":
       return database.finishExecution(
         command.runId,
@@ -121,6 +129,7 @@ function execute(command: ScheduledTaskWorkerCommand) {
       return database.recoverInterruptedRuns(
         command.now,
         command.currentOwnerId,
+        command.preserveRestartable,
       );
     case "request-run-stop":
       return database.requestRunStop(command.runId, command.now);

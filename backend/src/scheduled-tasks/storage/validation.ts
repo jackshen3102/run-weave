@@ -144,6 +144,18 @@ const runSchema: z.ZodType<ScheduledRun> = z.object({
     .object({ provider, threadId: text, sessionFile: z.string().optional() })
     .nullable(),
   recoverable: z.boolean(),
+  executionLease: z
+    .object({
+      kind: z.literal("quick-input-terminal"),
+      survivesRestart: z.boolean(),
+      terminalSessionId: text,
+      panelId: text,
+      operationId: text,
+      initialTurnCount: z.number().int().nonnegative(),
+      deadlineAt: z.number().finite(),
+    })
+    .nullable()
+    .optional(),
   terminalBinding: z
     .object({
       terminalSessionId: text,

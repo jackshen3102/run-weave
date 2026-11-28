@@ -39,6 +39,7 @@ import {
   writeUpdateState,
 } from "./operations.mjs";
 import {
+  acquireDesktopUpdateLock,
   assertNoActiveScheduledRuns,
   scheduledTaskDatabasePath,
 } from "./scheduled-task-guard.mjs";
@@ -200,6 +201,11 @@ async function main() {
     return;
   }
 
+  const updateLock = await acquireDesktopUpdateLock(
+    path.join(path.dirname(statePath), "update.lock"),
+  );
+  try {
+
   let runtimeRelease = null;
   let appServerRelease = null;
   let desktopVerificationResult = null;
@@ -359,7 +365,10 @@ async function main() {
     );
   }
 
-  console.log("[runweave-update] done");
+    console.log("[runweave-update] done");
+  } finally {
+    await updateLock.release();
+  }
 }
 
 await main().catch((error) => {

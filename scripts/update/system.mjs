@@ -28,7 +28,11 @@ export async function getPathIdentity(targetPath) {
 export function createDesktopLaunchEnv() {
   const env = { ...process.env };
   for (const name of Object.keys(env)) {
-    if (name.toLowerCase().startsWith("npm_")) {
+    if (
+      name.toLowerCase().startsWith("npm_") ||
+      name === "ELECTRON_RUN_AS_NODE" ||
+      name === "FRONTEND_DIST_DIR"
+    ) {
       delete env[name];
     }
   }

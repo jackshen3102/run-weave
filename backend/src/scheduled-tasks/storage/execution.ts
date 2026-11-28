@@ -2,6 +2,7 @@ import type { StoredRow } from "./validation";
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import type {
+  ScheduledExecutionLease,
   ScheduledRecovery,
   ScheduledRun,
   ScheduledRunAttempt,
@@ -78,6 +79,7 @@ export class ScheduledExecutions {
     const claimed = this.put({
       ...run,
       executionBudget: run.executionBudget ?? budget,
+      executionLease: null,
       status: "running",
       startedAt: run.startedAt ?? now,
       activeAttemptId: attempt.id,
@@ -114,6 +116,38 @@ export class ScheduledExecutions {
     })();
   }
 
+  lease(
+    runId: string,
+    ownerId: string,
+    executionLease: ScheduledExecutionLease | null,
+  ): ScheduledRun {
+    return this.db.transaction(() => {
+      const run = this.owned(runId, ownerId);
+      return this.put({
+        ...run,
+        executionLease,
+      });
+    })();
+  }
+
+  adoptRestartable(currentOwnerId: string): ScheduledRun[] {
+    return this.db.transaction(() => {
+      const rows = this.db
+        .prepare(
+          "SELECT * FROM scheduled_runs WHERE status IN ('running', 'stopping') AND owner_id IS NOT NULL AND owner_id != ? ORDER BY created_at, id",
+        )
+        .all(currentOwnerId) as Array<StoredRow & { owner_id: string | null }>;
+      return rows.flatMap((row) => {
+        const run = this.read(row);
+        if (!run?.executionLease?.survivesRestart) return [];
+        this.db
+          .prepare("UPDATE scheduled_runs SET owner_id = ? WHERE id = ?")
+          .run(currentOwnerId, run.id);
+        return [run];
+      });
+    })();
+  }
+
   finish(
     runId: string,
     ownerId: string,
@@ -134,6 +168,7 @@ export class ScheduledExecutions {
       const updated: ScheduledRun = {
         ...run,
         activeAttemptId: null,
+        executionLease: null,
         continuationInput: undefined,
         status: cancelled
           ? "cancelled"
@@ -338,7 +373,11 @@ export class ScheduledExecutions {
     });
   }
 
-  recover(now: string, currentOwnerId: string): ScheduledRun[] {
+  recover(
+    now: string,
+    currentOwnerId: string,
+    preserveRestartable = false,
+  ): ScheduledRun[] {
     return this.db.transaction(() => {
       const rows = this.db
         .prepare(
@@ -354,6 +393,8 @@ export class ScheduledExecutions {
         if (row.owner_id === currentOwnerId) return [];
         const run = this.read(row);
         if (!run) return [];
+        if (preserveRestartable && run.executionLease?.survivesRestart)
+          return [];
         if (
           run.status === "waiting" &&
           run.continuation?.nextAt &&
@@ -378,6 +419,7 @@ export class ScheduledExecutions {
           ...run,
           status: "failed",
           activeAttemptId: null,
+          executionLease: null,
           ...(run.continuation
             ? { continuation: { ...run.continuation, nextAt: null } }
             : {}),

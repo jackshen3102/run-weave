@@ -1,0 +1,132 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import {
+  acquireDesktopUpdateLock,
+  assertNoActiveScheduledRuns,
+} from "./scheduled-task-guard.mjs";
+import { createDesktopLaunchEnv } from "./system.mjs";
+
+export const guardCases = [
+  {
+    name: "desktop launch env strips npm and Electron node-mode variables",
+    run() {
+      const prevNodeMode = process.env.ELECTRON_RUN_AS_NODE;
+      const prevDist = process.env.FRONTEND_DIST_DIR;
+      const prevNpm = process.env.npm_config_user_agent;
+      process.env.ELECTRON_RUN_AS_NODE = "1";
+      process.env.FRONTEND_DIST_DIR = "/tmp/dist";
+      process.env.npm_config_user_agent = "pnpm";
+      try {
+        const clean = createDesktopLaunchEnv();
+        assert.equal(clean.ELECTRON_RUN_AS_NODE, undefined);
+        assert.equal(clean.FRONTEND_DIST_DIR, undefined);
+        assert.equal(clean.npm_config_user_agent, undefined);
+      } finally {
+        if (prevNodeMode === undefined) delete process.env.ELECTRON_RUN_AS_NODE;
+        else process.env.ELECTRON_RUN_AS_NODE = prevNodeMode;
+        if (prevDist === undefined) delete process.env.FRONTEND_DIST_DIR;
+        else process.env.FRONTEND_DIST_DIR = prevDist;
+        if (prevNpm === undefined) delete process.env.npm_config_user_agent;
+        else process.env.npm_config_user_agent = prevNpm;
+      }
+    },
+  },
+  {
+    name: "scheduled task guard allows restart-safe tmux leases and blocks non-restartable runs",
+    async run() {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rw-update-guard-"));
+      const dbPath = path.join(dir, "scheduled-tasks.sqlite");
+      const execSql = (sql) => {
+        const res = spawnSync("/usr/bin/sqlite3", [dbPath, sql], {
+          encoding: "utf8",
+        });
+        assert.equal(res.status, 0, res.stderr);
+      };
+      try {
+        execSql(`
+          CREATE TABLE scheduled_runs (
+            id TEXT PRIMARY KEY,
+            status TEXT NOT NULL,
+            owner_id TEXT,
+            payload_json TEXT NOT NULL
+          );
+          INSERT INTO scheduled_runs VALUES
+            ('completed-1', 'completed', NULL, '{"id":"completed-1"}'),
+            ('terminal-safe', 'running', 'owner-1', '{"id":"terminal-safe","executionLease":{"kind":"quick-input-terminal","survivesRestart":true}}');
+        `);
+        await assert.doesNotReject(() => assertNoActiveScheduledRuns(dbPath));
+
+        execSql(`
+          INSERT INTO scheduled_runs VALUES
+            ('queued-1', 'queued', NULL, '{"id":"queued-1"}');
+        `);
+        await assert.rejects(
+          () => assertNoActiveScheduledRuns(dbPath),
+          /queued-1:queued/,
+        );
+        execSql(`DELETE FROM scheduled_runs WHERE id = 'queued-1';`);
+
+        execSql(`
+          INSERT INTO scheduled_runs VALUES
+            ('waiting-backoff', 'waiting', NULL, '{"id":"waiting-backoff"}');
+        `);
+        await assert.rejects(
+          () => assertNoActiveScheduledRuns(dbPath),
+          /waiting-backoff:waiting/,
+        );
+        execSql(`DELETE FROM scheduled_runs WHERE id = 'waiting-backoff';`);
+
+        execSql(`
+          INSERT INTO scheduled_runs VALUES
+            ('headless-running', 'running', 'owner-1', '{"id":"headless-running","executionLease":null}');
+        `);
+        await assert.rejects(
+          () => assertNoActiveScheduledRuns(dbPath),
+          /headless-running:running/,
+        );
+
+        execSql(`DELETE FROM scheduled_runs WHERE id = 'headless-running';`);
+        execSql(`
+          INSERT INTO scheduled_runs VALUES
+            ('stopping-run', 'stopping', 'owner-1', '{"id":"stopping-run","executionLease":{"kind":"quick-input-terminal","survivesRestart":true}}');
+        `);
+        await assert.rejects(
+          () => assertNoActiveScheduledRuns(dbPath),
+          /stopping-run:stopping/,
+        );
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: "desktop update lock rejects concurrent live owner and recovers stale dead lock",
+    async run() {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rw-update-lock-"));
+      const lockPath = path.join(dir, "update.lock");
+      try {
+        const stalePayload = JSON.stringify({
+          pid: 2_147_483_647,
+          startedAt: "Thu Jan  1 00:00:00 1970",
+          acquiredAt: new Date().toISOString(),
+        });
+        await fs.writeFile(lockPath, `${stalePayload}\n`, { mode: 0o600 });
+
+        const lock = await acquireDesktopUpdateLock(lockPath);
+        await assert.rejects(
+          () => acquireDesktopUpdateLock(lockPath),
+          /another Runweave update is already running/,
+        );
+        await lock.release();
+
+        const second = await acquireDesktopUpdateLock(lockPath);
+        await second.release();
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    },
+  },
+];

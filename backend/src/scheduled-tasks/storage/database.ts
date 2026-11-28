@@ -6,6 +6,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import type {
+  ScheduledExecutionLease,
   ScheduledRun,
   ScheduledTask,
   ScheduledTerminalBinding,
@@ -355,28 +356,17 @@ export class ScheduledTaskDatabase {
     this.requireRun(runId);
     return this.executions.attempts(runId);
   }
-  setRunThread(runId: string, ownerId: string, threadId: string) {
-    return this.executions.thread(runId, ownerId, threadId);
-  }
-  finishExecution(
-    runId: string,
-    ownerId: string,
-    result: ScheduledExecutionResult,
-  ) {
-    return this.executions.finish(runId, ownerId, result);
-  }
-  advanceContinuations(now: string) {
-    this.executions.advance(now);
-    return true;
-  }
+  setRunThread(runId: string, ownerId: string, threadId: string) { return this.executions.thread(runId, ownerId, threadId); }
+  setRunExecutionLease(runId: string, ownerId: string, executionLease: ScheduledExecutionLease | null) { return this.executions.lease(runId, ownerId, executionLease); }
+  adoptRestartableRuns(currentOwnerId: string) { return this.executions.adoptRestartable(currentOwnerId); }
+  finishExecution(runId: string, ownerId: string, result: ScheduledExecutionResult) { return this.executions.finish(runId, ownerId, result); }
+  advanceContinuations(now: string) { this.executions.advance(now); return true; }
   continueRun(runId: string, revision: number, key: string, now: string, reply?: string) {
     return this.executions.continueNow(runId, revision, key, now, reply);
   }
 
   archiveQuickInputRun(runId: string, now: string): ScheduledRun {
-    return archiveQuickInputRun(this.requireRun(runId), now, (run) =>
-      this.putRun(run),
-    );
+    return archiveQuickInputRun(this.requireRun(runId), now, (run) => this.putRun(run));
   }
 
   putRun(run: ScheduledRun): ScheduledRun {
@@ -414,8 +404,8 @@ export class ScheduledTaskDatabase {
     return true;
   }
 
-  recoverInterruptedRuns(now: string, ownerId: string): ScheduledRun[] {
-    return this.executions.recover(now, ownerId);
+  recoverInterruptedRuns(now: string, ownerId: string, preserveRestartable = false): ScheduledRun[] {
+    return this.executions.recover(now, ownerId, preserveRestartable);
   }
 
   requestRunStop(runId: string, now: string): ScheduledRun {

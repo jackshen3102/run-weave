@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import { finishWorkerShutdown } from "../../utils/worker-shutdown";
 import type {
+  ScheduledExecutionLease,
   ScheduledRun,
   ScheduledRunAttempt,
   ScheduledTask,
@@ -203,6 +204,24 @@ export class ScheduledTaskStore {
       threadId,
     });
   }
+  setRunExecutionLease(
+    runId: string,
+    ownerId: string,
+    executionLease: ScheduledExecutionLease | null,
+  ) {
+    return this.request<ScheduledRun>({
+      op: "set-run-execution-lease",
+      runId,
+      ownerId,
+      executionLease,
+    });
+  }
+  adoptRestartableRuns(currentOwnerId: string) {
+    return this.request<ScheduledRun[]>({
+      op: "adopt-restartable-runs",
+      currentOwnerId,
+    });
+  }
   finishExecution(
     runId: string,
     ownerId: string,
@@ -265,11 +284,16 @@ export class ScheduledTaskStore {
       ownerPid,
     });
   }
-  recoverInterruptedRuns(now: string, currentOwnerId: string) {
+  recoverInterruptedRuns(
+    now: string,
+    currentOwnerId: string,
+    preserveRestartable?: boolean,
+  ) {
     return this.request<ScheduledRun[]>({
       op: "recover-interrupted-runs",
       now,
       currentOwnerId,
+      preserveRestartable,
     });
   }
   requestRunStop(runId: string, now: string) {

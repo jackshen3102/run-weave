@@ -18,6 +18,8 @@ import { TerminalStateStore } from "../../../backend/src/terminal/state/terminal
 import { LowDbTerminalSessionStore } from "../../../backend/src/terminal/store/lowdb-store";
 import { TmuxService } from "../../../backend/src/terminal/tmux/service";
 import type { AppServerHistoryGateway } from "../../../backend/src/work-history/app-server-history-gateway";
+// @ts-expect-error ESM helper script outside backend tsconfig
+import { assertNoActiveScheduledRuns } from "../../update/scheduled-task-guard.mjs";
 
 export async function verifyQuickInputTerminal(
   store: ScheduledTaskStore,
@@ -399,6 +401,135 @@ export async function verifyQuickInputTerminal(
       assert.equal(takeoverDone.terminalBinding?.terminalSessionId, takeoverSessionId);
       assert.equal(takeoverDone.terminalBinding?.attachmentState, "ready");
       assert.ok(manager.getSession(takeoverSessionId), "taken-over terminal must remain alive");
+
+      // Verify Case 6: Preserve-policy terminal quick-input survives Backend restart, streams only incremental suffix without duplicating partial output, and blocks queued non-restartable runs
+      await runtime.dispose();
+
+      // P1 regression: a queued non-restartable run MUST be blocked by the update guard before a runtime claims and cancels it
+      const queuedGuardTask: ScheduledTask = {
+        ...headlessTask,
+        id: randomUUID(),
+        origin: { ...headlessTask.origin!, quickInputId: randomUUID(), backgroundRuntime: "headless" },
+      };
+      const queuedGuardRun = await store.createQuickInputRun(queuedGuardTask, root, "hl-queued-guard", "hl-queued-guard");
+      await assert.rejects(
+        () => assertNoActiveScheduledRuns(store.databasePath),
+        new RegExp(`${queuedGuardRun.id}:queued`),
+      );
+      await store.requestRunStop(queuedGuardRun.id, new Date().toISOString());
+
+      nextVerdictMode = "wait-for-takeover";
+      const preserveProvider1 = new QuickInputTerminalScheduledTaskProvider(
+        manager,
+        terminalOptions,
+        path.join(root, "classification"),
+        history,
+        classifier,
+        fakeCodexPath,
+        true,
+      );
+      const runtimePreserve1 = new ScheduledTaskRuntime(
+        store,
+        manager,
+        new Map([["codex", preserveProvider1]]),
+        true,
+        { maxConcurrentRuns: 2, timeoutMs: 90_000, maxOutputBytes: 64_000 },
+        undefined,
+        preserveProvider1,
+      );
+      await runtimePreserve1.initialize();
+      runtimePreserve1.start();
+      const restartTask: ScheduledTask = {
+        ...succeedTask,
+        id: randomUUID(),
+        name: "验证跨重启续管关窗",
+        origin: { ...succeedTask.origin!, quickInputId: randomUUID(), backgroundRuntime: "terminal" },
+      };
+      const restartQueued = await store.createQuickInputRun(restartTask, root, "term-restart", "term-restart");
+      runtimePreserve1.wake();
+      const restartSessionId = await waitForNewSession(
+        manager,
+        new Set([retainedId, takeoverSessionId]),
+        45_000,
+      );
+      const restartLeased = await waitForRunStatus(
+        store,
+        restartQueued.id,
+        (r) =>
+          r.status === "running" &&
+          Boolean(r.executionLease?.survivesRestart) &&
+          Number(r.outputCursor ?? 0) > 0,
+        45_000,
+      );
+      assert.equal(restartLeased.executionLease?.kind, "quick-input-terminal");
+      await assertNoActiveScheduledRuns(store.databasePath);
+      const maintLease = await runtimePreserve1.maintenance.acquire("verify-preserve-owner");
+      assert.deepEqual(maintLease.affectedRuns, []);
+      runtimePreserve1.maintenance.release("verify-preserve-owner", maintLease.leaseId);
+
+      // Shut down Backend 1 while terminal quick-input has already persisted partial assistant output!
+      await runtimePreserve1.dispose();
+      const beforeRestartOut = (await store.readOutput(restartQueued.id, 0, 64_000)).text;
+      assert.equal(beforeRestartOut, "第一轮自然语言执行汇报。\n");
+      const preservedSession = manager.getSession(restartSessionId)!;
+      assert.ok(preservedSession, "terminal session record must remain after preserve-mode Backend shutdown");
+      assert.equal(
+        await tmuxService.hasSession({ sessionName: preservedSession.tmuxSessionName!, socketPath }),
+        true,
+        "tmux session must remain alive across Backend shutdown",
+      );
+
+      // Simulate Backend 2 startup with fresh TerminalSessionManager reading persisted sessions.json
+      const manager2 = new TerminalSessionManager(sessionStore);
+      await manager2.initialize();
+      nextVerdictMode = "complete";
+      const preserveProvider2 = new QuickInputTerminalScheduledTaskProvider(
+        manager2,
+        terminalOptions,
+        path.join(root, "classification"),
+        history,
+        classifier,
+        fakeCodexPath,
+        true,
+      );
+      const runtimePreserve2 = new ScheduledTaskRuntime(
+        store,
+        manager2,
+        new Map([["codex", preserveProvider2]]),
+        true,
+        { maxConcurrentRuns: 2, timeoutMs: 90_000, maxOutputBytes: 64_000 },
+        undefined,
+        preserveProvider2,
+      );
+      try {
+        // Grow the SAME assistant message during restart downtime and mark completed (P2 regression check!)
+        const threadRecord = threads.get(`thread-${restartSessionId}`)!;
+        threadRecord.turns[0]!.messages[1]!.text =
+          "第一轮自然语言执行汇报。重启后补齐最终增量。";
+        threadRecord.turns[0]!.status = "completed";
+        await runtimePreserve2.initialize();
+        runtimePreserve2.start();
+        const restartDone = await waitForRunStatus(store, restartQueued.id, (r) => r.status === "completed", 45_000);
+        assert.equal(restartDone.outcome, "succeeded");
+        assert.equal(restartDone.summary, "第一轮自然语言执行汇报。重启后补齐最终增量。");
+        const afterRestartOut = (await store.readOutput(restartQueued.id, 0, 64_000)).text;
+        assert.equal(
+          afterRestartOut,
+          "第一轮自然语言执行汇报。\n重启后补齐最终增量。\n",
+          "reattach must emit only the newly appended suffix without duplicating pre-restart text",
+        );
+        assert.equal(restartDone.executionLease, null);
+        assert.equal(restartDone.terminalBinding, null);
+        assert.equal(manager2.getSession(restartSessionId), undefined, "reattached ephemeral terminal must auto-close on completion");
+        assert.equal(
+          await tmuxService.hasSession({ sessionName: preservedSession.tmuxSessionName!, socketPath }),
+          false,
+          "reattached tmux session must be deleted on completion",
+        );
+      } finally {
+        await runtimePreserve2.dispose();
+        await manager2.dispose();
+      }
     } finally {
       unsub();
       await runtime.dispose();

@@ -3,11 +3,19 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import {
-  readClaim,
-  readDescriptor,
-  readReceipt,
-} from "../background-command-worker/job-store.mjs";
+
+export const BLOCKING_SCHEDULED_RUNS_SQL = `
+SELECT id || ':' || status FROM scheduled_runs
+WHERE status IN ('queued', 'stopping', 'waiting')
+   OR (
+     status = 'running'
+     AND (
+       NOT json_valid(payload_json)
+       OR COALESCE(json_extract(payload_json, '$.executionLease.survivesRestart'), 0) != 1
+     )
+   )
+LIMIT 5;
+`.trim();
 
 export function scheduledTaskDatabasePath() {
   return path.join(
@@ -20,70 +28,134 @@ export function scheduledTaskDatabasePath() {
 }
 
 export async function assertNoActiveScheduledRuns(databasePath) {
-  if (existsSync(databasePath)) {
-    const rows = await queryDatabase(
-      databasePath,
-      "SELECT id || ':' || status FROM scheduled_runs WHERE status IN ('queued', 'running', 'stopping', 'waiting') LIMIT 5;",
-    );
-    if (rows) {
-      throw new Error(
-        `Desktop update deferred because scheduled runs are active (${rows.replaceAll("\n", ", ")}). Retry after they finish.`,
-      );
-    }
-    const commandTable = await queryDatabase(
-      databasePath,
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'command_runs';",
-    );
-    if (commandTable) {
-      const commands = await queryDatabase(
-        databasePath,
-        "SELECT id || ':' || status FROM command_runs WHERE status IN ('queued', 'running', 'stopping', 'waiting') LIMIT 5;",
-      );
-      if (commands)
-        throw new Error(
-          `Desktop update deferred because background commands are active (${commands.replaceAll("\n", ", ")}). Retry after they finish.`,
-        );
-    }
+  if (!existsSync(databasePath)) {
+    return;
   }
-  const root = path.join(path.dirname(databasePath), "background-command-jobs");
-  let entries;
-  try {
-    entries = await fs.readdir(root, { withFileTypes: true });
-  } catch (error) {
-    if (error.code === "ENOENT") return;
-    throw error;
+  const rows = await queryDatabase(databasePath, BLOCKING_SCHEDULED_RUNS_SQL);
+  if (rows) {
+    throw new Error(
+      `Desktop update deferred because non-restartable scheduled runs are active (${rows.replaceAll("\n", ", ")}). Retry after they finish.`,
+    );
   }
-  for (const entry of entries) {
-    if (!entry.isDirectory())
+  const commandTable = await queryDatabase(
+    databasePath,
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'command_runs';",
+  );
+  if (commandTable) {
+    const commands = await queryDatabase(
+      databasePath,
+      "SELECT id || ':' || status FROM command_runs WHERE status IN ('queued', 'running', 'stopping', 'waiting') LIMIT 5;",
+    );
+    if (commands) {
       throw new Error(
-        "Desktop update deferred because an update job entry is invalid",
-      );
-    await readDescriptor(root, entry.name);
-    try {
-      await readReceipt(root, entry.name);
-      const claim = await readClaim(root, entry.name);
-      if (await isClaimedWorkerAlive(claim))
-        throw new Error(
-          `Desktop update deferred because update job ${entry.name} still owns a live worker`,
-        );
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-      throw new Error(
-        `Desktop update deferred because update job ${entry.name} has no final receipt`,
+        `Desktop update deferred because background commands are active (${commands.replaceAll("\n", ", ")}). Retry after they finish.`,
       );
     }
   }
 }
 
-async function isClaimedWorkerAlive(claim) {
+export async function acquireDesktopUpdateLock(
+  lockPath,
+  currentProcess = null,
+) {
+  const resolvedLockPath = path.resolve(lockPath);
+  await fs.mkdir(path.dirname(resolvedLockPath), {
+    recursive: true,
+    mode: 0o700,
+  });
+  const pid = currentProcess?.pid ?? process.pid;
+  const startedAt =
+    currentProcess?.startedAt ?? (await readProcessStartedAt(pid));
+  const payload = {
+    pid,
+    startedAt,
+    acquiredAt: new Date().toISOString(),
+  };
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const handle = await fs.open(resolvedLockPath, "wx", 0o600);
+      try {
+        const bytes = Buffer.from(`${JSON.stringify(payload)}\n`, "utf8");
+        await handle.write(bytes, 0, bytes.byteLength);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      let released = false;
+      return {
+        release: async () => {
+          if (released) return;
+          released = true;
+          const current = await readLockFile(resolvedLockPath);
+          if (
+            current &&
+            current.pid === payload.pid &&
+            current.startedAt === payload.startedAt
+          ) {
+            await fs.rm(resolvedLockPath, { force: true });
+          }
+        },
+      };
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      const holder = await readLockFile(resolvedLockPath);
+      if (holder && (await isProcessAlive(holder))) {
+        throw new Error(
+          `Desktop update deferred because another Runweave update is already running (pid ${holder.pid}).`,
+        );
+      }
+      await fs.rm(resolvedLockPath, { force: true });
+    }
+  }
+
+  throw new Error(
+    `Could not acquire desktop update lock at ${resolvedLockPath}`,
+  );
+}
+
+async function readLockFile(lockPath) {
+  let handle;
+  try {
+    handle = await fs.open(lockPath, "r");
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+  try {
+    const buffer = Buffer.allocUnsafe(4096);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.byteLength, 0);
+    if (bytesRead === 0) return null;
+    const parsed = JSON.parse(buffer.subarray(0, bytesRead).toString("utf8"));
+    return Number.isSafeInteger(parsed?.pid) &&
+      parsed.pid > 0 &&
+      typeof parsed?.startedAt === "string"
+      ? parsed
+      : null;
+  } catch {
+    return null;
+  } finally {
+    await handle.close();
+  }
+}
+
+async function isProcessAlive(claim) {
   try {
     process.kill(claim.pid, 0);
   } catch (error) {
     if (error.code === "ESRCH") return false;
-    throw error;
+    if (error.code !== "EPERM") throw error;
   }
-  const startedAt = await new Promise((resolve, reject) => {
-    const child = spawn("/bin/ps", ["-p", String(claim.pid), "-o", "lstart="], {
+  if (!claim.startedAt) return true;
+  const currentStartedAt = await readProcessStartedAt(claim.pid).catch(
+    () => null,
+  );
+  return currentStartedAt !== null && currentStartedAt === claim.startedAt;
+}
+
+export async function readProcessStartedAt(pid) {
+  return await new Promise((resolve, reject) => {
+    const child = spawn("/bin/ps", ["-p", String(pid), "-o", "lstart="], {
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";
@@ -94,10 +166,9 @@ async function isClaimedWorkerAlive(claim) {
     child.on("close", (code) =>
       code === 0
         ? resolve(output.trim())
-        : reject(new Error(`Cannot inspect update worker: ${error.trim()}`)),
+        : reject(new Error(`Cannot inspect process ${pid}: ${error.trim()}`)),
     );
   });
-  return startedAt === claim.startedAt;
 }
 
 async function queryDatabase(databasePath, sql) {

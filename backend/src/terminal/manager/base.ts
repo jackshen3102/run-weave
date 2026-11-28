@@ -501,6 +501,21 @@ export abstract class TerminalManagerBase {
     );
   }
 
+  restorePanelAgentOperationGeneration(
+    terminalSessionId: string,
+    panelId: string,
+    operationId: string,
+    provider: TerminalAgentKind,
+  ): boolean {
+    const key = `${terminalSessionId}\u0000${panelId}`;
+    const active = this.panelAgentOperationGenerations.get(key);
+    if (active) {
+      return active.operationId === operationId && active.provider === provider;
+    }
+    this.panelAgentOperationGenerations.set(key, { operationId, provider });
+    return true;
+  }
+
   clearPanelAgentOperationGeneration(
     terminalSessionId: string,
     panelId: string,

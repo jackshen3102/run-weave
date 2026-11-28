@@ -24,8 +24,7 @@ Web、共享 DTO 与 Backend 已接通 `/api/scheduled-tasks`。Backend 使用�
 已有未结束运行时返回现有运行 ID。入队只表示已接受，具体命令仍须以运行结果判断是否完成。
 快捷指令后台运行的执行权限默认是 `full-access`，无需额外配置权限；如已显式保存其他
 `scheduledTasks.quickInputDefaults.executionPolicy`，则遵循该配置。后台模型仍须显式选择。
-桌面自更新会重启承载后台任务的 Backend；当前更新器会阻止活跃任务期间重启，因此仅开放快捷入口
-不能使自更新在后台完成，需要独立于 Backend 生命周期的执行者和结果回写。
+在 Stable（`TERMINAL_TMUX_SHUTDOWN_POLICY=preserve`）下，`terminal`（临时终端）快捷指令运行依托持久 `tmux` 跨桌面/Backend 重启存活：桌面自更新或 Backend 重启时，旧 Backend 正常退出不中断该临时终端，新 Backend 启动后自动认领续管并在完成后自动回收终端、回写结果与发送通知；更新门禁放行已登记跨重启租约的临时终端运行（`headless` 纯后台运行仍绑定当前 Backend 进程，活跃时更新器继续等待其完成），并以单实例更新锁阻止并发桌面更新。
 sandbox、自动审批及 `headless` 快捷指令后台运行使用 `codex exec --json`，尚不支持结构化权限等待与人工接管，
 可按本机 CLI 能力提供自动审批或完全访问，但都不提供运行中的人工审批通道。`terminal` 快捷指令运行在原项目/Worktree 下静默新建专用 `tmux` 终端（`activate: false`），复用定时任务免升级检查、免审批与跳过 Hook 信任启动参数，原样发送指令正文，并在 `agent_idle` 后通过旁路 `TaskSupervisionClassifier` 核对完成度：仅高置信 `completed`（或确认中断的主动停止）自动回收终端，`continue` 在同一临时终端内续跑（最多 3 次），`blocked`、`hold`（不确定）、报错或终端内人工输入接管（`takenOver`）均遵循“宁留勿删”保留原终端并持久化 `terminalBinding(ready)`。执行失败时保留已知 thread，不通过匹配回复文本伪造 `waiting`。
 该能力缺口独立于后台执行与普通终端恢复，不得把后者的成功计作权限接管验收通过。
