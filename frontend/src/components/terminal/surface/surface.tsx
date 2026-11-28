@@ -126,6 +126,10 @@ export function TerminalSurface({
   const paneWorkspaceRef = useRef(paneWorkspace);
   paneWorkspaceRef.current = paneWorkspace;
   const openTerminalFileLinkRef = useRef(openTerminalFileLink);
+  const apiBaseRef = useRef(apiBase);
+  apiBaseRef.current = apiBase;
+  const allowLocalFilePathsRef = useRef(!localBrowserSource);
+  allowLocalFilePathsRef.current = !localBrowserSource;
   const tokenRef = useRef(token);
   const runtimeKindRef = useRef<"tmux" | "pty" | null>(null);
   const resetScrollInputRef = useRef<(() => void) | null>(null);
@@ -392,43 +396,22 @@ export function TerminalSurface({
     };
   }, [activeBrowserProfileId, createBrowserTab, openBrowser, localBrowserSource]);
 
-  useEffect(() => {
-    tokenRef.current = token;
-  }, [token]);
-  useEffect(() => {
-    runtimeKindRef.current = runtimeKind;
-  }, [runtimeKind]);
+  useEffect(() => { tokenRef.current = token; }, [token]);
+  useEffect(() => { runtimeKindRef.current = runtimeKind; }, [runtimeKind]);
 
   useTerminalEmulator({
-    enqueueResize,
-    orderedResizeRef,
-    activeRef,
-    clientMode,
-    imeCommitRef,
-    imeCompositionEndedAtRef,
-    lastResizedAtRef,
-    lastSentResizeRef,
-    onBufferTypeChange: floatingComposer.setBufferType,
-    onViewportResizeRef,
+    enqueueResize, orderedResizeRef, activeRef, allowLocalFilePathsRef, apiBaseRef,
+    clientMode, imeCommitRef, imeCompositionEndedAtRef, lastResizedAtRef, lastSentResizeRef,
+    onBufferTypeChange: floatingComposer.setBufferType, onViewportResizeRef,
     onUserInputData: floatingComposer.handleUserInputData,
     onTextPaste: floatingComposer.textAttachments.capture,
     onRichPaste: floatingComposer.richPaste.capture,
-    openTerminalLinkRef,
-    openTerminalFileLinkRef,
-    paneWorkspaceRef,
-    refreshTerminalViewportRef,
-    runtimeKindRef,
+    openTerminalLinkRef, openTerminalFileLinkRef, paneWorkspaceRef,
+    refreshTerminalViewportRef, runtimeKindRef,
     singleRowScrollRef, normalizedScrollRef, sendScroll, scrollFeedbackRef: remoteScroll.feedbackRef,
-    resetScrollInputRef,
-    searchAddonRef: search.addonRef,
-    sendResize,
-    sendTerminalInput,
-    setPasteError,
-    setSearchResults: search.setResults,
-    terminalContainerRef,
-    terminalRef,
-    terminalSessionId,
-    xtermUserInputSequenceRef,
+    resetScrollInputRef, searchAddonRef: search.addonRef, sendResize, sendTerminalInput,
+    setPasteError, setSearchResults: search.setResults, terminalContainerRef,
+    terminalRef, terminalSessionId, tokenRef, xtermUserInputSequenceRef,
     onBottomStateChange: floatingComposer.handleBottomStateChange,
     onTmuxScrollbackActiveChange: floatingComposer.setTmuxScrollbackActive,
     onTmuxExitCopyModeRequest: floatingComposer.onTmuxExitCopyModeRequest,

@@ -103,11 +103,7 @@ function charsetCode(charset: Charset): string {
 
 const CLOSE_LINK = "\x1b]8;;\x1b\\";
 
-function hyperlink(state: ScreenCore, data: Attributes): string {
-  const id = data.extended?.urlId;
-  if (typeof id !== "number")
-    throw new Error("Incompatible headless hyperlink attributes");
-  if (!id) return CLOSE_LINK;
+function resolveValidHyperlink(state: ScreenCore, id: number): string | null {
   const link = state._oscLinkService.getLinkData(id);
   if (
     !link ||
@@ -115,9 +111,18 @@ function hyperlink(state: ScreenCore, data: Attributes): string {
       const code = c.charCodeAt(0);
       return code < 32 || (code >= 127 && code <= 159);
     })
-  )
-    throw new Error("Cannot restore terminal hyperlink");
+  ) {
+    return null;
+  }
   return `\x1b]8;${link.id ? `id=${link.id}` : ""};${link.uri}\x1b\\`;
+}
+
+function hyperlink(state: ScreenCore, data: Attributes): string {
+  const id = data.extended?.urlId;
+  if (typeof id !== "number")
+    throw new Error("Incompatible headless hyperlink attributes");
+  if (!id) return CLOSE_LINK;
+  return resolveValidHyperlink(state, id) ?? CLOSE_LINK;
 }
 
 // SerializeAddon 0.14 drops OSC 8. Repaint only cells with actual link metadata,
@@ -139,13 +144,15 @@ function serializeHyperlinks(
       const id = data.extended?.urlId;
       if (typeof id !== "number")
         throw new Error("Incompatible headless hyperlink cell");
-      if (!id || !cell.getChars()) {
+      const openSeq =
+        id && cell.getChars() ? resolveValidHyperlink(state, id) : null;
+      if (!openSeq) {
         if (previousId) result += CLOSE_LINK;
         previousId = 0;
         continue;
       }
       if (id !== previousId) {
-        result += `\x1b[${row + 1};${col + 1}H` + hyperlink(state, data);
+        result += `\x1b[${row + 1};${col + 1}H` + openSeq;
         previousId = id;
       }
       result += attributes(data) + cell.getChars();

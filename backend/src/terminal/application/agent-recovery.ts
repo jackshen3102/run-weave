@@ -7,6 +7,7 @@ import type {
   TerminalSessionManager,
   TerminalSessionRecord,
 } from "../manager/manager";
+import { settingText } from "@runweave/config-node";
 import { logger } from "../../logging/index";
 import { getAgentForCommand } from "../state/terminal-state-service";
 import { isInteractiveShellLaunch } from "../tmux/output-watcher-helpers";
@@ -38,11 +39,14 @@ export async function recoverTerminalAgent(
   const agent = panel.terminalState?.agent;
   if (
     panel.terminalState?.state !== "agent_idle" ||
-    (agent !== "codex" && agent !== "pi" && agent !== "agy")
+    (agent !== "codex" &&
+      agent !== "claude" &&
+      agent !== "pi" &&
+      agent !== "agy")
   ) {
     throw new TerminalPanelError(
       409,
-      "Only an idle Codex, Pi, or AGY panel can be recovered",
+      "Only an idle Codex, Claude, Pi, or AGY panel can be recovered",
     );
   }
   if (!isInteractiveShellLaunch(session.command, session.args)) {
@@ -78,6 +82,14 @@ export async function recoverTerminalAgent(
     threadId: resumedThreadId,
   });
 
+  const configuredCommand =
+    agent === "claude"
+      ? settingText("agents.claude.binary")?.trim()
+      : agent === "agy"
+        ? settingText("agents.agy.binary")?.trim()
+        : agent === "codex"
+          ? settingText("agents.codex.binary")?.trim()
+          : undefined;
   const result = await prepareTerminalAgent(
     terminalSessionManager,
     session,
@@ -87,6 +99,7 @@ export async function recoverTerminalAgent(
       prompt: "",
       panelId: panel.id,
       cwd: panel.cwd,
+      ...(configuredCommand ? { command: configuredCommand } : {}),
       resumeThreadId: resumedThreadId,
     },
     {
@@ -115,7 +128,7 @@ function resolveAgentThreadToRecover(
   terminalSessionManager: TerminalSessionManager,
   session: TerminalSessionRecord,
   panel: TerminalPanelRecord,
-  agent: "codex" | "pi" | "agy",
+  agent: "codex" | "claude" | "pi" | "agy",
 ): string | null {
   const panelThreadId = readAgentThreadId(panel, agent);
   if (panelThreadId) {
@@ -130,12 +143,30 @@ function resolveAgentThreadToRecover(
 function readAgentThreadId(
   source: Pick<
     TerminalPanelRecord | TerminalSessionRecord,
-    "threadId" | "threadProvider" | "lastThreadId" | "lastThreadProvider"
+    | "threadId"
+    | "threadProvider"
+    | "lastThreadId"
+    | "lastThreadProvider"
+    | "claude"
+    | "agy"
+    | "pi"
   >,
-  agent: "codex" | "pi" | "agy",
+  agent: "codex" | "claude" | "pi" | "agy",
 ): string | null {
+  if (agent === "claude") {
+    const verifiedId = source.claude?.instanceId
+      ? source.claude.sessionId?.trim()
+      : undefined;
+    return verifiedId || null;
+  }
   if (source.threadProvider === agent && source.threadId?.trim()) {
     return source.threadId.trim();
+  }
+  if (agent === "agy" && source.agy?.conversationId?.trim()) {
+    return source.agy.conversationId.trim();
+  }
+  if (agent === "pi" && source.pi?.sessionId?.trim()) {
+    return source.pi.sessionId.trim();
   }
   if (source.lastThreadProvider === agent && source.lastThreadId?.trim()) {
     return source.lastThreadId.trim();

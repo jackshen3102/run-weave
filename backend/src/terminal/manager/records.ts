@@ -140,6 +140,7 @@ export interface TerminalPanelWorkspaceRecord {
   activePanelId: string;
   panelIds: string[];
   renderMode: "tmux-native";
+  tmuxWindowLayout?: string;
 }
 
 export interface RuntimeTerminalSessionRecord extends Omit<
@@ -409,6 +410,9 @@ export function buildPanelWorkspaceRecord(
     activePanelId: persisted.activePanelId,
     panelIds: [...persisted.panelIds],
     renderMode: persisted.renderMode,
+    ...(persisted.tmuxWindowLayout
+      ? { tmuxWindowLayout: persisted.tmuxWindowLayout }
+      : {}),
   };
 }
 
@@ -420,5 +424,8 @@ export function toPersistedPanelWorkspace(
     activePanelId: workspace.activePanelId,
     panelIds: [...workspace.panelIds],
     renderMode: workspace.renderMode,
+    ...(workspace.tmuxWindowLayout
+      ? { tmuxWindowLayout: workspace.tmuxWindowLayout }
+      : {}),
   };
 }

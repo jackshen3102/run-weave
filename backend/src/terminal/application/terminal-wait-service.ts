@@ -1,7 +1,4 @@
-import type { AttentionSlot } from "@runweave/shared/attention";
 import type { TerminalEventEnvelope } from "@runweave/shared/terminal/events";
-import type { TerminalProgramStatusState } from "@runweave/shared/terminal/program-status";
-import type { TerminalState } from "@runweave/shared/terminal/state";
 import type {
   TerminalSendAndWaitRequest,
   TerminalSendAndWaitResponse,
@@ -11,7 +8,6 @@ import type {
 } from "@runweave/shared/terminal/wait";
 import type { AttentionService } from "../../attention/attention-service";
 import type {
-  TerminalPanelRecord,
   TerminalSessionManager,
   TerminalSessionRecord,
 } from "../manager/manager";
@@ -20,16 +16,19 @@ import type { PtyService } from "../runtime/pty-service";
 import type { TerminalRuntimeRegistry } from "../runtime/registry";
 import type { TerminalQuickInputService } from "../quick-input/service";
 import type { TerminalEventService } from "../state/terminal-event-service";
-import {
-  aggregatePanelTerminalState,
-  type TerminalStateService,
-} from "../state/terminal-state-service";
+import type { TerminalStateService } from "../state/terminal-state-service";
 import type { TmuxOutputWatcher } from "../tmux/output-watcher";
 import type { TmuxService } from "../tmux/service";
 import { normalizeCodexSlashCommand } from "./input-dispatcher";
 import { resolvePanelTarget } from "./panel-targets";
 import { submitTerminalInput } from "./submit-input";
-import { resolveEffectiveTerminalState } from "./terminal-state-projection";
+import {
+  buildSendWaitResponse,
+  PinnedOccupantTracker,
+  readTargetOccupantIdentity,
+  resolveTargetPanelState,
+  type TargetObservation,
+} from "./terminal-wait-occupant";
 import {
   DEFAULT_WAIT_OUTPUT_LINES,
   DEFAULT_WAIT_OUTPUT_TIMEOUT_MS,
@@ -53,69 +52,6 @@ export class TerminalWaitError extends Error {
     super(message);
     this.name = "TerminalWaitError";
   }
-}
-
-interface TargetObservation {
-  exited: boolean;
-  terminalState: TerminalState;
-  oscState: TerminalProgramStatusState | null;
-  blockingSlot: AttentionSlot | null;
-  activeSlot: AttentionSlot | null;
-  isRunningActivity: boolean;
-  isStarting: boolean;
-  isBlocked: boolean;
-}
-
-function resolveTargetPanelState(
-  manager: TerminalSessionManager,
-  stateService: TerminalStateService | undefined,
-  session: TerminalSessionRecord,
-  panel: TerminalPanelRecord | null,
-): TerminalState {
-  if (!panel) {
-    return (
-      resolveEffectiveTerminalState(manager, stateService, session) ?? {
-        state: "shell_idle",
-        agent: null,
-      }
-    );
-  }
-  if (panel.terminalState) {
-    return panel.terminalState;
-  }
-  if (manager.listPanels(session.id).length <= 1 && stateService) {
-    return stateService.getCurrent(session.id, session);
-  }
-  return aggregatePanelTerminalState([panel]);
-}
-
-function buildSendWaitResponse(params: {
-  operationId: string;
-  terminalSessionId: string;
-  panelId: string | null;
-  inputAccepted: boolean;
-  startedAt: number;
-  obs: TargetObservation;
-  outcome: TerminalSendAndWaitResponse["outcome"];
-  matchedState: TerminalWaitTargetState | null;
-  code?: TerminalSendAndWaitResponse["code"];
-  note?: string;
-}): TerminalSendAndWaitResponse {
-  const slot = params.obs.blockingSlot ?? params.obs.activeSlot;
-  return {
-    operationId: params.operationId,
-    terminalSessionId: params.terminalSessionId,
-    panelId: params.panelId,
-    inputAccepted: params.inputAccepted,
-    outcome: params.outcome,
-    ...(params.code ? { code: params.code } : {}),
-    matchedState: params.matchedState,
-    terminalState: params.obs.terminalState,
-    attentionState: slot?.state ?? null,
-    ...(slot?.actionKind ? { attentionActionKind: slot.actionKind } : {}),
-    elapsedMs: Math.max(0, Date.now() - params.startedAt),
-    ...(params.note ? { note: params.note } : {}),
-  };
 }
 
 export class TerminalWaitService {
@@ -173,6 +109,7 @@ export class TerminalWaitService {
       return {
         exited: true,
         terminalState: { state: "shell_idle", agent: null },
+        occupant: { agent: null, instanceId: null },
         oscState: null,
         blockingSlot: null,
         activeSlot: null,
@@ -188,6 +125,7 @@ export class TerminalWaitService {
       session,
       panel,
     );
+    const occupant = readTargetOccupantIdentity(session, panel, terminalState);
     const oscState = panel
       ? (panel.oscProgramStatus?.state ?? null)
       : (session.oscProgramStatus?.state ?? null);
@@ -203,6 +141,7 @@ export class TerminalWaitService {
     return {
       exited: false,
       terminalState,
+      occupant,
       oscState,
       blockingSlot,
       activeSlot,
@@ -335,6 +274,7 @@ export class TerminalWaitService {
       this.assertNotBlocked(session.id, targetPanelId, rejectIfBlocked);
 
       const preObservation = this.observeTarget(session.id, targetPanelId);
+      const occupantTracker = new PinnedOccupantTracker(preObservation.occupant);
       const initialBlockedId = preObservation.blockingSlot?.attentionId ?? null;
       let initialBlockCleared = initialBlockedId === null;
       const hasFreshBlock = (obs: TargetObservation): boolean => {
@@ -375,6 +315,7 @@ export class TerminalWaitService {
           }
           const current = this.observeTarget(session.id, targetPanelId);
           if (current.isRunningActivity || hasFreshBlock(current)) {
+            occupantTracker.pinFromActivity(current.occupant);
             sawActivity = true;
           }
           notifyWake();
@@ -386,6 +327,7 @@ export class TerminalWaitService {
           () => {
             const current = this.observeTarget(session.id, targetPanelId);
             if (current.isRunningActivity || hasFreshBlock(current)) {
+              occupantTracker.pinFromActivity(current.occupant);
               sawActivity = true;
             }
             notifyWake();
@@ -446,7 +388,21 @@ export class TerminalWaitService {
               note: "目标终端或面板在等待期间退出。",
             });
           }
+          const gateOccupantFailure = occupantTracker.hasPinnedAgent()
+            ? occupantTracker.observe(obs.occupant, obs.terminalState)
+            : null;
+          if (gateOccupantFailure) {
+            return buildSendWaitResponse({
+              ...base,
+              obs,
+              outcome: "session_exited",
+              matchedState: null,
+              code: gateOccupantFailure.code,
+              note: gateOccupantFailure.note,
+            });
+          }
           if (obs.isRunningActivity || hasFreshBlock(obs) || sawActivity) {
+            occupantTracker.pinFromActivity(obs.occupant);
             sawActivity = true;
             break;
           }
@@ -481,6 +437,20 @@ export class TerminalWaitService {
             note: "目标终端或面板在等待期间退出。",
           });
         }
+        const occupantFailure = occupantTracker.observe(
+          obs.occupant,
+          obs.terminalState,
+        );
+        if (occupantFailure) {
+          return buildSendWaitResponse({
+            ...base,
+            obs,
+            outcome: "session_exited",
+            matchedState: null,
+            code: occupantFailure.code,
+            note: occupantFailure.note,
+          });
+        }
         if (untilStates.has("blocked") && hasFreshBlock(obs)) {
           return buildSendWaitResponse({
             ...base,
@@ -490,7 +460,23 @@ export class TerminalWaitService {
           });
         }
         if (
+          !obs.isBlocked &&
+          !obs.isRunningActivity &&
+          !obs.isStarting &&
+          obs.terminalState.state === "shell_idle"
+        ) {
+          return buildSendWaitResponse({
+            ...base,
+            obs,
+            outcome: "session_exited",
+            matchedState: null,
+            code: "AGENT_EXITED",
+            note: "Agent 已退出并回到 Shell 提示符，未进入可继续对话的空闲态。",
+          });
+        }
+        if (
           untilStates.has("idle") &&
+          obs.terminalState.state === "agent_idle" &&
           !obs.isBlocked &&
           !obs.isRunningActivity &&
           !obs.isStarting

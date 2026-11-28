@@ -64,7 +64,13 @@ function readClaudeIdentity() {
 }
 
 function readClaudeContext(payload, eventId) {
-  if (payload.agent_id || payload.agent_transcript_path || !payload.session_id) return null;
+  if (
+    process.env.CURSOR_VERSION ||
+    payload.cursor_version ||
+    payload.agent_id ||
+    payload.agent_transcript_path ||
+    !payload.session_id
+  ) return null;
   const identity = readClaudeIdentity();
   if (!identity) return null;
   return { version: 1, ...identity, observedAt, eventId, sessionId: payload.session_id,

@@ -113,6 +113,7 @@ export interface PersistedTerminalPanelWorkspaceRecord {
   activePanelId: string;
   panelIds: string[];
   renderMode: "tmux-native";
+  tmuxWindowLayout?: string;
 }
 
 export interface PersistedRecentAgentActivityRecord {

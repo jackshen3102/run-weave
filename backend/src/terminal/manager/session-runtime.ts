@@ -86,7 +86,7 @@ export class TerminalManagerSessionRuntime extends TerminalManagerAgentActivityR
       return undefined;
     }
 
-    if (!isExistingDirectory(metadata.cwd)) {
+    if (metadata.cwd !== session.cwd && !isExistingDirectory(metadata.cwd)) {
       return session;
     }
 

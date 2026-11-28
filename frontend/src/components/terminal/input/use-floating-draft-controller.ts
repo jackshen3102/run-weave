@@ -23,6 +23,8 @@ import {
   shouldEnableFloatingComposer,
 } from "../../../features/terminal/input/floating-composer";
 import { logTerminalPerf } from "../../../features/terminal/output/performance";
+import { LOCAL_DEV_CONNECTION_ID } from "../../../features/connection/system-connection";
+import { useTerminalRuntime } from "../../../features/terminal/queries/provider";
 import { sendTerminalInput as sendTerminalInputRequest } from "../../../services/terminal/index";
 import { useTerminalInstantReplyController } from "./use-terminal-instant-reply-controller";
 
@@ -154,8 +156,18 @@ export function useTerminalFloatingDraftController({
       );
     },
   );
+  const { activeConnectionId } = useTerminalRuntime();
+  const allowLocalFilePaths =
+    !activeConnectionId || activeConnectionId === LOCAL_DEV_CONNECTION_ID;
   const richPaste = useRichPaste({
-    apiBase, token, sessionId: terminalSessionId, panelId: textAttachments.panelId, threadId: textAttachments.threadId, active, sending,
+    apiBase,
+    token,
+    sessionId: terminalSessionId,
+    panelId: textAttachments.panelId,
+    threadId: textAttachments.threadId,
+    active,
+    sending,
+    allowLocalFilePaths,
     captureText: textAttachments.captureText,
     onDraftChange: (value) => handleDraftChange(value),
   });

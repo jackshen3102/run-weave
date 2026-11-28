@@ -79,8 +79,14 @@ export default function runweave(pi: ExtensionAPI) {
     });
   }
 
+  function isInteractiveTui(ctx: ExtensionContext): boolean {
+    if (!ctx.hasUI) return false;
+    const mode = (ctx as { mode?: unknown }).mode;
+    return mode === undefined || mode === "tui";
+  }
+
   async function openEditor(ctx: ExtensionContext) {
-    if (!ctx.hasUI) return;
+    if (!isInteractiveTui(ctx)) return;
     const directory = path.join(
       "/tmp",
       `rw-pi-${process.getuid?.() ?? "user"}`,
@@ -169,7 +175,7 @@ export default function runweave(pi: ExtensionAPI) {
   }
 
   pi.on("session_start", async (event, ctx) => {
-    if (!ctx.hasUI) {
+    if (!isInteractiveTui(ctx)) {
       closed = true;
       return;
     }
@@ -199,7 +205,7 @@ export default function runweave(pi: ExtensionAPI) {
         throw new Error("unsupported");
     } catch {
       closed = true;
-      if (ctx.hasUI)
+      if (isInteractiveTui(ctx))
         ctx.ui.notify(
           "Runweave requires Pi 0.85.1 or a compatible 0.x release",
           "warning",

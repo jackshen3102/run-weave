@@ -8,6 +8,10 @@ import type {
 import { ensureTerminalRuntime } from "../runtime/launcher";
 import { buildTerminalRuntimeEnvironment } from "../runtime/environment";
 import {
+  markPaneMissingCwdIfNeeded,
+  resolveSafeTmuxLaunchCwd,
+} from "../runtime/tmux-cold-recovery";
+import {
   resolveTerminalLaunchConfig,
 } from "../runtime/default-shell";
 import {
@@ -114,6 +118,7 @@ export async function createTerminalPanelSplit(
   const panelId = randomUUID();
   const { command, args } = resolveTerminalLaunchConfig(params);
   const cwd = params.cwd?.trim() || sourcePanel.cwd || session.cwd;
+  const cwdResolution = resolveSafeTmuxLaunchCwd(cwd);
   const previousWorkspace = terminalSessionManager.getPanelWorkspace(
     session.id,
   );
@@ -124,7 +129,7 @@ export async function createTerminalPanelSplit(
     buildPaneTarget(session, tmuxService, sourcePanel),
     {
       direction: params.direction,
-      cwd,
+      cwd: cwdResolution.launchCwd,
       command,
       args,
       env: buildTerminalRuntimeEnvironment({
@@ -141,6 +146,7 @@ export async function createTerminalPanelSplit(
   let registeredPanel = false;
   try {
     await tmuxService.setPanePanelId(splitTarget, panelId);
+    await markPaneMissingCwdIfNeeded(tmuxService, splitTarget, cwdResolution);
     const provisionalPanel = await terminalSessionManager.upsertPanel(
       buildSplitPanel(session, splitTarget.paneId, {
         panelId,

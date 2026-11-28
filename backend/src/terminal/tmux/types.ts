@@ -20,6 +20,9 @@ export interface TmuxLaunchCommand {
 
 export interface TmuxPaneMetadata {
   cwd: string;
+  liveCwd?: string;
+  missingCwd?: string | null;
+  fallbackCwd?: string | null;
   activeCommand: string | null;
   activeCommandSource: "runweave_command" | "pane_current_command" | null;
   paneCommand: string | null;
@@ -44,6 +47,8 @@ export const TMUX_AGENT_PREPARE_EXIT_OPTION =
   "@runweave_agent_prepare_exit";
 export const TMUX_AGENT_PREPARE_COMMAND_OPTION =
   "@runweave_agent_prepare_command";
+export const TMUX_MISSING_CWD_OPTION = "@runweave_missing_cwd";
+export const TMUX_FALLBACK_CWD_OPTION = "@runweave_fallback_cwd";
 
 export type TmuxKeySequenceItem =
   | { type: "literal"; value: string; delayAfterMs?: number }

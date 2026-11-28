@@ -1,8 +1,8 @@
+import { configuration } from "@runweave/config-node";
 import { isInteractiveShellLaunch as isShellLaunch } from "@runweave/shared/terminal/shell";
 import { usesPtyHost } from "./pty-host-client";
 import { ensureHostedTerminal } from "./pty-host-runtime";
 import { createTmuxInputPacedRuntime } from "./tmux-input-runtime";
-import { buildAgentResumeCommand, getAgentAdapter } from "./agent-adapters";
 export { buildAgentResumeCommand } from "./agent-adapters";
 import type {
   TerminalSessionManager,
@@ -20,9 +20,14 @@ import { createPtyProgramStatus } from "./pty-program-status";
 import type { TmuxService, TmuxTarget } from "../tmux/service";
 import type { TmuxOutputWatcher } from "../tmux/output-watcher";
 import { TmuxRebuildLimitError } from "../tmux/service";
+import { refreshSshAuthSockBridge } from "../tmux/ssh-auth-sock";
 import { resolveAgentThreadToResume } from "./recovery-policy";
-import { isCodexActiveCommand } from "../state/terminal-state-service";
 export { resolveAgentThreadToResume } from "./recovery-policy";
+import {
+  listOrderedSavedRunningPanels,
+  rebuildMissingTmuxSessionRuntime,
+  resolveSafeTmuxLaunchCwd,
+} from "./tmux-cold-recovery";
 import {
   buildTerminalRuntimeEnvironment,
   buildTmuxSessionRuntimeEnvironment,
@@ -142,11 +147,24 @@ async function ensureTerminalRuntimeInternal(
         currentSession.command,
         currentSession.args,
       );
+      const savedRunningPanels =
+        !hasSession &&
+        !options.allowMissingTmuxSession &&
+        wasInteractiveShellLaunch
+          ? listOrderedSavedRunningPanels(
+              options.terminalSessionManager,
+              currentSession.id,
+            )
+          : [];
       const agentThreadToResume =
         !hasSession &&
         !options.allowMissingTmuxSession &&
         wasInteractiveShellLaunch
-          ? resolveAgentThreadToResume(currentSession)
+          ? resolveAgentThreadToResume(currentSession) ??
+            savedRunningPanels
+              .map((panel) => resolveAgentThreadToResume(panel))
+              .find((item) => item !== null) ??
+            null
           : null;
       let warning: string | undefined;
 
@@ -257,59 +275,26 @@ async function ensureTerminalRuntimeInternal(
         }
       }
 
+      await refreshSshAuthSockBridge(
+        configuration().context.configRoot,
+      ).catch(() => undefined);
+
+      let attachCwd = resolveSafeTmuxLaunchCwd(currentSession.cwd).launchCwd;
       if (!hasSession) {
-        const startingSession = currentSession;
-        const terminalEnvironment = buildTerminalRuntimeEnvironment({
-          terminalSessionId: currentSession.id,
-          projectId: currentSession.projectId,
-          source: currentSession.source,
-          tmuxSessionName: target.sessionName,
-          tmuxSocketPath: target.socketPath,
-        });
-        const actualLaunch = await options.tmuxService!.createDetachedSession(
+        const rebuilt = await rebuildMissingTmuxSessionRuntime({
+          session: currentSession,
           target,
-          currentSession.cwd,
-          {
-            command: currentSession.command,
-            args: currentSession.args,
-            env: terminalEnvironment,
-          },
-          options.tmuxOutputWatcher && isCodexActiveCommand(currentSession.command)
-            ? () => options.tmuxOutputWatcher!.watchSession(startingSession)
-            : undefined,
-        );
-        if (actualLaunch.fallbackReason) {
-          currentSession = (await options.terminalSessionManager.updateSessionLaunch(currentSession.id, actualLaunch)) ?? currentSession;
-          warning = actualLaunch.fallbackReason;
-        }
-        if (
-          isInteractiveShellLaunch(currentSession.command, currentSession.args)
-        ) {
-          await options.tmuxService!.waitForPaneReady(target);
-        }
-        if (agentThreadToResume) {
-          await options.tmuxOutputWatcher?.watchSession(currentSession);
-          await options.tmuxService!.sendInput(
-            target,
-            buildAgentResumeCommand({
-              ...agentThreadToResume,
-              executable: agentThreadToResume.provider === "codex"
-                ? terminalEnvironment.RUNWEAVE_CODEX_BINARY
-                : undefined,
-              sessionFile: await getAgentAdapter(
-                agentThreadToResume.provider,
-              ).resolveResumeTarget(
-                agentThreadToResume.threadId,
-                currentSession.pi,
-              ),
-            }),
-          );
-          currentSession =
-            (await options.terminalSessionManager.updateSessionThreadId(
-              currentSession.id,
-              agentThreadToResume.threadId,
-              agentThreadToResume.provider,
-            )) ?? currentSession;
+          terminalSessionManager: options.terminalSessionManager,
+          tmuxService: options.tmuxService!,
+          tmuxOutputWatcher: options.tmuxOutputWatcher,
+          singleAgentToResume: agentThreadToResume,
+        });
+        currentSession = rebuilt.session;
+        attachCwd = rebuilt.launchCwd;
+        if (rebuilt.extraWarnings.length > 0) {
+          warning = [warning, ...rebuilt.extraWarnings]
+            .filter(Boolean)
+            .join(" ");
         }
       }
       await options.tmuxService!.syncSessionEnvironment(
@@ -330,7 +315,7 @@ async function ensureTerminalRuntimeInternal(
 
       const attachCommand = options.tmuxService!.buildAttachCommand(
         target,
-        currentSession.cwd,
+        attachCwd,
         undefined,
         { ignoreSize: !options.displayRuntimeId },
       );
@@ -338,7 +323,7 @@ async function ensureTerminalRuntimeInternal(
         options.ptyService.spawnSession({
           command: attachCommand.command,
           args: attachCommand.args,
-          cwd: currentSession.cwd,
+          cwd: attachCwd,
           fallback: null,
           formatQuickExitMessage: ({
             args,

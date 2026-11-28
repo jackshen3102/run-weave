@@ -11,6 +11,8 @@ import type {
 import {
   TMUX_AGENT_PREPARE_COMMAND_OPTION,
   TMUX_AGENT_PREPARE_EXIT_OPTION,
+  TMUX_FALLBACK_CWD_OPTION,
+  TMUX_MISSING_CWD_OPTION,
 } from "./types";
 import { TmuxSessionService } from "./session-service";
 import { resolveTmuxOutputWriter } from "./output-transport";
@@ -43,26 +45,15 @@ export class TmuxPaneService extends TmuxSessionService {
   async listPanes(target: TmuxTarget): Promise<TmuxPaneInfo[]> {
     const result = await this.runTmux(
       [
-        "list-panes",
-        "-t",
-        target.sessionName,
-        "-F",
+        "list-panes", "-t", target.sessionName, "-F",
         [
-          "#{pane_id}",
-          "#{pane_index}",
-          "#{pane_current_path}",
-          "#{@runweave_command}",
-          "#{@runweave_panel_id}",
-          `#{${TMUX_AGENT_PREPARE_COMMAND_OPTION}}`,
-          `#{${TMUX_AGENT_PREPARE_EXIT_OPTION}}`,
-          "#{pane_current_command}",
-          "#{pane_active}",
-          "#{pane_left}",
-          "#{pane_top}",
-          "#{pane_width}",
-          "#{pane_height}",
-          "#{window_width}",
-          "#{window_height}",
+          "#{pane_id}", "#{pane_index}", "#{pane_current_path}",
+          `#{${TMUX_MISSING_CWD_OPTION}}`, `#{${TMUX_FALLBACK_CWD_OPTION}}`,
+          "#{@runweave_command}", "#{@runweave_panel_id}",
+          `#{${TMUX_AGENT_PREPARE_COMMAND_OPTION}}`, `#{${TMUX_AGENT_PREPARE_EXIT_OPTION}}`,
+          "#{pane_current_command}", "#{pane_active}",
+          "#{pane_left}", "#{pane_top}", "#{pane_width}", "#{pane_height}",
+          "#{window_width}", "#{window_height}",
         ].join(TMUX_METADATA_FIELD_SEPARATOR),
       ],
       target,
@@ -73,26 +64,18 @@ export class TmuxPaneService extends TmuxSessionService {
       .filter(Boolean)
       .map((line) => {
         const [
-          paneId = "",
-          rawPaneIndex = "0",
-          cwd = "",
-          rawRunweaveCommand = "",
-          rawRunweavePanelId = "",
-          rawAgentPrepareCommand = "",
-          rawAgentPrepareExit = "",
-          rawCommand = "",
-          rawActive = "0",
-          rawPaneLeft = "0",
-          rawPaneTop = "0",
-          rawPaneWidth = "0",
-          rawPaneHeight = "0",
-          rawWindowWidth = "0",
-          rawWindowHeight = "0",
+          paneId = "", rawPaneIndex = "0", rawCwd = "", rawMissingCwd = "", rawFallbackCwd = "",
+          rawRunweaveCommand = "", rawRunweavePanelId = "",
+          rawAgentPrepareCommand = "", rawAgentPrepareExit = "",
+          rawCommand = "", rawActive = "0",
+          rawPaneLeft = "0", rawPaneTop = "0", rawPaneWidth = "0", rawPaneHeight = "0",
+          rawWindowWidth = "0", rawWindowHeight = "0",
         ] = line.split(TMUX_METADATA_FIELD_SEPARATOR);
-        const activeCommand = resolvePaneActiveCommand(
-          rawRunweaveCommand,
-          rawCommand,
-        );
+        const liveCwd = rawCwd.trim();
+        const missingCwd = rawMissingCwd.trim() || null;
+        const fallbackCwd = rawFallbackCwd.trim() || null;
+        const cwd = missingCwd && fallbackCwd && liveCwd === fallbackCwd ? missingCwd : liveCwd;
+        const activeCommand = resolvePaneActiveCommand(rawRunweaveCommand, rawCommand);
         return {
           paneId,
           runweavePanelId: rawRunweavePanelId.trim() || null,
@@ -100,6 +83,9 @@ export class TmuxPaneService extends TmuxSessionService {
           agentPrepareExit: rawAgentPrepareExit.trim() || null,
           paneIndex: parsePositiveInteger(rawPaneIndex),
           cwd,
+          liveCwd,
+          missingCwd,
+          fallbackCwd,
           activeCommand: activeCommand.command,
           activeCommandSource: activeCommand.source,
           paneCommand: normalizePaneCommand(rawCommand),
@@ -509,15 +495,28 @@ export class TmuxPaneService extends TmuxSessionService {
   ): Promise<TmuxPaneMetadata | null> {
     const tmuxTarget = resolveTmuxTargetName(target);
     const result = await this.runTmux(
-      ["display-message", "-p", "-t", tmuxTarget, ["#{pane_current_path}", "#{@runweave_command}", "#{pane_current_command}"].join(TMUX_METADATA_FIELD_SEPARATOR)],
+      [
+        "display-message", "-p", "-t", tmuxTarget,
+        [
+          "#{pane_current_path}", `#{${TMUX_MISSING_CWD_OPTION}}`, `#{${TMUX_FALLBACK_CWD_OPTION}}`,
+          "#{@runweave_command}", "#{pane_current_command}",
+        ].join(TMUX_METADATA_FIELD_SEPARATOR),
+      ],
       target,
     );
-    const [rawCwd = "", rawRunweaveCommand = "", rawCommand = ""] =
+    const [rawCwd = "", rawMissingCwd = "", rawFallbackCwd = "", rawRunweaveCommand = "", rawCommand = ""] =
       result.stdout.replace(/\r?\n$/, "").split(TMUX_METADATA_FIELD_SEPARATOR);
-    const cwd = rawCwd.trim();
-    if (!cwd) return null;
+    const liveCwd = rawCwd.trim();
+    if (!liveCwd) return null;
+    const missingCwd = rawMissingCwd.trim() || null;
+    const fallbackCwd = rawFallbackCwd.trim() || null;
+    const cwd = missingCwd && fallbackCwd && liveCwd === fallbackCwd ? missingCwd : liveCwd;
     const activeCommand = resolvePaneActiveCommand(rawRunweaveCommand, rawCommand, shellCommand);
-    return { cwd, activeCommand: activeCommand.command, activeCommandSource: activeCommand.source, paneCommand: normalizePaneCommand(rawCommand) };
+    return {
+      cwd, liveCwd, missingCwd, fallbackCwd,
+      activeCommand: activeCommand.command, activeCommandSource: activeCommand.source,
+      paneCommand: normalizePaneCommand(rawCommand),
+    };
   }
 
   async pipePaneOutput(

@@ -295,8 +295,8 @@ Windows 中 Claude 以上的祖先进程退出或 PID 被复用时，终止祖�
 参见 [Claude Hook 合同](https://code.claude.com/docs/en/hooks#notification)。完成通知仍由现有适配器
 确认，不以状态变化代替完成事件。旧 Toolkit 的无身份 Hook 继续返回
 `ignored / agent_lifecycle_unavailable`，App Server 只保留其 unknown 身份。
-不借用 Codex/Trae 身份，也不开放自动重建恢复。`--resume ID` 语法支持不代表受管恢复已可用。
-原有 Codex、Trae、Pi 合同不变；普通 shell 不新增运行态，也不从 tail 文本猜状态。
+不借用 Codex/Trae 身份；仅当当前 Profile 可在受配置的 Claude `projects` 目录下唯一定位到对应 `<sessionId>.jsonl` 原生记录且目标工作目录有效时，才允许在 tmux 丢失重建或显式 `Recover agent` 中执行 `claude --resume <sessionId>`。
+原有 Codex、Trae、Pi、AGY 合同不变；普通 shell 不新增运行态，也不从 tail 文本猜状态。
 
 如果 hook 丢失，状态可能短期停留在旧值；App Server 可在后续低频 reconciliation 中使用明确的 Codex rollout 生命周期或 Trae lifecycle 终态校正。Codex 的 `task_started` 可重新确认仍为 running 的线程，或恢复不晚于该开始记录的投影；不能用旧开始记录复活已结束的线程。读取从文件尾逐块回溯，最多 64 MiB，每块 1 MiB，避免长任务的开始记录落出最后一块后永久失去恢复依据；超过边界或读取期间文件变化时不推断状态。重新确认开始后，同一 rollout 中更新的终态序号仍可完成该轮；新的 prompt/start hook 会清除上一轮生命周期游标。Backend 重启会恢复同一 Profile 中仍有效的 Panel Agent 活动租约和 operation generation；过期或无法与当前 Panel 对齐的记录采用 fail-closed，不复活旧 Agent 状态。未知、缺失或过旧的 provider 事实保持原状态；系统不根据运行时长猜测 running。
 

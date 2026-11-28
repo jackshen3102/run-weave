@@ -18,6 +18,7 @@ import { Terminal } from "@xterm/xterm";
 import type { ClientMode } from "../../../features/client-mode";
 import { DEFAULT_TERMINAL_PREFERENCES } from "../../../features/terminal/state/preferences";
 import { createResizeScheduler } from "../../../features/terminal/viewport/resize-scheduler";
+import { uploadRemoteClipboardFiles } from "../../../features/terminal/input/remote-file-paste";
 import { canFitTerminalViewport } from "../../../features/terminal/viewport/refresh";
 import { createTerminalWheelHandler } from "./terminal-wheel";
 import {
@@ -34,6 +35,8 @@ type MutableRef<T> = { current: T };
 
 interface UseTerminalEmulatorArgs {
   activeRef: MutableRef<boolean>;
+  allowLocalFilePathsRef: MutableRef<boolean>;
+  apiBaseRef: MutableRef<string>;
   enqueueResize: (resize: () => void) => void;
   clientMode: ClientMode;
   imeCommitRef: MutableRef<TerminalImeCommit | null>;
@@ -67,11 +70,14 @@ interface UseTerminalEmulatorArgs {
   terminalContainerRef: MutableRef<HTMLDivElement | null>;
   terminalRef: MutableRef<Terminal | null>;
   terminalSessionId: string;
+  tokenRef: MutableRef<string>;
   xtermUserInputSequenceRef: MutableRef<number>;
 }
 
 export function useTerminalEmulator({
   activeRef,
+  allowLocalFilePathsRef,
+  apiBaseRef,
   enqueueResize,
   clientMode,
   imeCommitRef,
@@ -105,6 +111,7 @@ export function useTerminalEmulator({
   terminalContainerRef,
   terminalRef,
   terminalSessionId,
+  tokenRef,
   xtermUserInputSequenceRef,
 }: UseTerminalEmulatorArgs): void {
   useEffect(() => {
@@ -341,6 +348,27 @@ export function useTerminalEmulator({
             event.preventDefault();
             event.stopImmediatePropagation();
             setPasteError(null);
+            if (!allowLocalFilePathsRef.current) {
+              void uploadRemoteClipboardFiles({
+                apiBase: apiBaseRef.current,
+                token: tokenRef.current,
+                terminalSessionId,
+                files,
+              })
+                .then((pasted) => {
+                  if (!disposed && pasted) terminal.paste(pasted);
+                })
+                .catch((error) => {
+                  if (!disposed) {
+                    setPasteError(
+                      error instanceof Error
+                        ? error.message
+                        : "远端文件上传失败，请重试",
+                    );
+                  }
+                });
+              return;
+            }
             terminal.paste(paths.map(shellQuote).join(" "));
             return;
           }
@@ -500,6 +528,8 @@ export function useTerminalEmulator({
     };
   }, [
     activeRef,
+    allowLocalFilePathsRef,
+    apiBaseRef,
     enqueueResize,
       clientMode,
     imeCommitRef,
@@ -533,6 +563,7 @@ export function useTerminalEmulator({
     terminalContainerRef,
     terminalRef,
     terminalSessionId,
+    tokenRef,
       xtermUserInputSequenceRef,
   ]);
 }
