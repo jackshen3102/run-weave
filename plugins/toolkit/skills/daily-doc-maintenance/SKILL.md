@@ -11,7 +11,7 @@ description: 仅当用户明确要求使用 daily-doc-maintenance skill，或调
 
 ## 硬边界
 
-- 只允许改 `docs/**/*.md`、`README.md` 中的文档入口、文档引用的图片/草图资产，以及本 skill 自身被明确要求更新时的 skill 文档。删除过程文档造成 `docs/testing/**/*.testplan.yaml` 中的路径或说明引用失效时，可仅修正这些引用；不得改用例行为、步骤、预期或验收门槛。
+- 只允许改 `docs/**/*.md`、`README.md` 中的文档入口、文档引用的图片/草图资产，以及本 skill 自身被明确要求更新时的 skill 文档。删除过程文档造成 `docs/testing/**/*.testplan.yaml` 或 `packages/**/README.md` 中的路径或说明引用失效时，可仅修正这些过期文档引用；不得改用例行为、步骤、预期、验收门槛或任何代码/配置。
 - 禁止修改 `src/`、`server/`、`electron/`、`packages/`、`scripts/`、其他测试、配置、lockfile、构建产物。
 - 不新增前端单测、Vitest、coverage 配置；文档整理不触发前端 TDD。
 - 不因为文档发现代码问题就顺手修代码；只在最终报告里列出“代码侧待处理”。

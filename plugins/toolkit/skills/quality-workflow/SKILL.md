@@ -11,7 +11,7 @@ description: 对指定 Runweave Backend 执行每日质量巡检：自动增量�
 1. 核对 `rw quality capabilities --instance <instance> --profile <profile> --json` 与目标 backendId。
    读取 coverage；unknown、离线、缺口、storage_full、未配置的 desktop 日志均须列出，不能解释为零异常。
 2. 在独立工作目录执行 `node <skill>/scripts/daily.mjs prepare --instance ... --profile ... --backend-id ... --out <absolute-dir>`。
-   脚本通过 CLI 取得写入租约，先持久化待处理页，再提供最多20个问题组和剩余额度内的到期复验项。
+   脚本通过 CLI 取得写入租约，先持久化待处理页，再在每轮 20 项总额度内提供新问题组与到期复验项（至少预留 5 项给到期复验，新问题组不足 15 项时将剩余额度继续用于消化到期复验积压）。
    脚本通过 `rw quality context --file <request.json>` 按来源、launchId、动作、operationId补齐同一检查点以内的历史阶段；
    跨轮 confirmed 后 failed 必须保留建立成功。只消费当前待处理页；上下文超过10000条则退出并保留待处理材料。
    未分析页跨运行保留。占用则退出，不开启第二份归因。运行超过一小时先重新核对租约，不继续旧写入。
@@ -32,7 +32,7 @@ description: 对指定 Runweave Backend 执行每日质量巡检：自动增量�
    QualityIssue 字段以 `packages/shared/src/monitoring/quality-workflow.ts` 为准：包括稳定 ID、groupKey、首次/最近时间、status、attribution、summary、cause、supporting、counterEvidence、gaps、impact、suggestion、nextAction、evidenceIds、fixVersion、nextReviewAt、verification。
    日常巡检禁止提交 confirm_close；只有真实用户明确确认具体问题和复验结果后，才能另行准备该阶段的请求，填写 confirmedIssueIds 与确认说明，不能用 Agent 自拟文字冒充确认。
    支持证据引用 receiveId 与源码路径；evidenceIds 累积历史。到期复验项参考 postFixSummary：仅当已登记 fixVersion、新版本已有真实健康使用覆盖（hasPostFixUsage=true）且无同因新异常（recurringGroupCount=0）时，追加 verification 记录并设 awaiting_confirmation 交用户确认；缺少新版本真实使用数据时保持 observing 并顺延 nextReviewAt。
-   已定位（located）条目的修复由用户按需通过 `rw quality handoff` 交接至独立终端执行，修复发布后通过 `rw quality ledger mark-fixed` 回填 fixVersion。每轮巡检仅在已有授权内做只读复核；本任务不修改产品、部署、重放输入、创建外部问题单或发送消息。
+   已定位（located）条目的修复由用户按需通过 `rw quality handoff` 交接至独立终端执行，修复发布后通过 `rw quality ledger mark-fixed` 回填 fixVersion。日常只读巡检阶段本身不修改产品、部署、重放输入、创建外部问题单或发送消息；若定时任务提示词显式授权在阶段一之后执行阶段二缺陷修复，必须先执行 `daily.mjs finish` 提交台账并释放租约，再在独立临时 worktree 内按目标仓库规则实施与验证。
 7. `node <skill>/scripts/daily.mjs finish --instance ... --profile ... --backend-id ... --out ... --file <assessments.json>` 原子提交台账和分析水位后释放租约。
    无问题组时同样 finish（issues和processedEvidenceIds为空），用于推进健康事件水位；无新增与到期项时只输出“无新变化”及覆盖变化。
    失败先读取 ledger 核对已写入状态，重用 session.json 的 runKey；不要用新 issueId 重复建单。

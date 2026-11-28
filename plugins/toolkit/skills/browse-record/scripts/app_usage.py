@@ -57,8 +57,6 @@ def card(device, data):
     apps = device["apps"]
     summary = duration(device["seconds"]) + f" · {len(apps)} 个应用标识" if apps else "暂无可计算时长，不代表未使用"
     lines = ["前台使用时长：" + summary,
-             "最新设备事件：" + local_time(device["last_event"]),
-             "归档更新：" + local_time(data["latest_snapshot_at"]),
              "仅为已观察到的前台焦点记录，可能延迟或缺失；不等同于 Apple 官方屏幕使用时间。",
              "设备：" + name + "（" + (identity.get("hardware_model") or "型号未知") + "）",
              "日期：" + data["date"] + "（上海时区）", "", "应用时长排行（含系统界面标识）"]
@@ -84,7 +82,7 @@ def collect(c, options):
     if finish < day or (finish - day).days > 30:
         raise ValueError("App usage imports allow at most 31 days")
     captured = dt.datetime.now(dt.timezone.utc).isoformat()
-    items, snapshot = [], None
+    items, snapshot, device_last_events = [], None, {}
     while day <= finish:
         result = subprocess.run([sys.executable, str(tool), "--archive", c["archivePath"], "day", day.isoformat(), "--timezone", c["timeZone"]], capture_output=True, text=True, timeout=120)
         if result.returncode:
@@ -100,6 +98,7 @@ def collect(c, options):
             # Device mappings without any observed events are not usage sources.
             if not device["first_event"]:
                 continue
+            device_last_events[device["device_id"]] = device["last_event"]
             title, body = card(device, data)
             items.append({"observation": {"contentType": "app-usage", "contentId": device["device_id"], "readTime": occurred, "observedAt": captured},
                           "entry": {"captureId": str(uuid.uuid4()), "browseDate": day.isoformat(), "occurredAt": occurred, "capturedAt": captured,
@@ -107,4 +106,6 @@ def collect(c, options):
                                     "contentType": "app-usage", "captureMethod": "connector", "sourceUrl": None, "contentState": {"state": "available", "reason": None}, "attachmentIds": []}})
         day += dt.timedelta(days=1)
     return {"identityBefore": c["externalAccountId"], "identityAfter": source_identity(c["archivePath"]), "items": items,
-            "coverage": {"state": "partial", "pages": 0, "metadata": len(items), "content": len(items), "errors": ["observed-only"]}, "historyUnchanged": True}
+            "coverage": {"state": "partial", "pages": 0, "metadata": len(items), "content": len(items), "errors": ["observed-only"]}, "historyUnchanged": True,
+            "archiveStatus": {"latestSnapshotAt": snapshot, "latestSnapshotAtLocal": local_time(snapshot),
+                              "deviceLastEvents": {k: {"utc": v, "local": local_time(v)} for k, v in device_last_events.items()}}}
