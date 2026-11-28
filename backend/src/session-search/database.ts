@@ -8,6 +8,7 @@ import type { NativeSessionState, ParsedNativeRecord } from "@runweave/agent-his
 import { redactExcerpt } from "../experience/evidence";
 
 export const SEARCH_PARSER_VERSION = 2;
+export const searchParserVersion = (provider: SessionSearchProvider) => (provider === "agy" ? 3 : SEARCH_PARSER_VERSION);
 export const searchHash = (text: string) => createHash("sha256").update(text).digest("hex");
 export interface IndexedSource {
   id: string; file: string; provider: SessionSearchProvider; generation: string; identity: string;

@@ -8,7 +8,7 @@ import { writeOutput } from "../output/format.js";
 export async function runSessionSearchCommand(command: string | undefined, args: string[],
   io: { stdout: Pick<NodeJS.WriteStream, "write">; env: NodeJS.ProcessEnv }) {
   if (!command || !["search", "show", "status", "index"].includes(command))
-    throw new CliError("Usage: rw session-search <search --query text|show recordId|status|index> [--cwd path|--project-id id|--all-projects] [--provider codex|pi|claude] [--level chat|work|full] [--no-update] [--json]", 2);
+    throw new CliError("Usage: rw session-search <search --query text|show recordId|status|index> [--cwd path|--project-id id|--all-projects] [--provider codex|pi|claude|agy] [--level chat|work|full] [--no-update] [--json]", 2);
   const { options, positionals } = parseArgs(args, new Set(["json", "plain", "no-update", "all-projects", "other-origins"]));
   const auth = await resolveAuthContext({ profileName: getStringOption(options, "profile"), backendPort: getStringOption(options, "backend-port"), env: io.env });
   let result: SessionSearchResponse | SessionSearchContext | SessionSearchStatus;

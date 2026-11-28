@@ -31,10 +31,15 @@ struct SessionSearchView: View {
       }
       Section("此电脑的原生记录索引") {
         if let status = model.status {
-          Text("\(status.node) · \(status.state == "indexing" ? "索引中" : "就绪")").font(.caption)
+          Text("\(status.node) · \(indexStateLabel(status.state))").font(.caption)
           ForEach(status.sources) { source in
-            DisclosureGroup("\(source.provider) · \(source.sessions) 个会话 · \(source.status)") {
-              ForEach(source.issues, id: \.self) { Text($0).font(.caption).textSelection(.enabled) }
+            let title = "\(source.provider) · \(source.sessions) 个会话 · \(sourceStatusLabel(source.status))"
+            if source.issues.isEmpty {
+              Text(title)
+            } else {
+              DisclosureGroup(title) {
+                ForEach(source.issues, id: \.self) { Text($0).font(.caption).textSelection(.enabled) }
+              }
             }
           }
         }
@@ -66,6 +71,24 @@ struct SessionSearchView: View {
         await model.poll(session: session)
         do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
       }
+    }
+  }
+  private func indexStateLabel(_ state: String) -> String {
+    switch state {
+    case "indexing": return "索引中"
+    case "ready": return "就绪"
+    case "starting": return "尚未扫描"
+    case "unavailable": return "不可用"
+    default: return state
+    }
+  }
+  private func sourceStatusLabel(_ status: String) -> String {
+    switch status {
+    case "ready": return "可用"
+    case "indexing": return "索引中"
+    case "unavailable": return "来源不可用"
+    case "partial": return "部分覆盖"
+    default: return status
     }
   }
 }
