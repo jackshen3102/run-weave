@@ -242,7 +242,10 @@ def prepare(c, config_path, start, end):
             write(path / "payload.json", payload)
             manifest.update(state="prepared", payloadHash=digest(payload), historyUnchanged=result["historyUnchanged"])
             write(path / "manifest.json", manifest)
-            return {"batch": str(path), "runId": run, "coverage": result["coverage"], "historyUnchanged": result["historyUnchanged"], "adapterReceipt": str(path / "adapter-receipt.json")}
+            output = {"batch": str(path), "runId": run, "coverage": result["coverage"], "historyUnchanged": result["historyUnchanged"], "adapterReceipt": str(path / "adapter-receipt.json")}
+            if "archiveStatus" in result:
+                output["archiveStatus"] = result["archiveStatus"]
+            return output
         except Exception as error:
             code = str(error)
             reason = "needs-login" if code == "NEEDS_LOGIN" else "identity-changed" if "ACCOUNT_CHANGED" in code else "parse-failed" if "PARSE" in code else "unavailable"
