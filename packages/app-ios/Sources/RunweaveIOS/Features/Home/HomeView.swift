@@ -46,18 +46,12 @@ struct HomeView: View {
     let online = session.health.status == .online
     let slots = attentionSlots
     let visible = groups.flatMap(\.sessions).filter {
-      slots[$0.id] != nil || $0.hasUnreadCompletion || (online && $0.isAgentActive) || $0.pinnedAt != nil
+      (slots[$0.id].map { online || $0.state != "working" } ?? false)
+        || $0.hasUnreadCompletion || (online && $0.isAgentActive) || $0.pinnedAt != nil
         || (attentionRetention.retainedUntil[$0.id].map { $0 > Date() } ?? false)
     }
     let byID = Dictionary(uniqueKeysWithValues: visible.map { ($0.id, $0) })
-    let slotIDs = session.attentionSnapshot?.slots.map(\.terminalSessionId) ?? []
-    let order = slotIDs + attentionRetention.orderedIDs.filter { !slotIDs.contains($0) }
-    let ordered = order.compactMap { byID[$0] }
-    func isWorking(_ terminal: HomeTerminal) -> Bool {
-      if let slot = slots[terminal.id] { return slot.state == "working" }
-      return terminal.isAgentActive
-    }
-    return ordered.filter { !isWorking($0) } + ordered.filter(isWorking)
+    return attentionRetention.orderedIDs.compactMap { byID[$0] }
   }
 
   private func initializeExpansion() {

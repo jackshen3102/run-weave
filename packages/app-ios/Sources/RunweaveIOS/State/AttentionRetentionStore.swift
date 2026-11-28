@@ -13,6 +13,7 @@ final class AttentionRetentionStore: ObservableObject {
   @Published private(set) var orderedIDs: [String] = []
   private var entries: [String: Entry] = [:]
   private var overview: HomeOverview?
+  private var attentionSlotIDs = Set<String>()
   private var key: String?
   private var orderKey: String?
   private var readable = true
@@ -24,6 +25,7 @@ final class AttentionRetentionStore: ObservableObject {
     expiryTask?.cancel()
     entries = [:]
     overview = nil
+    attentionSlotIDs = []
     orderedIDs = []
     readable = true
     orderReadable = true
@@ -66,6 +68,13 @@ final class AttentionRetentionStore: ObservableObject {
     expire()
   }
 
+  func observeAttention(_ next: AttentionSnapshot?) {
+    let ids = Set((next?.slots ?? []).map(\.terminalSessionId))
+    guard ids != attentionSlotIDs else { return }
+    attentionSlotIDs = ids
+    reconcileOrder()
+  }
+
   func setForeground(_ value: Bool) {
     foreground = value
     expire()
@@ -76,6 +85,7 @@ final class AttentionRetentionStore: ObservableObject {
     if let orderKey { DevicePreferences.store.removeObject(forKey: orderKey) }
     entries = [:]
     overview = nil
+    attentionSlotIDs = []
     orderedIDs = []
     readable = true
     orderReadable = true
@@ -110,12 +120,12 @@ final class AttentionRetentionStore: ObservableObject {
   }
 
   private func reconcileOrder() {
-    guard key != nil, let overview else { return }
+    guard let overview else { return }
     // Preserve an active terminal's position while offline; HomeView only hides it.
     // Reconcile against the full overview so search never changes stored order.
     let candidates = overview.groups(matching: "").flatMap(\.sessions).filter {
-      $0.hasUnreadCompletion || $0.isAgentActive || $0.pinnedAt != nil
-        || retainedUntil[$0.id] != nil
+      attentionSlotIDs.contains($0.id) || $0.hasUnreadCompletion || $0.isAgentActive
+        || $0.pinnedAt != nil || retainedUntil[$0.id] != nil
     }
     let terminals = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, $0) })
     let existing = orderedIDs.filter { terminals[$0] != nil }

@@ -75,6 +75,7 @@ final class HomeState {
 
   func resetScope() {
     overview = nil; attentionSnapshot = nil; terminals = [:]; projectsByID = [:]
+    attentionRetention.observeAttention(nil)
     metadataWrites.removeAll(); acknowledgementWrites.removeAll(); bellMarkers.removeAll()
     for (id, record) in records { record.replace(snapshot(id)) }
     records.removeAll()
@@ -109,6 +110,7 @@ final class HomeState {
   func replaceAttention(_ next: AttentionSnapshot?) {
     guard attentionSnapshot != next else { return }
     attentionSnapshot = next
+    attentionRetention.observeAttention(next)
     changes.send()
   }
 
