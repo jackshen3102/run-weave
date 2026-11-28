@@ -20,19 +20,23 @@ export interface RichPasteDocument {
 
 export function snapshotRichPaste(
   clipboard: DataTransfer,
+  options?: { allowLocalFilePaths?: boolean },
 ): RichPasteSnapshot | null {
   const html = clipboard.getData("text/html");
   const files = Array.from(clipboard.files);
   if (!html && !files.some((file) => file.type.startsWith("image/")))
     return null;
-  // Finder file-copy remains path insertion, including image files.
-  if (
+  const isFinderFileCopy =
     !html &&
-    files.length &&
-    window.electronAPI?.getPathForFile &&
-    files.every((file) => window.electronAPI!.getPathForFile!(file))
-  )
-    return null;
+    files.length > 0 &&
+    Boolean(window.electronAPI?.getPathForFile) &&
+    files.every((file) => Boolean(window.electronAPI!.getPathForFile!(file)));
+  if (isFinderFileCopy) {
+    // Local Backend can read Finder paths directly; remote Backend requires upload.
+    if (options?.allowLocalFilePaths !== false) return null;
+    if (!files.every((file) => file.type.startsWith("image/"))) return null;
+    return { html: "", files, plainText: "" };
+  }
   return { html, files, plainText: clipboard.getData("text/plain") };
 }
 

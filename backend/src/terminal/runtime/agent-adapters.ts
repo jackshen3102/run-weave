@@ -1,6 +1,7 @@
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { resolveAgyConfiguration } from "@runweave/config-node/agy";
+import { resolveClaudeConfiguration } from "@runweave/config-node/claude";
 import { resolveAgyConversationHierarchy } from "./agy-conversation-hierarchy";
 import { buildAgentResumeArgs } from "@runweave/shared/terminal/agent-resume";
 import { terminalShellName } from "@runweave/shared/terminal/shell";
@@ -104,9 +105,60 @@ const agyAdapter: AgentAdapter = {
   resolveResumeTarget: resolveAgyResumeTarget,
 };
 
+async function resolveClaudeResumeTarget(threadId: string): Promise<string> {
+  const normalized = threadId.trim();
+  if (!UUID_PATTERN.test(normalized)) {
+    throw new Error("Invalid Claude session ID");
+  }
+  const { projectsDirectory } = resolveClaudeConfiguration();
+  const [rootReal, rootStat] = await Promise.all([
+    realpath(projectsDirectory).catch(() => null),
+    lstat(projectsDirectory).catch(() => null),
+  ]);
+  if (!rootReal || !rootStat?.isDirectory() || rootStat.isSymbolicLink()) {
+    throw new Error("Claude projects directory is unavailable");
+  }
+  const entries = await readdir(projectsDirectory, {
+    withFileTypes: true,
+  }).catch(() => []);
+  let matchCount = 0;
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+    const projectDir = path.join(projectsDirectory, entry.name);
+    const transcriptPath = path.join(projectDir, `${normalized}.jsonl`);
+    const stat = await lstat(transcriptPath).catch(() => null);
+    if (!stat) continue;
+    const projectStat = await lstat(projectDir).catch(() => null);
+    const resolved = await realpath(transcriptPath).catch(() => null);
+    if (
+      !projectStat?.isDirectory() ||
+      projectStat.isSymbolicLink() ||
+      !stat.isFile() ||
+      stat.isSymbolicLink() ||
+      !resolved ||
+      !resolved.startsWith(`${rootReal}${path.sep}`)
+    ) {
+      throw new Error("Claude session transcript path is unsafe");
+    }
+    matchCount += 1;
+    if (matchCount > 1) {
+      throw new Error("Claude session transcript is ambiguous across projects");
+    }
+  }
+  if (matchCount === 0) {
+    throw new Error(`Saved Claude session transcript not found: ${normalized}`);
+  }
+  return normalized;
+}
+
+const claudeAdapter: AgentAdapter = {
+  resolveResumeTarget: resolveClaudeResumeTarget,
+};
+
 // Static host adapters; provider files and process control remain in Backend.
 const adapters: Record<string, AgentAdapter> = {
   codex: terminalAdapter,
+  claude: claudeAdapter,
   trae: terminalAdapter,
   traecli: terminalAdapter,
   traex: terminalAdapter,
@@ -142,6 +194,8 @@ export function buildAgentResumeCommand(thread: {
     ? settingText("agents.codex.binary")?.trim()
     : thread.provider === "agy"
       ? settingText("agents.agy.binary")?.trim()
+    : thread.provider === "claude"
+      ? settingText("agents.claude.binary")?.trim()
     : ["trae", "traex", "traecli"].includes(thread.provider)
       ? settingText("agents.traex.binary")?.trim()
       : undefined;

@@ -74,9 +74,9 @@ Backend 重启仍会断开 WebSocket；只有原 tmux/pane/任务 PID 不变才�
 - [输出镜像](../../backend/src/terminal/runtime/output-screen.ts) 使用固定版本的 headless xterm，
   只保存正常/备用屏幕，scrollback 为零。等待同流解析完成和完整 ANSI 边界后序列化，再补发快照
   cursor 后的连续输出；没有临时 tmux attach，也没有静默 50 ms 即视为一致的假设。
-- [状态适配层](../../backend/src/terminal/runtime/output-screen-state.ts) 补充序列化器遗漏的滚动区域、
+- [状态适配层](../../packages/pty-host/src/output-screen-state.ts) 补充序列化器遗漏的滚动区域、
   保存光标、字符集、鼠标编码、隐藏光标、行尾 wrap 状态及 OSC 8 链接属性。它依赖固定版本的内部字段；升级依赖必须
-  重新验证状态及后续 VT 操作一致性。无法安全序列化的状态拒绝恢复，不发送不完整快照。
+  重新验证状态及后续 VT 操作一致性。已被 xterm 缓存淘汰或含控制字符的异常 OSC 8 链接降级为普通文本关闭标记，不中断整屏快照恢复。
 - Runweave 的 tmux attach 客户端声明 `hyperlinks` 能力；tmux server 3.4 起支持 OSC 8，
   copy mode 历史阅读需 3.5 或更新版本。只有 server 已保留真实目标时，实时输出和重连快照才能保留
   完整地址及字符绑定；仅更新客户端或重启 Backend 不能升级运行中的旧 tmux server，也不能恢复已丢弃的历史目标。
@@ -135,11 +135,14 @@ tmux 连接通过 `scrollInput: normalized-v1` 协商语义化滚动。Web 和�
 不把退出 tmux copy mode 声称为返回应用内部底部，未知位置也不作为完成通知的自动已读依据。
 滚动回执只确认输入处理，不代表应用已完成显示。
 
-如果原 tmux session 已消失，恢复不再等价于接回原进程。Launcher 会区分原 shell、可恢复的 Agent thread
-和不可恢复的执行状态；有可恢复 thread 时可按保存的身份启动 resume，并记录丢失提示。
-具体分支以 Launcher 为准，不能把重建后的 shell 宣称为原 TUI 未中断。
+如果原 tmux session 已消失，恢复不再等价于接回原进程。Launcher 与 [冷恢复编排](../../backend/src/terminal/runtime/tmux-cold-recovery.ts)
+会按持久化的分屏列表重建原有多 Panel 拓扑、恢复保存的 `window_layout` 与选中 Pane，并对各面板已校验原生记录的
+Agent thread 按 100ms 错峰与去重规则执行 resume；原工作目录在磁盘上暂时不可用时，回退到安全的宿主目录打开 shell，
+同时保留原保存目录元数据且不在回退目录中盲目执行 Agent resume。对于 SSH `ForwardAgent` 转发套接字，
+[SSH Agent 软链桥](../../backend/src/terminal/tmux/ssh-auth-sock.ts) 在按 UID 隔离的短路径 `/tmp/rw-ssh-<uid>/` 下维护稳定软链（避免超出 `sun_path` 长度上限）并在重连后原子切换目标，
+不影响本机 launchd 等固定套接字。不能把重建后的 shell 宣称为原 TUI 未中断。
 
-`Recover agent` 提供用户显式重建并恢复对话的入口。tmux 继续限定为空闲 Codex/Pi pane；
+`Recover agent` 提供用户显式重建并恢复对话的入口。tmux 限定为空闲且已保存有效会话身份的 Codex、Claude、Pi、AGY pane；
 Windows hosted PTY 的同一入口与状态边界见 [PTY Host](./windows-pty-host.md)，不依赖 tmux pane 身份。
 
 自动重建受时间窗口与次数限制；当前常量为 60 秒内最多 3 次。超过限制会标记不可恢复/退出并返回错误，

@@ -31,6 +31,8 @@ export type TerminalWaitOutcome =
 export type TerminalWaitErrorCode =
   | "AGENT_BLOCKED"
   | "AGENT_PROMPT_STALLED"
+  | "AGENT_EXITED"
+  | "AGENT_REPLACED"
   | "WAIT_TIMEOUT"
   | "SESSION_EXITED"
   | "TOO_MANY_WAIT_REQUESTS"

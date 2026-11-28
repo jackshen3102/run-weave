@@ -11,7 +11,10 @@ import type {
 } from "./types";
 import { TmuxRebuildLimitError } from "./types";
 import { recordTerminalRebuildAttempt, TerminalRebuildLimitError } from "../runtime/recovery-policy";
-import { isNpmProcessEnvName } from "../runtime/env";
+import {
+  INHERITED_OUTER_AGENT_ENV_KEYS,
+  isNpmProcessEnvName,
+} from "../runtime/env";
 import { TmuxProcess } from "./process";
 import {
   RUNWEAVE_TMUX_PREFIX,
@@ -109,13 +112,14 @@ export class TmuxSessionService extends TmuxProcess {
       throw error;
     }
 
+    const outerKeys: ReadonlySet<string> = new Set(INHERITED_OUTER_AGENT_ENV_KEYS);
     const names = output
       .split(/\r?\n/)
       .map((line) => {
         const separatorIndex = line.indexOf("=");
         return separatorIndex < 0 ? "" : line.slice(0, separatorIndex);
       })
-      .filter(isNpmProcessEnvName);
+      .filter((name) => isNpmProcessEnvName(name) || outerKeys.has(name));
     const args = names.flatMap((name) => [
       "set-environment",
       "-g",

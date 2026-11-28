@@ -1,4 +1,17 @@
 import { CONFIGURATION_FIELDS } from "@runweave/shared/configuration";
+
+export const INHERITED_OUTER_AGENT_ENV_KEYS = [
+  "CLAUDECODE",
+  "CLAUDE_CODE_ENTRYPOINT",
+  "CLAUDE_CODE_SESSION_ID",
+  "CODEX_THREAD_ID",
+  "CODEX_SESSION_ID",
+  "CODEX_CI",
+  "ITERM_SESSION_ID",
+  "WT_SESSION",
+  "TERM_SESSION_ID",
+] as const;
+
 export function isNpmProcessEnvName(name: string): boolean {
   return name.toLowerCase().startsWith("npm_");
 }
@@ -22,6 +35,9 @@ export function sanitizeTerminalProcessEnv(
   delete sanitized.NO_COLOR;
   delete sanitized.ELECTRON_RUN_AS_NODE;
   delete sanitized.FRONTEND_DIST_DIR;
+  for (const key of INHERITED_OUTER_AGENT_ENV_KEYS) {
+    delete sanitized[key];
+  }
 
   if (isDisabledColorFlag(sanitized.FORCE_COLOR)) {
     delete sanitized.FORCE_COLOR;
@@ -52,8 +68,7 @@ export function sanitizeCurrentTerminalProcessEnv(): void {
     "RUNWEAVE_PROJECT_ID",
     "RUNWEAVE_BROWSER_GROUP_ID",
     "RUNWEAVE_SCHEDULED_TASK_RUN_ID",
-    "CODEX_THREAD_ID",
-    "CODEX_SESSION_ID",
+    ...INHERITED_OUTER_AGENT_ENV_KEYS,
     "TMUX",
     "TMUX_PANE",
   ]) delete process.env[key];

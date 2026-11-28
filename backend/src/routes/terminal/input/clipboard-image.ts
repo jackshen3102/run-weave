@@ -1,14 +1,11 @@
 import type { Router } from "express";
-import { randomBytes } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
 import { z } from "zod";
 import type { CreateTerminalClipboardImageRequest, CreateTerminalClipboardImageResponse } from "@runweave/shared/terminal/input";
 import { logger } from "../../../logging/index";
 import type { TerminalSessionManager } from "../../../terminal/manager/manager";
 import { saveBrowserCommentEvidence } from "../../../terminal/attachments/browser-comment-evidence";
 import {
+  storeTerminalClipboardImage,
   TERMINAL_CLIPBOARD_IMAGE_MAX_BYTES,
   TERMINAL_CLIPBOARD_IMAGE_MAX_MIB,
 } from "../../../terminal/preview/clipboard-image";
@@ -48,16 +45,6 @@ function resolveClipboardImageExtension(mimeType: string): string {
   }
 }
 
-function buildClipboardImageFileName(
-  now: Date,
-  extension: string,
-  randomHex = randomBytes(3).toString("hex"),
-): string {
-  const date = now.toISOString().slice(0, 10).replaceAll("-", "");
-  const time = now.toISOString().slice(11, 19).replaceAll(":", "");
-  return `runweave-terminal-image-${date}-${time}-${randomHex}.${extension}`;
-}
-
 export function registerTerminalClipboardImageRoutes(
   router: Router,
   terminalSessionManager: TerminalSessionManager,
@@ -82,12 +69,6 @@ export function registerTerminalClipboardImageRoutes(
 
     try {
       const extension = resolveClipboardImageExtension(parsed.data.mimeType);
-      const fileName = buildClipboardImageFileName(new Date(), extension);
-      const terminalTempDir = path.join(
-        os.tmpdir(),
-        "runweave-terminal-images",
-      );
-      const filePath = path.join(terminalTempDir, fileName);
       const imageBuffer = Buffer.from(parsed.data.dataBase64, "base64");
       if (imageBuffer.length > TERMINAL_CLIPBOARD_IMAGE_MAX_BYTES) {
         terminalClipboardLogger.warn("terminal.clipboard-image.too-large", {
@@ -111,13 +92,11 @@ export function registerTerminalClipboardImageRoutes(
         return;
       }
 
-      await mkdir(terminalTempDir, { recursive: true });
-      await writeFile(filePath, imageBuffer);
-
-      const payload: CreateTerminalClipboardImageResponse = {
-        fileName,
-        filePath,
-      };
+      const payload: CreateTerminalClipboardImageResponse =
+        await storeTerminalClipboardImage({
+          extension,
+          imageBuffer,
+        });
       res.status(201).json(payload);
     } catch (error) {
       terminalClipboardLogger.error("terminal.clipboard-image.store.failed", {

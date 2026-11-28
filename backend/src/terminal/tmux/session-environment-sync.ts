@@ -1,3 +1,4 @@
+import { configuration } from "@runweave/config-node";
 import type { TerminalSessionSource } from "@runweave/shared/terminal/session";
 import type { TerminalSessionManager } from "../manager/manager";
 import { buildTmuxSessionRuntimeEnvironment } from "../runtime/environment";
@@ -7,6 +8,7 @@ import {
 } from "../runtime/launcher";
 import { isProcessExitCode } from "./internals";
 import type { TmuxService, TmuxTarget } from "./service";
+import { refreshSshAuthSockBridge } from "./ssh-auth-sock";
 
 const TMUX_ENVIRONMENT_SYNC_SOCKET_CONCURRENCY = 2;
 
@@ -17,6 +19,10 @@ export async function syncExistingTmuxSessionEnvironments(
 ): Promise<
   Array<{ terminalSessionId: string; socketPath: string; error: unknown }>
 > {
+  await refreshSshAuthSockBridge(
+    configuration().context.configRoot,
+    env,
+  ).catch(() => undefined);
   const sessionsBySocket = new Map<
     string,
     Array<{

@@ -101,8 +101,13 @@ function runweave(pi) {
       ...extra
     });
   }
+  function isInteractiveTui(ctx) {
+    if (!ctx.hasUI) return false;
+    const mode = ctx.mode;
+    return mode === void 0 || mode === "tui";
+  }
   async function openEditor(ctx) {
-    if (!ctx.hasUI) return;
+    if (!isInteractiveTui(ctx)) return;
     const directory = path2.join(
       "/tmp",
       `rw-pi-${process.getuid?.() ?? "user"}`
@@ -175,7 +180,7 @@ function runweave(pi) {
     await chmod(socketPath, 384);
   }
   pi.on("session_start", async (event, ctx) => {
-    if (!ctx.hasUI) {
+    if (!isInteractiveTui(ctx)) {
       closed = true;
       return;
     }
@@ -199,7 +204,7 @@ function runweave(pi) {
         throw new Error("unsupported");
     } catch {
       closed = true;
-      if (ctx.hasUI)
+      if (isInteractiveTui(ctx))
         ctx.ui.notify(
           "Runweave requires Pi 0.85.1 or a compatible 0.x release",
           "warning"

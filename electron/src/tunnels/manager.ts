@@ -2,24 +2,14 @@ import { refreshRemoteDesktop, stopRemoteDesktop } from "./remote-desktop-owner.
 import { BrowserWindow, Notification } from "electron";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import type {
-  TunnelConfigUpdate,
-  TunnelSnapshot,
-} from "@runweave/shared/tunnels";
-import {
-  desktopStateOwner,
-  desktopStateRoot,
-  writePrivateJson,
-} from "../desktop/local-state.js";
+import type { TunnelConfigUpdate, TunnelSnapshot } from "@runweave/shared/tunnels";
+import { desktopStateOwner, desktopStateRoot, writePrivateJson } from "../desktop/local-state.js";
 import { desktopProxySummaries } from "../browser/profile/network-summary.js";
 import { startSsh, freePort, isSshAuthErrorCode } from "./ssh-process.js";
 import { BrowserChannel } from "./browser-channel.js";
 import { TunnelStore } from "./store.js";
 import { TunnelCredentials } from "./credentials.js";
-import {
-  refreshRemoteAccess,
-  stopRemoteAccess,
-} from "./remote-access-owner.js";
+import { refreshRemoteAccess, stopRemoteAccess } from "./remote-access-owner.js";
 import { createTunnelHost, type Host } from "./host-state.js";
 import { browserRefreshFailure, childState, failure } from "./runtime-state.js";
 
@@ -152,7 +142,7 @@ export class TunnelManager {
       await process.ready;
       if (!this.current(h, generation)) return;
       h.runtime.state = "ready";
-      h.failures = 0;
+      h.readyAt = Date.now();
       this.clearDisconnectNotice(id);
       process.child.once("exit", () => {
         if (this.current(h, generation)) void this.connectionLost(h);
@@ -180,6 +170,8 @@ export class TunnelManager {
     h.retryAt = Date.now() + delays[Math.min(h.failures++, delays.length - 1)]!;
   }
   private async connectionLost(h: Host) {
+    if (h.readyAt > 0 && Date.now() - h.readyAt >= 60_000) h.failures = 0;
+    h.readyAt = 0;
     await this.stopResources(h);
     if (!h.desired) return;
     h.runtime.state = "reconnecting";
@@ -241,6 +233,7 @@ export class TunnelManager {
     if (!h) return;
     this.clearDisconnectNotice(id);
     h.desired = false;
+    h.readyAt = 0;
     h.retryAt = 0;
     await this.stopResources(h);
     h.runtime.state = "disconnected";

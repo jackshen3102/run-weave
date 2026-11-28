@@ -3,6 +3,7 @@ import { CONFIGURATION_FIELDS } from "@runweave/shared/configuration";
 import { accessSync, constants } from "node:fs";
 import path from "node:path";
 import { logger } from "../../logging/index";
+import { INHERITED_OUTER_AGENT_ENV_KEYS } from "../runtime/env";
 import type {
   TmuxLaunchCommand,
   TmuxPaneMetadata,
@@ -189,6 +190,7 @@ export const TMUX_RUNTIME_OPTION_ARGS = [
 ].slice(0, -1);
 export const TMUX_SANITIZE_ENV_ARGS = [
   ...CONFIGURATION_FIELDS.filter((field) => field.sensitive).flatMap((field) => field.environmentKeys),
+  ...INHERITED_OUTER_AGENT_ENV_KEYS,
   "RUNWEAVE_ACCESS_TOKEN",
   "RUNWEAVE_CONFIG_FILE",
   "npm_config_prefix",

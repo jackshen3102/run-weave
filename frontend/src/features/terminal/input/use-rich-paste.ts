@@ -36,6 +36,7 @@ export function useRichPaste(options: {
   threadId: string | null;
   active: boolean;
   sending: boolean;
+  allowLocalFilePaths?: boolean;
   captureText: (
     text: string,
     purpose: Purpose,
@@ -228,7 +229,9 @@ export function useRichPaste(options: {
       purpose: Purpose,
     ) => {
       if (!event.clipboardData) return false;
-      const snapshot = snapshotRichPaste(event.clipboardData);
+      const snapshot = snapshotRichPaste(event.clipboardData, {
+        allowLocalFilePaths: current.current.allowLocalFilePaths,
+      });
       if (!snapshot) return false;
       event.preventDefault();
       event.stopPropagation();

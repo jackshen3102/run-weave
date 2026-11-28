@@ -18,6 +18,7 @@ export interface Host extends RemoteAccessOwner, RemoteDesktopOwner {
   browserRetryAt: number;
   browserFailures: number;
   busy: boolean;
+  readyAt: number;
   retryAt: number;
   failures: number;
 }
@@ -47,6 +48,7 @@ export function createTunnelHost(config: TunnelHostConfig): Host {
     browserRetryAt: 0,
     browserFailures: 0,
     busy: false,
+    readyAt: 0,
     retryAt: 0,
     failures: 0,
     runtime: {

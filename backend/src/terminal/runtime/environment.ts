@@ -1,6 +1,7 @@
 import { scheduledBrowserGroupId } from "@runweave/shared/scheduled-tasks";
 import type { TerminalSessionSource } from "@runweave/shared/terminal/session";
 import { configuration, settingText } from "@runweave/config-node";
+import { getBridgedSshAuthSock } from "../tmux/ssh-auth-sock";
 export const TERMINAL_APP_SERVER_ENV_KEYS = [
   "RUNWEAVE_APP_SERVER_TOKEN",
   "RUNWEAVE_APP_SERVER_URL",
@@ -43,7 +44,9 @@ export function buildTerminalRuntimeEnvironment(
 ): Record<string, string | undefined> {
   const context = configuration().context;
   const appServerEnabled = settingText("appServer.discovery") !== "disabled";
+  const bridgedSshAuthSock = getBridgedSshAuthSock(context.configRoot, env);
   return {
+    ...(bridgedSshAuthSock ? { SSH_AUTH_SOCK: bridgedSshAuthSock } : {}),
     RUNWEAVE_RUNTIME_KIND: context.kind,
     RUNWEAVE_RUNTIME_INSTANCE_ID: context.instanceId,
     RUNWEAVE_RUNTIME_CONFIG_ROOT: context.configRoot,
@@ -84,9 +87,13 @@ export function buildTmuxSessionRuntimeEnvironment(
   env: NodeJS.ProcessEnv = process.env,
 ): Record<string, string | undefined> {
   const terminalEnv = buildTerminalRuntimeEnvironment(identity, env);
-  return Object.fromEntries(
+  const sessionEnv = Object.fromEntries(
     TERMINAL_RUNTIME_ENV_KEYS.filter(
       (key) => key !== "RUNWEAVE_TERMINAL_PANEL_ID",
     ).map((key) => [key, terminalEnv[key]]),
   );
+  if (terminalEnv.SSH_AUTH_SOCK) {
+    sessionEnv.SSH_AUTH_SOCK = terminalEnv.SSH_AUTH_SOCK;
+  }
+  return sessionEnv;
 }

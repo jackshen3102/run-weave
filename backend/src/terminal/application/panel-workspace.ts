@@ -1,3 +1,4 @@
+import { configuration } from "@runweave/config-node";
 import { syncCodexContext } from "./codex-context-sync";
 import { invalidateTerminalInput } from "../runtime/input-admission";
 import { randomUUID } from "node:crypto";
@@ -16,9 +17,12 @@ import {
 import {
   TMUX_AGENT_PREPARE_COMMAND_OPTION,
   TMUX_AGENT_PREPARE_EXIT_OPTION,
+  TMUX_FALLBACK_CWD_OPTION,
+  TMUX_MISSING_CWD_OPTION,
   type TmuxPaneInfo,
   type TmuxService,
 } from "../tmux/service";
+import { refreshSshAuthSockBridge } from "../tmux/ssh-auth-sock";
 import type { TerminalEventService } from "../state/terminal-event-service";
 import { logger } from "../../logging/index";
 import {
@@ -80,6 +84,9 @@ export async function ensureTmuxPanelWorkspace(
   tmuxService: TmuxService,
   terminalEventService?: TerminalEventService,
 ) {
+  void refreshSshAuthSockBridge(configuration().context.configRoot).catch(
+    () => undefined,
+  );
   const target = resolveTmuxTarget(session, tmuxService);
   const panes = await tmuxService.listPanes(target);
   if (panes.length === 0) {
@@ -88,9 +95,19 @@ export async function ensureTmuxPanelWorkspace(
 
   const paneIds = new Set(panes.map((pane) => pane.paneId));
   const existingPanels = terminalSessionManager.listPanels(session.id);
+  const panelsById = new Map(existingPanels.map((panel) => [panel.id, panel]));
   let workspace = terminalSessionManager.getPanelWorkspace(session.id);
   let changed = false;
   const panelsByPaneId = new Map<string, TerminalPanelRecord>();
+  for (const pane of panes) {
+    if (!pane.runweavePanelId) continue;
+    const bound = panelsById.get(pane.runweavePanelId);
+    if (bound && bound.status === "running" && bound.tmuxPaneId !== pane.paneId) {
+      bound.tmuxPaneId = pane.paneId;
+      await terminalSessionManager.upsertPanel(bound);
+      changed = true;
+    }
+  }
   for (const panel of existingPanels) {
     const previous = panelsByPaneId.get(panel.tmuxPaneId);
     if (!previous) {
@@ -138,6 +155,29 @@ export async function ensureTmuxPanelWorkspace(
 
   const livePanelIds: string[] = [];
   for (const pane of panes) {
+    if (
+      pane.missingCwd &&
+      pane.fallbackCwd &&
+      pane.liveCwd &&
+      pane.liveCwd !== pane.fallbackCwd
+    ) {
+      await Promise.all([
+        tmuxService
+          .unsetPaneOption(
+            { ...target, paneId: pane.paneId },
+            TMUX_MISSING_CWD_OPTION,
+          )
+          .catch(() => undefined),
+        tmuxService
+          .unsetPaneOption(
+            { ...target, paneId: pane.paneId },
+            TMUX_FALLBACK_CWD_OPTION,
+          )
+          .catch(() => undefined),
+      ]);
+      pane.missingCwd = null;
+      pane.fallbackCwd = null;
+    }
     const existingPanel = panelsByPaneId.get(pane.paneId);
     if (existingPanel) {
       if (isStalePendingAgentPrepare(pane)) {
@@ -319,17 +359,24 @@ export async function ensureTmuxPanelWorkspace(
       .listPanels(session.id)
       .find((panel) => panel.tmuxPaneId === activePane.paneId)?.id ??
     livePanelIds[0]!;
+  const tmuxWindowLayout =
+    livePanelIds.length > 1
+      ? ((await tmuxService.readWindowLayout(target)) ??
+        workspace?.tmuxWindowLayout)
+      : undefined;
 
   if (
     !workspace ||
     workspace.activePanelId !== activePanelId ||
-    workspace.panelIds.join("\0") !== livePanelIds.join("\0")
+    workspace.panelIds.join("\0") !== livePanelIds.join("\0") ||
+    workspace.tmuxWindowLayout !== tmuxWindowLayout
   ) {
     workspace = await terminalSessionManager.upsertPanelWorkspace({
       terminalSessionId: session.id,
       activePanelId,
       panelIds: livePanelIds,
       renderMode: "tmux-native",
+      ...(tmuxWindowLayout ? { tmuxWindowLayout } : {}),
     });
     changed = true;
   }
@@ -400,7 +447,6 @@ export async function ensureTerminalPanelWorkspace(
       tmuxService,
       tmuxOutputWatcher: options.tmuxOutputWatcher,
     });
-    await terminalSessionManager.clearPanelsForSession(currentSession.id);
     currentSession =
       terminalSessionManager.getSession(currentSession.id) ?? currentSession;
   }

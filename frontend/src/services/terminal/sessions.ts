@@ -8,6 +8,8 @@ import type {
 } from "@runweave/shared/terminal/agent-preparation";
 import type { TerminalStateResponse } from "@runweave/shared/terminal/events";
 import type {
+  CreateTerminalClipboardFileRequest,
+  CreateTerminalClipboardFileResponse,
   CreateTerminalClipboardImageRequest,
   CreateTerminalClipboardImageResponse,
   SendTerminalInputRequest,
@@ -288,6 +290,28 @@ export async function createTerminalSessionClipboardImage(
   return requestJson<CreateTerminalClipboardImageResponse>(
     apiBase,
     `/api/terminal/session/${encodeURIComponent(terminalSessionId)}/clipboard-image`,
+    {
+      signal,
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function createTerminalSessionClipboardFile(
+  apiBase: string,
+  token: string,
+  terminalSessionId: string,
+  payload: CreateTerminalClipboardFileRequest,
+  signal?: AbortSignal,
+): Promise<CreateTerminalClipboardFileResponse> {
+  return requestJson<CreateTerminalClipboardFileResponse>(
+    apiBase,
+    `/api/terminal/session/${encodeURIComponent(terminalSessionId)}/clipboard-file`,
     {
       signal,
       method: "POST",
