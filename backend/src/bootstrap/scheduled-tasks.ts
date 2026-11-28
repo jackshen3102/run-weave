@@ -24,6 +24,7 @@ export async function createScheduledTasks(
     terminalEventService: TerminalEventService;
     terminalStateService: TerminalStateService;
     terminalActivity: TerminalActivityDependencies;
+    tmuxShutdownPolicy: "preserve" | "cleanup";
   },
 ): Promise<ScheduledTaskSubsystem> {
   const paths = resolveScheduledTaskStoragePaths();
@@ -33,6 +34,7 @@ export async function createScheduledTasks(
     databasePath: paths.scheduledTasksDatabaseFile,
     terminalSessionManager: input.terminalSessionManager,
     env: process.env,
+    tmuxShutdownPolicy: input.tmuxShutdownPolicy,
     terminalOptions: {
       ptyService: input.ptyService,
       runtimeRegistry: input.terminalRuntimeRegistry,

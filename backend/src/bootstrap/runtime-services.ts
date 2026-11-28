@@ -361,6 +361,7 @@ async function assembleRuntimeServices(
     terminalEventService,
     terminalStateService,
     terminalActivity,
+    tmuxShutdownPolicy,
   });
   if (shouldScanTmuxOrphans()) {
     await logOrphanedTmuxSessions(terminalSessionManager, tmuxService);

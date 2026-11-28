@@ -8,7 +8,11 @@ import type { TerminalSessionManager } from "../terminal/manager/manager";
 import { logger } from "../logging/index";
 import { createScheduledRunRecord } from "./run-record";
 import { latestOccurrence, nextOccurrences } from "./schedule";
-import type { ScheduledProviderAdapter } from "./providers/types";
+import {
+  isDetachedOnShutdownError,
+  type ScheduledProviderAdapter,
+  type ScheduledProviderRequest,
+} from "./providers/types";
 import type { ScheduledTaskStore } from "./storage/store";
 
 const TICK_MS = 5_000;
@@ -23,13 +27,20 @@ export interface ScheduledTaskRuntimeLimits {
 export class ScheduledTaskRuntime {
   private readonly ownerId = `scheduled:${process.pid}:${randomUUID()}`;
   private readonly active = new Map<string, AbortController>();
+  private readonly shutdownControllers = new Map<string, AbortController>();
+  private readonly restartSafeRuns = new Set<string>();
   private readonly executions = new Map<string, Promise<void>>();
   private timer: NodeJS.Timeout | null = null;
   private pass: Promise<void> | null = null;
   private disposed = false;
   readonly maintenance = new ServerMaintenance(
-    async () => { await this.pass; },
-    () => [...this.executions.keys()].map(runId => ({ runId, reason: "service-owned execution" })),
+    async () => {
+      await this.pass;
+    },
+    () =>
+      [...this.executions.keys()]
+        .filter((runId) => !this.restartSafeRuns.has(runId))
+        .map((runId) => ({ runId, reason: "service-owned execution" })),
     () => this.wake(),
   );
 
@@ -44,7 +55,11 @@ export class ScheduledTaskRuntime {
   ) {}
 
   async initialize(): Promise<void> {
-    await this.recoverAbandonedRuns();
+    await this.store.recoverInterruptedRuns(
+      new Date().toISOString(),
+      this.ownerId,
+      this.enabled,
+    );
   }
 
   start(): void {
@@ -74,7 +89,10 @@ export class ScheduledTaskRuntime {
       runId,
       new Date().toISOString(),
     );
-    if (result.status === "stopping") this.active.get(runId)?.abort();
+    if (result.status === "stopping") {
+      this.restartSafeRuns.delete(runId);
+      this.active.get(runId)?.abort();
+    }
     return result;
   }
 
@@ -84,8 +102,34 @@ export class ScheduledTaskRuntime {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     await this.pass;
-    for (const controller of this.active.values()) controller.abort();
+    for (const [runId, shutdownController] of this.shutdownControllers) {
+      shutdownController.abort();
+      if (!this.restartSafeRuns.has(runId)) {
+        this.active.get(runId)?.abort();
+      }
+    }
+    for (const [runId, controller] of this.active) {
+      if (!this.restartSafeRuns.has(runId)) {
+        controller.abort();
+      }
+    }
     await Promise.allSettled(this.executions.values());
+  }
+
+  private launchExecution(run: ScheduledRun, reattached = false): void {
+    const execution = this.execute(run, reattached)
+      .catch((error) => {
+        logger.warn("scheduled-tasks.execution.failed", {
+          component: "scheduled-tasks",
+          runId: run.id,
+          error,
+        });
+      })
+      .finally(() => {
+        this.executions.delete(run.id);
+        this.wake();
+      });
+    this.executions.set(run.id, execution);
   }
 
   private async runPass(): Promise<void> {
@@ -93,13 +137,19 @@ export class ScheduledTaskRuntime {
     await this.recoverAbandonedRuns();
     // A competing Backend or terminal takeover can persist a stop request.
     for (const [runId, controller] of this.active) {
-      if ((await this.store.getRun(runId))?.status === "stopping")
+      if ((await this.store.getRun(runId))?.status === "stopping") {
+        this.restartSafeRuns.delete(runId);
         controller.abort();
+      }
     }
     await this.store.advanceContinuations(new Date().toISOString());
     await this.materializeDue(new Date());
     const limit = this.limits.maxConcurrentRuns ?? 4;
-    while (!this.disposed && !this.maintenance.paused && this.executions.size < limit) {
+    while (
+      !this.disposed &&
+      !this.maintenance.paused &&
+      this.executions.size < limit
+    ) {
       const run = await this.store.claimNextRun(
         this.ownerId,
         new Date().toISOString(),
@@ -118,26 +168,23 @@ export class ScheduledTaskRuntime {
         });
         return;
       }
-      const execution = this.execute(run)
-        .catch((error) => {
-          logger.warn("scheduled-tasks.execution.failed", {
-            component: "scheduled-tasks",
-            runId: run.id,
-            error,
-          });
-        })
-        .finally(() => {
-          this.executions.delete(run.id);
-          this.wake();
-        });
-      this.executions.set(run.id, execution);
+      this.launchExecution(run, false);
     }
   }
 
   private async recoverAbandonedRuns(): Promise<void> {
+    if (!this.disposed && this.enabled) {
+      const adopted = await this.store.adoptRestartableRuns(this.ownerId);
+      for (const run of adopted) {
+        if (this.disposed) return;
+        if (this.executions.has(run.id)) continue;
+        this.launchExecution(run, true);
+      }
+    }
     await this.store.recoverInterruptedRuns(
       new Date().toISOString(),
       this.ownerId,
+      false,
     );
   }
 
@@ -234,44 +281,118 @@ export class ScheduledTaskRuntime {
     }
   }
 
-  private async execute(initial: ScheduledRun): Promise<void> {
+  private resolveProvider(
+    initial: ScheduledRun,
+  ): ScheduledProviderAdapter | undefined {
+    let provider = this.providers.get(initial.snapshot.provider);
+    if (!provider) return undefined;
+    if (
+      initial.snapshot.provider === "codex" &&
+      initial.snapshot.executionPolicy === "full-access" &&
+      !initial.snapshot.origin &&
+      this.terminalProvider
+    ) {
+      provider = this.terminalProvider;
+    }
+    if (
+      initial.snapshot.provider === "codex" &&
+      initial.snapshot.origin?.kind === "quick-input" &&
+      initial.snapshot.origin.backgroundRuntime === "terminal" &&
+      this.quickInputTerminalProvider
+    ) {
+      provider = this.quickInputTerminalProvider;
+    }
+    return provider;
+  }
+
+  private async execute(
+    initial: ScheduledRun,
+    reattached = false,
+  ): Promise<void> {
     const controller = new AbortController();
+    const shutdownController = new AbortController();
     this.active.set(initial.id, controller);
+    this.shutdownControllers.set(initial.id, shutdownController);
+    if (
+      reattached &&
+      initial.executionLease?.survivesRestart &&
+      initial.status !== "stopping"
+    ) {
+      this.restartSafeRuns.add(initial.id);
+    }
+    if (reattached && initial.status === "stopping") {
+      controller.abort();
+    }
+    if (this.disposed) {
+      shutdownController.abort();
+      if (!this.restartSafeRuns.has(initial.id)) {
+        controller.abort();
+      }
+    }
     const executionStarted = Date.now();
     try {
-      const cwd = await validateExecutionContext(initial, this.terminalSessionManager, !initial.threadRef);
-      let provider = this.providers.get(initial.snapshot.provider);
+      const cwd = await validateExecutionContext(
+        initial,
+        this.terminalSessionManager,
+        !initial.threadRef && !reattached,
+      );
+      const provider = this.resolveProvider(initial);
       if (!provider) throw new Error("provider_unavailable");
-      if (initial.snapshot.provider === "codex" && initial.snapshot.executionPolicy === "full-access" &&
-          !initial.snapshot.origin && this.terminalProvider) provider = this.terminalProvider;
-      if (
-        initial.snapshot.provider === "codex" &&
-        initial.snapshot.origin?.kind === "quick-input" &&
-        initial.snapshot.origin.backgroundRuntime === "terminal" &&
-        this.quickInputTerminalProvider
-      ) {
-        provider = this.quickInputTerminalProvider;
-      }
       const budget = initial.executionBudget ?? this.limits;
-      const remainingMs =
-        budget.timeoutMs - (initial.continuation?.activeMs ?? 0);
-      const remainingBytes =
-        budget.maxOutputBytes - Number(initial.outputCursor ?? 0);
-      if (remainingMs <= 0) throw new Error("provider_timeout");
+      const persistedOutputBytes = Number(initial.outputCursor ?? 0);
+      const remainingMs = reattached
+        ? Math.max(
+            1,
+            (initial.executionLease?.deadlineAt ??
+              executionStarted + budget.timeoutMs) - executionStarted,
+          )
+        : budget.timeoutMs - (initial.continuation?.activeMs ?? 0);
+      const remainingBytes = budget.maxOutputBytes - persistedOutputBytes;
+      if (!reattached && remainingMs <= 0) throw new Error("provider_timeout");
       if (remainingBytes <= 0)
         throw new Error("provider_output_limit_exceeded");
-      const resuming = Boolean(initial.threadRef && initial.continuation);
-      const previous = !resuming && initial.trigger === "scheduled" && !initial.snapshot.origin &&
-        initial.snapshot.schedule.kind !== "once" ? await this.store.previousFinishedRun(initial.id) : null;
-      const result = await provider.run({
+      const resuming = Boolean(!reattached && initial.threadRef && initial.continuation);
+      const previous =
+        !reattached &&
+        !resuming &&
+        initial.trigger === "scheduled" &&
+        !initial.snapshot.origin &&
+        initial.snapshot.schedule.kind !== "once"
+          ? await this.store.previousFinishedRun(initial.id)
+          : null;
+      let initialOutputText: string | undefined;
+      if (
+        reattached &&
+        initial.executionLease?.kind === "quick-input-terminal" &&
+        persistedOutputBytes > 0
+      ) {
+        initialOutputText = (
+          await this.store.readOutput(initial.id, 0, budget.maxOutputBytes)
+        ).text;
+      }
+      const request: ScheduledProviderRequest = {
         runId: initial.id,
-        source: { type: "scheduled-task", taskId: initial.taskId, runId: initial.id },
+        ...(initial.activeAttemptId
+          ? { attemptId: initial.activeAttemptId }
+          : {}),
+        source: {
+          type: "scheduled-task",
+          taskId: initial.taskId,
+          runId: initial.id,
+        },
         name: initial.snapshot.name,
-        projectId: initial.executionContext.kind === "project" ? initial.executionContext.projectId : undefined,
+        projectId:
+          initial.executionContext.kind === "project"
+            ? initial.executionContext.projectId
+            : undefined,
         prompt: resuming
           ? continuationPrompt(initial)
           : previousBlockerPrompt(initial, previous),
-        ...(resuming ? { resumeThreadId: initial.threadRef!.threadId } : {}),
+        ...(resuming
+          ? { resumeThreadId: initial.threadRef!.threadId }
+          : reattached && initial.threadRef?.threadId
+            ? { resumeThreadId: initial.threadRef.threadId }
+            : {}),
         workingDirectory: cwd,
         model: initial.snapshot.model,
         effort: initial.snapshot.effort,
@@ -279,9 +400,20 @@ export class ScheduledTaskRuntime {
         continuationPolicy: initial.snapshot.continuationPolicy,
         maxOutputBytes: remainingBytes,
         maxWallTimeMs: remainingMs,
+        initialOutputBytes: persistedOutputBytes,
+        ...(initialOutputText !== undefined ? { initialOutputText } : {}),
         signal: controller.signal,
+        shutdownSignal: shutdownController.signal,
         onSpawn: async (pid) => {
           await this.store.setRunOwnerPid(initial.id, this.ownerId, pid);
+        },
+        onLease: async (lease) => {
+          await this.store.setRunExecutionLease(initial.id, this.ownerId, lease);
+          if (lease.survivesRestart && !controller.signal.aborted) {
+            this.restartSafeRuns.add(initial.id);
+          } else {
+            this.restartSafeRuns.delete(initial.id);
+          }
         },
         onOutput: (text) =>
           this.store.appendOutput(initial.id, text, budget.maxOutputBytes),
@@ -291,8 +423,19 @@ export class ScheduledTaskRuntime {
         onTerminalRetained: async (binding) => {
           await this.store.putBinding(initial.id, binding);
         },
-      });
-      if (resuming && result.threadId !== initial.threadRef!.threadId)
+      };
+      const result = reattached
+        ? await (async () => {
+            if (!initial.executionLease || !provider.reattach) {
+              throw new Error("interrupted");
+            }
+            return await provider.reattach(request, initial.executionLease);
+          })()
+        : await provider.run(request);
+      if (
+        (resuming || (reattached && initial.threadRef)) &&
+        result.threadId !== initial.threadRef!.threadId
+      )
         throw new Error("provider_thread_mismatch");
       await this.store.setRunThread(initial.id, this.ownerId, result.threadId);
       await this.store.finishExecution(initial.id, this.ownerId, {
@@ -312,19 +455,29 @@ export class ScheduledTaskRuntime {
               },
       });
     } catch (error) {
-      if (error instanceof Error && error.message === "provider_stop_unconfirmed") {
+      if (isDetachedOnShutdownError(error)) {
+        return;
+      }
+      if (
+        error instanceof Error &&
+        error.message === "provider_stop_unconfirmed"
+      ) {
         // The original terminal still owns live work. Keep this task busy and
         // stopping; neither report cancellation nor admit another execution.
         await this.store.requestRunStop(initial.id, new Date().toISOString());
         logger.warn("scheduled-tasks.execution.stop-unconfirmed", {
-          component: "scheduled-tasks", runId: initial.id, error,
+          component: "scheduled-tasks",
+          runId: initial.id,
+          error,
         });
         return;
       }
       const code = controller.signal.aborted
         ? "cancelled"
         : error instanceof Error
-          ? ("code" in error ? String(error.code) : error.message)
+          ? "code" in error
+            ? String(error.code)
+            : error.message
           : "provider_failed";
       await this.store.finishExecution(initial.id, this.ownerId, {
         finishedAt: new Date().toISOString(),
@@ -340,6 +493,8 @@ export class ScheduledTaskRuntime {
       });
     } finally {
       this.active.delete(initial.id);
+      this.shutdownControllers.delete(initial.id);
+      this.restartSafeRuns.delete(initial.id);
     }
   }
 }
@@ -376,6 +531,8 @@ function providerErrorMessage(code: string): string {
       return "Agent 异常退出，请展开输出检查认证、配置或 CLI 错误。";
     case "execution_policy_unavailable":
       return "当前 Codex 不支持自动审批，请更新 Codex 或选择仅沙箱执行。";
+    case "interrupted":
+      return "Backend stopped before execution completion could be confirmed; the prompt was not replayed";
     case "cancelled":
     case "provider_cancelled":
       return "The scheduled run was cancelled";

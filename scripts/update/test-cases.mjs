@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { guardCases } from "./guard-cases.mjs";
 import {
   BETA_UPDATE_BUILDER_CONFIG,
   APP_SERVER_SKIP_REASON_EXPLICIT,
@@ -508,10 +509,11 @@ const cases = [
       assert.match(updated, /AUTH_PASSWORD=secret/);
     },
   },
+  ...guardCases,
 ];
 
 for (const testCase of cases) {
-  testCase.run();
+  await testCase.run();
   console.log(`[runweave-update:test] PASS ${testCase.name}`);
 }
 

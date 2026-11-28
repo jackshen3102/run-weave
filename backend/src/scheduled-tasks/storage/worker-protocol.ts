@@ -1,5 +1,6 @@
 import type { ScheduledExecutionResult } from "./execution";
 import type {
+  ScheduledExecutionLease,
   ScheduledRun,
   ScheduledRunAttempt,
   ScheduledTask,
@@ -15,6 +16,18 @@ export type ScheduledTaskWorkerCommand =
       runId: string;
       ownerId: string;
       threadId: string;
+    }
+  | {
+      id: number;
+      op: "set-run-execution-lease";
+      runId: string;
+      ownerId: string;
+      executionLease: ScheduledExecutionLease | null;
+    }
+  | {
+      id: number;
+      op: "adopt-restartable-runs";
+      currentOwnerId: string;
     }
   | {
       id: number;
@@ -114,6 +127,7 @@ export type ScheduledTaskWorkerCommand =
       op: "recover-interrupted-runs";
       now: string;
       currentOwnerId: string;
+      preserveRestartable?: boolean;
     }
   | { id: number; op: "request-run-stop"; runId: string; now: string }
   | {

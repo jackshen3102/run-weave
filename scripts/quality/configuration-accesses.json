@@ -9110,30 +9110,6 @@
     "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；readFile(path.join(root, relativePath))"
   },
   {
-    "file": "scripts/background-command-worker/job-store.mjs",
-    "kind": "file-io",
-    "expression": "fs.readFile(file)",
-    "count": 3,
-    "category": "runtime-state",
-    "reason": "读取独立更新 job 的私有记录，不作为 settings.yaml 配置来源。"
-  },
-  {
-    "file": "scripts/background-command-worker/job-store.mjs",
-    "kind": "file-io",
-    "expression": "handle.writeFile(`${JSON.stringify({ ...event, runId, ownerNonce })}\\n`)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "追加独立更新 job 的有序事件，不作为 settings.yaml 配置来源。"
-  },
-  {
-    "file": "scripts/background-command-worker/job-store.mjs",
-    "kind": "file-io",
-    "expression": "handle.writeFile(`${JSON.stringify(value)}\\n`)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "写入独立更新 job 的私有状态，不作为 settings.yaml 配置来源。"
-  },
-  {
     "file": "scripts/beta/index.mjs",
     "kind": "environment-forward",
     "expression": "...env",
@@ -14487,5 +14463,37 @@
     "count": 1,
     "category": "test",
     "reason": "隔离验证 fixture 的进程参数或证据文件；writeFile(path.join(root, \"README.md\"))"
+  },
+  {
+    "file": "scripts/update/guard-cases.mjs",
+    "kind": "environment",
+    "expression": "process.env.ELECTRON_RUN_AS_NODE",
+    "count": 4,
+    "category": "test",
+    "reason": "更新器回归测试验证桌面启动环境会剥离继承的 ELECTRON_RUN_AS_NODE 变量。"
+  },
+  {
+    "file": "scripts/update/guard-cases.mjs",
+    "kind": "environment",
+    "expression": "process.env.FRONTEND_DIST_DIR",
+    "count": 4,
+    "category": "test",
+    "reason": "更新器回归测试验证桌面启动环境会剥离继承的 FRONTEND_DIST_DIR 变量。"
+  },
+  {
+    "file": "scripts/update/guard-cases.mjs",
+    "kind": "environment",
+    "expression": "process.env.npm_config_user_agent",
+    "count": 4,
+    "category": "test",
+    "reason": "更新器回归测试验证桌面启动环境会剥离继承的 npm_* 环境变量。"
+  },
+  {
+    "file": "scripts/update/guard-cases.mjs",
+    "kind": "file-io",
+    "expression": "fs.writeFile(lockPath)",
+    "count": 1,
+    "category": "test",
+    "reason": "更新器回归测试在临时目录写入过期锁文件，用于验证死锁进程自动回收。"
   }
 ]
