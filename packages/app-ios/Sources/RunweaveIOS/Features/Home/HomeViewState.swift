@@ -10,6 +10,7 @@ final class HomeViewState: ObservableObject {
     let cwd: String
     let conversationKey: String?
     let state: TerminalState
+    let programStatus: TerminalProgramStatus?
     let status: String
     let displayStatus: String
     let unread: Bool
@@ -23,6 +24,7 @@ final class HomeViewState: ObservableObject {
   private struct Snapshot: Equatable {
     let groups: [Group]
     let members: [Member]
+    let attentionSlots: [AttentionSlot]
     let order: [String]
     let retainedIDs: [String]
     let bells: [String]
@@ -75,9 +77,10 @@ final class HomeViewState: ObservableObject {
       },
       members: (overview?.sessions ?? []).map {
         Member(id: $0.id, projectID: $0.projectId, cwd: $0.cwd, conversationKey: $0.conversationKey,
-          state: $0.terminalState, status: $0.status, displayStatus: $0.displayStatus,
-          unread: $0.hasUnreadCompletion, pinnedAt: $0.pinnedAt)
+          state: $0.terminalState, programStatus: $0.programStatus, status: $0.status,
+          displayStatus: $0.displayStatus, unread: $0.hasUnreadCompletion, pinnedAt: $0.pinnedAt)
       },
+      attentionSlots: session.attentionSnapshot?.slots ?? [],
       order: session.attentionRetention.orderedIDs,
       retainedIDs: session.attentionRetention.retainedUntil.keys.sorted(),
       bells: session.bellMarkers.sorted(), hasOverview: overview != nil, loading: session.loading)

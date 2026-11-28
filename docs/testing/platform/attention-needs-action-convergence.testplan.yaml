@@ -61,15 +61,15 @@ cases:
       - 向两个终端输出包含 `PermissionRequest`、`Allow command?`、`blocked`、`error` 的普通文本并保持静默；读取 `/api/attention/slots`，确认零条 `needs_action`、`blocked` 或 `failed` 槽位产生。
 
   - id: ATTNCONV-006
-    name: 原生 iOS 首页置顶展示待处理状态并支持直达目标面板或回复辅助
+    name: 原生 iOS 首页按项目与 worktree 固定顺序展示待处理标识并支持直达目标面板或回复辅助
     required: true
     description: >
-      验证原生 iOS 首页在「关注」中优先显示待答终端，其后直接显示运行中终端，点击 Codex 待答可进入对应回复辅助。
+      验证原生 iOS 首页在「关注」中直接展示待答终端与运行中终端，按项目与 worktree 分组保持固定顺序而不按状态重排，输入切换为运行中不改变位置，点击 Codex 待答可进入对应回复辅助。
     preconditions:
       - iOS 模拟器运行候选 Debug App 并登录测试 Backend，存在一个 Codex 待答终端与两个正常 `working` 终端。
     steps:
-      - 使用 `$toolkit:agent-device` 查看首页；确认「关注」直接显示两个运行中终端，待答终端带有待处理标识并排在它们之前。
-      - 点击待答终端的快捷处理入口；确认进入绑定同一终端与面板的回复辅助页面。
+      - 使用 `$toolkit:agent-device` 查看首页；确认「关注」直接显示待答终端（带待处理标识）与两个运行中终端，顺序遵循所属项目与 worktree 分组，不因 `needs_action` 或 `working` 状态重排。
+      - 点击待答终端进入绑定同一终端与面板的回复辅助页面并提交回复，返回首页确认该终端转为运行中后仍保持在「关注」原位置，未被下沉到底部。
 
   - id: ATTNCONV-007
     name: AGY ask_question 投影为需回答并在继续执行后清除
