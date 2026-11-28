@@ -2,7 +2,7 @@
 import datetime as dt
 import json
 import subprocess
-from job_state import Failure, date, require, stamp, today
+from job_state import Failure, date, provider_enabled, require, stamp, today
 
 
 def reconcile(state):
@@ -28,8 +28,9 @@ def reconcile(state):
                 and value["from"] == start.isoformat() and value["to"] == end.isoformat(), "LOCAL_LOOKBACK_IDENTITY_CHANGED")
         fingerprints = {item["day"]: item["sources"] for item in value["days"]}
         for day in days:
-            sources = fingerprints[day]
-            require(len(sources) == len(providers) and {item["provider"] for item in sources} == set(providers), "LOCAL_LOOKBACK_INCOMPLETE")
+            expected_providers = [p for p in providers if provider_enabled(c, p, day)]
+            sources = [item for item in fingerprints[day] if item["provider"] in expected_providers]
+            require(len(sources) == len(expected_providers) and {item["provider"] for item in sources} == set(expected_providers), "LOCAL_LOOKBACK_INCOMPLETE")
             old = state.data["days"][day]
             for source in sources:
                 scope = "agent:" + c["producerId"] + ":" + source["provider"]

@@ -83,8 +83,19 @@ def exact(value, required, optional=()):
     require(isinstance(value, dict) and set(required) <= set(value) and not set(value) - set(required) - set(optional), "INVALID_CONFIG_FIELDS")
 
 
+LOCAL_AGENT_PROVIDERS = ("codex", "pi", "claude", "trae", "agy")
+
+
 def scope(value):
     require(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,120}", value), "INVALID_SCOPE")
+
+
+def provider_effective_from(c, provider):
+    return c["sources"]["localAgent"].get("providerEffectiveFrom", {}).get(provider, c["startDate"])
+
+
+def provider_enabled(c, provider, day=None):
+    return provider in c["sources"]["localAgent"]["providers"] and (day is None or day >= provider_effective_from(c, provider))
 
 
 def config(path):
@@ -96,8 +107,17 @@ def config(path):
     date(c["startDate"])
     exact(c["sources"], {"localAgent", "feishu"}, {"browser", "screen", "materials"})
     local, feishu = c["sources"]["localAgent"], c["sources"]["feishu"]
-    exact(local, {"providers"}, {"home"})
-    require(isinstance(local["providers"], list) and all(p in ("codex", "pi", "claude", "trae") for p in local["providers"]) and len(set(local["providers"])) == len(local["providers"]), "INVALID_PROVIDERS")
+    exact(local, {"providers"}, {"home", "providerEffectiveFrom"})
+    require(isinstance(local["providers"], list) and all(p in LOCAL_AGENT_PROVIDERS for p in local["providers"]) and len(set(local["providers"])) == len(local["providers"]), "INVALID_PROVIDERS")
+    if "providerEffectiveFrom" in local:
+        eff = local["providerEffectiveFrom"]
+        require(isinstance(eff, dict) and set(eff) <= set(local["providers"]), "INVALID_PROVIDER_EFFECTIVE_FROM")
+        for day_value in eff.values():
+            require(isinstance(day_value, str), "INVALID_PROVIDER_EFFECTIVE_FROM")
+            date(day_value)
+            require(day_value >= c["startDate"], "PROVIDER_BEFORE_JOB_START")
+        if not eff:
+            local.pop("providerEffectiveFrom")
     exact(feishu, {"enabled", "channels"}, {"accountScope"})
     require(type(feishu["enabled"]) is bool and feishu["channels"] == "messages", "MESSAGES_ONLY")
     if feishu["enabled"]:
@@ -143,7 +163,7 @@ def config(path):
     else:
         exact(materials, {"enabled"})
         c["sources"].pop("materials", None)
-    require(local["providers"] or feishu["enabled"] or (browser["enabled"] and browser["effectiveFrom"] == c["startDate"]) or (materials["enabled"] and materials["effectiveFrom"] == c["startDate"]), "NO_ENABLED_SOURCE_FOR_START_DATE")
+    require(any(provider_enabled(c, p, c["startDate"]) for p in local["providers"]) or feishu["enabled"] or (browser["enabled"] and browser["effectiveFrom"] == c["startDate"]) or (materials["enabled"] and materials["effectiveFrom"] == c["startDate"]), "NO_ENABLED_SOURCE_FOR_START_DATE")
     require(isinstance(c["collectorArgv"], list) and c["collectorArgv"] and all(isinstance(v, str) and v and "\0" not in v for v in c["collectorArgv"]), "INVALID_COLLECTOR_ARGV")
     exact(c["suiji"], {"configPath", "tokenFile", "autoPublish"})
     require(type(c["suiji"]["autoPublish"]) is bool, "INVALID_AUTO_PUBLISH")
@@ -179,7 +199,7 @@ def binding(c):
 
 
 def scopes(c, day=None):
-    values = ["agent:" + c["producerId"] + ":" + p for p in c["sources"]["localAgent"]["providers"]]
+    values = ["agent:" + c["producerId"] + ":" + p for p in c["sources"]["localAgent"]["providers"] if provider_enabled(c, p, day)]
     if c["sources"]["feishu"]["enabled"]:
         values.append("feishu:" + c["sources"]["feishu"]["accountScope"] + ":messages")
     if browser_enabled(c, day):
@@ -279,22 +299,38 @@ def migrate_sources(state, current_path, next_path, dry_run):
         require(journal["configPath"] == target and journal["newConfig"] == next_c, "MIGRATION_TARGET_CHANGED")
         require(state.data["binding"] in (journal["oldBinding"], journal["newState"]["binding"]) and state.c in (journal["oldConfig"], journal["newConfig"]), "MIGRATION_IDENTITY_CHANGED")
     else:
-        added = [name for name, enabled in (("browser", browser_enabled), ("screen", screen_enabled), ("materials", materials_enabled)) if enabled(next_c) and not enabled(state.c)]
-        require(len(added) == 1, "ADDITIVE_SOURCE_MIGRATION_ONLY")
-        source = added[0]
+        added_channels = [name for name, enabled in (("browser", browser_enabled), ("screen", screen_enabled), ("materials", materials_enabled)) if enabled(next_c) and not enabled(state.c)]
+        old_providers = state.c["sources"]["localAgent"]["providers"]
+        new_providers = next_c["sources"]["localAgent"]["providers"]
+        added_providers = [p for p in new_providers if p not in old_providers]
+        removed_providers = [p for p in old_providers if p not in new_providers]
+        require(not removed_providers and len(added_channels) + len(added_providers) == 1, "ADDITIVE_SOURCE_MIGRATION_ONLY")
         old_base, new_base = copy.deepcopy(state.c), copy.deepcopy(next_c)
-        new_base["sources"].pop(source)
+        if added_channels:
+            source = added_channels[0]
+            new_base["sources"].pop(source)
+            effective = next_c["sources"][source]["effectiveFrom"]
+        else:
+            provider = added_providers[0]
+            source = "agent-" + provider
+            new_local = new_base["sources"]["localAgent"]
+            new_local["providers"] = [p for p in new_local["providers"] if p != provider]
+            if "providerEffectiveFrom" in new_local:
+                new_local["providerEffectiveFrom"].pop(provider, None)
+                if not new_local["providerEffectiveFrom"]:
+                    new_local.pop("providerEffectiveFrom")
+            effective = provider_effective_from(next_c, provider)
         require(old_base == new_base, "MIGRATION_MAY_ONLY_ADD_ONE_SOURCE")
         require(not state.data.get("active") and all(b["phase"] == "confirmed" for b in state.data["batches"].values()), "ACTIVE_OR_PENDING_BATCH: recover it before migration")
         updated = copy.deepcopy(state.data)
         updated["binding"] = binding(next_c)
-        effective = next_c["sources"][source]["effectiveFrom"]
         affected = [d for d in updated["days"] if d >= effective]
         for day in affected:
             updated["days"][day]["complete"] = False
-        journal = {"source": source, "configPath": target, "oldConfig": state.c, "newConfig": next_c, "oldBinding": state.data["binding"], "newState": updated, "affectedDays": affected}
+        journal = {"source": source, "effectiveFrom": effective, "configPath": target, "oldConfig": state.c, "newConfig": next_c, "oldBinding": state.data["binding"], "newState": updated, "affectedDays": affected}
     source = journal.get("source", "browser")
-    result = {"dryRun": dry_run, "effectiveFrom": next_c["sources"][source]["effectiveFrom"], "affectedDays": journal["affectedDays"], "oldBinding": journal["oldBinding"], "newBinding": journal["newState"]["binding"]}
+    effective_from = journal.get("effectiveFrom") or next_c["sources"][source]["effectiveFrom"]
+    result = {"dryRun": dry_run, "effectiveFrom": effective_from, "affectedDays": journal["affectedDays"], "oldBinding": journal["oldBinding"], "newBinding": journal["newState"]["binding"]}
     if dry_run:
         return result
     if not journal_path.exists():
