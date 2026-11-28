@@ -40,7 +40,7 @@
 
 Mac 的 feishu 改为 `{"enabled":true,"channels":"messages","accountScope":"固定的本人账号范围ID"}`。首次验证过的本人 openId 保存到状态，以后账号变化拒绝继续；别把飞书配置复制到 devbox。来源开关、首次日期、机器身份和随记目标被状态绑定，变更会拒绝静默继续；迁移需保留原状态、事项映射和 outbox，不能通过换 ID 来重试。
 
-`home` 指定时忽略继承的 provider HOME 环境变量；省略时沿用本机原生目录。`providers` 明确列出实际需要采集的 Codex/Pi/Claude/Trae，未启用来源不产生不可用回执。
+`home` 指定时忽略继承的 provider HOME 环境变量；省略时沿用本机原生目录。`providers` 明确列出实际需要采集的 Codex/Pi/Claude/Trae/AGY，未启用来源不产生不可用回执。已有任务增量追加新 provider（例如 `agy`）时，先在随记服务端登记对应 `agent:<producerId>:<provider>` 来源及 `effectiveFrom`，再在新配置中追加该 provider 及可选 `sources.localAgent.providerEffectiveFrom`（默认 `startDate`），并通过 `job.py migrate-sources --config <旧配置> --next-config <新配置> --dry-run` 核对后应用，保留原历史状态与事项映射。
 
 ## 旧浏览来源迁移
 

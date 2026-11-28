@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import uuid
 
 sys.dont_write_bytecode = True
-from job_state import Failure, State, config, date, digest, directory, process_identity, read, require, scopes, stamp, window, write, browser_enabled, screen_enabled, materials_enabled, migrate_sources
+from job_state import Failure, State, config, date, digest, directory, process_identity, provider_effective_from, provider_enabled, read, require, scopes, stamp, window, write, browser_enabled, screen_enabled, materials_enabled, migrate_sources
 import job_isolation
 import job_facts
 import job_screen
@@ -46,7 +46,13 @@ def adapter_receipts(c, day, rows, receipts, errors):
         if actual["status"] != "complete" and not errors.get(scope):
             errors[scope] = ["SOURCE_" + actual["status"].upper()]
         selected = [r for r in rows if r["day"] == day and r["ref"]["sourceScope"] == scope]
-        effective = c["sources"]["screen"]["effectiveFrom"] if scope.startswith("screen:") else c["startDate"]
+        effective = (
+            c["sources"]["screen"]["effectiveFrom"]
+            if scope.startswith("screen:")
+            else provider_effective_from(c, scope.rsplit(":", 1)[-1])
+            if scope.startswith("agent:")
+            else c["startDate"]
+        )
         args = ("work", scope, actual["from"], actual["to"], effective, actual["collectedAt"])
         try:
             items = [{"id": r["anchor"] + ":" + r["role"] if r["ref"]["channel"] == "local-agent" else r["id"],
@@ -72,6 +78,8 @@ def collect(state, path, meta):
         receipts, errors = [], {}
         local = c["sources"]["localAgent"]
         for provider in local["providers"]:
+            if not provider_enabled(c, provider, day):
+                continue
             bundle = day_root / ("agent-" + provider)
             scope = "agent:" + c["producerId"] + ":" + provider
             argv = c["collectorArgv"] + ["collect", "--from", day, "--to", day, "--timezone", c["timeZone"], "--out", str(bundle), "--providers", provider, "--machine-id", c["producerId"]]
