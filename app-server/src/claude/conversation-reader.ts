@@ -2,13 +2,20 @@ import path from "node:path";
 import { formatThreadPreviewText, type AppServerThreadDetail, type AppServerThreadRef } from "@runweave/shared/app-server-events";
 import type { ConversationMessage, ConversationTurn } from "@runweave/shared/terminal/conversation";
 import { ConversationReadError } from "../agents/conversation-source.js";
+import { TurnActionsCollector } from "../agents/turn-actions.js";
 import { asRecord, readString } from "../codex/helpers.js";
 import type { ClaudeSessionReader } from "./session-reader.js";
 
 type Thread = Pick<AppServerThreadRef, "agent" | "threadId"> & Partial<Pick<AppServerThreadRef, "cwd">>;
 type PreservedSegment = { head: string; tail: string; anchor: string };
+type ClaudeToolUse = { id: string; name: string; input: Record<string, unknown> | null };
+type ClaudeToolResult = { toolUseId: string; isError: boolean; text: string };
 type Node = { id: string; parent: string | null; type: string; message?: ConversationMessage; userInput?: boolean;
-  compactBoundary?: boolean; compactSummary?: boolean; preserved?: PreservedSegment | null };
+  compactBoundary?: boolean; compactSummary?: boolean; preserved?: PreservedSegment | null;
+  toolUses?: ClaudeToolUse[]; toolResults?: ClaudeToolResult[] };
+
+const CLAUDE_EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+const CLAUDE_READ_TOOLS = new Set(["Read", "Glob", "Grep"]);
 
 /** Read-only native Claude projection. Text/stop_reason never establish a settled lifecycle. */
 export class ClaudeConversationReader {
@@ -18,12 +25,18 @@ export class ClaudeConversationReader {
     return this.sessions.isUnchanged(threadId, signature);
   }
 
-  async read(thread: Thread, signal?: AbortSignal) {
+  async read(
+    thread: Thread,
+    signal?: AbortSignal,
+    options?: { includeActions?: boolean },
+  ) {
     if (thread.agent !== "claude") return null;
+    const includeActions = options?.includeActions === true;
     const nodes = new Map<string, Node>();
     let leaf: string | null = null;
     let valid = false;
     let partial = false;
+    let detectedCwd: string | null = thread.cwd ?? null;
     const result = await this.sessions.scan(thread.threadId, (record) => {
       const sessionId = readString(record.sessionId);
       if (sessionId && sessionId !== thread.threadId) {
@@ -52,6 +65,7 @@ export class ClaudeConversationReader {
       if (thread.cwd && (!cwd || !path.isAbsolute(cwd) || path.resolve(cwd) !== path.resolve(thread.cwd))) {
         throw new ConversationReadError(409, "CLAUDE_SESSION_MISMATCH", "Claude 会话工作目录不匹配");
       }
+      if (!detectedCwd && cwd) detectedCwd = cwd;
       valid = true;
       // Native compaction can point logicalParentUuid at an unpersisted command
       // node. Preserve its explicit retained segment for verified graph repair,
@@ -64,6 +78,35 @@ export class ClaudeConversationReader {
         compactBoundary, compactSummary: record.isCompactSummary === true,
         ...(compactBoundary ? { preserved: readPreservedSegment(record) } : {}) };
       const message = asRecord(record.message);
+      if (includeActions && Array.isArray(message?.content)) {
+        if (record.type === "assistant") {
+          const uses: ClaudeToolUse[] = [];
+          for (const rawPart of message.content) {
+            const part = asRecord(rawPart);
+            if (part?.type === "tool_use" && typeof part.name === "string") {
+              uses.push({
+                id: readString(part.id) ?? "",
+                name: part.name,
+                input: asRecord(part.input) ?? null,
+              });
+            }
+          }
+          if (uses.length) node.toolUses = uses;
+        } else if (record.type === "user") {
+          const results: ClaudeToolResult[] = [];
+          for (const rawPart of message.content) {
+            const part = asRecord(rawPart);
+            if (part?.type === "tool_result") {
+              results.push({
+                toolUseId: readString(part.tool_use_id) ?? "",
+                isError: part.is_error === true,
+                text: visibleText(part.content),
+              });
+            }
+          }
+          if (results.length) node.toolResults = results;
+        }
+      }
       if ((record.type === "user" || record.type === "assistant") && message?.role === record.type &&
           record.isMeta !== true && record.isCompactSummary !== true && record.isVisibleInTranscriptOnly !== true &&
           record.repeatsCompactSummary !== true &&
@@ -107,13 +150,85 @@ export class ClaudeConversationReader {
       }
     }
     const turns: ConversationTurn[] = [];
+    const collectors = new Map<ConversationTurn, TurnActionsCollector>();
+    const commandByToolUseId = new Map<
+      string,
+      { collector: TurnActionsCollector; commandIndex: number }
+    >();
     let current: ConversationTurn | undefined;
+    let lastTurnHadFinalText = false;
+    const collectorFor = (turn: ConversationTurn): TurnActionsCollector => {
+      let collector = collectors.get(turn);
+      if (!collector) {
+        collector = new TurnActionsCollector(detectedCwd);
+        collectors.set(turn, collector);
+      }
+      return collector;
+    };
     for (const node of branch.reverse()) {
       if (node.userInput || (node.message && !current)) {
         current = { id: node.id, messages: [] };
         turns.push(current);
+        lastTurnHadFinalText = false;
       }
-      if (node.message) current?.messages.push(node.message);
+      if (node.message) {
+        current?.messages.push(node.message);
+        if (node.message.role === "assistant") {
+          lastTurnHadFinalText = !(node.toolUses && node.toolUses.length > 0);
+        }
+      }
+      if (includeActions && current) {
+        if (node.toolUses?.length) {
+          const collector = collectorFor(current);
+          for (const use of node.toolUses) {
+            if (CLAUDE_EDIT_TOOLS.has(use.name)) {
+              collector.addEditedFile(
+                readString(use.input?.file_path) ??
+                  readString(use.input?.notebook_path),
+              );
+            } else if (CLAUDE_READ_TOOLS.has(use.name)) {
+              collector.addReadFile(
+                readString(use.input?.file_path) ??
+                  readString(use.input?.path),
+              );
+            } else if (use.name === "Bash") {
+              const cmdIndex = collector.addCommand(
+                readString(use.input?.command),
+                null,
+              );
+              if (cmdIndex !== null && use.id) {
+                commandByToolUseId.set(use.id, { collector, commandIndex: cmdIndex });
+              }
+            }
+          }
+          lastTurnHadFinalText = false;
+        }
+        if (node.toolResults?.length) {
+          for (const res of node.toolResults) {
+            const matched = res.toolUseId
+              ? commandByToolUseId.get(res.toolUseId)
+              : undefined;
+            if (matched) {
+              matched.collector.updateCommandResult(
+                matched.commandIndex,
+                res.isError ? 1 : 0,
+                res.text,
+                res.isError,
+              );
+            } else if (res.isError && res.text) {
+              collectorFor(current).addError(res.text);
+            }
+          }
+        }
+      }
+    }
+    if (includeActions) {
+      for (const turn of turns) {
+        const actions = collectors.get(turn)?.toActions();
+        if (actions) turn.actions = actions;
+      }
+      const last = turns.at(-1);
+      if (last && !lastTurnHadFinalText) last.inProgress = true;
     }
     return { ...result, partial: result.partial || partial, turns };
   }

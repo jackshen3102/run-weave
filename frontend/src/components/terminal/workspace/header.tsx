@@ -1,4 +1,5 @@
 import { ContextHandoffDialog } from "../session/context-handoff-dialog";
+import { useSideChat } from "../../../features/side-chat/use-side-chat";
 import { useStartCodeReview, useCodeReviewActionState, useCodeReviews } from "../../../features/terminal/queries/code-review";
 import { useTerminalBrowserTunnelBinding } from "../../../features/tunnels/terminal-binding";
 import { useTunnelStore } from "../../../features/tunnels/store";
@@ -19,6 +20,7 @@ import {
   Copy,
   ExternalLink,
   Eye,
+  MessageCircle,
   MoreHorizontal,
   NotebookPen,
   RefreshCw,
@@ -172,6 +174,21 @@ export function TerminalWorkspaceHeader({
     ? (activePanelIdBySessionId[activeSession.terminalSessionId] ??
       activeSession.activePanelId)
     : null;
+  const sideChat = useSideChat(
+    activeSession?.terminalSessionId ?? null,
+    activePanelId ?? null,
+  );
+  const toggleHeaderSideChat = useMemoizedFn(async (): Promise<void> => {
+    if (!activeSession) return;
+    if (sideChat.visible) {
+      sideChat.model.view(false);
+      return;
+    }
+    await sideChat.model.open();
+    if (!sideChat.model.navigation.visible && sideChat.model.state.error) {
+      setRequestError(sideChat.model.state.error);
+    }
+  });
   const hostedRecovery = activeSession?.agentRecovery;
   const canRecoverAgent = hostedRecovery
     ? ["shell_idle", "agent_idle"].includes(activeSession?.terminalState?.state ?? "")
@@ -322,6 +339,29 @@ export function TerminalWorkspaceHeader({
             onClick={() => { if (activeSession) useTerminalPreviewStore.getState().openConversation({
               scope, sessionId: activeSession.terminalSessionId, panelId: activePanelId ?? null,
             }); }}><BookOpen className="h-3.5 w-3.5" />阅读会话</Button>
+        </Tooltip> : null}
+        {!isMobileMonitor ? <Tooltip content={sideChat.state.capabilities?.reason ?? "独立只读旁聊（不打断主终端）"}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label="旁聊"
+            data-testid="terminal-header-side-chat-button"
+            disabled={loading || !activeSession || sideChat.state.loading}
+            className={[
+              "h-6 shrink-0 gap-1.5 px-2 hover:bg-slate-800",
+              sideChat.visible
+                ? "bg-slate-800 text-sky-200"
+                : "text-violet-200 hover:text-violet-100",
+            ].join(" ")}
+            onClick={() => { void toggleHeaderSideChat(); }}
+          >
+            <MessageCircle className="h-3.5 w-3.5" />
+            旁聊
+            {sideChat.state.unread ? (
+              <span aria-label="旁聊有新回复" className="h-1.5 w-1.5 rounded-full bg-sky-400" />
+            ) : null}
+          </Button>
         </Tooltip> : null}
         {!isMobileMonitor ? <Tooltip content="换 Agent / 交接执行">
           <Button variant="ghost" size="sm" aria-label="换 Agent" disabled={loading || !activeSessionId}

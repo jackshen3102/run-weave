@@ -26,15 +26,21 @@ export class ConversationReader {
   }
 
   // Claude, Codex and Trae verify controlled sources; Pi needs its registered file context.
-  async read(thread: Pick<AppServerThreadRef, "agent" | "threadId" | "pi"> & Partial<Pick<AppServerThreadRef, "cwd">>, signal?: AbortSignal, handoffCwd?: string): Promise<AppServerConversationResponse> {
+  async read(
+    thread: Pick<AppServerThreadRef, "agent" | "threadId" | "pi"> & Partial<Pick<AppServerThreadRef, "cwd">>,
+    signal?: AbortSignal,
+    handoffCwd?: string,
+    options?: { includeActions?: boolean },
+  ): Promise<AppServerConversationResponse> {
     const isTrae = ["trae", "traecli", "traex"].includes(thread.agent);
     const supported = thread.agent === "codex" || thread.agent === "pi" || thread.agent === "claude" || thread.agent === "agy" || isTrae;
     if (thread.agent === "claude" && !this.claude) throw new ConversationReadError(503, "CLAUDE_READER_UNAVAILABLE", "Claude 会话读取服务尚未初始化");
     if (thread.agent === "agy" && !this.agy) throw new ConversationReadError(503, "AGY_READER_UNAVAILABLE", "AGY 会话读取服务尚未初始化");
-    const content = thread.agent === "codex" ? await this.codex.read(thread.threadId, signal)
+    const readerOptions = options?.includeActions ? { includeActions: true } : undefined;
+    const content = thread.agent === "codex" ? await this.codex.read(thread.threadId, signal, readerOptions)
       : thread.agent === "pi" ? await this.pi.readConversation(thread, signal)
-      : thread.agent === "claude" ? await this.claude!.read(thread, signal)
-      : thread.agent === "agy" ? await this.agy!.read(thread, signal)
+      : thread.agent === "claude" ? await this.claude!.read(thread, signal, readerOptions)
+      : thread.agent === "agy" ? await this.agy!.read(thread, signal, readerOptions)
       : isTrae ? await this.trae.read(thread.threadId, signal) : null;
     const response: AppServerConversationResponse = {
       threadId: thread.threadId, provider: thread.agent,

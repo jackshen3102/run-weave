@@ -7,6 +7,8 @@ export interface StoredChat extends SideChat {
   ownerScope: string;
   sourceKey: string;
   providerThreadId: string | null;
+  pendingContextDelta?: string | null;
+  pendingInProgressDelta?: string | null;
 }
 export interface StoredTurn extends SideChatTurn { providerTurnId: string | null }
 interface StoredOperation { fingerprint: string; result: SideChatOperation }
@@ -74,6 +76,13 @@ export class SideChatStore {
     const data: SideChatMessage = { ...message, sequence: row.n };
     this.db.prepare("INSERT INTO messages(id,chat_id,sequence,turn_id,data) VALUES(?,?,?,?,?)")
       .run(data.id, data.sideChatId, data.sequence, data.turnId, JSON.stringify(data));
+  }
+  findMessage(chatId: string, messageId: string): SideChatMessage | null {
+    return this.read<SideChatMessage>(
+      "SELECT data FROM messages WHERE chat_id=? AND id=?",
+      chatId,
+      messageId,
+    );
   }
   page(chatId: string, before = Number.MAX_SAFE_INTEGER, limit = 50): SideChatMessagePage {
     const rows = this.db.prepare("SELECT m.data,t.state FROM messages m JOIN turns t ON t.id=m.turn_id WHERE m.chat_id=? AND m.sequence<? ORDER BY m.sequence DESC LIMIT ?")

@@ -22,10 +22,11 @@ export class AppServerClient {
     const url = new URL(`${this.connection.baseUrl}/threads/${encodeURIComponent(threadId)}/conversation`);
     if (query.provider) url.searchParams.set("provider", query.provider);
     if (query.handoffCwd) url.searchParams.set("handoffCwd", query.handoffCwd);
+    if (query.includeActions) url.searchParams.set("includeActions", "1");
     const response = await fetch(url, {
       headers: this.headers(), signal, cache: "no-store",
     });
-    if (query.handoffCwd && response.status === 400)
+    if ((query.handoffCwd || query.includeActions) && response.status === 400)
       return this.getConversation(threadId, signal, { provider: query.provider });
     if (!response.ok) {
       const body = await response.json().catch(() => ({})) as { code?: string; message?: string };

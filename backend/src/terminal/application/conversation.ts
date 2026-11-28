@@ -57,7 +57,7 @@ async function resolveReadingTarget(manager: TerminalSessionManager, sessionId: 
 
 export async function readTerminalConversation(
   manager: TerminalSessionManager, sessionId: string,
-  query: { panelId?: string; expectedThreadId?: string; handoffCwd?: string }, signal: AbortSignal,
+  query: { panelId?: string; expectedThreadId?: string; handoffCwd?: string; includeActions?: boolean }, signal: AbortSignal,
   tmux?: TmuxService,
 ): Promise<TerminalConversationResponse> {
   try {
@@ -73,7 +73,11 @@ export async function readTerminalConversation(
     const connection = await discoverAppServer({ env: process.env });
     if (!connection) throw new Error("App Server unavailable");
     const response = await new AppServerClient(connection).getConversation(target.threadId,
-      AbortSignal.any([signal, AbortSignal.timeout(20_000)]), { provider: target.provider, handoffCwd: query.handoffCwd });
+      AbortSignal.any([signal, AbortSignal.timeout(20_000)]), {
+        provider: target.provider,
+        handoffCwd: query.handoffCwd,
+        includeActions: query.includeActions,
+      });
     const after = await resolveReadingTarget(manager, sessionId, query.panelId, tmux);
     if (JSON.stringify(before) !== JSON.stringify(after) || response.threadId !== target.threadId ||
       response.provider !== target.provider) changed();

@@ -1,14 +1,25 @@
 import { randomUUID } from "node:crypto";
 import type {
-  SideChat, SideChatCapabilities, SideChatMessagePage, SideChatOperation, SideChatSnapshot,
+  SideChat, SideChatCapabilities, SideChatExecutorProvider, SideChatMessagePage, SideChatOperation, SideChatSnapshot,
   SideChatSourceRef, SideChatTurn, SideChatWriteRequest, SendSideChatRequest, CreateSideChatResponse, SideChatWriteResponse,
+  SyncSideChatContextRequest, SyncSideChatContextResponse, InjectSideChatToTerminalRequest, InjectSideChatToTerminalResponse,
 } from "@runweave/shared/side-chat";
 import { SIDE_CHAT_BUSY_STATES } from "@runweave/shared/side-chat";
+import type { TerminalSessionCreationOptions } from "../terminal/application/create-session";
 import type { TerminalSessionManager } from "../terminal/manager/manager";
 import { SideChatStore, type StoredChat, type StoredTurn } from "./store";
 import { SideChatProvider } from "./provider";
 import { finalMessages, type ProviderItem, type ProviderTurn } from "./final-messages";
-import { assertSideChatSourceIdentity, resolveSideChatSource, sourceKey, sourceOwner, sideChatSourceStatus } from "./source";
+import {
+  assertSideChatSourceIdentity,
+  readSideChatSourceDelta,
+  resolveSideChatSource,
+  sourceKey,
+  sourceOwner,
+  sideChatSourceStatus,
+} from "./source";
+import { listSideChatExecutors } from "./executor";
+import { injectSideChatMessageToTerminal } from "./inject";
 import { SideChatError } from "./error";
 
 type Execution = { provider: SideChatProvider; generation: string; turnId: string | null; items: Map<string, ProviderItem>; completed: ProviderTurn | null; retirement?: Promise<void> };
@@ -21,7 +32,12 @@ export class SideChatService {
   private work = new Set<Promise<unknown>>();
   private closing = false;
   private disposal: Promise<void> | null = null;
-  constructor(private readonly store: SideChatStore, private readonly manager: TerminalSessionManager, private readonly owner: string) {}
+  constructor(
+    private readonly store: SideChatStore,
+    private readonly manager: TerminalSessionManager,
+    private readonly owner: string,
+    private readonly terminalOptions?: TerminalSessionCreationOptions,
+  ) {}
 
   /** Read only reconciliation. Never resumes a thread or replays an external write. */
   async recover(): Promise<void> {
@@ -54,26 +70,75 @@ export class SideChatService {
     try {
       const { panel } = sourceOwner(this.manager, terminalId, panelId);
       const existing = this.store.all().find(chat => chat.ownerScope === this.owner && chat.source.terminalSessionId === terminalId && chat.source.panelId === panel.id);
-      if (existing) return { supported: true, reason: null, source: this.ref(existing.source), activeSideChatId: existing.id };
-      const source = await resolveSideChatSource(this.manager, terminalId, panel.id);
-      return { supported: true, reason: null, source: this.ref(source), activeSideChatId: null };
+      if (existing) {
+        const executors = await listSideChatExecutors();
+        return {
+          supported: true,
+          reason: null,
+          source: this.ref(existing.source),
+          activeSideChatId: existing.id,
+          executors,
+          recommendedExecutor: {
+            provider: existing.source.executorProvider ?? "codex",
+            model: existing.source.model || null,
+            mode: existing.source.executorMode ?? "native_fork",
+          },
+        };
+      }
+      const resolved = await resolveSideChatSource(this.manager, terminalId, panel.id, {
+        tmux: this.terminalOptions?.tmuxService,
+      });
+      return {
+        supported: true,
+        reason: null,
+        source: this.ref(resolved.source),
+        activeSideChatId: null,
+        executors: resolved.executors,
+        recommendedExecutor: resolved.recommendedExecutor,
+      };
     } catch (error) {
       if (error instanceof SideChatError && error.status === 404) throw error;
-      return { supported: false, reason: error instanceof SideChatError ? error.message : "Codex 协议或来源历史暂不可用", source: null, activeSideChatId: null };
+      return {
+        supported: false,
+        reason: error instanceof SideChatError ? error.message : "来源会话或旁聊执行器暂不可用",
+        source: null,
+        activeSideChatId: null,
+      };
     }
   }
-  async create(operationId: string, ref: SideChatSourceRef): Promise<CreateSideChatResponse> {
+  async create(
+    operationId: string,
+    ref: SideChatSourceRef,
+    options?: { executorProvider?: SideChatExecutorProvider; model?: string },
+  ): Promise<CreateSideChatResponse> {
     this.writable();
-    const fingerprint = JSON.stringify(["create", ref]);
+    const fingerprint = JSON.stringify(["create", ref, options?.executorProvider ?? null, options?.model ?? null]);
     const previous = this.repeated(operationId, fingerprint);
     if (previous) return { ...this.response(previous), sideChat: publicChat(this.requireChat(previous.sideChatId)) };
-    const source = await resolveSideChatSource(this.manager, ref.terminalSessionId, ref.panelId, ref);
+    const resolved = await resolveSideChatSource(this.manager, ref.terminalSessionId, ref.panelId, {
+      expected: ref,
+      executorProvider: options?.executorProvider,
+      model: options?.model,
+      tmux: this.terminalOptions?.tmuxService,
+    });
+    const source = resolved.source;
     this.writable();
     const result = this.store.transaction(() => {
       const repeated = this.repeated(operationId, fingerprint);
       if (repeated) return { chat: this.requireChat(repeated.sideChatId), operation: repeated, created: false };
       const active = this.store.active(this.owner, sourceKey(source));
-      const chat: StoredChat = active ?? { id: randomUUID(), ownerScope: this.owner, sourceKey: sourceKey(source), source, providerThreadId: null, status: "creating", version: 1, createdAt: now(), endedAt: null };
+      const chat: StoredChat = active ?? {
+        id: randomUUID(),
+        ownerScope: this.owner,
+        sourceKey: sourceKey(source),
+        source,
+        providerThreadId: null,
+        pendingContextDelta: resolved.initialContextDocument,
+        status: "creating",
+        version: 1,
+        createdAt: now(),
+        endedAt: null,
+      };
       if (!active) this.store.saveChat(chat);
       const operation = this.accept(operationId, fingerprint, "create", chat, null, active ? "completed" : "accepted");
       return { chat, operation, created: !active };
@@ -88,7 +153,98 @@ export class SideChatService {
   snapshot(id: string): SideChatSnapshot {
     const chat = this.requireChat(id);
     const turn = this.store.current(id);
-    return { sideChat: publicChat(chat), currentTurn: turn ? publicTurn(turn) : null, ...this.store.page(id), readAt: now(), sourceStatus: sideChatSourceStatus(this.manager, chat.source) };
+    return {
+      sideChat: publicChat(chat),
+      currentTurn: turn ? publicTurn(turn) : null,
+      ...this.store.page(id),
+      readAt: now(),
+      sourceStatus: sideChatSourceStatus(this.manager, chat.source),
+      hasPendingContextDelta: Boolean(chat.pendingContextDelta || chat.pendingInProgressDelta),
+    };
+  }
+  async syncContext(id: string, request: SyncSideChatContextRequest): Promise<SyncSideChatContextResponse> {
+    this.writable();
+    const fingerprint = JSON.stringify(["sync", id, request.expectedVersion]);
+    const old = this.repeated(request.operationId, fingerprint);
+    if (old) {
+      const chat = this.requireChat(id);
+      return {
+        ...this.response(old),
+        addedCompletedTurns: 0,
+        includedInProgress: false,
+        syncedCompletedTurnCount: chat.source.syncedCompletedTurnCount ?? 0,
+      };
+    }
+    const before = this.expected(id, request.expectedVersion);
+    if (before.status !== "active") throw new SideChatError(409, "CHAT_NOT_ACTIVE", "旁聊当前不能同步上下文");
+    const busyTurn = this.store.current(id);
+    if (busyTurn && SIDE_CHAT_BUSY_STATES.includes(busyTurn.state)) {
+      throw new SideChatError(409, "TURN_IN_FLIGHT", "当前回答进行中，请完成后再同步主会话进展");
+    }
+    const delta = await readSideChatSourceDelta(this.manager, before.source, this.terminalOptions?.tmuxService);
+    this.writable();
+    const operation = this.store.transaction(() => {
+      const repeated = this.repeated(request.operationId, fingerprint);
+      if (repeated) return repeated;
+      const chat = this.expected(id, request.expectedVersion);
+      if (chat.status !== "active") throw new SideChatError(409, "CHAT_NOT_ACTIVE", "旁聊当前不能同步上下文");
+      if (delta.completedDocument) {
+        chat.pendingContextDelta = chat.pendingContextDelta
+          ? `${chat.pendingContextDelta}\n\n${delta.completedDocument}`
+          : delta.completedDocument;
+      }
+      if (delta.includedInProgress && delta.inProgressDocument) {
+        chat.pendingInProgressDelta = delta.inProgressDocument;
+      } else if (delta.addedCompletedTurns > 0 && !delta.includedInProgress) {
+        chat.pendingInProgressDelta = null;
+      }
+      chat.source = {
+        ...chat.source,
+        syncedCompletedTurnCount: delta.syncedCompletedTurnCount,
+        syncedRevision: delta.revision,
+      };
+      chat.version += 1;
+      this.store.saveChat(chat);
+      return this.accept(request.operationId, fingerprint, "sync", chat, null, "completed");
+    });
+    return {
+      ...this.response(operation),
+      addedCompletedTurns: delta.addedCompletedTurns,
+      includedInProgress: delta.includedInProgress,
+      hasMoreCompletedTurns: delta.hasMoreCompletedTurns,
+      syncedCompletedTurnCount: delta.syncedCompletedTurnCount,
+    };
+  }
+  async injectToTerminal(id: string, request: InjectSideChatToTerminalRequest): Promise<InjectSideChatToTerminalResponse> {
+    this.writable();
+    const fingerprint = JSON.stringify(["inject", id, request.messageId, request.mode, request.prefixText ?? ""]);
+    const chat = this.requireChat(id);
+    const old = this.repeated(request.operationId, fingerprint);
+    if (old) {
+      return {
+        operationId: request.operationId,
+        delivered: old.state === "completed",
+        terminalSessionId: chat.source.terminalSessionId,
+        panelId: chat.source.panelId,
+      };
+    }
+    const message = this.store.findMessage(id, request.messageId);
+    if (!message || message.role !== "assistant") {
+      throw new SideChatError(404, "MESSAGE_NOT_FOUND", "未找到可回注的旁聊助手回复");
+    }
+    const delivered = await injectSideChatMessageToTerminal({
+      manager: this.manager,
+      terminalOptions: this.terminalOptions,
+      source: chat.source,
+      operationId: request.operationId,
+      messageText: message.text,
+      prefixText: request.prefixText,
+    });
+    this.store.transaction(() => {
+      const latest = this.requireChat(id);
+      this.accept(request.operationId, fingerprint, "inject", latest, null, "completed");
+    });
+    return delivered;
   }
   messages(id: string, before?: number, limit?: number): SideChatMessagePage { this.requireChat(id); return this.store.page(id, before, limit); }
   operation(id: string, operationId: string): SideChatOperation {
@@ -167,11 +323,25 @@ export class SideChatService {
     try {
       await execution.provider.initialize();
       if (this.closing || this.requireChat(chat.id).status !== "creating") return;
-      assertSideChatSourceIdentity(this.manager, chat.source);
-      const fork = await execution.provider.fork(chat.source.expectedPrimaryThreadId, chat.source.lastCompletedTurnId, chat.source.model);
+      await assertSideChatSourceIdentity(this.manager, chat.source, this.terminalOptions?.tmuxService);
+      const modelArg =
+        chat.source.model && chat.source.model !== "default"
+          ? chat.source.model
+          : undefined;
+      const threadResponse =
+        chat.source.executorMode === "portable_snapshot"
+          ? await execution.provider.startThread(modelArg)
+          : await execution.provider.fork(
+              chat.source.expectedPrimaryThreadId,
+              chat.source.lastCompletedTurnId,
+              modelArg,
+            );
       this.store.transaction(() => {
         const current = this.requireChat(chat.id);
-        current.providerThreadId = fork.thread.id;
+        current.providerThreadId = threadResponse.thread.id;
+        if (threadResponse.model && (!current.source.model || current.source.model === "default")) {
+          current.source = { ...current.source, model: threadResponse.model };
+        }
         if (current.status === "creating") current.status = "active";
         current.version++; this.store.saveChat(current); this.store.settleOperations(current, null, "completed", "create");
       });
@@ -224,18 +394,41 @@ export class SideChatService {
       if (!execution) {
         execution = this.acquire(chat); await execution.provider.initialize();
         if (!chat.providerThreadId) throw new Error("Unbound child");
-        await execution.provider.resume(chat.providerThreadId, chat.source.model);
+        const resumeModel =
+          chat.source.model && chat.source.model !== "default"
+            ? chat.source.model
+            : undefined;
+        await execution.provider.resume(chat.providerThreadId, resumeModel);
       }
       execution.turnId = turnId; execution.items.clear(); execution.completed = null;
       const current = this.requireChat(id); const turn = this.store.turn(turnId)!;
       if (this.closing || current.status !== "active" || turn.state === "stopping") {
         this.complete(id, turnId, { id: turn.providerTurnId ?? "", status: "interrupted" }); return;
       }
-      const result = await execution.provider.start(current.providerThreadId!, turnId, text);
+      const pendingParts = [
+        current.pendingContextDelta?.trim(),
+        current.pendingInProgressDelta?.trim(),
+      ].filter((part): part is string => Boolean(part));
+      const pendingDelta = pendingParts.length ? pendingParts.join("\n\n") : null;
+      const promptText = pendingDelta
+        ? `${pendingDelta}\n\n---\n[User Question]\n${text}`
+        : text;
+      const result = await execution.provider.start(current.providerThreadId!, turnId, promptText);
       this.store.transaction(() => {
         const latest = this.store.turn(turnId)!; latest.providerTurnId = result.turn.id;
         if (latest.state === "accepted") latest.state = "running";
-        this.store.saveTurn(latest); const chat = this.requireChat(id); chat.version++; this.store.saveChat(chat);
+        this.store.saveTurn(latest);
+        const latestChat = this.requireChat(id);
+        if (pendingDelta) {
+          if (latestChat.pendingContextDelta === current.pendingContextDelta) {
+            latestChat.pendingContextDelta = null;
+          }
+          if (latestChat.pendingInProgressDelta === current.pendingInProgressDelta) {
+            latestChat.pendingInProgressDelta = null;
+          }
+        }
+        latestChat.version++;
+        this.store.saveChat(latestChat);
       });
       const completed = this.executions.get(id)?.completed;
       if (completed?.id === result.turn.id) this.complete(id, turnId, { ...completed, items: [...execution.items.values()] });
@@ -304,7 +497,15 @@ export class SideChatService {
     const result: SideChatOperation = { operationId, sideChatId: chat.id, kind, state, turnId, version: chat.version };
     this.store.saveOperation(this.owner, fingerprint, result); return result;
   }
-  private ref({ terminalSessionId, panelId, expectedPrimaryThreadId, lastCompletedTurnId }: SideChatSourceRef): SideChatSourceRef { return { terminalSessionId, panelId, expectedPrimaryThreadId, lastCompletedTurnId }; }
+  private ref({ terminalSessionId, panelId, expectedPrimaryThreadId, lastCompletedTurnId, sourceProvider }: SideChatSourceRef): SideChatSourceRef {
+    return {
+      terminalSessionId,
+      panelId,
+      expectedPrimaryThreadId,
+      lastCompletedTurnId,
+      ...(sourceProvider ? { sourceProvider } : {}),
+    };
+  }
   private response(operation: SideChatOperation): SideChatWriteResponse { return { operation, version: operation.version, turnId: operation.turnId }; }
   private writable(): void { if (this.closing) throw new SideChatError(503, "SHUTTING_DOWN", "服务正在关闭，请保留草稿"); }
   private track<T>(task: Promise<T>): Promise<T> {
