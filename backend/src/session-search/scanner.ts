@@ -7,7 +7,7 @@ import path from "node:path";
 import { emptyNativeState, parseNativeRow, scanNativeLines } from "@runweave/agent-history-node";
 import type { SessionSearchContext, SessionSearchProvider, SessionSearchSourceStatus, SessionSearchStatus } from "@runweave/shared/session-search";
 import { resolveRepositoryIdentity } from "../repository/identity";
-import { SEARCH_PARSER_VERSION, SessionSearchDatabase, searchHash, type IndexedSource } from "./database";
+import { searchParserVersion, SessionSearchDatabase, searchHash, type IndexedSource } from "./database";
 
 export interface NativeSearchRoot { provider: SessionSearchProvider; path: string }
 const identity = (s: BigIntStats) => `${s.dev}:${s.ino}:${s.birthtimeNs}`;
@@ -32,6 +32,7 @@ export class NativeSearchScanner {
   private stopped = false;
   private abort = new AbortController();
   private rootsState: SessionSearchSourceStatus[] = [];
+  private scanProgress?: SessionSearchSourceStatus[];
   private lastScanAt: string | null = null;
   private metrics = { sourceBytesRead: 0, parsedBytes: 0, unchanged: 0, appended: 0, rebuilt: 0 };
   private repositories = new Map<string, Promise<string | null>>();
@@ -41,18 +42,40 @@ export class NativeSearchScanner {
     if (this.stopped) return Promise.reject(new Error("session_search_closed"));
     return this.running ??= this.scan().catch(error => {
       if (!this.stopped) this.rootsState = this.rootsState.map(s => ({ ...s, status: "partial", issues: [...s.issues, String(error)].slice(0, 20) }));
-    }).finally(() => { this.running = undefined; });
+    }).finally(() => { this.scanProgress = undefined; this.running = undefined; });
   }
 
   status(): SessionSearchStatus {
     const cached = this.database.sources();
-    const sources = this.rootsState.length ? this.rootsState : [...new Set(this.roots.map(root => root.provider))].map(provider => {
-      const rows = cached.filter(source => source.provider === provider);
-      const issues = [...new Set(rows.flatMap(source => source.issues))].slice(0, 20);
-      return { provider, status: issues.length ? "partial" as const : "ready" as const,
-        files: rows.length, sessions: rows.filter(source => source.usable).length,
-        indexedAt: rows.flatMap(source => source.indexedAt ? [source.indexedAt] : []).sort().at(-1) ?? null, issues };
-    });
+    const providers = [...new Set(this.roots.map(root => root.provider))];
+    let sources: SessionSearchSourceStatus[];
+    if (this.running) {
+      const progress = new Map((this.scanProgress ?? []).map(item => [item.provider, item]));
+      const previous = new Map(this.rootsState.map(item => [item.provider, item]));
+      sources = providers.map(provider => {
+        const current = progress.get(provider);
+        const prior = previous.get(provider);
+        const rows = cached.filter(source => source.provider === provider);
+        const indexedAt = current?.indexedAt ?? prior?.indexedAt ?? rows.flatMap(source => source.indexedAt ? [source.indexedAt] : []).sort().at(-1) ?? null;
+        if (current?.status === "unavailable") return { ...current, indexedAt };
+        return {
+          provider,
+          status: "indexing" as const,
+          files: current ? Math.max(current.files, rows.length) : Math.max(prior?.files ?? 0, rows.length),
+          sessions: rows.filter(source => source.usable).length,
+          indexedAt,
+          issues: current?.issues ?? prior?.issues ?? [],
+        };
+      });
+    } else {
+      sources = this.rootsState.length ? this.rootsState : providers.map(provider => {
+        const rows = cached.filter(source => source.provider === provider);
+        const issues = [...new Set(rows.flatMap(source => source.issues))].slice(0, 20);
+        return { provider, status: issues.length ? "partial" as const : "ready" as const,
+          files: rows.length, sessions: rows.filter(source => source.usable).length,
+          indexedAt: rows.flatMap(source => source.indexedAt ? [source.indexedAt] : []).sort().at(-1) ?? null, issues };
+      });
+    }
     const lastScanAt = this.lastScanAt ?? sources.flatMap(source => source.indexedAt ? [source.indexedAt] : []).sort().at(-1) ?? null;
     return { node: os.hostname(), state: this.running ? "indexing" : lastScanAt ? "ready" : "starting",
       generation: this.database.generation(), lastScanAt, metrics: { ...this.metrics }, sources };
@@ -68,7 +91,7 @@ export class NativeSearchScanner {
     for (const root of this.roots) {
       this.abort.signal.throwIfAborted();
       let state = states.get(root.provider);
-      if (!state) { state = { provider: root.provider, status: "ready", files: 0, sessions: 0, indexedAt: null, issues: [] }; states.set(root.provider, state); }
+      if (!state) { state = { provider: root.provider, status: "indexing", files: 0, sessions: 0, indexedAt: null, issues: [] }; states.set(root.provider, state); }
       try {
         const actual = await realpath(root.path);
         const collected = await this.discover(actual, root.provider);
@@ -81,7 +104,7 @@ export class NativeSearchScanner {
         state.issues.push(`native_root_unavailable:${root.path}`);
       }
     }
-    this.rootsState = [...states.values()];
+    this.scanProgress = [...states.values()];
     for (const item of files) {
       this.abort.signal.throwIfAborted();
       const id = searchHash(`${item.provider}:${item.file}`);
@@ -111,11 +134,39 @@ export class NativeSearchScanner {
       }
     }
     this.lastScanAt = new Date().toISOString();
-    for (const state of states.values()) { state.indexedAt = this.lastScanAt; state.issues = [...new Set(state.issues)].slice(0, 20); }
+    for (const state of states.values()) {
+      if (state.status === "indexing") state.status = "ready";
+      state.indexedAt = this.lastScanAt;
+      state.issues = [...new Set(state.issues)].slice(0, 20);
+    }
     this.rootsState = [...states.values()];
   }
 
+  private async discoverAgy(root: string): Promise<string[]> {
+    const files: string[] = [];
+    let entries = 0;
+    for (const item of await readdir(root, { withFileTypes: true })) {
+      this.abort.signal.throwIfAborted();
+      if (++entries > 100_000) throw new Error("native_discovery_entry_limit");
+      if (item.isSymbolicLink() || !item.isDirectory()) continue;
+      const sysDir = path.join(root, item.name, ".system_generated");
+      const logsDir = path.join(sysDir, "logs");
+      const transcript = path.join(logsDir, "transcript.jsonl");
+      try {
+        const [sysStat, logsStat, fileStat] = await Promise.all([lstat(sysDir), lstat(logsDir), lstat(transcript)]);
+        if (!sysStat.isDirectory() || sysStat.isSymbolicLink()) continue;
+        if (!logsStat.isDirectory() || logsStat.isSymbolicLink()) continue;
+        if (!fileStat.isFile() || fileStat.isSymbolicLink()) continue;
+        files.push(transcript);
+      } catch {
+        // Conversation directory without a transcript.jsonl; ignore.
+      }
+    }
+    return files.sort();
+  }
+
   private async discover(root: string, provider: SessionSearchProvider): Promise<string[]> {
+    if (provider === "agy") return this.discoverAgy(root);
     const files: string[] = [];
     let entries = 0;
     const walk = async (directory: string, depth: number): Promise<void> => {
@@ -126,15 +177,7 @@ export class NativeSearchScanner {
         if (item.isSymbolicLink()) continue;
         const file = path.join(directory, item.name);
         if (item.isDirectory()) await walk(file, depth + 1);
-        else if (item.isFile() && item.name.endsWith(".jsonl")) {
-          if (provider === "agy") {
-            if (item.name === "transcript.jsonl" && file.endsWith(`${path.sep}.system_generated${path.sep}logs${path.sep}transcript.jsonl`)) {
-              files.push(file);
-            }
-          } else {
-            files.push(file);
-          }
-        }
+        else if (item.isFile() && item.name.endsWith(".jsonl")) files.push(file);
       }
     };
     await walk(root, 0);
@@ -165,11 +208,12 @@ export class NativeSearchScanner {
           // Ignore missing or unreadable agy session metadata.
         }
       }
+      const parserVersion = searchParserVersion(provider);
       const agyMetaChanged = provider === "agy" && Boolean(agyMetaCwd) && previous?.state.cwd !== agyMetaCwd;
-      if (!agyMetaChanged && previous?.stamp === stamp(before) && previous.parserVersion === SEARCH_PARSER_VERSION && (previous.usable || previous.state.unsupported)) { this.metrics.unchanged++; return; }
+      if (!agyMetaChanged && previous?.stamp === stamp(before) && previous.parserVersion === parserVersion && (previous.usable || previous.state.unsupported)) { this.metrics.unchanged++; return; }
       const digest = createHash("sha256");
       let appended = false;
-      if (!agyMetaChanged && previous && previous.usable && previous.parserVersion === SEARCH_PARSER_VERSION && previous.identity === identity(before) && Number(before.size) >= previous.offset) {
+      if (!agyMetaChanged && previous && previous.usable && previous.parserVersion === parserVersion && previous.identity === identity(before) && Number(before.size) >= previous.offset) {
         const buffer = Buffer.alloc(256 * 1024);
         for (let position = 0; position < previous.offset;) {
           this.abort.signal.throwIfAborted();
@@ -183,7 +227,7 @@ export class NativeSearchScanner {
       const source: IndexedSource = appended && previous ? { ...previous, state: { ...previous.state }, issues: previous.issues.filter(issue => issue !== "native_incomplete_tail") } : {
         id, file, provider, generation: randomUUID(), identity: identity(before), stamp: "", size: 0, offset: 0,
         line: 0, prefixHash: searchHash(""), state: emptyNativeState(), repositoryId: null, indexedAt: null,
-        usable: false, issues: [], parserVersion: SEARCH_PARSER_VERSION,
+        usable: false, issues: [], parserVersion,
       };
       if (!previous) this.database.saveSource(source);
       if (provider === "agy" && agyMetaCwd) {
@@ -221,7 +265,7 @@ export class NativeSearchScanner {
       // Invalid immutable formats are retried after the native file changes.
       if (observed && error instanceof Error && ["native_source_identity_unavailable", "native_thread_identity_changed", "native_working_directory_changed", "native_source_size_limit"].includes(error.message)) {
         const failed = this.database.source(id);
-        if (failed) this.database.saveSource({ ...failed, stamp: stamp(observed), parserVersion: SEARCH_PARSER_VERSION, state: { ...failed.state, unsupported: true } });
+        if (failed) this.database.saveSource({ ...failed, stamp: stamp(observed), parserVersion: searchParserVersion(provider), state: { ...failed.state, unsupported: true } });
       }
       throw error;
     } finally { await handle.close(); }

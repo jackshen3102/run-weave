@@ -199,8 +199,8 @@ function agyRow(row: Row, state: NativeSessionState, location: NativeRecordLocat
     const match = /[\\/]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})[\\/]\.system_generated[\\/]logs[\\/]transcript\.jsonl$/i.exec(location.path);
     if (match?.[1]) state.threadId = match[1];
   }
-  const source = string(row.source), type = string(row.type), at = timestamp(row.timestamp);
-  const baseId = string(row.id) || String(location.byteOffset);
+  const source = string(row.source), type = string(row.type), at = timestamp(row.created_at ?? row.timestamp);
+  const baseId = string(row.id) || (typeof row.step_index === "number" ? String(row.step_index) : String(location.byteOffset));
   if (source === "USER_EXPLICIT" && type === "USER_INPUT") {
     const text = stripAgyPromptTags(string(row.content));
     if (!text) return { records: [] };

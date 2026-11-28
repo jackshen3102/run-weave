@@ -111,7 +111,7 @@ export function SessionSearchPage({ apiBase, token, connectionGeneration, onAuth
     <form className="flex flex-col gap-4" onSubmit={event => { event.preventDefault(); void search(); }}>
       <fieldset className="flex flex-wrap gap-4"><legend className="sr-only">搜索范围</legend>
         <Choice label="项目" value={project} onChange={value => change(() => setProject(value))} items={[...projects.filter(item => item.path).map(item => ({ id: item.projectId, label: item.name })), { id: "all", label: "全部项目（此电脑）" }]} />
-        <Choice label="Agent" value={provider} onChange={value => change(() => setProvider(value))} items={[{ id: "all", label: "全部 Agent" }, ...["codex", "pi", "claude"].map(id => ({ id, label: id }))]} />
+        <Choice label="Agent" value={provider} onChange={value => change(() => setProvider(value))} items={[{ id: "all", label: "全部 Agent" }, ...["codex", "pi", "claude", "agy"].map(id => ({ id, label: id }))]} />
         <Choice label="内容" value={level} onChange={value => change(() => setLevel(value as SessionSearchLevel))} items={[...levels]} />
       </fieldset>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={others} onChange={event => change(() => setOthers(event.target.checked))} />包含后台任务、子 Agent 与审查记录</label>
