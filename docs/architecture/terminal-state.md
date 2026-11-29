@@ -7,7 +7,7 @@ Runweave 用后端维护的 `TerminalState` 表达终端里的 AI CLI 当前产�
 `TerminalState` 只包含 UI 和外部 agent 需要的最小事实：
 
 ```ts
-export type TerminalAgentKind = "codex" | "trae" | "traex" | "traecli";
+export type TerminalAgentKind = "codex" | "claude" | "trae" | "traex" | "pi" | "traecli" | "agy";
 
 export type TerminalStateValue =
   | "shell_idle"
@@ -25,7 +25,7 @@ export interface TerminalState {
 
 - `shell_idle`：当前终端没有处在受支持 AI CLI 中，`agent=null`。
 - `agent_starting`：受支持 AI CLI 已在前台，但 Codex 等 TUI 尚未被 ready detector 确认为可输入。
-- `agent_idle`：受支持 AI CLI 在前台，但没有正在执行的一轮任务。当前支持 `codex` 与 Trae 系列 CLI（`trae` / `traex` / `traecli`）。
+- `agent_idle`：受支持 AI CLI 在前台，但没有正在执行的一轮任务。支持的 Agent 以共享状态合同为准。
 - `agent_running`：受支持 AI CLI 正在处理一轮任务，包括模型生成、工具调用、请求权限或等待工具返回。
 
 `terminalSessionId`、`projectId`、`cwd`、`activeCommand` 仍属于终端 session / metadata 协议，不重复放进 `TerminalState`。
@@ -248,6 +248,14 @@ Codex 的实时报告。受管 Codex 的原生旁聊不覆盖主会话的 OSC �
 Claude 当前使用 Hook；其 OSC 探测需要在目标终端验证能力应答顺序和后续有效报告。
 按运行时与客户端分开取证，见 [OSC 7501 终端状态验收](../testing/README.md#osc-7501-终端状态验收)。
 
+## 手动完成标记
+
+Web 与 Electron 的终端 Tab 右键菜单、iOS 的终端操作菜单可标记或取消已完成。
+`PATCH /api/terminal/session/:id` 接收 `done: true | false`，Backend 持久化会话级
+`doneAt`，并通过 `terminal_session_done_changed` 同步各客户端。未提交的草稿、浏览和
+中断输入不会清除标记。新输入提交、有效的 Agent 提交 hook 或 OSC 进入 `working` 时会清除标记。
+标记只表达用户对终端的整理意图，独立于程序状态、完成修订和通知。
+
 ## 与完成通知的边界
 
 程序展示状态独立于输入、停止、任务监督、完成修订和外部通知。终端显示 `done` 时，
@@ -309,6 +317,10 @@ Windows 中 Claude 以上的祖先进程退出或 PID 被复用时，终止祖�
 再从末尾按轮填入；省略标记给出轮次及原会话检索指引。附加指令有独立的 32 KiB 预算。
 
 `POST /api/terminal/session/:id/agent/handoff` 校验来源版本和目标项目。空闲 Codex 同目录可走原生分叉；
-原有 `/agent/fork` 继续支持旧客户端。通用交接创建独立终端，启动目标 CLI，并通过目标终端的受管文本附件
-投递历史。文件继承终端附件的 0600 权限与保留期限。来源版本冲突需刷新预览；同一操作 ID 的回执在本进程
-保留一小时。投递未确认时返回新终端 ID 供人工核对。
+原有 `/agent/fork` 继续支持旧客户端。便携交接默认创建独立终端；符合预览资格的同工作区 tmux
+面板也可选择原位换 Agent。跨工作区交接使用新终端。以计划为主交接时至少选择一份计划，
+Backend 核对文件仍在来源工作区内，并将计划路径及附加指令带入交接。
+
+Backend 核对目标面板身份与 CLI 输入就绪后，通过权限为 0600 的受管文本附件投递上下文。
+来源版本冲突需刷新预览。同一操作 ID 的回执在本进程保留一小时，投递未确认时返回目标终端 ID。
+行为验收见 [便携交接测试计划](../testing/terminal/portable-context-handoff.testplan.yaml)。

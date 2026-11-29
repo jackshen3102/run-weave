@@ -175,6 +175,10 @@ schema 16 将旧素材迁入独立浏览领域，记录的全部、普通 AI 回
 采集与阅读回顾使用 [browse-record](../../plugins/toolkit/skills/browse-record/SKILL.md)，
 每日同步与延迟 App 使用窗口见[来源同步合同](../../plugins/toolkit/skills/browse-record/references/daily-reporting.md)。
 该流程不创建调度；任务启用须独立确认完整配置，手动导入不代表自然采集已启用。
-验证入口为[浏览领域与工作隔离](../testing/suiji/browse-domain.testplan.yaml)及
-[知乎采集](../testing/suiji/browse-zhihu.testplan.yaml)。隔离服务、模拟器、正式部署、真实手机和自然调度
+YouTube 使用独立来源连接，采集先核对授权账号归属。观看记录先导入，再对筛选出的条目补充字幕
+或语音转录。授权、连接登记和采集操作见 [YouTube 采集合同](../../plugins/toolkit/skills/browse-record/references/youtube.md)。
+
+验证入口包括[浏览领域与工作隔离](../testing/suiji/browse-domain.testplan.yaml)、
+[知乎采集](../testing/suiji/browse-zhihu.testplan.yaml)及 [YouTube 采集与回顾](../testing/suiji/browse-youtube.testplan.yaml)。
+隔离服务、模拟器、正式部署、真实手机和自然调度
 分别取证；本轮文档维护不重新认证旧验收结果。

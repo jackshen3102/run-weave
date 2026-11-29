@@ -1,7 +1,7 @@
 version: 1
 name: Agent 配置预设与 AGY 受控任务及独立 Review 验收
 description: >
-  对应 docs/plans/2026-11-29-agent-profiles-and-agy-task-review.md 实施计划的验收合同。
+  对应 docs/cli/configuration.md 的 Agent Profiles 与 docs/cli/terminal-task-control.md 的任务和独立 Review 验收合同。
   验证 agents.profiles 命名预设配置校验与可用性对账、agents.agy.authMode 对 SSH 与 Keychain 双态凭据的隔离、
   rw terminal task 与独立代码 Review 对 agy 及异构 Profile 的启动、原生轮次核对、人工接管保护、桌面选择交互和重启恢复边界。
   每条用例在独立隔离 Backend、配置根与临时 Git 仓库内执行；浏览器交互使用 $toolkit:playwright-cli。
