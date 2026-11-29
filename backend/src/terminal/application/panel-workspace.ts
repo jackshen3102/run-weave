@@ -230,8 +230,9 @@ export async function ensureTmuxPanelWorkspace(
       const terminalStateChanged =
         existingPanel.terminalState?.state !== nextTerminalState.state ||
         existingPanel.terminalState.agent !== nextTerminalState.agent;
+      const nextCwd = pane.cwd || existingPanel.cwd;
       if (
-        existingPanel.cwd !== pane.cwd ||
+        existingPanel.cwd !== nextCwd ||
         existingPanel.activeCommand !== effectiveActiveCommand ||
         existingPanel.status !== "running" ||
         terminalStateChanged ||
