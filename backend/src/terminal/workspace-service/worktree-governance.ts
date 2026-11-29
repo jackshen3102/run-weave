@@ -19,6 +19,10 @@ import type {
 } from "../manager/manager";
 import type { TerminalStateService } from "../state/terminal-state-service";
 import {
+  createWorktreeMergeInspectionScope,
+  detectWorktreeMergeVerdict,
+} from "./worktree-merge-detector";
+import {
   WorktreeProvisionError,
   worktreeGit,
 } from "./worktree-provisioner";
@@ -175,28 +179,6 @@ async function inspectDirtyStatus(worktreePath: string): Promise<{
   };
 }
 
-export async function checkMergedIntoBase(
-  parentPath: string,
-  head: string | null,
-  baseCommit: string | null,
-): Promise<boolean | null> {
-  if (!head || !baseCommit) return null;
-  if (head === baseCommit) return true;
-  try {
-    await worktreeGit(parentPath, [
-      "merge-base",
-      "--is-ancestor",
-      head,
-      baseCommit,
-    ]);
-    return true;
-  } catch (error) {
-    const code = (error as { code?: unknown } | null)?.code;
-    if (code === 1) return false;
-    return null;
-  }
-}
-
 async function estimateWorktreeFilesystemActivityMs(
   worktreePath: string,
 ): Promise<number | null> {
@@ -348,6 +330,7 @@ export class WorktreeGovernanceService {
 
     const nowMs = Date.now();
     const staleThresholdMs = this.policy.staleDays * DAY_MS;
+    const mergeScope = createWorktreeMergeInspectionScope();
 
     const inspected = await mapWithConcurrency(
       children,
@@ -359,11 +342,19 @@ export class WorktreeGovernanceService {
           this.isAgentRunning(s),
         ).length;
         const sessionLastActivityAt = this.lastActivityForSessions(contextSessions);
-        const [dirty, mergedIntoBase, fsActivityMs] = await Promise.all([
+        const [dirty, verdict, fsActivityMs] = await Promise.all([
           inspectDirtyStatus(contextPath),
-          checkMergedIntoBase(parentPath, context.head, base.baseCommit),
+          detectWorktreeMergeVerdict({
+            parentPath,
+            branch: context.branch,
+            headSha: context.head,
+            baseCommit: base.baseCommit,
+            prFetchPolicy: "always",
+            scope: mergeScope,
+          }),
           estimateWorktreeFilesystemActivityMs(contextPath),
         ]);
+        const mergedIntoBase = verdict.mergedIntoBase;
 
         const sessionActivityMs = sessionLastActivityAt
           ? Date.parse(sessionLastActivityAt)
@@ -439,9 +430,9 @@ export class WorktreeGovernanceService {
           changedFilesCount: dirty.changedFilesCount,
           untrackedFilesCount: dirty.untrackedFilesCount,
           mergedIntoBase,
-          prState: "unknown",
-          prNumber: null,
-          prUrl: null,
+          prState: verdict.pr.prState,
+          prNumber: verdict.pr.prNumber,
+          prUrl: verdict.pr.prUrl,
           runningAgentCount,
           terminalCount: contextSessions.length,
           lastActivityAt,

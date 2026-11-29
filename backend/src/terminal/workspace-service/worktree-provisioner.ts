@@ -16,10 +16,7 @@ export class WorktreeProvisionError extends Error {
   }
 }
 
-export async function worktreeGit(
-  cwd: string,
-  args: string[],
-): Promise<string> {
+export function buildWorktreeGitProcessEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
   for (const key of [
     "GIT_DIR",
@@ -28,9 +25,16 @@ export async function worktreeGit(
     "GIT_INDEX_FILE",
   ])
     delete env[key];
+  return env;
+}
+
+export async function worktreeGit(
+  cwd: string,
+  args: string[],
+): Promise<string> {
   const { stdout } = await exec("git", args, {
     cwd,
-    env,
+    env: buildWorktreeGitProcessEnv(),
     timeout: 30_000,
     maxBuffer: 4 * 1024 * 1024,
   });

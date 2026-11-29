@@ -28,10 +28,13 @@ import { WorkspaceServiceConfigLoader } from "./config";
 import { approveSetup, setupRevision } from "./setup-approvals";
 import { startWorktreeTerminal } from "./setup-terminal";
 import {
-  checkMergedIntoBase,
   isDirectWorktreeChild,
   parsePorcelainWorktrees,
 } from "./worktree-governance";
+import {
+  deleteVerifiedMergedLocalBranch,
+  detectWorktreeMergeVerdict,
+} from "./worktree-merge-detector";
 import {
   WorktreeProvisionError,
   WorktreeProvisioner,
@@ -245,12 +248,14 @@ export class WorktreeRecycleService {
         );
       }
 
-      const currentMerged = await checkMergedIntoBase(
+      const currentVerdict = await detectWorktreeMergeVerdict({
         parentPath,
-        registeredSelf.head,
+        branch: registeredSelf.branch,
+        headSha: registeredSelf.head,
         baseCommit,
-      );
-      if (currentMerged !== true) {
+        prFetchPolicy: "when_unmerged",
+      });
+      if (currentVerdict.mergedIntoBase !== true) {
         throw new WorktreeProvisionError(
           "Worktree currently has unmerged commits and cannot be recycled; open a parallel terminal or merge first",
           409,
@@ -266,12 +271,14 @@ export class WorktreeRecycleService {
         ]).catch(() => "")
       ).trim();
       if (/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(existingTargetCommit)) {
-        const targetMerged = await checkMergedIntoBase(
+        const targetVerdict = await detectWorktreeMergeVerdict({
           parentPath,
-          existingTargetCommit,
+          branch,
+          headSha: existingTargetCommit,
           baseCommit,
-        );
-        if (targetMerged !== true) {
+          prFetchPolicy: "when_unmerged",
+        });
+        if (targetVerdict.mergedIntoBase !== true) {
           throw new WorktreeProvisionError(
             `Branch "${branch}" already exists with unmerged commits and cannot be reset by recycling`,
             409,
@@ -301,12 +308,13 @@ export class WorktreeRecycleService {
 
       let previousBranchDeleted = false;
       if (request.deletePreviousBranch !== false && previousBranch) {
-        try {
-          await worktreeGit(parentPath, ["branch", "-d", "--", previousBranch]);
-          previousBranchDeleted = true;
-        } catch {
-          previousBranchDeleted = false;
-        }
+        previousBranchDeleted = await deleteVerifiedMergedLocalBranch({
+          parentPath,
+          branch: previousBranch,
+          verifiedHeadSha: registeredSelf.head,
+          verdict: currentVerdict,
+          protectedBranches: [parent.mainBranch, baseRef],
+        });
       }
 
       clearPreviewFileSearchCache(childProjectId);

@@ -1,7 +1,11 @@
+import { resolveBaseRef } from "./worktree-governance";
 import {
-  checkMergedIntoBase,
-  resolveBaseRef,
-} from "./worktree-governance";
+  createWorktreeMergeInspectionScope,
+  deleteVerifiedMergedLocalBranch,
+  detectWorktreeMergeVerdict,
+  type WorktreeMergeInspectionScope,
+  type WorktreeMergeVerdict,
+} from "./worktree-merge-detector";
 import { WorktreeProvisioner } from "./worktree-provisioner";
 import { execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
@@ -46,6 +50,9 @@ interface ResolvedWorktreeTarget {
   worktreePath: string;
   head: string;
   branch: string | null;
+  mainBranch: string | null;
+  baseRef: string | null;
+  mergeVerdict?: WorktreeMergeVerdict;
 }
 
 interface WorktreeDeletionHookInput {
@@ -217,13 +224,14 @@ export class TerminalWorktreeDeletionService {
       );
     }
     this.deletingProjectIds.add(childProjectId);
+    const mergeScope = createWorktreeMergeInspectionScope();
     let releaseParent: (() => void) | undefined;
     let releaseOwnerGuard: void | (() => void | Promise<void>) = undefined;
     try {
       const initialTarget = await this.resolveSafeTarget(
         parentProjectId,
         childProjectId,
-        { force, rejectIfPinned, rejectIfUnmerged },
+        { force, rejectIfPinned, rejectIfUnmerged, mergeScope },
       );
       releaseParent = await WorktreeProvisioner.acquireParent(initialTarget.parentPath);
       releaseOwnerGuard = await this.options.ownerHooks?.beforeDelete?.(
@@ -233,7 +241,7 @@ export class TerminalWorktreeDeletionService {
       const target = await this.resolveSafeTarget(
         parentProjectId,
         childProjectId,
-        { force, rejectIfPinned, rejectIfUnmerged },
+        { force, rejectIfPinned, rejectIfUnmerged, mergeScope },
       );
       if (target.parentPath !== initialTarget.parentPath || target.worktreePath !== initialTarget.worktreePath) {
         throw new TerminalWorktreeDeletionError("Worktree identity changed while waiting for deletion", 409, "identity_changed");
@@ -249,7 +257,7 @@ export class TerminalWorktreeDeletionService {
       const finalTarget = await this.resolveSafeTarget(
         parentProjectId,
         childProjectId,
-        { force, rejectIfPinned, rejectIfUnmerged },
+        { force, rejectIfPinned, rejectIfUnmerged, mergeScope },
       );
       if (finalTarget.worktreePath !== target.worktreePath) {
         throw new TerminalWorktreeDeletionError(
@@ -284,17 +292,27 @@ export class TerminalWorktreeDeletionService {
 
       let branchDeleted = false;
       if (deleteMergedBranch && finalTarget.branch) {
-        try {
-          // Always lowercase -d so unmerged local branches are never force-deleted.
-          await runGit(finalTarget.parentPath, [
-            "branch",
-            "-d",
-            "--",
-            finalTarget.branch,
-          ]);
-          branchDeleted = true;
-        } catch {
-          branchDeleted = false;
+        if (!force && finalTarget.mergeVerdict?.mergedIntoBase === true) {
+          branchDeleted = await deleteVerifiedMergedLocalBranch({
+            parentPath: finalTarget.parentPath,
+            branch: finalTarget.branch,
+            verifiedHeadSha: finalTarget.head,
+            verdict: finalTarget.mergeVerdict,
+            protectedBranches: [finalTarget.mainBranch, finalTarget.baseRef],
+          });
+        } else {
+          try {
+            // Unverified/force-deleted worktrees never bypass Git's strict -d ancestry guard.
+            await runGit(finalTarget.parentPath, [
+              "branch",
+              "-d",
+              "--",
+              finalTarget.branch,
+            ]);
+            branchDeleted = true;
+          } catch {
+            branchDeleted = false;
+          }
         }
       }
 
@@ -389,6 +407,7 @@ export class TerminalWorktreeDeletionService {
       force?: boolean;
       rejectIfPinned?: boolean;
       rejectIfUnmerged?: boolean;
+      mergeScope?: WorktreeMergeInspectionScope;
     },
   ): Promise<ResolvedWorktreeTarget> {
     const parsed = parseTerminalChildProjectId(childProjectId);
@@ -517,7 +536,33 @@ export class TerminalWorktreeDeletionService {
         "worktree_dirty",
       );
     }
-    if (!options?.force && !registered.branch) {
+    let baseRef: string | null = null;
+    let mergeVerdict: WorktreeMergeVerdict | undefined;
+    if (options?.rejectIfUnmerged && !options?.force) {
+      const base = await resolveBaseRef(parentPath, parent.mainBranch);
+      baseRef = base.baseRef;
+      mergeVerdict = await detectWorktreeMergeVerdict({
+        parentPath,
+        branch: registered.branch,
+        headSha: registered.head,
+        baseCommit: base.baseCommit,
+        prFetchPolicy: "when_unmerged",
+        scope: options.mergeScope,
+      });
+      if (mergeVerdict.mergedIntoBase !== true) {
+        throw new TerminalWorktreeDeletionError(
+          "Worktree has unmerged commits and cannot be safely batch-deleted",
+          409,
+          "worktree_unmerged",
+        );
+      }
+    }
+
+    if (
+      !options?.force &&
+      !registered.branch &&
+      mergeVerdict?.mergedIntoBase !== true
+    ) {
       const containingRefs = await runGit(parentPath, [
         "for-each-ref",
         "--format=%(refname)",
@@ -535,22 +580,6 @@ export class TerminalWorktreeDeletionService {
       }
     }
 
-    if (options?.rejectIfUnmerged && !options?.force) {
-      const base = await resolveBaseRef(parentPath, parent.mainBranch);
-      const merged = await checkMergedIntoBase(
-        parentPath,
-        registered.head,
-        base.baseCommit,
-      );
-      if (merged !== true) {
-        throw new TerminalWorktreeDeletionError(
-          "Worktree has unmerged commits and cannot be safely batch-deleted",
-          409,
-          "worktree_unmerged",
-        );
-      }
-    }
-
     return {
       parentProjectId,
       childProjectId,
@@ -558,6 +587,9 @@ export class TerminalWorktreeDeletionService {
       worktreePath,
       head: registered.head,
       branch: registered.branch,
+      mainBranch: parent.mainBranch ?? null,
+      baseRef,
+      mergeVerdict,
     };
   }
 }

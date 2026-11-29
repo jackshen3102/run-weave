@@ -1,9 +1,11 @@
 version: 1
 name: Worktree 激进回收与默认槽位复用验收
 description: >
-  对应 docs/plans/2026-11-28-worktree-lifecycle-cleanup-and-recycle.md 的待实现验收合同，不表示能力已上线或已通过验收。
+  对应 docs/plans/2026-11-28-worktree-lifecycle-cleanup-and-recycle.md 与
+  docs/plans/2026-11-29-worktree-squash-merge-and-pr-state.md 的验收合同。
   验证 Pinned 置顶 Worktree 的绝对保护边界、「＋ 新建 Worktree」默认优先复用干净空闲槽位、后台自动安全回收（保留热槽位 + 超额即删 + 自动 prune）、
-  安全红线与 TOCTOU 防护、顽固脏目录显式二次确认强清、受控 worktree.cleanup 瘦身脚本，以及桌面与原生 iOS 入口闭环。
+  Squash Merge 补丁等价合入识别与 GitHub PR 状态回填、安全红线与 TOCTOU 防护、顽固脏目录显式二次确认强清、
+  受控 worktree.cleanup 瘦身脚本，以及桌面与原生 iOS 入口闭环。
   每条用例使用自有隔离 Backend 与临时 Git 仓库，不操作用户真实仓库 Worktree；浏览器操作使用 $toolkit:playwright-cli，原生 iOS 使用 $toolkit:agent-device。
 
 cases:
@@ -154,3 +156,31 @@ cases:
     steps:
       - 使用 $toolkit:agent-device 打开项目「＋ → 新建 Worktree」；确认默认推荐复用空闲未 Pin 槽位，输入分支名提交后成功复用并进入新终端。
       - 打开工作区列表检查状态标识；确认已 Pin 项展示保护标识且不提供误触自动清理，已合并未 Pin 项可触发安全删除或原地复用。
+
+  - id: WTGOV-013
+    name: 多提交分支经 Squash Merge 合入后可通过纯本地 patch-id 识别并完成复用与旧分支安全清理
+    required: true
+    description: >
+      验证当子 Worktree 分支包含多个本地提交并经 Squash Merge 压成单提交合入主分支（导致 git merge-base --is-ancestor 为 false）时，
+      Backend 在无 gh 网络条件下仍能通过纯只读整分支 patch-id 等价校验判定 mergedIntoBase=true，
+      放行原地 Recycle 与安全删除，并仅在核验分支当前 SHA 匹配时安全移除旧本地分支；若合并后在同分支新增未合并提交则立即阻断。
+    preconditions:
+      - 隔离临时 Git 仓库（不配置 GitHub 远端或禁用 gh 网络）存在一个包含 3 个提交的子 Worktree wt-squashed（分支 feat/squash-multi），该分支已通过 git merge --squash 合入 origin/main，且 origin/main 后续又新增了无关提交；wt-squashed 当前干净且无运行中 Agent。
+    steps:
+      - 调用 GET /worktree-governance 与 GET /worktree-create-preview；确认 wt-squashed 的 mergedIntoBase 为 true、canSafeDelete 为 true、canRecycle 为 true，并出现在 recyclableSlots 中，且 Git 对象库未新增额外松散 commit 对象。
+      - 对 wt-squashed 调用原地 Recycle 切至新分支 feat/after-squash（deletePreviousBranch=true）；确认切换成功且旧 Squash 分支 feat/squash-multi 已被绑定原已核验 HEAD SHA 安全删除。
+      - 另准备一个已 Squash 合入但随后在本地又追加了 1 个未合并提交的子 Worktree wt-post-squash；确认其 mergedIntoBase 为 false、canSafeDelete 为 false、canRecycle 为 false，拒绝误回收。
+
+  - id: WTGOV-014
+    name: GitHub 分支 PR 状态批量回填、解冲突 Squash 合并兜底与非 GitHub 仓库优雅降级
+    required: true
+    description: >
+      验证当仓库配置了 GitHub 远端时，治理与预览接口可回填 prState、prNumber 与 prUrl；
+      当线上合并时改写过冲突导致 patch-id 变化，仅在同仓 PR 状态为 MERGED 且 headRefOid 精确等于本地 HEAD 时判定已合入（跨仓同名 Fork PR 一律忽略）；
+      非 GitHub 仓库或 gh 失败时不阻塞治理接口。
+    preconditions:
+      - 隔离测试环境准备受控 gh 响应与临时 Git 仓库，包含：线上解冲突后 MERGED 且 headRefOid 匹配本地 HEAD 的分支、同名跨仓 isCrossRepository=true 的 MERGED PR 分支、OPEN PR 分支，以及一个远端指向非 GitHub 主机的独立仓库。
+    steps:
+      - 对 GitHub 测试仓库调用 GET /worktree-governance；确认同仓 MERGED 且 headRefOid 匹配的分支返回 prState=merged、prNumber 与 prUrl 非空且 mergedIntoBase=true；同名跨仓 Fork PR 分支忽略外部合并记录保持 mergedIntoBase=false；OPEN PR 分支返回 prState=open 且 mergedIntoBase=false。
+      - 使用 $toolkit:playwright-cli 打开桌面「整理 Worktree」弹窗；确认已关联 PR 的行展示对应的 PR 编号与合并/开放状态标签。
+      - 对非 GitHub 远端仓库及模拟 gh 超时场景调用 GET /worktree-governance；确认接口正常返回 200（prState 分别为 none 与 unknown），纯本地祖先与 patch-id 合入判定继续正常工作。
