@@ -111,6 +111,29 @@ export function createBrowseMcpServer(
       ),
   );
   server.registerTool(
+    "create_browse_connection",
+    {
+      description:
+        "注册新的本机浏览采集连接；须传入业务 idempotencyKey 与完整连接绑定参数。",
+      inputSchema: z
+        .object({
+          idempotencyKey: keySchema,
+          input: schema.connectionCreate,
+        })
+        .strict(),
+      annotations: write,
+    },
+    (input) =>
+      executeTool("create_browse_connection", requestId, async () =>
+        result(
+          await service.createConnection(
+            ctx(input.idempotencyKey),
+            input.input,
+          ),
+        ),
+      ),
+  );
+  server.registerTool(
     "get_browse_run",
     {
       description: "独立确认原批次的覆盖范围与导入回执。",
