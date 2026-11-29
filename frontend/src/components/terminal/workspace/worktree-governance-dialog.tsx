@@ -5,8 +5,9 @@ import type {
   WorktreeGovernanceBucket,
   WorktreeGovernanceItem,
   WorktreeGovernanceResponse,
+  WorktreePrState,
 } from "@runweave/shared/terminal/project-context";
-import { Pin, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import { ExternalLink, Pin, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import {
   batchCleanupWorktrees,
   getWorktreeGovernance,
@@ -63,6 +64,49 @@ function bucketMeta(bucket: WorktreeGovernanceBucket): {
         className: "border-violet-500/40 bg-violet-500/15 text-violet-200",
       };
   }
+}
+
+function renderPrBadge(
+  prState: WorktreePrState,
+  prNumber: number | null,
+  prUrl: string | null,
+) {
+  if (prState === "none" || prState === "unknown") return null;
+  const statusText =
+    prState === "merged" ? "已合并" : prState === "open" ? "开放" : "已关闭";
+  const label = prNumber ? `PR #${prNumber} · ${statusText}` : `PR · ${statusText}`;
+  const tone =
+    prState === "merged"
+      ? "border-purple-500/40 bg-purple-500/15 text-purple-200"
+      : prState === "open"
+        ? "border-sky-500/40 bg-sky-500/15 text-sky-200"
+        : "border-rose-500/40 bg-rose-500/15 text-rose-200";
+  const safeUrl = prUrl?.startsWith("https://") ? prUrl : null;
+  if (safeUrl) {
+    return (
+      <a
+        href={safeUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        data-testid="worktree-governance-pr-badge"
+        data-pr-state={prState}
+        onClick={(event) => event.stopPropagation()}
+        className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] hover:underline ${tone}`}
+      >
+        {label}
+        <ExternalLink className="h-2.5 w-2.5" />
+      </a>
+    );
+  }
+  return (
+    <span
+      data-testid="worktree-governance-pr-badge"
+      data-pr-state={prState}
+      className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] ${tone}`}
+    >
+      {label}
+    </span>
+  );
 }
 
 export function WorktreeGovernanceDialog({
@@ -347,6 +391,11 @@ export function WorktreeGovernanceDialog({
                               <span className="text-slate-400">
                                 {item.branch ?? "detached HEAD"}
                               </span>
+                              {renderPrBadge(
+                                item.prState,
+                                item.prNumber,
+                                item.prUrl,
+                              )}
                             </span>
                             <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-400">
                               <span>
@@ -451,14 +500,18 @@ export function WorktreeGovernanceDialog({
             ) : null}
 
             <div className="grid gap-1.5 border-t border-slate-800 pt-2 text-slate-300">
-              <label className="flex items-center gap-2">
+              <label className="flex items-start gap-2">
                 <input
                   type="checkbox"
+                  className="mt-0.5 shrink-0"
                   checked={deleteBranches}
                   disabled={submitting}
                   onChange={(e) => setDeleteBranches(e.target.checked)}
                 />
-                顺带安全删除已合并的本地分支（仅执行 <code>git branch -d</code>）
+                <span>
+                  顺带安全删除已核验合入的本地分支（<code>git branch -d</code>{" "}
+                  或已核验 Squash SHA）
+                </span>
               </label>
               <label className="flex items-center gap-2">
                 <input

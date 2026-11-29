@@ -2,10 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { useMemoizedFn } from "ahooks";
 import type {
   CreateWorktreeContextRequest,
+  RecyclableWorktreeSlot,
   WorktreeCreatePreviewResponse,
+  WorktreeGovernanceItem,
 } from "@runweave/shared/terminal/project-context";
+import { ExternalLink } from "lucide-react";
 import {
   createWorktreeContext,
+  getWorktreeGovernance,
   previewWorktreeCreation,
   recycleWorktreeContext,
 } from "../../../services/terminal/projects";
@@ -27,6 +31,20 @@ export interface WorktreeDialogResult {
   setupStatus?: "skipped" | "running" | "revision_mismatch_skipped";
 }
 
+function formatSlotPrSummary(
+  slot: RecyclableWorktreeSlot,
+  prNumber?: number | null,
+): string {
+  if (slot.prState === "none" || slot.prState === "unknown") return "";
+  const status =
+    slot.prState === "merged"
+      ? "已合并"
+      : slot.prState === "open"
+        ? "开放"
+        : "已关闭";
+  return prNumber ? ` · PR #${prNumber} · ${status}` : ` · PR · ${status}`;
+}
+
 export function WorktreeCreateDialog({
   apiBase,
   token,
@@ -43,6 +61,7 @@ export function WorktreeCreateDialog({
   created: (result: WorktreeDialogResult) => void;
 }) {
   const [preview, setPreview] = useState<WorktreeCreatePreviewResponse>();
+  const [governanceItems, setGovernanceItems] = useState<WorktreeGovernanceItem[]>([]);
   const [mode, setMode] = useState<DialogMode>(
     initialRecycleSlotId ? "recycle" : "create",
   );
@@ -67,10 +86,14 @@ export function WorktreeCreateDialog({
   useEffect(() => {
     let current = true;
     mounted.current = true;
-    void previewWorktreeCreation(apiBase, token, parent)
-      .then((value) => {
+    void Promise.all([
+      previewWorktreeCreation(apiBase, token, parent),
+      getWorktreeGovernance(apiBase, token, parent, false).catch(() => null),
+    ])
+      .then(([value, governance]) => {
         if (!current) return;
         setPreview(value);
+        setGovernanceItems(governance?.items ?? []);
         setBase(value.defaultBaseRef);
         setApproved(value.setup?.approved ?? false);
         const slots = value.recyclableSlots ?? [];
@@ -197,6 +220,15 @@ export function WorktreeCreateDialog({
   });
 
   const recyclableSlots = preview?.recyclableSlots ?? [];
+  const governanceById = new Map(
+    governanceItems.map((item) => [item.projectId, item]),
+  );
+  const selectedRecycleSlot = recyclableSlots.find(
+    (slot) => slot.childProjectId === recycleSlotId,
+  );
+  const selectedSlotMeta = selectedRecycleSlot
+    ? governanceById.get(selectedRecycleSlot.childProjectId)
+    : undefined;
   const shareableContexts = preview?.shareableContexts ?? [];
   const overSoftLimit =
     (preview?.unpinnedWorktreeCount ?? 0) >=
@@ -211,11 +243,11 @@ export function WorktreeCreateDialog({
     >
       <DialogContent
         aria-describedby={undefined}
-        className="max-h-[90vh] overflow-auto"
+        className="max-h-[90vh] max-w-lg overflow-y-auto overflow-x-hidden"
       >
         <DialogTitle>Worktree 工作区</DialogTitle>
         <form
-          className="grid gap-3 text-sm"
+          className="grid min-w-0 gap-3 text-sm"
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
@@ -283,18 +315,18 @@ export function WorktreeCreateDialog({
             </p>
           ) : null}
 
-          <fieldset className="grid gap-3" disabled={busy || !preview}>
+          <fieldset className="grid min-w-0 gap-3" disabled={busy || !preview}>
             {mode === "recycle" ? (
               <>
                 <p className="text-xs text-slate-400">
                   原地重置干净槽位到最新基线并切新分支，保留{" "}
                   <code>node_modules</code> 与构建缓存（已置顶槽位复用后仍保持置顶保护）。
                 </p>
-                <label className="grid gap-1">
+                <label className="grid min-w-0 gap-1">
                   <span>复用槽位</span>
                   <select
                     data-testid="worktree-recycle-slot-select"
-                    className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-slate-100"
+                    className="w-full min-w-0 truncate rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-slate-100"
                     value={recycleSlotId}
                     onChange={(e) => setRecycleSlotId(e.target.value)}
                   >
@@ -304,11 +336,47 @@ export function WorktreeCreateDialog({
                         value={slot.childProjectId}
                       >
                         {slot.name} ({slot.branch ?? "detached"}
+                        {formatSlotPrSummary(
+                          slot,
+                          governanceById.get(slot.childProjectId)?.prNumber,
+                        )}
                         {slot.pinned ? " · 已置顶常驻" : " · 空闲槽位"})
                       </option>
                     ))}
                   </select>
                 </label>
+                {selectedRecycleSlot &&
+                selectedRecycleSlot.prState !== "none" &&
+                selectedRecycleSlot.prState !== "unknown" ? (
+                  <div className="flex items-center gap-1.5 text-xs text-slate-400">
+                    <span>关联 PR：</span>
+                    {selectedSlotMeta?.prUrl?.startsWith("https://") ? (
+                      <a
+                        href={selectedSlotMeta.prUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="worktree-recycle-slot-pr-badge"
+                        className="inline-flex items-center gap-1 rounded border border-purple-500/40 bg-purple-500/15 px-1.5 py-0.5 text-[11px] text-purple-200 hover:underline"
+                      >
+                        {formatSlotPrSummary(
+                          selectedRecycleSlot,
+                          selectedSlotMeta.prNumber,
+                        ).replace(/^ · /u, "")}
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    ) : (
+                      <span
+                        data-testid="worktree-recycle-slot-pr-badge"
+                        className="inline-flex items-center rounded border border-purple-500/40 bg-purple-500/15 px-1.5 py-0.5 text-[11px] text-purple-200"
+                      >
+                        {formatSlotPrSummary(
+                          selectedRecycleSlot,
+                          selectedSlotMeta?.prNumber,
+                        ).replace(/^ · /u, "")}
+                      </span>
+                    )}
+                  </div>
+                ) : null}
                 <label className="grid gap-1">
                   <span>新分支名</span>
                   <Input
@@ -327,13 +395,17 @@ export function WorktreeCreateDialog({
                     onChange={(e) => setBase(e.target.value)}
                   />
                 </label>
-                <label className="flex items-center gap-2 text-xs text-slate-300">
+                <label className="flex items-start gap-2 text-xs text-slate-300">
                   <input
                     type="checkbox"
+                    className="mt-0.5 shrink-0"
                     checked={deletePreviousBranch}
                     onChange={(e) => setDeletePreviousBranch(e.target.checked)}
                   />
-                  安全删除该槽位原先已合并的本地分支（<code>git branch -d</code>）
+                  <span>
+                    安全删除该槽位原先已合入的本地分支（
+                    <code>git branch -d</code> 或已核验 Squash SHA）
+                  </span>
                 </label>
                 <label className="flex items-center gap-2">
                   <span>复用后启动</span>
@@ -367,11 +439,11 @@ export function WorktreeCreateDialog({
                   不切分支、不建新目录，直接在所选 Worktree
                   的当前分支下新开第二个并行终端（避免后续清理多个目录）。
                 </p>
-                <label className="grid gap-1">
+                <label className="grid min-w-0 gap-1">
                   <span>目标 Worktree</span>
                   <select
                     data-testid="worktree-share-context-select"
-                    className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-slate-100"
+                    className="w-full min-w-0 truncate rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-slate-100"
                     value={shareContextId}
                     onChange={(e) => setShareContextId(e.target.value)}
                   >

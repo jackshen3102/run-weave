@@ -76,6 +76,83 @@ async function repositories(cwd: string) {
   return repos;
 }
 
+export interface RepoBranchPullRequestRecord {
+  number: number;
+  url: string;
+  state: "OPEN" | "CLOSED" | "MERGED";
+  headRefName: string;
+  headRefOid: string | null;
+}
+
+export async function resolveGitHubRepository(
+  cwd: string,
+): Promise<string | null> {
+  for (const remote of ["origin", "upstream"]) {
+    const url = await run(cwd, "git", ["remote", "get-url", remote]).catch(
+      () => "",
+    );
+    const repo = remotePattern
+      .exec(url)?.[1]
+      ?.replace(/\.git$/i, "")
+      .toLowerCase();
+    if (repo) return repo;
+  }
+  return null;
+}
+
+const branchPrListItem = z.object({
+  number: z.number().int().positive(),
+  url: z.string(),
+  state: z.enum(["OPEN", "CLOSED", "MERGED"]),
+  headRefName: z.string(),
+  headRefOid: z.string().nullable().optional(),
+  isCrossRepository: z.boolean(),
+});
+
+export async function listSameRepoBranchPullRequests(
+  cwd: string,
+  repoNameWithOwner: string,
+): Promise<Map<string, RepoBranchPullRequestRecord[]>> {
+  const normalizedRepo = repoNameWithOwner.toLowerCase();
+  const raw = await run(cwd, "gh", [
+    "pr",
+    "list",
+    "--repo",
+    normalizedRepo,
+    "--state",
+    "all",
+    "--limit",
+    "100",
+    "--json",
+    "number,url,state,headRefName,headRefOid,isCrossRepository",
+  ]);
+  const rows = z.array(branchPrListItem).parse(JSON.parse(raw));
+  const byBranch = new Map<string, RepoBranchPullRequestRecord[]>();
+  for (const row of rows) {
+    if (row.isCrossRepository || !row.headRefName) continue;
+    const match = urlPattern.exec(row.url);
+    if (
+      match?.[1]?.toLowerCase() !== normalizedRepo ||
+      Number(match[2]) !== row.number
+    ) {
+      continue;
+    }
+    const list = byBranch.get(row.headRefName) ?? [];
+    list.push({
+      number: row.number,
+      url: row.url,
+      state: row.state,
+      headRefName: row.headRefName,
+      headRefOid: row.headRefOid?.trim() ? row.headRefOid.trim() : null,
+    });
+    byBranch.set(row.headRefName, list);
+  }
+  for (const list of byBranch.values()) {
+    list.sort((a, b) => b.number - a.number);
+  }
+  return byBranch;
+}
+
 export async function validatePrUrl(cwd: string, url: string) {
   const repo = urlPattern.exec(url)?.[1]?.toLowerCase();
   if (!repo || !(await repositories(cwd)).includes(repo))
