@@ -18,8 +18,25 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "suiji" / "scripts"))
 import suiji
 import zhihu_http
+import youtube_http
+import youtube_enrich
 import app_usage
 import source_adapter
+
+VALID_TRANSPORTS = ("browser", "http", "app-usage", "youtube-http", "youtube-browser")
+YOUTUBE_TRANSPORTS = ("youtube-http", "youtube-browser")
+YOUTUBE_SKIP_REASONS = youtube_enrich.YOUTUBE_SKIP_REASONS
+
+
+def resolve_provider(c):
+    if "provider" in c:
+        return c["provider"]
+    transport = c.get("transport", "browser")
+    if transport == "app-usage":
+        return "app-usage"
+    if transport in YOUTUBE_TRANSPORTS:
+        return "youtube"
+    return "zhihu"
 
 
 def require(ok, code):
@@ -62,9 +79,29 @@ def directory(path):
     return p
 
 
+def _validate_youtube_policy(policy):
+    require(isinstance(policy, dict), "INVALID_YOUTUBE_POLICY")
+    allowed = {"enableMyActivityTimestamps", "minProgressPercent", "maxDailyEnrichVideos", "maxDailyAudioMinutes", "maxSingleVideoMinutes", "transcriptCacheDir"}
+    require(set(policy) <= allowed, "INVALID_YOUTUBE_POLICY_FIELDS")
+    if "enableMyActivityTimestamps" in policy:
+        require(type(policy["enableMyActivityTimestamps"]) is bool, "INVALID_YOUTUBE_POLICY")
+    bounds = {
+        "minProgressPercent": (0, 100),
+        "maxDailyEnrichVideos": (1, 20),
+        "maxDailyAudioMinutes": (10, 600),
+        "maxSingleVideoMinutes": (5, 240),
+    }
+    for key, (low, high) in bounds.items():
+        if key in policy:
+            val = policy[key]
+            require(type(val) is int and low <= val <= high, "INVALID_YOUTUBE_POLICY")
+    if "transcriptCacheDir" in policy:
+        require(isinstance(policy["transcriptCacheDir"], str) and Path(policy["transcriptCacheDir"]).is_absolute(), "ABSOLUTE_PRIVATE_PATH_REQUIRED")
+
+
 def config(path):
     c = read(path)
-    require(set(c) - {"scheduledGroup", "transport", "sessionFile", "effectiveFrom", "archivePath"} == {"schemaVersion", "timeZone", "serverId", "ownerId", "connectionId", "externalAccountId", "machine", "profile", "group", "stateDir", "suijiConfig", "tokenFile"}, "INVALID_CONFIG_FIELDS")
+    require(set(c) - {"scheduledGroup", "transport", "sessionFile", "effectiveFrom", "archivePath", "provider", "youtube"} == {"schemaVersion", "timeZone", "serverId", "ownerId", "connectionId", "externalAccountId", "machine", "profile", "group", "stateDir", "suijiConfig", "tokenFile"}, "INVALID_CONFIG_FIELDS")
     require(type(c.get("scheduledGroup", False)) is bool, "INVALID_SCHEDULED_GROUP_POLICY")
     require(c.get("schemaVersion") == 1 and c.get("timeZone") == "Asia/Shanghai", "INVALID_CONFIG")
     for key in ("serverId", "ownerId", "connectionId"):
@@ -74,18 +111,30 @@ def config(path):
         require(Path(c[key]).is_absolute(), "ABSOLUTE_PRIVATE_PATH_REQUIRED")
     connection = read(c["suijiConfig"])
     require(connection.get("mcpPath") == "/mcp/browse" and all(connection.get(k) == c[k] for k in ("serverId", "ownerId")), "BROWSE_CREDENTIAL_IDENTITY_REQUIRED")
-    require(c.get("transport", "browser") in ("browser", "http", "app-usage"), "INVALID_TRANSPORT")
-    if c.get("transport") == "app-usage":
+    transport = c.get("transport", "browser")
+    require(transport in VALID_TRANSPORTS, "INVALID_TRANSPORT")
+    implied_provider = "app-usage" if transport == "app-usage" else "youtube" if transport in YOUTUBE_TRANSPORTS else "zhihu"
+    if "provider" in c:
+        require(c["provider"] in ("zhihu", "app-usage", "youtube") and c["provider"] == implied_provider, "INVALID_PROVIDER_TRANSPORT_COMBINATION")
+    if transport == "app-usage":
         require(c.get("profile") == "local-archive" and c.get("group") == "app-usage", "ARCHIVE_BINDING_REQUIRED")
         require(isinstance(c.get("archivePath"), str) and Path(c["archivePath"]).is_absolute(), "ABSOLUTE_ARCHIVE_PATH_REQUIRED")
         require(c["externalAccountId"] == app_usage.source_identity(c["archivePath"]), "ARCHIVE_IDENTITY_CHANGED")
     else:
         require("archivePath" not in c, "ARCHIVE_REQUIRES_APP_USAGE_TRANSPORT")
         require(c.get("profile") in ("profile-1", "profile-2", "profile-3") and c.get("group"), "BROWSER_BINDING_REQUIRED")
-    if c.get("transport") == "http":
+    if transport in ("http", "youtube-http"):
         require(isinstance(c.get("sessionFile"), str) and Path(c["sessionFile"]).is_absolute(), "ABSOLUTE_SESSION_PATH_REQUIRED")
+        if transport == "youtube-http":
+            require(c.get("scheduledGroup", False) is False, "INVALID_SCHEDULED_GROUP_POLICY")
     else:
         require("sessionFile" not in c, "HTTP_SESSION_REQUIRES_HTTP_TRANSPORT")
+    if transport in YOUTUBE_TRANSPORTS:
+        require(isinstance(c["externalAccountId"], str) and c["externalAccountId"].startswith("youtube:") and len(c["externalAccountId"]) > len("youtube:"), "INVALID_YOUTUBE_ACCOUNT_ID")
+        if "youtube" in c:
+            _validate_youtube_policy(c["youtube"])
+    else:
+        require("youtube" not in c, "YOUTUBE_POLICY_REQUIRES_YOUTUBE_TRANSPORT")
     if "effectiveFrom" in c:
         require(dt.date.fromisoformat(c["effectiveFrom"]).isoformat() == c["effectiveFrom"], "INVALID_EFFECTIVE_DATE")
     return c
@@ -108,12 +157,12 @@ def lock(c):
 def command(argv, timeout=120):
     result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
     if result.returncode != 0 or "### Error" in result.stdout:
-        code = next((c for c in ("NEEDS_LOGIN", "ACCOUNT_CHANGED_DURING_RUN", "ACCOUNT_CHANGED", "IDENTITY_UNAVAILABLE", "HISTORY_UNAVAILABLE_OR_PARSE_FAILED") if c in result.stdout), "BROWSER_UNAVAILABLE_OR_READ_FAILED")
+        code = next((c for c in ("NEEDS_LOGIN", "ACCOUNT_CHANGED_DURING_RUN", "ACCOUNT_CHANGED", "IDENTITY_UNAVAILABLE", "HISTORY_UNAVAILABLE_OR_PARSE_FAILED", "RUN_BUDGET_EXCEEDED", "REDIRECT_REJECTED") if c in result.stdout), "BROWSER_UNAVAILABLE_OR_READ_FAILED")
         raise suiji.Failure(code)
     return result.stdout
 
 
-def browser_read(c, options, folder):
+def browser_read(c, options, folder, script_name="zhihu-read.js"):
     group = c["group"]
     scheduled_run = os.environ.get("RUNWEAVE_SCHEDULED_TASK_RUN_ID")
     if scheduled_run:
@@ -128,7 +177,7 @@ def browser_read(c, options, folder):
     # CDP credentials exist in process memory only; never saved in the config or batch.
     command(cli + ["attach", "--cdp=" + resolution["cdpEndpoint"]])
     try:
-        source = Path(__file__).with_name("zhihu-read.js").read_text()
+        source = Path(__file__).with_name(script_name).read_text()
         script = folder / "reader.js"
         descriptor = os.open(script, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(descriptor, "w") as stream:
@@ -144,7 +193,8 @@ def browser_read(c, options, folder):
 
 
 def authorize_http(c):
-    require(c.get("transport") == "http" and not os.environ.get("RUNWEAVE_SCHEDULED_TASK_RUN_ID"), "INTERACTIVE_HTTP_AUTHORIZATION_REQUIRED")
+    transport = c.get("transport")
+    require(transport in ("http", "youtube-http") and not os.environ.get("RUNWEAVE_SCHEDULED_TASK_RUN_ID"), "INTERACTIVE_HTTP_AUTHORIZATION_REQUIRED")
     path = Path(c["sessionFile"])
     directory(path.parent)
     if path.exists() or path.is_symlink():
@@ -154,22 +204,38 @@ def authorize_http(c):
     cli = ["pnpm", "exec", "playwright", "cli", "-s=browse-http-auth-" + c["connectionId"]]
     command(cli + ["attach", "--cdp=" + resolution["cdpEndpoint"]])
     try:
-        script = """async page => {
-          const cookies = await page.context().cookies([
-            'https://www.zhihu.com/api/v4/me',
-            'https://api.zhihu.com/unify-consumption/read_history',
-            'https://zhuanlan.zhihu.com/api/articles/1'
-          ]);
-          return {cookies, userAgent:await page.evaluate(() => navigator.userAgent)};
-        }"""
+        if transport == "youtube-http":
+            script = """async page => {
+              const cookies = await page.context().cookies([
+                'https://www.youtube.com/feed/history',
+                'https://myactivity.google.com/product/youtube?pli=1'
+              ]);
+              return {cookies, userAgent:await page.evaluate(() => navigator.userAgent)};
+            }"""
+        else:
+            script = """async page => {
+              const cookies = await page.context().cookies([
+                'https://www.zhihu.com/api/v4/me',
+                'https://api.zhihu.com/unify-consumption/read_history',
+                'https://zhuanlan.zhihu.com/api/articles/1'
+              ]);
+              return {cookies, userAgent:await page.evaluate(() => navigator.userAgent)};
+            }"""
         output = command(cli + ["run-code", script])
         require("### Result\n" in output, "HTTP_AUTHORIZATION_UNAVAILABLE")
         auth = json.JSONDecoder().raw_decode(output.split("### Result\n", 1)[1])[0]
-        auth["cookies"] = [cookie for cookie in auth["cookies"] if cookie.get("domain", "").lstrip(".") in ("zhihu.com", "www.zhihu.com", "api.zhihu.com", "zhuanlan.zhihu.com")]
-        auth.update(schemaVersion=1, **{k: c[k] for k in ("machine", "profile", "externalAccountId")})
-        require(zhihu_http.Session(auth, c).identity() == c["externalAccountId"], "ACCOUNT_CHANGED")
+        if transport == "youtube-http":
+            auth["cookies"] = [cookie for cookie in auth["cookies"] if cookie.get("domain", "").lstrip(".").lower() in youtube_http.ALLOWED_COOKIE_DOMAINS]
+            auth.update(schemaVersion=1, **{k: c[k] for k in ("machine", "profile", "externalAccountId")})
+            session = youtube_http.Session(auth, c)
+            require(session.identity() == c["externalAccountId"], "ACCOUNT_CHANGED")
+            auth = session.auth
+        else:
+            auth["cookies"] = [cookie for cookie in auth["cookies"] if cookie.get("domain", "").lstrip(".") in ("zhihu.com", "www.zhihu.com", "api.zhihu.com", "zhuanlan.zhihu.com")]
+            auth.update(schemaVersion=1, **{k: c[k] for k in ("machine", "profile", "externalAccountId")})
+            require(zhihu_http.Session(auth, c).identity() == c["externalAccountId"], "ACCOUNT_CHANGED")
         write(path, auth)
-        return {"authorized": True, "transport": "http", "sessionFile": str(path), "accountHash": hashlib.sha256(c["externalAccountId"].encode()).hexdigest()[:12]}
+        return {"authorized": True, "transport": transport, "sessionFile": str(path), "accountHash": hashlib.sha256(c["externalAccountId"].encode()).hexdigest()[:12]}
     finally:
         command(cli + ["detach"])
 
@@ -190,7 +256,7 @@ def adapter_receipt(c, start, end, result=None, error=None):
         item = {"id": key, "version": digest({k: entry[k] for k in ("title", "body", "sourceUrl", "contentState")}), "occurredAt": observed["readTime"]}
         if key not in items or item["occurredAt"] > items[key]["occurredAt"]:
             items[key] = item
-    provider = "app-usage" if c.get("transport") == "app-usage" else "zhihu"
+    provider = resolve_provider(c)
     return source_adapter.receipt("browse", "browse:" + provider + ":" + c["connectionId"], begin.isoformat(), finish.isoformat(), c.get("effectiveFrom"),
                                   dt.datetime.now(dt.timezone.utc).isoformat(), "unavailable" if error else result["coverage"]["state"], list(items.values()),
                                   [error] if error else result["coverage"]["errors"])
@@ -228,11 +294,16 @@ def prepare(c, config_path, start, end):
         write(active_file, {"path": str(path), "runId": run})
         try:
             options = {"from": start, "to": end, "externalAccountId": c["externalAccountId"], "connectionId": c["connectionId"]}
-            if c.get("transport") == "app-usage":
+            transport = c.get("transport", "browser")
+            if transport == "app-usage":
                 result = app_usage.collect(c, options)
-            elif c.get("transport") == "http":
-                write(path / "http-binding.json", {"machine": c["machine"], "profile": c["profile"], "transport": "http", "scheduledRunId": os.environ.get("RUNWEAVE_SCHEDULED_TASK_RUN_ID")})
-                result = zhihu_http.collect(c, options)
+            elif transport in ("http", "youtube-http"):
+                write(path / "http-binding.json", {"machine": c["machine"], "profile": c["profile"], "transport": transport, "scheduledRunId": os.environ.get("RUNWEAVE_SCHEDULED_TASK_RUN_ID")})
+                result = zhihu_http.collect(c, options) if transport == "http" else youtube_http.collect(c, options)
+            elif transport == "youtube-browser":
+                yt_policy = youtube_http.merge_youtube_policy(c)
+                raw_bundle = browser_read(c, {**options, "enableMyActivityTimestamps": yt_policy["enableMyActivityTimestamps"]}, path, script_name="youtube-read.js")
+                result = youtube_http.assemble_from_browser(c, options, raw_bundle)
             else:
                 result = browser_read(c, options, path)
             require(result.get("identityBefore") == c["externalAccountId"] == result.get("identityAfter"), "ACCOUNT_CHANGED")
@@ -240,11 +311,15 @@ def prepare(c, config_path, start, end):
             payload = {k: result[k] for k in ("identityBefore", "identityAfter", "items", "coverage")}
             payload.update(runId=run, connectionId=c["connectionId"], externalAccountId=c["externalAccountId"], **{"from": start, "to": end})
             write(path / "payload.json", payload)
+            if "enrichmentCandidates" in result:
+                write(path / "youtube-meta.json", result["enrichmentCandidates"])
             manifest.update(state="prepared", payloadHash=digest(payload), historyUnchanged=result["historyUnchanged"])
             write(path / "manifest.json", manifest)
             output = {"batch": str(path), "runId": run, "coverage": result["coverage"], "historyUnchanged": result["historyUnchanged"], "adapterReceipt": str(path / "adapter-receipt.json")}
             if "archiveStatus" in result:
                 output["archiveStatus"] = result["archiveStatus"]
+            if "enrichmentCandidates" in result:
+                output["youtubeMeta"] = str(path / "youtube-meta.json")
             return output
         except Exception as error:
             code = str(error)
@@ -310,14 +385,27 @@ def import_batch(path, reconcile=False):
         return {"runId": meta["runId"], "confirmed": True, "receipt": receipt["receipt"]}
 
 
+def enrich_prepare(batch_path):
+    return youtube_enrich.enrich_prepare(sys.modules[__name__], batch_path)
+
+
+def enrich_acquire(batch_path, selection_path):
+    return youtube_enrich.enrich_acquire(sys.modules[__name__], batch_path, selection_path)
+
+
+def enrich_apply(batch_path, notes_path):
+    return youtube_enrich.enrich_apply(sys.modules[__name__], batch_path, notes_path)
+
+
 def read_digest(c, config_path, day):
-    require(c.get("transport") != "app-usage", "APP_USAGE_HAS_NO_READING_DIGEST")
+    provider = resolve_provider(c)
+    require(provider != "app-usage", "APP_USAGE_HAS_NO_READING_DIGEST")
     dt.date.fromisoformat(day)
     with lock(c) as root:
         cli = client(c)
         entries, cursor, revision = [], None, None
         while True:
-            args = {"source": "zhihu", "from": day, "to": day, "limit": 100}
+            args = {"source": provider, "from": day, "to": day, "limit": 100}
             if cursor:
                 args["cursor"] = cursor
             page = cli.call("list_browse_entries", args)
@@ -362,10 +450,16 @@ def publish_digest(path, input_path):
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["authorize-http", "prepare", "import", "reconcile", "read", "publish-digest"])
-    for name in ("config", "from", "to", "batch", "date", "input"):
+    parser.add_argument("command", choices=["authorize-http", "prepare", "enrich-prepare", "enrich-acquire", "enrich-apply", "import", "reconcile", "read", "publish-digest"])
+    for name in ("config", "from", "to", "batch", "date", "input", "selection"):
         parser.add_argument("--" + name)
     args = parser.parse_args()
+    if args.command == "enrich-prepare":
+        return enrich_prepare(args.batch)
+    if args.command == "enrich-acquire":
+        return enrich_acquire(args.batch, args.selection)
+    if args.command == "enrich-apply":
+        return enrich_apply(args.batch, args.input)
     if args.command in ("import", "reconcile"):
         return import_batch(args.batch, args.command == "reconcile")
     if args.command == "publish-digest":

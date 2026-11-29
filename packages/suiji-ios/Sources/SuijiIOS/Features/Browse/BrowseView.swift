@@ -17,7 +17,7 @@ struct BrowseView: View {
           Menu {
             Menu("内容类型") {
               Button("全部类型") { model.type = "" }
-              ForEach(["article","answer","image","text","link","chat-fragment","app-usage"], id:\.self) { value in Button(browseType(value)) { model.type = value } }
+              ForEach(["article","answer","video","short","image","text","link","chat-fragment","app-usage"], id:\.self) { value in Button(browseType(value)) { model.type = value } }
             }
             NavigationLink("待发送") { MaterialQueueView(session:model.session) }
             Button("采集状态与连接设置") { statuses = true }
@@ -69,7 +69,7 @@ struct BrowseView: View {
   }
 }
 func browseType(_ type:String) -> String {
-  ["article":"文章","answer":"回答","image":"图片","text":"文字","link":"链接","chat-fragment":"聊天片段","app-usage":"App 使用时长"][type] ?? (type.isEmpty ? "" : "其他内容")
+  ["article":"文章","answer":"回答","video":"视频","short":"短视频","image":"图片","text":"文字","link":"链接","chat-fragment":"聊天片段","app-usage":"App 使用时长"][type] ?? (type.isEmpty ? "" : "其他内容")
 }
 struct BrowseCard: View {
   @ObservedObject var model: BrowseModel; let entry: BrowseEntry
@@ -102,7 +102,7 @@ struct BrowseConnectionsView: View {
       Text("仅显示已绑定的采集连接。停用连接不会删除已保存浏览；登录与绑定在采集所在 Mac 完成。").font(.footnote)
       ForEach(model.connections) { item in
         VStack(alignment:.leading) {
-          Text((["zhihu":"知乎", "app-usage":"App 使用时长"][item.provider] ?? item.provider) + " · " + (item.state == "active" ? "已启用" : "已停用"))
+          Text((["zhihu":"知乎", "youtube":"YouTube", "app-usage":"App 使用时长"][item.provider] ?? item.provider) + " · " + (item.state == "active" ? "已启用" : "已停用"))
           Text(item.provider == "app-usage" ? item.machine + " · 本机归档" : item.machine + " / " + item.profile + " / " + item.group)
           if item.provider != "app-usage" { Text(item.lastSuccessAt.map(browseTime) ?? "尚未成功采集").font(.caption) }
           if let coverage = item.latestCoverage {
@@ -131,12 +131,26 @@ func browseReason(_ reason:String?) -> String {
   case "paid-content-limited": return "仅取得公开部分"
   case "forbidden": return "来源限制访问"
   case "not-found": return "来源内容不存在"
+  case "short-skipped": return "短视频仅保存标题与观看记录"
+  case "not-selected": return "未筛选为重点视频，仅保存元信息"
+  case "budget-limited": return "超出当日转写预算，仅保存元信息"
+  case "transcript-unavailable": return "字幕与转写暂不可用，仅保存元信息"
   default: return "文字正文暂不可用"
   }
 }
 
 func browseFailure(_ code:String) -> String {
-  switch code { case "needs-login": return "需要在采集 Mac 重新登录"; case "identity-changed": return "来源账号已变化，未提交内容"; case "rate-limited": return "来源请求受到限流"; case "timeout": return "来源请求超时"; default: return "采集暂不可用，请检查采集所在 Mac" }
+  switch code {
+  case "needs-login": return "需要在采集 Mac 重新登录"
+  case "identity-changed": return "来源账号已变化，未提交内容"
+  case "rate-limited": return "来源请求受到限流"
+  case "timeout": return "来源请求超时"
+  case "BUDGET_LIMITED": return "部分视频超出当日转写预算，已保留元信息"
+  case "TRANSCRIPT_UNAVAILABLE": return "部分视频字幕与转写不可用，已保留元信息"
+  case "MYACTIVITY_TIMESTAMPS_UNAVAILABLE": return "精确观看时间暂不可用，已降级为按日记录"
+  case "YTDLP_METADATA_UNAVAILABLE": return "部分视频补充元信息暂不可用"
+  default: return "采集暂不可用，请检查采集所在 Mac"
+  }
 }
 
 func browseTime(_ value:String) -> String {

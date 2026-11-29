@@ -8688,7 +8688,7 @@
   {
     "file": "plugins/toolkit/skills/browse-record/scripts/browse_job.py",
     "kind": "native-or-shell",
-    "expression": "require(c.get(\"transport\") == \"http\" and not os.environ.get(\"RUNWEAVE_SCHEDULED_TASK_RUN_ID\"), \"INTERACTIVE_HTTP_AUTHORIZATION_REQUIRED\")",
+    "expression": "require(transport in (\"http\", \"youtube-http\") and not os.environ.get(\"RUNWEAVE_SCHEDULED_TASK_RUN_ID\"), \"INTERACTIVE_HTTP_AUTHORIZATION_REQUIRED\")",
     "count": 1,
     "category": "runtime-context",
     "reason": "检查 Backend 注入的运行身份，禁止后台定时任务执行需要用户明确授权的本机会话导出。"
@@ -8720,7 +8720,7 @@
   {
     "file": "plugins/toolkit/skills/browse-record/scripts/browse_job.py",
     "kind": "native-or-shell",
-    "expression": "write(path / \"http-binding.json\", {\"machine\": c[\"machine\"], \"profile\": c[\"profile\"], \"transport\": \"http\", \"scheduledRunId\": os.environ.get(\"RUNWEAVE_SCHEDULED_TASK_RUN_ID\")})",
+    "expression": "write(path / \"http-binding.json\", {\"machine\": c[\"machine\"], \"profile\": c[\"profile\"], \"transport\": transport, \"scheduledRunId\": os.environ.get(\"RUNWEAVE_SCHEDULED_TASK_RUN_ID\")})",
     "count": 1,
     "category": "runtime-context",
     "reason": "仅记录 Backend 注入的真实定时运行身份到私有批次绑定回执，不作为业务配置或凭据来源。"
