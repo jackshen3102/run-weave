@@ -135,7 +135,7 @@ Backend、Web/Electron 和 App Server 继续由仓库各自入口维护，iOS �
 `AppSession.generation`、terminal/controller 身份、请求序号与已绑定 target 共同隔离迟到响应。
 单一纵向 ScrollView 使用 MarkdownUI，代码/表格内部横向阅读；长消息刷新锚点保留消息内偏移。
 Mermaid 代码块使用固定版本 MermaidKit 的离线引擎与 strict 模式渲染，支持全屏缩放与查看源码，
-渲染失败保留原文；普通代码不转换为图。会话和文件预览共用该组件。链接只允许 HTTP(S)。完整跨端合同见
+渲染失败保留原文；普通代码不转换为图，非 Mermaid 且声明语言的代码块复用离线 `HighlightSwift` 按当前深/浅色外观异步高亮（单块 > 32 KiB 降级纯文本）。会话和文件预览共用该组件。链接只允许 HTTP(S)。完整跨端合同见
 [Agent 会话阅读](../../../docs/architecture/terminal-code-preview.md#agent-会话阅读)。
 
 ## 终端长任务监控
@@ -157,7 +157,8 @@ terminal/controller 身份与请求序号丢弃迟到响应。离线保留本终
 
 ## 文件变更预览
 
-`FilePreview` 按服务端能力选择图片、文本 Diff 或明确的不可预览说明，仅 Markdown/SVG 保留双模式。
+`FilePreview` 按服务端能力选择图片、文本 Diff 或明确的不可预览说明，仅 Markdown/SVG/HTML 保留双模式。
+源码预览统一由 `CodeSourceView` 渲染，提供固定等宽行号栏、横纵滚动、原生选区复制及 `:line:column` 定位高亮；`CodeSyntaxHighlighter` 基于固定版本 `HighlightSwift` 在本地离线异步着色并维护有界内存缓存，按 `@Environment(\.colorScheme)` 自动切换 GitHub Dark/Light 主题，不新增独立配色设置。语言解析优先按文件名与扩展名识别（兼容旧 Backend 对 `.py` 返回 `"plaintext"`），显式跳过 `.txt`/`.log`/`.csv`/`.tsv` 且不启用自动猜测；单文件超过 200 KiB 或 4,000 行、Markdown 代码块超过 32 KiB、Diff 单侧超过 150 KiB 或总行数超过 800 行时自动降级为纯等宽文本。文本 Diff 在预算内对新旧全文整篇高亮后按行切片回填以保留多行语法上下文；独立编辑页（`FileEditor`）保持原生纯文本编辑器。
 暂存、工作区及删除前图片版本遵循[统一预览合同](../../../docs/architecture/terminal-code-preview.md#编辑冲突与-git)。
 图片资源缓存键包含 kind、side 和内容版本；重试重新取得元数据，取消任务不标记已查看。
 图片解码成功或文本内容可读后才更新已查看标记；二进制、超限、读失败不伪装成已查看内容。

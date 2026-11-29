@@ -88,6 +88,23 @@ function readAgyIdentity() {
   return { instanceId: `${agyPid}:${startedAt}`, startedAt };
 }
 
+function hasSubagentReg(brainDir, parentId, childId) {
+  if (!parentId || parentId === childId || !UUID_PATTERN.test(parentId)) return false;
+  const subagentRegPath = path.join(
+    brainDir,
+    parentId,
+    ".system_generated",
+    "subagents",
+    `${childId}.json`,
+  );
+  try {
+    const regStat = fs.lstatSync(subagentRegPath);
+    return regStat.isFile() && !regStat.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 function isAgySubagentConversation(payload, conversationId) {
   const id =
     typeof conversationId === "string" && conversationId.trim()
@@ -120,38 +137,37 @@ function isAgySubagentConversation(payload, conversationId) {
   const messagesDir = path.join(metaDir, ".system_generated", "messages");
   try {
     const entries = fs.readdirSync(messagesDir, { withFileTypes: true });
-    let checked = 0;
+    const candidates = [];
     for (const entry of entries) {
-      if (checked >= 20) break;
       if (!entry.isFile() || !entry.name.endsWith(".json") || entry.name === "read.json") {
         continue;
       }
-      checked += 1;
       const msgPath = path.join(messagesDir, entry.name);
-      const stat = fs.lstatSync(msgPath);
-      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 1024 * 1024) continue;
+      try {
+        const stat = fs.lstatSync(msgPath);
+        if (stat.isFile() && !stat.isSymbolicLink() && stat.size <= 1024 * 1024) {
+          candidates.push({ msgPath, orderTime: stat.birthtimeMs || stat.mtimeMs });
+        }
+      } catch {
+        continue;
+      }
+    }
+    candidates.sort((a, b) => a.orderTime - b.orderTime);
+    for (const { msgPath } of candidates.slice(0, 50)) {
       let parsed;
       try {
         parsed = JSON.parse(fs.readFileSync(msgPath, "utf8"));
       } catch {
         continue;
       }
-      const sender = typeof parsed?.sender === "string" ? parsed.sender.trim() : "";
-      if (!sender || sender === id || !UUID_PATTERN.test(sender)) continue;
       if (typeof parsed?.recipient === "string" && parsed.recipient.trim() !== id) continue;
-      const subagentRegPath = path.join(
-        brainDir,
-        sender,
-        ".system_generated",
-        "subagents",
-        `${id}.json`,
-      );
-      try {
-        const regStat = fs.lstatSync(subagentRegPath);
-        if (regStat.isFile() && !regStat.isSymbolicLink()) return true;
-      } catch {
-        // Not registered as a subagent of this sender.
-      }
+      const sender = typeof parsed?.sender === "string" ? parsed.sender.trim() : "";
+      if (hasSubagentReg(brainDir, sender, id)) return true;
+      const metaParent =
+        typeof parsed?.sourceMetadata?.conversationId === "string"
+          ? parsed.sourceMetadata.conversationId.trim()
+          : "";
+      if (hasSubagentReg(brainDir, metaParent, id)) return true;
     }
   } catch {
     // Missing or unreadable messages directory.

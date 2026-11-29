@@ -103,7 +103,14 @@ struct FilePreview: View {
         } else if !isImage, mode == "source", file.changeKind != nil {
           if diff?.diffState == "unchanged" || lines.isEmpty {
             Text(content.isEmpty ? "文件为空" : "无文本内容变化").foregroundColor(.secondary).padding()
-          } else { DiffView(lines: lines) }
+          } else {
+            DiffView(
+              lines: lines,
+              path: file.path,
+              oldContent: diff?.oldContent,
+              newContent: diff?.newContent
+            )
+          }
         } else if let image {
           ImagePreview(image: image).onTapGesture { fullImage = true }
           Button("全屏查看") { fullImage = true }
@@ -118,19 +125,13 @@ struct FilePreview: View {
         } else if mode == "preview", ["md", "markdown"].contains(suffix) {
           MarkdownPreview(session: session, projectID: projectID, path: file.path, content: content)
         } else {
-          if let targetLine {
-            FileSourceLocation(content: content, line: targetLine, column: targetColumn ?? 1)
-          } else {
-            GeometryReader { geometry in
-              ScrollView([.horizontal, .vertical]) {
-                Text(verbatim: content).font(.system(size: 13, design: .monospaced))
-                  .textSelection(.enabled).padding()
-                  .frame(
-                    minWidth: geometry.size.width, minHeight: geometry.size.height,
-                    alignment: .topLeading)
-              }
-            }
-          }
+          CodeSourceView(
+            content: content,
+            path: file.path,
+            serverLanguage: payload?.language,
+            targetLine: targetLine,
+            targetColumn: targetColumn
+          )
         }
       }
     }
@@ -381,52 +382,5 @@ struct FilePreview: View {
       }
       image = decoded
     } catch { if !Task.isCancelled { failure = previewError(error) } }
-  }
-}
-
-private struct FileSourceLocation: View {
-  let content: String
-  let line: Int
-  let column: Int
-  var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      Text("第 \(line) 行 · 第 \(column) 列").font(.caption).padding(.horizontal)
-        .accessibilityIdentifier("preview-file-location")
-      FileSourceText(content: content, line: line, column: column)
-    }
-  }
-}
-
-private struct FileSourceText: UIViewRepresentable {
-  let content: String
-  let line: Int
-  let column: Int
-
-  func makeUIView(context: Context) -> UITextView {
-    let view = UITextView()
-    view.isEditable = false
-    view.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
-    view.backgroundColor = .systemBackground
-    view.textColor = .label
-    view.accessibilityIdentifier = "preview-file-source"
-    return view
-  }
-
-  func updateUIView(_ view: UITextView, context: Context) {
-    guard view.text != content else { return }
-    view.text = content
-    let lines = content.components(separatedBy: "\n")
-    let index = min(max(0, line - 1), lines.count - 1)
-    let start = lines.prefix(index).reduce(0) { $0 + $1.utf16.count + 1 }
-    let offset = min(max(0, column - 1), lines[index].utf16.count)
-    let range = NSRange(location: start + offset, length: offset < lines[index].utf16.count ? 1 : 0)
-    let highlighted = NSMutableAttributedString(string: content, attributes: [
-      .font: UIFont.monospacedSystemFont(ofSize: 13, weight: .regular), .foregroundColor: UIColor.label])
-    if range.length > 0 {
-      highlighted.addAttribute(.backgroundColor, value: UIColor.systemYellow.withAlphaComponent(0.35), range: range)
-    }
-    view.attributedText = highlighted
-    view.selectedRange = range
-    DispatchQueue.main.async { view.scrollRangeToVisible(range) }
   }
 }

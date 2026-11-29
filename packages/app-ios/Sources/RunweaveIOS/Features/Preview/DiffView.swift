@@ -73,19 +73,61 @@ enum DiffBuilder {
 }
 
 struct DiffView: View {
+  @Environment(\.colorScheme) private var colorScheme
   let lines: [DiffLine]
+  var path: String? = nil
+  var oldContent: String? = nil
+  var newContent: String? = nil
+
+  private let fontSize: CGFloat = 12
+
+  @State private var oldHighlightedLines: [AttributedString]?
+  @State private var newHighlightedLines: [AttributedString]?
+  @State private var highlightedKey: HighlightTaskKey?
+
+  private struct HighlightTaskKey: Equatable {
+    let path: String?
+    let oldContent: String?
+    let newContent: String?
+    let lineCount: Int
+    let colorScheme: ColorScheme
+  }
+
+  private var currentKey: HighlightTaskKey {
+    HighlightTaskKey(
+      path: path,
+      oldContent: oldContent,
+      newContent: newContent,
+      lineCount: lines.count,
+      colorScheme: colorScheme
+    )
+  }
+
+  private var activeOldLines: [AttributedString]? {
+    highlightedKey == currentKey ? oldHighlightedLines : nil
+  }
+
+  private var activeNewLines: [AttributedString]? {
+    highlightedKey == currentKey ? newHighlightedLines : nil
+  }
+
   var body: some View {
     GeometryReader { geometry in
       ScrollView([.horizontal, .vertical]) {
         LazyVStack(alignment: .leading, spacing: 0) {
           ForEach(lines) { line in
             HStack(alignment: .top, spacing: 8) {
-              Text(line.old.map(String.init) ?? "").frame(width: 36, alignment: .trailing)
-              Text(line.new.map(String.init) ?? "").frame(width: 36, alignment: .trailing)
+              Text(line.old.map(String.init) ?? "")
+                .foregroundColor(.secondary)
+                .frame(width: 36, alignment: .trailing)
+              Text(line.new.map(String.init) ?? "")
+                .foregroundColor(.secondary)
+                .frame(width: 36, alignment: .trailing)
               Text(line.kind == "added" ? "+" : line.kind == "removed" ? "−" : " ")
-              Text(verbatim: line.content.isEmpty ? " " : line.content)
+                .foregroundColor(line.kind == "collapsed" ? .secondary : .primary)
+              lineText(for: line)
             }
-            .font(.system(size: 12, design: .monospaced))
+            .font(.system(size: fontSize, design: .monospaced))
             .foregroundColor(line.kind == "collapsed" ? .secondary : .primary)
             .padding(.vertical, 2)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -99,5 +141,92 @@ struct DiffView: View {
             minWidth: geometry.size.width, minHeight: geometry.size.height, alignment: .topLeading)
       }
     }
+    .task(id: currentKey) {
+      let key = currentKey
+      guard key.lineCount <= CodeSyntaxHighlighter.maxDiffRenderLines,
+            let path = key.path,
+            let language = CodeLanguageResolver.resolve(path: path)
+      else {
+        oldHighlightedLines = nil
+        newHighlightedLines = nil
+        highlightedKey = key
+        return
+      }
+
+      let oldText = key.oldContent ?? ""
+      let newText = key.newContent ?? ""
+      guard oldText.utf8.count <= CodeSyntaxHighlighter.maxDiffSideBytes,
+            newText.utf8.count <= CodeSyntaxHighlighter.maxDiffSideBytes
+      else {
+        oldHighlightedLines = nil
+        newHighlightedLines = nil
+        highlightedKey = key
+        return
+      }
+
+      let highlightedOld: [AttributedString]?
+      if !oldText.isEmpty {
+        highlightedOld = await CodeSyntaxHighlighter.shared.highlightLines(
+          oldText,
+          language: language,
+          colorScheme: key.colorScheme,
+          fontSize: fontSize
+        )
+      } else {
+        highlightedOld = []
+      }
+      guard !Task.isCancelled else { return }
+
+      let highlightedNew: [AttributedString]?
+      if !newText.isEmpty {
+        highlightedNew = await CodeSyntaxHighlighter.shared.highlightLines(
+          newText,
+          language: language,
+          colorScheme: key.colorScheme,
+          fontSize: fontSize
+        )
+      } else {
+        highlightedNew = []
+      }
+      guard !Task.isCancelled else { return }
+
+      oldHighlightedLines = highlightedOld
+      newHighlightedLines = highlightedNew
+      highlightedKey = key
+    }
+  }
+
+  @ViewBuilder
+  private func lineText(for line: DiffLine) -> some View {
+    if line.kind == "collapsed" || line.content.isEmpty {
+      Text(verbatim: line.content.isEmpty ? " " : line.content)
+    } else if let attributed = highlightedContent(for: line) {
+      Text(attributed)
+    } else {
+      Text(verbatim: line.content)
+    }
+  }
+
+  private func highlightedContent(for line: DiffLine) -> AttributedString? {
+    if line.kind == "removed" {
+      return lookupLine(line.old, in: activeOldLines, expected: line.content)
+    }
+    if let match = lookupLine(line.new, in: activeNewLines, expected: line.content) {
+      return match
+    }
+    return lookupLine(line.old, in: activeOldLines, expected: line.content)
+  }
+
+  private func lookupLine(
+    _ oneBasedLine: Int?,
+    in table: [AttributedString]?,
+    expected: String
+  ) -> AttributedString? {
+    guard let oneBasedLine, let table else { return nil }
+    let index = oneBasedLine - 1
+    guard index >= 0 && index < table.count else { return nil }
+    let candidate = table[index]
+    guard String(candidate.characters) == expected else { return nil }
+    return candidate
   }
 }

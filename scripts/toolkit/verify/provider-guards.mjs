@@ -10,12 +10,14 @@ import {
   buildAgentResumeCommand,
   resolveAgentThreadToResume,
 } from "../../../backend/src/terminal/runtime/launcher.ts";
+import { verifyAgyNativeLifecycle } from "./agy-lifecycle.mjs";
 
 export async function verifyToolkitHookProviderGuards() {
   await verifyDelayedCrossProviderHookGuard();
   await verifyTmuxPaneFallbackUniqueness();
   await verifyClaudeCapabilityIsolation();
   await verifyClaudeNativeLifecycle();
+  await verifyAgyNativeLifecycle();
   verifyAgentThreadResumeFallback();
   assert.equal(buildAgentResumeCommand({ provider: "claude", threadId: "session-claude" }),
     "claude --resume session-claude\n");

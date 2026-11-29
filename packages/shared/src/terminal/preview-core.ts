@@ -45,6 +45,7 @@ const EXTENSION_LANGUAGE_MAP: Record<string, string> = {
   ".yaml": "yaml",
   ".yml": "yaml",
   ".py": "python",
+  ".pyi": "python",
   ".go": "go",
   ".rs": "rust",
   ".rb": "ruby",
@@ -177,7 +178,16 @@ export function getTerminalPreviewMonacoLanguage(
   if (!language) {
     return "plaintext";
   }
-  return language === "svg" ? "xml" : language;
+  switch (language) {
+    case "svg":
+      return "xml";
+    case "typescriptreact":
+      return "typescript";
+    case "javascriptreact":
+      return "javascript";
+    default:
+      return language;
+  }
 }
 
 export function extensionToLanguageHint(filePath: string): string | null {
