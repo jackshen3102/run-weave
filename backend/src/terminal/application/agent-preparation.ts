@@ -1,4 +1,3 @@
-import { buildAgentResumeArgs } from "@runweave/shared/terminal/agent-resume";
 import { getAgentAdapter } from "../runtime/agent-adapters";
 import { randomUUID } from "node:crypto";
 import {
@@ -27,6 +26,7 @@ import {
   TMUX_AGENT_PREPARE_EXIT_OPTION,
 } from "../tmux/service";
 import { buildTerminalRuntimeEnvironment } from "../runtime/environment";
+import { buildAgentLaunchCommand } from "./agent-launch-command";
 import { withStagedAgentLaunch } from "./staged-agent-launch";
 
 type LaunchAgent = TerminalAgentPreparationFailureDetails["provider"];
@@ -36,10 +36,6 @@ const AGENT_SHELL_STARTUP_DELAY_MS = 10_000;
 const agentPreparationLogger = logger.child({
   component: "terminal-agent-preparation",
 });
-const CODEX_SKIP_UPDATE_ON_STARTUP_ARGS = [
-  "-c",
-  "check_for_update_on_startup=false",
-] as const;
 
 export interface PrepareTerminalAgentInternalOptions {
   validateLaunchTarget?: () => void | Promise<void>;
@@ -485,63 +481,6 @@ function assertPreparationTargetCurrent(input: {
       "Terminal agent preparation was cancelled or its panel disappeared",
     );
   }
-}
-
-function buildAgentLaunchCommand(
-  request: LaunchRequest,
-  operationId: string,
-  skipInitialPrompt = false,
-  execInNewPane = false,
-): string {
-  const command = request.command?.trim() || request.agent;
-  const requestedArgs = request.resumeThreadId?.trim()
-    ? [
-        ...(request.args ?? []),
-        ...buildAgentResumeArgs(request.agent, request.resumeThreadId.trim()),
-      ]
-    : (request.args ?? []);
-  const args =
-    request.agent === "codex"
-      ? withCodexSkipUpdateOnStartupArgs(requestedArgs)
-      : requestedArgs;
-  const initialPromptArg =
-    skipInitialPrompt || !request.prompt.trim()
-      ? null
-      : request.agent === "agy"
-        ? `-i ${shellQuote(request.prompt)}`
-        : shellQuote(request.prompt);
-  const invocation = request.commandLine?.trim()
-    ? [
-        request.commandLine.trim(),
-        initialPromptArg,
-      ]
-        .filter(Boolean)
-        .join(" ")
-    : [
-        shellQuote(command),
-        ...args.map(shellQuote),
-        initialPromptArg,
-      ]
-        .filter(Boolean)
-        .join(" ");
-  const codexContext =
-    request.agent === "codex" && !request.commandLine?.trim()
-      ? `RUNWEAVE_CODEX_CONFIG_ARGS=${shellQuote(JSON.stringify(args))} RUNWEAVE_CODEX_EXECUTABLE=${shellQuote(command)} `
-      : "";
-  if (execInNewPane) return `RUNWEAVE_TERMINAL_AGENT_OPERATION_ID=${shellQuote(operationId)} ${codexContext}exec ${invocation}`;
-  return `RUNWEAVE_TERMINAL_AGENT_OPERATION_ID=${shellQuote(operationId)} ${codexContext}${invocation} ; __runweave_agent_exit=$?; tmux set-option -p -t "$TMUX_PANE" ${TMUX_AGENT_PREPARE_EXIT_OPTION} "exit:${operationId}:$__runweave_agent_exit"; tmux set-option -p -u -t "$TMUX_PANE" ${TMUX_AGENT_PREPARE_COMMAND_OPTION}`;
-}
-
-function withCodexSkipUpdateOnStartupArgs(
-  args: readonly string[],
-): readonly string[] {
-  return args.some((arg) => arg.includes("check_for_update_on_startup"))
-    ? args
-    : [...CODEX_SKIP_UPDATE_ON_STARTUP_ARGS, ...args];
-}
-
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
 function throwPreparationError(input: {

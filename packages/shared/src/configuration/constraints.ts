@@ -1,6 +1,8 @@
 /** Shared validation metadata used by the validator and generated reference. */
 export const CONFIGURATION_ENUMS: Readonly<Record<string, readonly string[]>> = {
   "backend.taskSupervision.effort": ["low", "medium", "high", "xhigh", "max", "ultra"],
+  "agents.agy.authMode": ["inherit", "keychain", "ssh-token"],
+  "agents.profiles[].provider": ["codex", "agy"],
   "backend.tunnelAuth.scope": ["all", "forwarded"],
   "storage.activityKeyStorage": ["system", "file"],
   "appServer.discovery": ["auto", "explicit", "disabled"],

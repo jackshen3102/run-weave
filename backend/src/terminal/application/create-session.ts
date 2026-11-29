@@ -35,6 +35,7 @@ export interface TerminalSessionCreationOptions {
   activity?: TerminalActivityDependencies;
   strictDefaultPanel?: boolean;
   activate?: boolean;
+  launchEnv?: Record<string, string | undefined>;
   /** Persist an external task binding before launching the runtime. */
   onSessionCreated?: (sessionId: string) => Promise<void>;
 }
@@ -63,13 +64,13 @@ export async function createTerminalSession(
         launchSession = (await manager.updateRuntimeMetadata(session.id, { runtimeKind: "pty", tmuxUnavailableReason: unavailableReason ?? "tmux unavailable", recoverable: false })) ?? session;
       }
       try {
-        await ensureTerminalStarted({ session: launchSession, terminalSessionManager: manager, runtimeRegistry: options.runtimeRegistry, ptyService: options.ptyService, tmuxService: options.tmuxService, tmuxOutputWatcher: options.tmuxOutputWatcher, allowMissingTmuxSession: true });
+        await ensureTerminalStarted({ session: launchSession, terminalSessionManager: manager, runtimeRegistry: options.runtimeRegistry, ptyService: options.ptyService, tmuxService: options.tmuxService, tmuxOutputWatcher: options.tmuxOutputWatcher, allowMissingTmuxSession: true, launchEnv: options.launchEnv });
       } catch (error) {
         if (error instanceof TmuxShellStartupError || preference !== "auto" || !options.tmuxService || !isTmuxBackedSession(launchSession)) throw error;
         terminalLogger.warn("terminal.session.runtime.tmux-launch-fallback", { terminalSessionId: session.id, error: String(error) });
         if (attemptedTarget) await options.tmuxService.killSession(attemptedTarget);
         launchSession = (await manager.updateRuntimeMetadata(session.id, { runtimeKind: "pty", tmuxUnavailableReason: "tmux launch failed; fell back to pty", recoverable: false })) ?? session;
-        await ensureTerminalStarted({ session: launchSession, terminalSessionManager: manager, runtimeRegistry: options.runtimeRegistry, ptyService: options.ptyService, tmuxService: options.tmuxService, tmuxOutputWatcher: options.tmuxOutputWatcher, allowMissingTmuxSession: true });
+        await ensureTerminalStarted({ session: launchSession, terminalSessionManager: manager, runtimeRegistry: options.runtimeRegistry, ptyService: options.ptyService, tmuxService: options.tmuxService, tmuxOutputWatcher: options.tmuxOutputWatcher, allowMissingTmuxSession: true, launchEnv: options.launchEnv });
       }
     }
     const created = manager.getSession(session.id) ?? session;

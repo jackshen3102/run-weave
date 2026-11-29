@@ -16,7 +16,8 @@ struct TerminalActionsMenu: View, Equatable {
   let share: () -> Void
   let canReview: Bool
   let reviewAgain: Bool
-  let review: () -> Void
+  let reviewProfiles: [AgentProfile]
+  let review: (String?) -> Void
   let hasReview: Bool
   @Binding var showingReview: Bool
   let canReply: Bool
@@ -41,6 +42,7 @@ struct TerminalActionsMenu: View, Equatable {
       && lhs.supervisionEnabled == rhs.supervisionEnabled
       && lhs.canReview == rhs.canReview
       && lhs.reviewAgain == rhs.reviewAgain
+      && lhs.reviewProfiles == rhs.reviewProfiles
       && lhs.hasReview == rhs.hasReview
       && lhs.canFork == rhs.canFork && lhs.canReply == rhs.canReply
   }
@@ -51,8 +53,32 @@ struct TerminalActionsMenu: View, Equatable {
         .disabled(!session.canEditTerminal(terminalID))
         .accessibilityIdentifier("terminal-menu-handoff")
       Text(cwd)
-      Button(action: review) { Label(reviewAgain ? "重新 Review" : "代码 Review", systemImage: "checkmark.bubble") }
-        .disabled(!canReview).accessibilityIdentifier("terminal-menu-code-review")
+      if reviewProfiles.isEmpty {
+        Button { review(nil) } label: { Label(reviewAgain ? "重新 Review" : "代码 Review", systemImage: "checkmark.bubble") }
+          .disabled(!canReview).accessibilityIdentifier("terminal-menu-code-review")
+      } else {
+        Menu {
+          Button { review(nil) } label: {
+            if let defaultProfile = reviewProfiles.first(where: \.isDefaultCodeReview) {
+              Text("使用默认预设（\(defaultProfile.label)）")
+            } else {
+              Text("使用系统默认（Codex）")
+            }
+          }
+          Divider()
+          ForEach(reviewProfiles) { profile in
+            Button { review(profile.id) } label: {
+              if let notes = profile.notes, !notes.isEmpty {
+                Text("\(profile.summaryLabel) — \(notes)")
+              } else {
+                Text(profile.summaryLabel)
+              }
+            }.disabled(!profile.isAvailable)
+          }
+        } label: {
+          Label(reviewAgain ? "重新 Review" : "代码 Review", systemImage: "checkmark.bubble")
+        }.disabled(!canReview).accessibilityIdentifier("terminal-menu-code-review")
+      }
       if hasReview {
         Button { showingReview = true } label: { Label("审查报告", systemImage: "doc.text.magnifyingglass") }
           .accessibilityIdentifier("terminal-menu-code-review-report")

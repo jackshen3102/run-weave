@@ -41,6 +41,7 @@ import { createAppHomeOverviewRouter } from "./routes/app/home-overview";
 import { createAppServerStateRouter } from "./routes/app-server/state";
 import { createDiagnosticLogsRouter } from "./routes/diagnostics/logs";
 import { createAgentModelCatalogRouter } from "./routes/agent-model-catalog";
+import { createAgentProfilesRouter } from "./routes/agent-profiles";
 import { createAgentCapabilitiesRouter } from "./routes/agent-capabilities";
 import { createRaceRouter } from "./routes/race";
 import { registerActivityRoutes } from "./routes/activity/registration";
@@ -277,6 +278,7 @@ function createHttpApp(
     requireAuth,
     createAgentModelCatalogRouter(services.agentModelCatalogService),
   );
+  app.use("/api/agent-profiles", requireAuth, createAgentProfilesRouter(services.agentProfilesService));
   app.use("/api/agent-capabilities", requireAuth, createAgentCapabilitiesRouter(services.agentCapabilitiesService));
   app.use("/api/race", requireAuth, createRaceRouter(services.raceService));
   app.use("/api/session-search", requireAuth, createSessionSearchRouter(services.sessionSearch));
@@ -332,6 +334,7 @@ function createHttpApp(
       quickInputService: services.terminalQuickInputService,
       scheduledTaskService: services.scheduledTaskService,
       agentModelCatalogService: services.agentModelCatalogService,
+      agentProfilesService: services.agentProfilesService,
       activity: services.terminalActivity,
       workspaceServiceManager: services.workspaceServiceManager,
       worktreeDeletionOwnerHooks: {

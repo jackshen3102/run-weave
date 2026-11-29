@@ -42,7 +42,13 @@ export function CodeReviewStatus({ sessionId }: { sessionId: string | null }) {
   const closeError = close.isError && close.variables === run?.reviewId ? codeReviewError(close.error) : null;
   const ended = run?.caseStatus === "closed" || run?.caseStatus === "passed";
   if ((!run || ended) && !action?.pending && !action?.error && !closeError) return null;
-  const label = action?.pending ? "准备审查" : action?.error ?? closeError ?? (run ? codeReviewStatus(run) : "");
+  const reviewerBadge = run?.reviewerProfileId
+    ? `${run.reviewerProfileId} (${run.reviewerProvider ?? "codex"})`
+    : run?.reviewerProvider === "agy"
+      ? "agy"
+      : null;
+  const baseLabel = action?.pending ? "准备审查" : action?.error ?? closeError ?? (run ? codeReviewStatus(run) : "");
+  const label = reviewerBadge && baseLabel ? `[${reviewerBadge}] ${baseLabel}` : baseLabel;
   const canClose = run && !ended && !["preparing", "starting", "reviewing"].includes(run.phase) && !["pending", "writing"].includes(run.delivery);
   return <div role="status" data-testid="code-review-status" className="flex shrink-0 items-center gap-2 border-b border-border bg-muted px-3 py-1 text-xs text-foreground">
     <span className="min-w-0 flex-1 truncate" title={label}>{label}{query.isError && run ? " · 状态更新失败" : ""}</span>

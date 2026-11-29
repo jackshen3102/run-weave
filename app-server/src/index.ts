@@ -64,6 +64,7 @@ export async function startAppServer(prepareRuntime?: () => void): Promise<void>
   // the instance. Keep that ownership through activation and service startup.
   prepareRuntime?.();
   config = resolveAppServerConfig();
+  configuration().register("agents.agy", () => {});
 
   const token = await loadOrCreateToken(config.tokenPath);
   const store = new AppServerEventStore(config.eventLogPath);

@@ -14,6 +14,8 @@ export interface CreateCodeReviewRequest {
   requestId: string;
   /** CLI completion delivery. An omitted locator requires an unambiguous source. */
   replyTo?: { panelId?: string; tmuxPaneId?: string };
+  profileId?: string;
+  provider?: "codex" | "agy";
 }
 export interface CodeReviewSnapshotSide extends TerminalPreviewContentSide {
   /** Null means unavailable, never an invented empty file. */
@@ -95,6 +97,8 @@ export interface CodeReviewRun {
   updatedAt: string;
   reviewerTerminalId: string | null;
   reviewerPanelId: string | null;
+  reviewerProvider?: "codex" | "agy";
+  reviewerProfileId?: string | null;
   reportId: string | null;
   stale: boolean;
   delivery: CodeReviewDeliveryState;

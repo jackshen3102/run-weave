@@ -18,6 +18,7 @@ type HostedTerminalOptions = {
   terminalSessionManager: TerminalSessionManager;
   runtimeRegistry: TerminalRuntimeRegistry;
   terminalStateService?: TerminalStateService;
+  launchEnv?: Record<string, string | undefined>;
 };
 type HostedTerminalResult = { runtime: PtyRuntime; warning?: string };
 const launches = new Map<string, Promise<HostedTerminalResult>>();
@@ -104,7 +105,10 @@ async function launchHostedTerminal(options: HostedTerminalOptions, creating: bo
   }
   if (!binding) throw new Error("HOST_SESSION_GONE");
   const fallback = creating ? resolveTerminalFallbackLaunchConfig(session) : null;
-  const terminalEnv = buildTerminalRuntimeEnvironment({ terminalSessionId: session.id, projectId: session.projectId, source: session.source });
+  const terminalEnv = {
+    ...options.launchEnv,
+    ...buildTerminalRuntimeEnvironment({ terminalSessionId: session.id, projectId: session.projectId, source: session.source }),
+  };
   const runtime = await createHostedPty({ terminalSessionId: session.id, binding,
     onProgramStatus: status => {
       if (terminalSessionManager.getSession(session.id) === session && session.ptyHost === binding) {

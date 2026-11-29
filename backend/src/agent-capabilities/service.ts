@@ -1,5 +1,5 @@
 import os from "node:os";
-import { resolveAgyConfiguration } from "@runweave/config-node/agy";
+import { buildAgyProcessEnvironment, resolveAgyConfiguration } from "@runweave/config-node/agy";
 import { buildCodexProcessEnv, resolveCodexLaunchPlan } from "../voice/codex-app-server-client";
 import { resolveClaudeConfiguration } from "@runweave/config-node/claude";
 import {
@@ -100,7 +100,7 @@ export class AgentCapabilitiesService {
     let native: ReturnType<typeof resolveAgyConfiguration>;
     try { native = resolveAgyConfiguration(this.env); }
     catch { return this.describe("agy", null, unavailable("configuration_invalid")); }
-    const versionResult = await this.probe.run(native.binary, ["--version"], this.env, os.userInfo().homedir);
+    const versionResult = await this.probe.run(native.binary, ["--version"], buildAgyProcessEnvironment(this.env), os.userInfo().homedir);
     if (versionResult.reason) return this.describe("agy", null, unavailable(versionResult.reason));
     const version = readVersion(versionResult.stdout);
     return this.describe("agy", version, version ? available() : unavailable("version_unrecognized"));

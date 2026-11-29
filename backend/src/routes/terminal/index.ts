@@ -86,6 +86,7 @@ import {
   TerminalAgentSettingsError,
 } from "../../terminal/runtime/terminal-agent-settings";
 import type { AgentModelCatalogService } from "../../agent-model-catalog/service";
+import type { AgentProfilesService } from "../../agent-profiles/service";
 import { sendTerminalPanelRouteError } from "./panels/common";
 
 const terminalLogger = logger.child({ component: "terminal" });
@@ -154,6 +155,7 @@ export function createTerminalRouter(
     worktreeDeletionOwnerHooks?: TerminalWorktreeDeletionOwnerHooks;
     workspaceServiceManager?: WorkspaceServiceManager;
     agentModelCatalogService?: AgentModelCatalogService;
+    agentProfilesService?: AgentProfilesService;
   },
 ): Router {
   const router = Router();
@@ -246,6 +248,7 @@ export function createTerminalRouter(
     tmuxOutputWatcher: options?.tmuxOutputWatcher,
     activity: options?.activity,
     ownerHooks: options?.worktreeDeletionOwnerHooks,
+    agentProfilesService: options?.agentProfilesService,
   });
   registerTerminalPreviewRoutes(router, terminalSessionManager);
   registerTerminalConversationRoutes(router, terminalSessionManager, options?.tmuxService);

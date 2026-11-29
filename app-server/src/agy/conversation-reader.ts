@@ -35,6 +35,11 @@ const AGY_CMD_TOOLS = new Set(["run_command", "command_status"]);
 type Thread = Pick<AppServerThreadRef, "agent" | "threadId"> &
   Partial<Pick<AppServerThreadRef, "cwd">>;
 
+interface AgyTurnSettlementState {
+  settled: boolean;
+  completedAt?: string;
+}
+
 export function extractAgyUserText(raw: string): string {
   let trimmed = raw.trim();
   for (;;) {
@@ -79,8 +84,8 @@ export class AgyConversationReader {
     const includeActions = options?.includeActions === true;
     const turns: ConversationTurn[] = [];
     const collectors = new Map<ConversationTurn, TurnActionsCollector>();
+    const settlement = new Map<ConversationTurn, AgyTurnSettlementState>();
     let current: ConversationTurn | undefined;
-    let lastTurnHadFinalText = false;
     const pendingToolSlots: Array<
       { collector: TurnActionsCollector; commandIndex: number } | null
     > = [];
@@ -116,9 +121,13 @@ export class AgyConversationReader {
           if (hasTruncatedContent(record)) contentTruncated = true;
           const raw = readString(record.content) ?? "";
           const text = extractAgyUserText(raw);
-          current = { id, messages: [] };
+          current = {
+            id,
+            messages: [],
+            ...(createdAt ? { startedAt: createdAt } : {}),
+          };
           turns.push(current);
-          lastTurnHadFinalText = false;
+          settlement.set(current, { settled: false });
           pendingToolSlots.length = 0;
           if (text) {
             current.messages.push({
@@ -137,11 +146,25 @@ export class AgyConversationReader {
           const toolCalls = Array.isArray(record.tool_calls)
             ? record.tool_calls
             : [];
-          if (!text && (!includeActions || toolCalls.length === 0)) return;
+          if (!text && toolCalls.length === 0) return;
           if (!current) {
-            current = { id, messages: [] };
+            current = {
+              id,
+              messages: [],
+              ...(createdAt ? { startedAt: createdAt } : {}),
+            };
             turns.push(current);
+            settlement.set(current, { settled: false });
           }
+          const turnState = settlement.get(current)!;
+          if (toolCalls.length > 0) {
+            turnState.settled = false;
+            turnState.completedAt = undefined;
+          } else if (text) {
+            turnState.settled = true;
+            turnState.completedAt = createdAt ?? undefined;
+          }
+          if (!text && !includeActions) return;
           if (includeActions && toolCalls.length > 0) {
             const collector = collectorFor(current);
             for (const rawCall of toolCalls) {
@@ -182,9 +205,6 @@ export class AgyConversationReader {
               text,
               ...(createdAt ? { createdAt } : {}),
             });
-            lastTurnHadFinalText = toolCalls.length === 0;
-          } else {
-            lastTurnHadFinalText = false;
           }
           return;
         }
@@ -208,14 +228,38 @@ export class AgyConversationReader {
       thread.cwd,
     );
     if (!result) return null;
-    if (includeActions) {
-      for (const turn of turns) {
+    const lastTurn = turns.at(-1);
+    for (const turn of turns) {
+      if (includeActions) {
         const actions = collectors.get(turn)?.toActions();
         if (actions) turn.actions = actions;
       }
-      const last = turns.at(-1);
-      if (last && !lastTurnHadFinalText) {
-        last.inProgress = true;
+      const turnState = settlement.get(turn);
+      const assistantMessages = turn.messages.filter(
+        (message) => message.role === "assistant",
+      );
+      if (turnState?.settled && assistantMessages.length > 0) {
+        for (let i = 0; i < assistantMessages.length; i += 1) {
+          assistantMessages[i]!.phase =
+            i === assistantMessages.length - 1 ? "final" : "commentary";
+        }
+        turn.inProgress = false;
+        const completedAt =
+          turnState.completedAt ??
+          assistantMessages.at(-1)?.createdAt ??
+          new Date().toISOString();
+        if (completedAt) {
+          turn.completedAt = completedAt;
+        }
+      } else {
+        for (const message of assistantMessages) {
+          message.phase = "commentary";
+        }
+        if (turn === lastTurn) {
+          turn.inProgress = true;
+        } else {
+          turn.inProgress = false;
+        }
       }
     }
     return { ...result, partial: result.partial || contentTruncated, turns };

@@ -18,12 +18,27 @@ export async function runTerminalTaskCommand(
   if (!id) throw new CliError("Usage: rw terminal task <create|start|observe|wait|send|control|review|interrupt> <taskId>", 2);
   if (action === "create") {
     const sourceTerminalSessionId = option("source-terminal");
+    const profileId = option("agent-profile");
+    const rawProvider = option("provider");
+    let provider: "codex" | "agy" | undefined;
+    if (rawProvider !== undefined) {
+      if (rawProvider !== "codex" && rawProvider !== "agy") {
+        throw new CliError("--provider must be codex or agy", 2);
+      }
+      provider = rawProvider;
+    }
+    const model = option("model");
+    const reasoningEffort = option("effort");
     return client.createTask({
       taskId: id,
       projectId: required("project-id"),
       cwd: required("cwd"),
       goal: required("goal"),
       ...(sourceTerminalSessionId ? { sourceTerminalSessionId } : {}),
+      ...(profileId ? { profileId } : {}),
+      ...(provider ? { provider } : {}),
+      ...(model ? { model } : {}),
+      ...(reasoningEffort ? { reasoningEffort } : {}),
     });
   }
   if (action === "observe") return client.observeTask(id, option("after-turn"));

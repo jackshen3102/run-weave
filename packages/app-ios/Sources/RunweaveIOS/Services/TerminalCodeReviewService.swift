@@ -6,9 +6,15 @@ struct TerminalCodeReviewService {
     if let before { query.queryItems = [URLQueryItem(name: "before", value: before)] }
     return try await api.authorized("/api/terminal/session/\(APIClient.pathComponent(terminalID))/code-reviews?\(query.percentEncodedQuery ?? "")")
   }
-  func start(terminalID: String, requestID: String) async throws -> TerminalCodeReviewRun {
-    try await api.authorized("/api/terminal/session/\(APIClient.pathComponent(terminalID))/code-reviews", method: "POST",
-      body: ["requestId": requestID], retryUnauthorized: false)
+  func profiles() async throws -> AgentProfilesResponse {
+    try await api.authorized("/api/agent-profiles")
+  }
+  func start(terminalID: String, requestID: String, profileID: String? = nil, provider: String? = nil) async throws -> TerminalCodeReviewRun {
+    var body: [String: String] = ["requestId": requestID]
+    if let profileID, !profileID.isEmpty { body["profileId"] = profileID }
+    if let provider, !provider.isEmpty { body["provider"] = provider }
+    return try await api.authorized("/api/terminal/session/\(APIClient.pathComponent(terminalID))/code-reviews", method: "POST",
+      body: body, retryUnauthorized: false)
   }
   func detail(_ reviewID: String) async throws -> TerminalCodeReviewDetail {
     try await api.authorized("/api/terminal/code-reviews/\(APIClient.pathComponent(reviewID))")

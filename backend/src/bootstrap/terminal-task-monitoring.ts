@@ -1,5 +1,7 @@
 import { PrWatchService, type DeliverPrompt } from "../pr-watch/service";
 import { PrWatchStore } from "../pr-watch/store";
+import type { AgentModelCatalogService } from "../agent-model-catalog/service";
+import { AgentProfilesService } from "../agent-profiles/service";
 import { CodeReviewService } from "../terminal/code-review/service";
 import { CodeReviewStore } from "../terminal/code-review/store";
 import { TerminalTaskService } from "../terminal/tasks/service";
@@ -87,12 +89,16 @@ export async function createTerminalTaskServices(
   history: AppServerHistoryGateway,
   resources: ResourceScope,
   supervision: TaskSupervisionService,
+  modelCatalog: AgentModelCatalogService,
 ) {
+  const agentProfilesService = new AgentProfilesService(modelCatalog);
+  resources.defer("agy-configuration", (await import("@runweave/config-node")).configuration().register("agents.agy", () => modelCatalog.invalidateProvider("agy")));
   const tasks = new TerminalTaskService(
     new TerminalTaskStore(path.join(directory, "terminal-tasks", "state.json")),
     manager,
     options,
     history,
+    agentProfilesService,
   );
   resources.defer("terminal-tasks", () => tasks.dispose());
   await tasks.initialize();
@@ -129,8 +135,8 @@ export async function createTerminalTaskServices(
   supervision.attach(options.terminalEventService!, (target, offer, valid) => deliver(target, offer.reason, offer.decisionId, valid));
   const prWatchService = new PrWatchService(new PrWatchStore(path.join(directory,"pr-watches.sqlite")), manager, deliver);
   resources.defer("pr-watches", () => prWatchService.dispose());
-  const codeReviews = new CodeReviewService(new CodeReviewStore(path.join(directory, "terminal-code-reviews")), manager, tasks, options);
+  const codeReviews = new CodeReviewService(new CodeReviewStore(path.join(directory, "terminal-code-reviews")), manager, tasks, options, agentProfilesService);
   resources.defer("terminal-code-reviews", () => codeReviews.dispose());
   await codeReviews.initialize();
-  return { prWatchService, terminalTaskService: tasks, codeReviewService: codeReviews };
+  return { agentProfilesService, prWatchService, terminalTaskService: tasks, codeReviewService: codeReviews };
 }

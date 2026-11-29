@@ -512,6 +512,7 @@ function isAgentKind(value: string): value is AppServerAgentKind {
     value === "traecli" ||
     value === "pi" ||
     value === "traex" ||
+    value === "agy" ||
     value === "unknown"
   );
 }

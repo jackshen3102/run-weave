@@ -1,4 +1,4 @@
-import { resolveAgyConfiguration } from "@runweave/config-node/agy";
+import { buildAgyProcessEnvironment, resolveAgyConfiguration } from "@runweave/config-node/agy";
 import { settingText } from "@runweave/config-node";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -46,7 +46,14 @@ export class EvolutionProviderAvailabilityService {
         })(),
       },
     ];
-    const value = await Promise.all(commands.map((command) => probe(command, this.env)));
+    const value = await Promise.all(
+      commands.map((command) =>
+        probe(
+          command,
+          command.provider === "agy" ? buildAgyProcessEnvironment(this.env) : this.env,
+        ),
+      ),
+    );
     this.cached = { expiresAt: now + CACHE_TTL_MS, value };
     return value.map((item) => ({ ...item }));
   }

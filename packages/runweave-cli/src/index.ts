@@ -23,6 +23,7 @@ import { toCliError } from "./errors.js";
 import { readCliVersion } from "./version.js";
 import { runStatusCommand } from "./commands/status.js";
 import { runConfigCommand } from "./commands/config.js";
+import { runAgentProfileCommand } from "./commands/agent-profile.js";
 import { runResearchMcpCommand } from "./commands/research-mcp.js";
 
 export async function runCli(
@@ -65,6 +66,10 @@ export async function runCli(
     }
     if (group === "config") {
       await runConfigCommand(subcommand, args, io);
+      return 0;
+    }
+    if (group === "agent-profile") {
+      await runAgentProfileCommand(subcommand, args, io);
       return 0;
     }
     if (group === "--version" || group === "-v") {
@@ -150,7 +155,7 @@ export async function runCli(
       return 0;
     }
     io.stderr.write(
-      "Usage: rw [--version|version] | rw health [options] | rw status [options] | rw <server|config|session-search|quality|activity|app|app-server|research-mcp|auth|browser|evolution|experience|knowledge|feishu|project|quick-input|scheduled-task|screen-recording|terminal> <command> [options]\n",
+      "Usage: rw [--version|version] | rw health [options] | rw status [options] | rw <server|config|agent-profile|session-search|quality|activity|app|app-server|research-mcp|auth|browser|evolution|experience|knowledge|feishu|project|quick-input|scheduled-task|screen-recording|terminal> <command> [options]\n",
     );
     return 2;
   } catch (error) {

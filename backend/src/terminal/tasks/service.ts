@@ -1,11 +1,17 @@
 import { createHash } from "node:crypto";
+import { settingText } from "@runweave/config-node";
+import { buildAgyProcessEnvironment } from "@runweave/config-node/agy";
 import type { AppServerThreadDetailTurn } from "@runweave/shared/app-server-events";
 import type { TerminalSessionSource } from "@runweave/shared/terminal/session";
 import type {
   CreateTerminalTaskRequest, StartTerminalTaskRequest, SendTerminalTaskRequest,
   ControlTerminalTaskRequest, ReviewTerminalTaskRequest, InterruptTerminalTaskRequest,
-  TerminalTask, TerminalTaskObservation,
+  TerminalTask, TerminalTaskObservation, TerminalTaskProvider,
 } from "@runweave/shared/terminal/task";
+import {
+  AgentProfileResolutionError,
+  type AgentProfilesService,
+} from "../../agent-profiles/service";
 import { AppServerHistoryGateway } from "../../work-history/app-server-history-gateway";
 import type { TerminalSessionManager } from "../manager/manager";
 import { createTerminalSession, type TerminalSessionCreationOptions } from "../application/create-session";
@@ -13,6 +19,11 @@ import { prepareTerminalAgent } from "../application/agent-preparation";
 import { buildPaneTarget } from "../application/panel-common";
 import { sendInputToSession } from "../application/input-dispatcher";
 import { resolveConversationTarget } from "../application/conversation";
+import {
+  buildProviderModelArgs,
+  prepareAgyControlledLaunch,
+} from "../code-review/hooks";
+import { CodeReviewError } from "../code-review/store";
 import { beginSupervisorDelivery, observeTerminalInput } from "../runtime/input-admission";
 import type { PtyRuntime } from "../runtime/pty-service";
 import { TerminalTaskStore } from "./store";
@@ -22,6 +33,30 @@ export class TerminalTaskError extends Error {
 }
 function conflict(code: string, message: string): never { throw new TerminalTaskError(409, code, message); }
 function digest(value: unknown): string { return createHash("sha256").update(JSON.stringify(value)).digest("hex"); }
+
+function buildPtyLaunchEnvOverrides(
+  ptyLaunch: { env?: NodeJS.ProcessEnv } | undefined,
+  provider: TerminalTaskProvider,
+): Record<string, string | undefined> | undefined {
+  if (!ptyLaunch) return undefined;
+  const effective =
+    provider === "agy"
+      ? buildAgyProcessEnvironment(ptyLaunch.env)
+      : ptyLaunch.env;
+  if (!effective) return undefined;
+  const overrides: Record<string, string | undefined> =
+    provider === "agy"
+      ? {
+          SSH_CONNECTION: effective.SSH_CONNECTION,
+          SSH_CLIENT: effective.SSH_CLIENT,
+          SSH_TTY: effective.SSH_TTY,
+        }
+      : {};
+  for (const [key, value] of Object.entries(effective)) {
+    overrides[key] = value;
+  }
+  return overrides;
+}
 
 export class TerminalTaskService {
   private readonly pending = new Map<string, Promise<unknown>>();
@@ -34,6 +69,7 @@ export class TerminalTaskService {
     private readonly manager: TerminalSessionManager,
     private readonly options: TerminalSessionCreationOptions,
     private readonly history = new AppServerHistoryGateway(),
+    private readonly agentProfiles?: AgentProfilesService,
   ) {}
 
   async initialize(): Promise<void> {
@@ -100,13 +136,18 @@ export class TerminalTaskService {
     return { session, panel, pane: buildPaneTarget(session, this.options.tmuxService, panel) };
   }
 
+  private taskProvider(task: TerminalTask): TerminalTaskProvider {
+    return task.provider === "agy" ? "agy" : "codex";
+  }
+
   private assertIdentity(task: TerminalTask): void {
     const { session, panel } = this.target(task);
+    const expectedProvider = this.taskProvider(task);
     const identity = resolveConversationTarget(this.manager, session.id, panel?.id).target;
-    if (task.threadId && (identity?.threadId !== task.threadId || identity.provider !== "codex" ||
-        (!panel && (identity.panelId !== null || session.terminalState?.agent !== "codex"))))
-      conflict("target_changed", "Original Codex thread changed; automatic input disabled");
-    if (panel && task.launchOperationId && !this.manager.matchesPanelAgentOperationGeneration(session.id, panel.id, task.launchOperationId, "codex"))
+    if (task.threadId && (identity?.threadId !== task.threadId || identity.provider !== expectedProvider ||
+        (!panel && (identity.panelId !== null || session.terminalState?.agent !== expectedProvider))))
+      conflict("target_changed", `Original ${expectedProvider} thread changed; automatic input disabled`);
+    if (panel && task.launchOperationId && !this.manager.matchesPanelAgentOperationGeneration(session.id, panel.id, task.launchOperationId, expectedProvider))
       conflict("target_changed", "Agent launch generation changed");
   }
 
@@ -120,35 +161,97 @@ export class TerminalTaskService {
     return `初始化任务终端。只回复 ${this.bootstrap(task)}，不要执行其他工作。`;
   }
 
+  private async resolveTaskSelection(input: {
+    profileId?: string | null;
+    provider?: TerminalTaskProvider | null;
+    model?: string | null;
+    reasoningEffort?: string | null;
+  }) {
+    if (!this.agentProfiles) {
+      if (input.profileId) {
+        throw new TerminalTaskError(400, "profile_not_found", `未找到指定的 Agent 预设：${input.profileId}`);
+      }
+      return {
+        provider: (input.provider ?? "codex") as TerminalTaskProvider,
+        profileId: null,
+        model: input.model?.trim() || null,
+        reasoningEffort: input.reasoningEffort?.trim() || null,
+      };
+    }
+    try {
+      return await this.agentProfiles.resolveExecutionSelection(input);
+    } catch (error) {
+      if (error instanceof AgentProfileResolutionError) {
+        throw new TerminalTaskError(error.status, error.code, error.message);
+      }
+      throw error;
+    }
+  }
+
   create(
     request: CreateTerminalTaskRequest,
-    ptyLaunch?: { command: string; args: string[] },
+    ptyLaunch?: { command: string; args: string[]; env?: NodeJS.ProcessEnv },
     sessionSource?: TerminalSessionSource,
   ): Promise<TerminalTask> {
     return this.exclusive(request.taskId, async () => {
       this.store.assertWritable();
+      const selection = await this.resolveTaskSelection({
+        profileId: request.profileId,
+        provider: request.provider,
+        model: request.model,
+        reasoningEffort: request.reasoningEffort,
+      });
       const existing = this.store.tasks.get(request.taskId);
       if (existing) {
         if (
           existing.projectId !== request.projectId ||
           existing.cwd !== request.cwd ||
           existing.goal !== request.goal ||
-          existing.sourceTerminalSessionId !== request.sourceTerminalSessionId
+          existing.sourceTerminalSessionId !== request.sourceTerminalSessionId ||
+          this.taskProvider(existing) !== selection.provider ||
+          (existing.profileId ?? null) !== selection.profileId ||
+          (existing.model ?? null) !== selection.model ||
+          (existing.reasoningEffort ?? null) !== selection.reasoningEffort
         )
           conflict("task_conflict", "Task key already exists with different creation arguments");
         return structuredClone(existing);
       }
       const now = new Date().toISOString();
-      const task: TerminalTask = { ...request, terminalSessionId: null, panelId: null,
-        provider: "codex", threadId: null, launchOperationId: null, phase: "creating",
-        control: "supervisor", controlReason: "created", revision: 0, createdAt: now,
-        updatedAt: now, dispatches: [], reviews: [] };
+      const task: TerminalTask = {
+        taskId: request.taskId,
+        projectId: request.projectId,
+        cwd: request.cwd,
+        goal: request.goal,
+        ...(request.sourceTerminalSessionId ? { sourceTerminalSessionId: request.sourceTerminalSessionId } : {}),
+        terminalSessionId: null,
+        panelId: null,
+        provider: selection.provider,
+        profileId: selection.profileId,
+        model: selection.model,
+        reasoningEffort: selection.reasoningEffort,
+        threadId: null,
+        launchOperationId: null,
+        phase: "creating",
+        control: "supervisor",
+        controlReason: "created",
+        revision: 0,
+        createdAt: now,
+        updatedAt: now,
+        dispatches: [],
+        reviews: [],
+      };
       this.store.tasks.set(task.taskId, task);
       await this.touch(task);
       try {
         const launch = ptyLaunch
-          ? { runtimePreference: "pty" as const, command: ptyLaunch.command,
-              args: ["-c", "check_for_update_on_startup=false", ...ptyLaunch.args, this.bootstrapPrompt(task)] }
+          ? {
+              runtimePreference: "pty" as const,
+              command: ptyLaunch.command,
+              args:
+                selection.provider === "agy"
+                  ? [...ptyLaunch.args, "-i", this.bootstrapPrompt(task)]
+                  : ["-c", "check_for_update_on_startup=false", ...ptyLaunch.args, this.bootstrapPrompt(task)],
+            }
           : { runtimePreference: "tmux" as const };
         const source: TerminalSessionSource | undefined =
           sessionSource ??
@@ -156,7 +259,9 @@ export class TerminalTaskService {
             ? { type: "terminal", terminalSessionId: request.sourceTerminalSessionId, relation: "task" }
             : undefined);
         const session = await createTerminalSession(this.manager, { projectId: task.projectId, cwd: task.cwd, ...launch }, {
-          ...this.options, strictDefaultPanel: true,
+          ...this.options,
+          launchEnv: buildPtyLaunchEnvOverrides(ptyLaunch, selection.provider),
+          strictDefaultPanel: true,
           onSessionCreated: async (id) => { task.terminalSessionId = id; await this.touch(task); },
         }, source);
         if (ptyLaunch) {
@@ -188,13 +293,45 @@ export class TerminalTaskService {
       this.assertControl(task);
       const { session, panel } = this.target(task);
       if (!panel || panel.terminalState?.state !== "shell_idle") conflict("agent_not_idle", "Task terminal is no longer an idle shell");
+      const provider = this.taskProvider(task);
+      if (task.profileId || task.model || task.reasoningEffort) {
+        await this.resolveTaskSelection({
+          profileId: task.profileId ?? undefined,
+          provider,
+          model: task.model ?? undefined,
+          reasoningEffort: task.reasoningEffort ?? undefined,
+        });
+      }
+      let launchSpec = internal;
+      if (!launchSpec && !request.commandLine?.trim()) {
+        if (provider === "agy") {
+          try {
+            const preparedAgy = await prepareAgyControlledLaunch({
+              cwd: task.cwd,
+              model: task.model ?? null,
+              reasoningEffort: task.reasoningEffort ?? null,
+            });
+            launchSpec = { command: preparedAgy.command, args: preparedAgy.args };
+          } catch (error) {
+            if (error instanceof CodeReviewError) {
+              throw new TerminalTaskError(error.status, error.code, error.message);
+            }
+            throw error;
+          }
+        } else if (task.model || task.reasoningEffort) {
+          launchSpec = {
+            command: settingText("agents.codex.binary")?.trim() || "codex",
+            args: buildProviderModelArgs("codex", task.model ?? null, task.reasoningEffort ?? null),
+          };
+        }
+      }
       const release = beginSupervisorDelivery(session);
       try {
         task.phase = "starting";
         await this.touch(task);
         const prepared = await prepareTerminalAgent(this.manager, session, this.options, {
-          agent: "codex", panelId: panel.id, cwd: task.cwd,
-          ...(internal ?? {}),
+          agent: provider, panelId: panel.id, cwd: task.cwd,
+          ...(launchSpec ?? {}),
           prompt: this.bootstrapPrompt(task),
           ...(request.commandLine ? { commandLine: request.commandLine } : {}),
         }, { supervisorInput: true, validateSupervisorTarget: () => this.assertControl(task) });
@@ -223,19 +360,54 @@ export class TerminalTaskService {
       const { session, panel } = this.target(task);
       terminalState = (panel ?? session).terminalState ?? null;
       this.assertIdentity(task);
+      const expectedProvider = this.taskProvider(task);
       const identity = resolveConversationTarget(this.manager, session.id, panel?.id).target;
-      if (identity?.provider === "codex" && (panel ? task.launchOperationId : identity.panelId === null)) {
-        const response = await this.history.getThreadDetail(identity.threadId);
-        this.assertIdentity(task);
-        const current = resolveConversationTarget(this.manager, session.id, panel?.id).target;
-        if (current?.threadId !== identity.threadId) conflict("target_changed", "Thread changed while reading");
-        if (response.availability !== "available" || !response.detail || !("threadId" in response.detail) ||
-            response.detail.provider !== "codex" || response.detail.threadId !== identity.threadId)
-          throw new Error("Native Codex turn history unavailable");
-        turns = response.detail.turns;
-        partial = turns.some((turn) => turn.itemsView !== "full");
+      if (identity?.provider === expectedProvider && (panel ? task.launchOperationId : identity.panelId === null)) {
+        if (expectedProvider === "codex") {
+          const response = await this.history.getThreadDetail(identity.threadId);
+          this.assertIdentity(task);
+          const current = resolveConversationTarget(this.manager, session.id, panel?.id).target;
+          if (current?.threadId !== identity.threadId) conflict("target_changed", "Thread changed while reading");
+          if (response.availability !== "available" || !response.detail || !("threadId" in response.detail) ||
+              response.detail.provider !== "codex" || response.detail.threadId !== identity.threadId)
+            throw new Error("Native Codex turn history unavailable");
+          turns = response.detail.turns;
+          partial = turns.some((turn) => turn.itemsView !== "full");
+        } else {
+          const response = await this.history.getConversation(identity.threadId, { provider: "agy" });
+          this.assertIdentity(task);
+          const current = resolveConversationTarget(this.manager, session.id, panel?.id).target;
+          if (current?.threadId !== identity.threadId) conflict("target_changed", "Thread changed while reading");
+          if (!response || response.availability !== "available" || response.provider !== "agy" || response.threadId !== identity.threadId)
+            throw new Error("Native AGY turn history unavailable");
+          turns = response.turns.map((turn) => ({
+            id: turn.id,
+            status: turn.inProgress
+              ? "inProgress"
+              : turn.completedAt
+                ? "completed"
+                : "interrupted",
+            ...(turn.startedAt ?? turn.messages[0]?.createdAt
+              ? { startedAt: turn.startedAt ?? turn.messages[0]?.createdAt }
+              : {}),
+            ...(turn.completedAt ? { completedAt: turn.completedAt } : {}),
+            itemsView: response.partial ? "summary" : "full",
+            itemCount: turn.messages.length,
+            messages: turn.messages.map((message) => ({
+              id: message.id,
+              role: message.role,
+              text: message.text,
+              ...(message.phase ? { phase: message.phase } : {}),
+            })),
+          }));
+          partial = response.partial;
+        }
         const bootstrap = turns.find((turn) => turn.messages.some((message) => message.role === "user" && message.text.includes(this.bootstrap(task))));
-        if (task.phase === "starting" && bootstrap?.status === "completed" && (panel ? panel.terminalState : session.terminalState)?.state === "agent_idle") {
+        const bootstrapReady =
+          bootstrap?.status === "completed" &&
+          (expectedProvider === "codex" ||
+            bootstrap.messages.some((message) => message.role === "assistant" && message.phase === "final" && message.text.trim()));
+        if (task.phase === "starting" && bootstrapReady && (panel ? panel.terminalState : session.terminalState)?.state === "agent_idle") {
           task.threadId = identity.threadId;
           task.phase = "ready";
           delete task.error;

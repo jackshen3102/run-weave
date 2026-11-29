@@ -36,6 +36,10 @@ import {
   detectWorktreeMergeVerdict,
 } from "./worktree-merge-detector";
 import {
+  AgentProfileResolutionError,
+  type AgentProfilesService,
+} from "../../agent-profiles/service";
+import {
   WorktreeProvisionError,
   WorktreeProvisioner,
   worktreeGit,
@@ -45,6 +49,7 @@ export interface WorktreeRecycleOptions extends TerminalSessionCreationOptions {
   terminalStateService?: TerminalStateService;
   terminalEventService?: TerminalEventService;
   activity?: TerminalActivityDependencies;
+  agentProfilesService?: AgentProfilesService;
 }
 
 export class WorktreeRecycleService {
@@ -128,6 +133,29 @@ export class WorktreeRecycleService {
       }
 
       const branch = request.newBranch.trim();
+      let resolvedAgent = request.launchAgent;
+      let launchSpec: { model?: string | null; reasoningEffort?: string | null } | undefined;
+      if (request.launchProfileId) {
+        if (!this.options.agentProfilesService) {
+          throw new WorktreeProvisionError("Agent profile service unavailable", 503);
+        }
+        if (request.launchAgent && request.launchAgent !== "codex" && request.launchAgent !== "agy") {
+          throw new WorktreeProvisionError("launchAgent conflicts with launchProfileId", 400);
+        }
+        try {
+          const selection = await this.options.agentProfilesService.resolveExecutionSelection({
+            profileId: request.launchProfileId,
+            provider: request.launchAgent === "codex" || request.launchAgent === "agy" ? request.launchAgent : undefined,
+          });
+          resolvedAgent = selection.provider;
+          launchSpec = { model: selection.model, reasoningEffort: selection.reasoningEffort };
+        } catch (error) {
+          if (error instanceof AgentProfileResolutionError) {
+            throw new WorktreeProvisionError(error.message, error.status);
+          }
+          throw error;
+        }
+      }
       if (
         !branch ||
         branch.startsWith("-") ||
@@ -386,8 +414,9 @@ export class WorktreeRecycleService {
           session,
           this.options,
           approved ? actualSetup : undefined,
-          request.launchAgent,
+          resolvedAgent,
           inputChanged,
+          launchSpec,
         );
       }
 

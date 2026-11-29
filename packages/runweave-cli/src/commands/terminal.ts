@@ -8,6 +8,7 @@ import {
 import { resolveAuthContext } from "../client/auth-context.js";
 import { TerminalHttpClient } from "../client/terminal-http-client.js";
 import { CliError } from "../errors.js";
+import { normalizeTerminalProfileOption } from "./agent-profile.js";
 import { runTerminalTaskCommand } from "./terminal-task.js";
 import { runTerminalReviewCommand } from "./terminal-review.js";
 import {
@@ -74,7 +75,7 @@ export async function runTerminalCommand(
   );
   const mode = resolveOutputMode(parsed.options);
   const auth = await resolveAuthContext({
-    profileName: getStringOption(parsed.options, "profile"),
+    profileName: await normalizeTerminalProfileOption(subcommand, parsed.positionals, parsed.options),
     backendPort: getStringOption(parsed.options, "backend-port"),
     env: io.env,
   });

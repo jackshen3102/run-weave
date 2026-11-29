@@ -21,6 +21,7 @@ import type { TerminalEventService } from "../../../terminal/state/terminal-even
 import type { TerminalStateService } from "../../../terminal/state/terminal-state-service";
 import type { TmuxOutputWatcher } from "../../../terminal/tmux/output-watcher";
 import type { TmuxService } from "../../../terminal/tmux/service";
+import type { AgentProfilesService } from "../../../agent-profiles/service";
 import {
   TerminalWorktreeDeletionError,
   TerminalWorktreeDeletionService,
@@ -47,6 +48,7 @@ export function registerTerminalProjectContextRoutes(
     tmuxOutputWatcher?: TmuxOutputWatcher;
     activity?: TerminalActivityDependencies;
     ownerHooks?: TerminalWorktreeDeletionOwnerHooks;
+    agentProfilesService?: AgentProfilesService;
   },
 ): void {
   const branchStatusService = new HomeBranchStatusService();
@@ -80,6 +82,7 @@ export function registerTerminalProjectContextRoutes(
     checkoutExistingBranch: z.boolean().optional(), runSetup: z.boolean().optional(),
     approvedSetupRevision: z.string().regex(/^[0-9a-f]{64}$/u).optional(),
     launchAgent: z.enum(["none", "codex", "claude", "pi", "traex", "agy"]).optional(),
+    launchProfileId: z.string().trim().min(1).max(80).optional(),
   }).strict().refine(value => value.checkoutExistingBranch === true || Boolean(value.baseRef?.trim()), {
     message: "baseRef is required when creating a new branch",
     path: ["baseRef"],
@@ -101,6 +104,7 @@ export function registerTerminalProjectContextRoutes(
     runSetup: z.boolean().optional(),
     approvedSetupRevision: z.string().regex(/^[0-9a-f]{64}$/u).optional(),
     launchAgent: z.enum(["none", "codex", "claude", "pi", "traex", "agy"]).optional(),
+    launchProfileId: z.string().trim().min(1).max(80).optional(),
   }).strict();
   const creationError = (res: import("express").Response, error: unknown) => {
     if (error instanceof WorktreeProvisionError) res.status(error.statusCode).json({ message: error.message });

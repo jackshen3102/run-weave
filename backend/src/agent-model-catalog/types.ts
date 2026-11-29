@@ -8,6 +8,8 @@ export interface AgentCatalogProbe {
   version: string | null;
   models: AgentCatalogModel[];
   warnings: string[];
+  authMode?: "inherit" | "keychain" | "ssh-token" | null;
+  effectiveAuthSource?: "keychain" | "ssh-token" | null;
 }
 
 export function runCatalogCommand(

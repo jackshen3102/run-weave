@@ -1,3 +1,4 @@
+import { resolveAgyAuthEnvironment } from "@runweave/config-node/agy";
 import type {
   AgentModelProvider,
   AgentModelCatalogsResponse,
@@ -35,7 +36,21 @@ export class AgentModelCatalogService {
     await Promise.allSettled(this.inFlight.values());
   }
 
-  async getCatalogs(): Promise<AgentModelCatalogsResponse> {
+  async invalidateProvider(provider: AgentModelProvider): Promise<void> {
+    this.freshUntil.delete(provider);
+    if (!this.disposed) {
+      await this.store.deleteCatalog(provider);
+    }
+  }
+
+  async getCatalogs(options?: {
+    forceProbe?: boolean;
+  }): Promise<AgentModelCatalogsResponse> {
+    if (options?.forceProbe) {
+      for (const provider of PROVIDERS) {
+        this.freshUntil.delete(provider);
+      }
+    }
     const catalogs = await this.probeProviders(PROVIDERS);
     return {
       catalogs,
@@ -46,15 +61,16 @@ export class AgentModelCatalogService {
     provider: AgentModelProvider,
     options?: { requireFresh?: boolean; forceProbe?: boolean },
   ): Promise<AgentProviderCatalog> {
+    const authMeta = this.readProviderAuthMeta(provider);
     if (!options?.forceProbe) {
-      const cached = this.store.getCatalog(provider);
+      const cached = this.getCompatibleCachedCatalog(provider, authMeta);
       const isFresh = (this.freshUntil.get(provider) ?? 0) > Date.now();
       if (cached && cached.models.length > 0) {
         if (isFresh) {
           return this.catalogFromCache(provider, cached, {
             availability: "available",
             errorCode: null,
-          });
+          }, authMeta);
         }
         if (!options?.requireFresh) {
           if (!this.disposed) {
@@ -63,7 +79,7 @@ export class AgentModelCatalogService {
           return this.catalogFromCache(provider, cached, {
             availability: "available",
             errorCode: null,
-          });
+          }, authMeta);
         }
       }
     }
@@ -101,9 +117,45 @@ export class AgentModelCatalogService {
     return flight;
   }
 
+  private readProviderAuthMeta(provider: AgentModelProvider): {
+    authMode: "inherit" | "keychain" | "ssh-token" | null;
+    effectiveAuthSource: "keychain" | "ssh-token" | null;
+  } | null {
+    if (provider !== "agy") return null;
+    try {
+      const { authMode, effectiveAuthSource } = resolveAgyAuthEnvironment(
+        this.env,
+      );
+      return { authMode, effectiveAuthSource };
+    } catch {
+      return null;
+    }
+  }
+
+  private getCompatibleCachedCatalog(
+    provider: AgentModelProvider,
+    authMeta: {
+      authMode: "inherit" | "keychain" | "ssh-token" | null;
+      effectiveAuthSource: "keychain" | "ssh-token" | null;
+    } | null,
+  ): PersistedAgentProviderCatalog | null {
+    const cached = this.disposed ? null : this.store.getCatalog(provider);
+    if (!cached) return null;
+    if (
+      provider === "agy" &&
+      authMeta?.effectiveAuthSource &&
+      cached.effectiveAuthSource &&
+      cached.effectiveAuthSource !== authMeta.effectiveAuthSource
+    ) {
+      return null;
+    }
+    return cached;
+  }
+
   private async runProbeProvider(
     provider: AgentModelProvider,
   ): Promise<AgentProviderCatalog> {
+    const authMeta = this.readProviderAuthMeta(provider);
     try {
       const result =
         provider === "codex"
@@ -111,10 +163,14 @@ export class AgentModelCatalogService {
           : provider === "agy"
             ? await probeAgyCatalog(this.env)
             : await probeTraexCatalog(this.env);
+      const effectiveAuthSource =
+        result.effectiveAuthSource ?? authMeta?.effectiveAuthSource ?? null;
+      const authMode = result.authMode ?? authMeta?.authMode ?? null;
       const previous = this.disposed ? null : this.store.getCatalog(provider);
       const unchanged =
         previous !== null &&
         previous.version === result.version &&
+        (previous.effectiveAuthSource ?? null) === effectiveAuthSource &&
         JSON.stringify(previous.models) === JSON.stringify(result.models);
       const capturedAt = unchanged
         ? previous.capturedAt
@@ -127,6 +183,7 @@ export class AgentModelCatalogService {
           version: result.version,
           capturedAt,
           models: result.models,
+          ...(effectiveAuthSource ? { effectiveAuthSource } : {}),
         };
         await this.store.saveCatalog(persisted);
       }
@@ -141,27 +198,46 @@ export class AgentModelCatalogService {
         capturedAt,
         models: structuredClone(result.models),
         errorCode: null,
+        ...(provider === "agy"
+          ? { authMode, effectiveAuthSource }
+          : {}),
       };
     } catch (error) {
-      const cached = this.disposed ? null : this.store.getCatalog(provider);
+      const cached = this.getCompatibleCachedCatalog(provider, authMeta);
       const cliMissing = isCommandMissing(error);
       catalogLogger.warn("agent.model-catalog.probe-failed", {
         message: `${provider} model catalog probe failed`,
         provider,
         errorCode: cliMissing ? "cli_missing" : "catalog_unavailable",
+        ...(authMeta
+          ? {
+              authMode: authMeta.authMode,
+              effectiveAuthSource: authMeta.effectiveAuthSource,
+            }
+          : {}),
         failure: summarizeCatalogFailure(error),
       });
       if (cliMissing) {
-        return this.catalogFromCache(provider, cached, {
-          availability: "unavailable",
-          errorCode: "cli_missing",
-        });
+        return this.catalogFromCache(
+          provider,
+          cached,
+          {
+            availability: "unavailable",
+            errorCode: "cli_missing",
+          },
+          authMeta,
+        );
       }
       if (cached) {
-        return this.catalogFromCache(provider, cached, {
-          availability: "available",
-          errorCode: "catalog_unavailable",
-        });
+        return this.catalogFromCache(
+          provider,
+          cached,
+          {
+            availability: "available",
+            errorCode: "catalog_unavailable",
+          },
+          authMeta,
+        );
       }
       return {
         provider,
@@ -172,6 +248,12 @@ export class AgentModelCatalogService {
         capturedAt: null,
         models: [],
         errorCode: "catalog_unavailable",
+        ...(provider === "agy" && authMeta
+          ? {
+              authMode: authMeta.authMode,
+              effectiveAuthSource: authMeta.effectiveAuthSource,
+            }
+          : {}),
       };
     }
   }
@@ -180,6 +262,10 @@ export class AgentModelCatalogService {
     provider: AgentModelProvider,
     cached: PersistedAgentProviderCatalog | null,
     state: Pick<AgentProviderCatalog, "availability" | "errorCode">,
+    authMeta?: {
+      authMode: "inherit" | "keychain" | "ssh-token" | null;
+      effectiveAuthSource: "keychain" | "ssh-token" | null;
+    } | null,
   ): AgentProviderCatalog {
     return {
       provider,
@@ -190,6 +276,12 @@ export class AgentModelCatalogService {
       capturedAt: cached?.capturedAt ?? null,
       models: structuredClone(cached?.models ?? []),
       errorCode: state.errorCode,
+      ...(provider === "agy" && authMeta
+        ? {
+            authMode: authMeta.authMode,
+            effectiveAuthSource: authMeta.effectiveAuthSource,
+          }
+        : {}),
     };
   }
 

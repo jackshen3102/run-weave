@@ -171,7 +171,9 @@ export class ConfigurationStore {
       if (!Number.isSafeInteger(revision)) throw new ConfigurationError("CONFIG_REVISION_INVALID");
       current.document.set("revision", revision);
       const checked = parseConfigurationYaml(current.document.toString(), this.context);
-      const failures = [...domains].flatMap((domain) => checked.issues[domain] ?? []);
+      const checkedDomains = new Set(domains);
+      if (checkedDomains.has("agents.profiles")) checkedDomains.add("agents.defaults");
+      const failures = [...checkedDomains].flatMap((domain) => checked.issues[domain] ?? []);
       if (failures.length) throw new ConfigurationError("CONFIG_VALIDATION_FAILED", failures.map((issue) => issue.path));
       return this.publish(current.document, readPrivateFile(this.file));
     });

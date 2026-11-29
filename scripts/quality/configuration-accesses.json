@@ -1483,6 +1483,22 @@
     "reason": "受管理的 Terminal 附件正文或归属与操作回执 metadata；业务运行数据，不作为持久配置来源。"
   },
   {
+    "file": "backend/src/terminal/code-review/hooks.ts",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_HOOK_TOKEN",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "校验当前 Backend 进程已生成本机 Hook 鉴权凭据后才允许启动受控 AGY 会话，不作为持久配置来源。"
+  },
+  {
+    "file": "backend/src/terminal/code-review/hooks.ts",
+    "kind": "file-io",
+    "expression": "readFile(hooksFile)",
+    "count": 1,
+    "category": "external-protocol",
+    "reason": "只读核验 AGY 自有 customizations 目录下的托管 hooks.json 事件注册完整，不读取或复制凭据。"
+  },
+  {
     "file": "backend/src/terminal/code-review/report.ts",
     "kind": "file-io",
     "expression": "writeFile(file)",
@@ -6134,6 +6150,38 @@
     "count": 1,
     "category": "external-protocol",
     "reason": "Reference the native agy-owned configuration directory only when the instance has no explicit directory; never read or copy credentials."
+  },
+  {
+    "file": "packages/config-node/src/agy.ts",
+    "kind": "environment",
+    "expression": "env.SSH_CLIENT",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "Inspect inherited SSH session variable only to diagnose or normalize agy authMode credential branch."
+  },
+  {
+    "file": "packages/config-node/src/agy.ts",
+    "kind": "environment",
+    "expression": "env.SSH_CONNECTION",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "Inspect inherited SSH session variable only to diagnose or normalize agy authMode credential branch."
+  },
+  {
+    "file": "packages/config-node/src/agy.ts",
+    "kind": "environment",
+    "expression": "env.SSH_TTY",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "Inspect inherited SSH session variable only to diagnose or normalize agy authMode credential branch."
+  },
+  {
+    "file": "packages/config-node/src/agy.ts",
+    "kind": "environment-forward",
+    "expression": "...env",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "Copy parent environment before stripping or injecting SSH session markers per agents.agy.authMode."
   },
   {
     "file": "packages/config-node/src/app-server/discovery.ts",

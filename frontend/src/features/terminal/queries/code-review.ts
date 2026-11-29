@@ -23,14 +23,18 @@ export function useCodeReviewActionState(id: string | null) {
 export function useStartCodeReview(session: TerminalSessionListItem | null) {
   const runtime = useTerminalRuntime();
   const client = useQueryClient();
-  return useMemoizedFn(async () => {
+  return useMemoizedFn(async (options?: { profileId?: string; provider?: "codex" | "agy" }) => {
     if (!session) return;
     const { scope, apiBase, token, onAuthExpired } = runtime;
     const id = session.terminalSessionId;
     const key = JSON.stringify([scope, id]);
     const old = useActions.getState().states[key];
     if (old?.pending) return;
-    const request: CreateCodeReviewRequest = { requestId: crypto.randomUUID() };
+    const request: CreateCodeReviewRequest = {
+      requestId: crypto.randomUUID(),
+      ...(options?.profileId ? { profileId: options.profileId } : {}),
+      ...(options?.provider ? { provider: options.provider } : {}),
+    };
     const put = useActions.getState().put;
     put(key, { pending: true, error: null, request });
     try {

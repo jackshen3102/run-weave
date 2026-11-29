@@ -46,6 +46,7 @@ interface EnsureTerminalRuntimeOptions {
   tmuxService?: TmuxService;
   tmuxOutputWatcher?: TmuxOutputWatcher;
   allowMissingTmuxSession?: boolean;
+  launchEnv?: Record<string, string | undefined>;
   /** Stable per-viewer identity for tmux display output; omitted for control-plane input. */
   displayRuntimeId?: string;
 }
@@ -367,11 +368,14 @@ async function ensureTerminalRuntimeInternal(
     command: options.session.command,
     args: options.session.args,
     cwd: options.session.cwd,
-    env: buildTerminalRuntimeEnvironment({
-      terminalSessionId: options.session.id,
-      projectId: options.session.projectId,
-      source: options.session.source,
-    }),
+    env: {
+      ...options.launchEnv,
+      ...buildTerminalRuntimeEnvironment({
+        terminalSessionId: options.session.id,
+        projectId: options.session.projectId,
+        source: options.session.source,
+      }),
+    },
     fallback: resolveTerminalFallbackLaunchConfig({
       command: options.session.command,
       args: options.session.args,

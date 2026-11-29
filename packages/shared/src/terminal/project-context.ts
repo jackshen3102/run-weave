@@ -266,6 +266,7 @@ export interface RecycleWorktreeRequest {
   runSetup?: boolean;
   approvedSetupRevision?: string;
   launchAgent?: "none" | "codex" | "claude" | "pi" | "traex" | "agy";
+  launchProfileId?: string;
 }
 
 export interface RecycleWorktreeResponse {
@@ -319,6 +320,7 @@ export interface CreateWorktreeContextRequest {
   runSetup?: boolean;
   approvedSetupRevision?: string;
   launchAgent?: "none" | "codex" | "claude" | "pi" | "traex" | "agy";
+  launchProfileId?: string;
 }
 
 export interface CreateWorktreeContextResponse {

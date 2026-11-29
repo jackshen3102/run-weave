@@ -1,6 +1,10 @@
 import { spawn } from "node:child_process";
-import { ConfigurationError } from "@runweave/config-node";
-import { resolveAgyConfiguration } from "@runweave/config-node/agy";
+import { ConfigurationError, configuration } from "@runweave/config-node";
+import {
+  buildAgyProcessEnvironment,
+  resolveAgyAuthEnvironment,
+  resolveAgyConfiguration,
+} from "@runweave/config-node/agy";
 import {
   AGY_QUOTA_CACHE_MS,
   emptyAgyQuota,
@@ -189,10 +193,12 @@ class DefaultAgyQuotaCliRunner implements AgyQuotaCliRunner {
   constructor(private readonly env: NodeJS.ProcessEnv = process.env) {}
 
   async runQuotaCommand(): Promise<{ stdout: string; stderr: string }> {
+    await configuration().reload().catch(() => undefined);
     const { binary } = resolveAgyConfiguration(this.env);
+    const agyEnv = buildAgyProcessEnvironment(this.env);
     return new Promise((resolve, reject) => {
       const child = spawn(binary, ["-p", "/quota", "--output-format", "json"], {
-        env: this.env,
+        env: agyEnv,
         stdio: ["ignore", "pipe", "pipe"],
       });
       let stdout = "";
@@ -254,12 +260,21 @@ export class AgyQuotaService {
 
   async read(force = false): Promise<AgyQuotaSnapshot> {
     if (this.flight) return this.flight;
-    const snapshot = this.snapshot();
+    if (force) {
+      await configuration().reload().catch(() => undefined);
+    }
+    const authDiag = this.readAuthDiagnostics();
+    const snapshot = this.snapshot(authDiag);
+    const authChanged =
+      authDiag !== null &&
+      (this.value.authMode !== authDiag.authMode ||
+        this.value.effectiveAuthSource !== authDiag.effectiveAuthSource);
     const resetPassed = snapshot.groups.some((group) =>
       group.windows.some((item) => item.resetsAt !== null && item.resetsAt * 1_000 <= Date.now()),
     );
     if (
       !force &&
+      !authChanged &&
       snapshot.status === "ok" &&
       snapshot.sampleAgeMs !== null &&
       snapshot.sampleAgeMs < AGY_QUOTA_CACHE_MS &&
@@ -273,9 +288,29 @@ export class AgyQuotaService {
     return this.flight;
   }
 
-  private snapshot(): AgyQuotaSnapshot {
+  private readAuthDiagnostics(): {
+    authMode: "inherit" | "keychain" | "ssh-token";
+    effectiveAuthSource: "keychain" | "ssh-token";
+  } | null {
+    try {
+      const { authMode, effectiveAuthSource } = resolveAgyAuthEnvironment();
+      return { authMode, effectiveAuthSource };
+    } catch {
+      return null;
+    }
+  }
+
+  private snapshot(
+    authDiag = this.readAuthDiagnostics(),
+  ): AgyQuotaSnapshot {
     return {
       ...this.value,
+      ...(authDiag
+        ? {
+            authMode: authDiag.authMode,
+            effectiveAuthSource: authDiag.effectiveAuthSource,
+          }
+        : {}),
       sampleAgeMs:
         this.observedMonotonic === null
           ? null
@@ -314,12 +349,19 @@ export class AgyQuotaService {
         else this.value = { ...this.value, status };
         return this.snapshot();
       }
+      const authDiag = this.readAuthDiagnostics();
       this.value = {
         protocolVersion: 1,
         status: "ok",
         observedAt: new Date().toISOString(),
         sampleAgeMs: 0,
         groups,
+        ...(authDiag
+          ? {
+              authMode: authDiag.authMode,
+              effectiveAuthSource: authDiag.effectiveAuthSource,
+            }
+          : {}),
       };
       this.observedMonotonic = performance.now();
     } catch (error) {

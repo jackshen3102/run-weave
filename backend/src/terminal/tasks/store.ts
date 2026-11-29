@@ -21,6 +21,7 @@ export class TerminalTaskStore {
         if (typeof task.taskId !== "string" || !Number.isInteger(task.revision) ||
           !Array.isArray(task.dispatches) || !Array.isArray(task.reviews) || this.tasks.has(task.taskId))
           throw new Error("Invalid terminal task record");
+        task.provider ??= "codex";
         // A crash can occur between a human key and its persistence. Never silently
         // restore automatic write ownership after a Backend restart.
         task.control = "human";

@@ -1,0 +1,107 @@
+version: 1
+name: Agent 配置预设与 AGY 受控任务及独立 Review 验收
+description: >
+  对应 docs/plans/2026-11-29-agent-profiles-and-agy-task-review.md 实施计划的验收合同。
+  验证 agents.profiles 命名预设配置校验与可用性对账、agents.agy.authMode 对 SSH 与 Keychain 双态凭据的隔离、
+  rw terminal task 与独立代码 Review 对 agy 及异构 Profile 的启动、原生轮次核对、人工接管保护、桌面选择交互和重启恢复边界。
+  每条用例在独立隔离 Backend、配置根与临时 Git 仓库内执行；浏览器交互使用 $toolkit:playwright-cli。
+
+cases:
+  - id: AGYPR-001
+    name: agents.profiles 配置校验、模型可用性对账与 CLI 列表输出
+    required: true
+    description: >
+      验证实例配置支持声明命名 Agent Profile 与默认 Review 预设，断链引用会被配置校验拒绝；
+      预设中的模型不可用时明确标记 model_unavailable 而不覆盖原配置值，rw agent-profile list 完整输出 notes 说明。
+    preconditions:
+      - 隔离实例配置目录可写入 settings.yaml，且测试 Backend 可读取受控的 codex 与 agy 模型目录快照。
+    steps:
+      - 在 settings.yaml 中将 agents.defaults.codeReviewProfileId 指向不存在的预设 ID 并运行 rw config validate；确认校验失败并指出断链字段。
+      - 修正配置写入两条合法预设（一条匹配当前可用 agy 模型并附带 notes 适用说明，一条指向当前账号不存在的模型 ID），启动隔离 Backend 并执行 rw agent-profile list --json。
+      - 确认第一条预设返回 availability=available、isDefaultCodeReview=true 且原样包含 notes；第二条返回 availability=model_unavailable，且 settings.yaml 中的原始模型字段未被篡改。
+
+  - id: AGYPR-002
+    name: agents.agy.authMode 精确隔离 SSH 与 Keychain 凭据环境变量
+    required: true
+    description: >
+      验证 agents.agy.authMode 在 keychain 与 ssh-token 模式下正确剥离或注入 SSH 会话环境变量，
+      消除桌面 Backend 与 SSH 终端之间的 agy 登录态错位，并在诊断信息中标明生效凭据模式。
+    preconditions:
+      - 隔离测试实例配置受控的 agy 探测可执行桩（记录实际收到的 SSH_CONNECTION、SSH_CLIENT、SSH_TTY 环境变量并返回对应模型清单）。
+      - Backend 启动进程初始环境中同时带有 SSH_CONNECTION、SSH_CLIENT 与 SSH_TTY。
+    steps:
+      - 将 agents.agy.authMode 设为 keychain 后触发 agy 模型目录刷新与配额读取；确认子进程收到的 SSH_CONNECTION、SSH_CLIENT、SSH_TTY 均已清空，且状态响应标明 keychain 凭据模式。
+      - 在无任何 SSH 环境变量的干净进程下将 agents.agy.authMode 设为 ssh-token 后再次刷新模型目录；确认子进程收到非空 SSH_CONNECTION 且状态响应标明 ssh-token 凭据模式。
+
+  - id: AGYPR-003
+    name: rw terminal task 使用 agy 预设完成握手启动、原生轮次核对与验收闭环
+    required: true
+    description: >
+      验证 rw terminal task 可通过 agy Profile（或 provider=agy）在 tmux 面板完成 RW_TASK_READY 握手、
+      按派发标记精确匹配唯一 AGY 用户消息轮次与终态 final 回复，并在有证据时登记 accepted 验收。
+    preconditions:
+      - 隔离 Backend、App Server 与临时 Git 仓库已就绪，已配置可用的 agy 预设且托管 AGY Hook 链路正常；准备发起端源终端以验证父子关联。
+    steps:
+      - 执行 rw terminal task create 与 start（指定 agy 预设与源终端 ID）；确认子终端携带 TerminalOriginSource（relation=task），完成 RW_TASK_READY 握手轮次且进入 phase=ready、terminalState=agent_idle。
+      - 执行 rw terminal task send 派发一段具体检查任务并通过 rw terminal task observe 观察；确认 dispatch 从 written 收敛为 received，匹配到唯一的原生 AGY turnId 且 turnStatus=completed。
+      - 在未提供证据时调用 rw terminal task review outcome=accepted，确认以 evidence_required 被拒绝；补充真实产物引用后再次提交，确认成功记录 accepted。
+
+  - id: AGYPR-004
+    name: agy 受控任务在人工按键介入或原生会话切换时立即阻断自动派发
+    required: true
+    description: >
+      验证运行 agy 的任务终端一旦出现人工输入即刻切换为 control=human，显式交回前拒绝自动派发；
+      若面板内 agy 切换了新的根 conversationId，后续自动写入立即以 target_changed 拒绝。
+    preconditions:
+      - 隔离 Backend 中已有一个处于 phase=ready、control=supervisor 的 agy 任务终端。
+    steps:
+      - 通过普通终端输入接口向该 agy 任务面板发送一次人工输入；立即调用 rw terminal task send，确认以 human_control（409）拒绝且未写入业务正文。
+      - 调用 rw terminal task control --to supervisor --draft-cleared 恢复自动控制后，令面板内 agy 会话切换至新的根 conversationId；再次调用 rw terminal task send，确认以 target_changed（409）拒绝。
+
+  - id: AGYPR-005
+    name: 独立代码 Review 使用 agy 预设完成无弹窗启动、目标核验与报告归档
+    required: true
+    description: >
+      验证当指定或默认使用 agy Review 预设时，独立 Reviewer 预检 AGY 可执行文件与 Hook 就绪状态，
+      以无权限阻塞参数启动真实评审会话，完成冻结快照与用户需求核验并归档结构化报告；模型不可用时明确报错不静默换模型。
+    preconditions:
+      - 隔离 Git 项目存在可读未提交代码变更，来源终端已有明确用户需求对话记录，且已配置一条可用的 agy Review 预设与一条模型不可用的预设。
+    steps:
+      - 先指定模型不可用的预设调用创建代码 Review 接口；确认直接返回 409 model_unavailable，未创建空转终端也未回退其他模型。
+      - 改用可用的 agy Review 预设发起独立代码 Review；确认 Reviewer 终端携带 code-review 来源关联、无交互权限弹窗阻塞，原生握手后收到冻结 snapshot.json 与 requirements.json。
+      - 等待评审轮次完成且面板回到 agent_idle；确认 GET /api/terminal/code-reviews/:reviewId 返回 reviewerProvider=agy、完整归档报告及目标核验记录。
+
+  - id: AGYPR-006
+    name: 异构模型交叉独立 Review（agy 主终端与 codex Reviewer 双向互审回传）
+    required: true
+    description: >
+      验证正在使用 agy 的主终端可调用 codex Reviewer 预设执行独立审查并将已复现问题安全回传原 agy 会话，
+      反之 codex 主终端也可调用 agy Reviewer 预设完成审查回传，且复审切换预设时保留旧报告新建对应 Reviewer。
+    preconditions:
+      - 隔离环境中同时配置可用的 agy 预设与 codex 预设，来源 agy 终端处于 agent_idle、无未发送人工草稿且工作区存在可审变更。
+    steps:
+      - 从该 agy 来源终端通过 rw terminal review start 指定 codex Review 预设发起第 1 轮审查；等待完成后确认结果按原绑定投递回 agy 主终端会话，delivery 状态更新且不把自动回传反馈误识别为新用户需求。
+      - 在工作区补充修改后，对同一事项显式切换指定 agy Review 预设发起第 2 轮复审；确认第 1 轮报告完整保留，系统未强行往旧 codex 终端混发，而是启动受控 agy Reviewer 完成第 2 轮审查。
+
+  - id: AGYPR-007
+    name: 桌面端新建 Worktree 与发起代码 Review 支持选择命名 Agent Profile
+    required: true
+    description: >
+      验证桌面端在配置了 agents.profiles 后，可在「更多 → 代码 Review」与「新建 Worktree」弹窗看到预设名称与适用说明，
+      按所选预设准确启动对应 Provider 与模型参数。
+    preconditions:
+      - 隔离受管 Dev Session 已配置两条可见 Agent Profile（分别指向 agy 与 codex 并含 notes 说明），目标项目工作区包含待审改动。
+    steps:
+      - 使用 $toolkit:playwright-cli 附着桌面页面，打开来源终端「更多 → 代码 Review」入口；确认预设选择器默认选中配置的默认 Review 预设并展示预设标签与说明，选择 agy 预设发起后确认新 Reviewer 标签关联原终端且使用所选预设。
+      - 打开 Worktree Rail 的「＋ 新建 Worktree」弹窗；确认启动 Agent 选项可选择已配置的可用预设，提交创建后首终端按该预设拉起对应 CLI。
+
+  - id: AGYPR-008
+    name: Backend 重启后 agy 受控任务与未决 Review 严守不自动重放安全边界
+    required: true
+    description: >
+      验证 Backend 重启后，已持久化的 agy 任务回到 control=human 观察态，重启前派发结果未确认的 agy Review 不会自动重放写入，已归档报告继续可读。
+    preconditions:
+      - 隔离独占 Backend 实例已持久化一条处于 ready 状态的 agy 任务记录、一份已完成的 agy Review 报告，以及一条处于派发前/未确认态的 Review 记录。
+    steps:
+      - 正常重启该隔离 Backend 实例并重新取得新连接凭证；查询该 agy 任务状态，确认 control 已恢复为 human，未显式交回前拒绝自动 send。
+      - 查询两条 Review 记录；确认已完成报告与产物完整可读，未确认记录保持安全停止态且未向原终端或 Reviewer 终端自动补发任何输入。

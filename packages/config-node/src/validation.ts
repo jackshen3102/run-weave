@@ -1,5 +1,8 @@
 import path from "node:path";
 import {
+  AGENT_PROFILES_MAX_COUNT, AGENT_PROFILE_ID_PATTERN, AGENT_PROFILE_LABEL_MAX_LENGTH, AGENT_PROFILE_NOTES_MAX_LENGTH,
+} from "@runweave/shared/agent-profiles";
+import {
   CONFIGURATION_SCHEMA_VERSION, CONFIGURATION_DOMAIN_VERSIONS, CONFIGURATION_FIELDS, CONFIGURATION_ENUMS, CONFIGURATION_CREDENTIAL_GROUPS, configurationNumberRange, configurationOwnedPath, configurationServiceOrigin, isConfigurationObject, readConfigurationPath, configurationPathSegments, configurationPathSegment,
   type ConfigurationFile, type ConfigurationValue, type ConfigurationObject,
   type ConfigurationIssue, type ConfigurationField, type EnvironmentContext,
@@ -8,7 +11,7 @@ import { ConfigurationError } from "./errors";
 import { assertOwnedPath } from "./context";
 
 const patterns = CONFIGURATION_FIELDS.map((field) => ({ field, segments: field.path.replace(/\[\]/g, ".#").split(".") }));
-export const BACKEND_CORE_CONFIGURATION_DOMAINS = ["backend.server", "backend.auth", "backend.tunnelAuth", "storage", "terminal", "logging", "agents.codex", "agents.traex", "agents.claude", "agents.agy"] as const;
+export const BACKEND_CORE_CONFIGURATION_DOMAINS = ["backend.server", "backend.auth", "backend.tunnelAuth", "storage", "terminal", "logging", "agents.codex", "agents.traex", "agents.claude", "agents.agy", "agents.profiles", "agents.defaults"] as const;
 function segmentMatches(pattern: string, value: string): boolean {
   return pattern === value || /^<[^>]+>$/.test(pattern) && value.length > 0 || pattern === "#" && /^\d+$/.test(value);
 }
@@ -83,7 +86,8 @@ export function validateDomains(value: ConfigurationFile, context: EnvironmentCo
         (!path.isAbsolute(entry) && !/^[A-Za-z0-9_][A-Za-z0-9_.+-]*$/.test(entry)))) issue(key, "CONFIG_FIELD_VALUE_INVALID");
     if ((key === "agents.claude.configDirectory" || key === "agents.agy.configDirectory") && typeof entry === "string" &&
       (!path.isAbsolute(entry) || [...entry].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127))) issue(key, "CONFIG_FIELD_VALUE_INVALID");
-    if (CONFIGURATION_ENUMS[key] && !CONFIGURATION_ENUMS[key]!.includes(String(entry))) issue(key, "CONFIG_FIELD_ENUM_INVALID");
+    const enumValues = CONFIGURATION_ENUMS[key] ?? CONFIGURATION_ENUMS[field.path];
+    if (enumValues && !enumValues.includes(String(entry))) issue(key, "CONFIG_FIELD_ENUM_INVALID");
     if (configurationServiceOrigin(key) && typeof entry === "string") {
       try { const url = new URL(entry); if (url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash) throw new Error(); }
       catch { issue(key, "CONFIG_SERVICE_ORIGIN_INVALID"); }
@@ -124,6 +128,57 @@ export function validateDomains(value: ConfigurationFile, context: EnvironmentCo
       else tokens.add(String(node.token));
     }
     if (feishu("legacyWebhook.transport") === "webhook") issue("services.feishu.role", "CONFIG_FEISHU_ROLE_CONFLICT");
+  }
+  const rawProfiles = readConfigurationPath(value, "agents.profiles");
+  const profileIds = new Set<string>();
+  const hasControlChars = (input: string) => [...input].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127);
+  const pushUniqueIssue = (key: string, code: string) => {
+    const bucket = (result[domainForPath(key)] ??= []);
+    if (!bucket.some((existing) => existing.path === key)) bucket.push({ path: key, code });
+  };
+  if (rawProfiles !== undefined && rawProfiles !== null) {
+    if (!Array.isArray(rawProfiles)) {
+      pushUniqueIssue("agents.profiles", "CONFIG_FIELD_TYPE_INVALID");
+    } else {
+      if (rawProfiles.length > AGENT_PROFILES_MAX_COUNT) pushUniqueIssue("agents.profiles", "CONFIG_FIELD_RANGE_INVALID");
+      rawProfiles.forEach((item, index) => {
+        const prefix = `agents.profiles.${index}`;
+        if (!isConfigurationObject(item)) {
+          pushUniqueIssue(prefix, "CONFIG_FIELD_TYPE_INVALID");
+          return;
+        }
+        if (typeof item.id !== "string" || !AGENT_PROFILE_ID_PATTERN.test(item.id)) {
+          pushUniqueIssue(`${prefix}.id`, "CONFIG_FIELD_VALUE_INVALID");
+        } else if (profileIds.has(item.id)) {
+          pushUniqueIssue(`${prefix}.id`, "CONFIG_AGENT_PROFILE_DUPLICATE");
+        } else {
+          profileIds.add(item.id);
+        }
+        if (typeof item.label !== "string" || !item.label.trim() || item.label.trim().length > AGENT_PROFILE_LABEL_MAX_LENGTH || hasControlChars(item.label)) {
+          pushUniqueIssue(`${prefix}.label`, "CONFIG_FIELD_VALUE_INVALID");
+        }
+        if (item.provider !== "codex" && item.provider !== "agy") {
+          pushUniqueIssue(`${prefix}.provider`, "CONFIG_FIELD_ENUM_INVALID");
+        }
+        for (const optionalKey of ["model", "reasoningEffort"] as const) {
+          const optionalVal = item[optionalKey];
+          if (optionalVal !== undefined && optionalVal !== null && (typeof optionalVal !== "string" || !optionalVal.trim() || optionalVal !== optionalVal.trim() || hasControlChars(optionalVal))) {
+            pushUniqueIssue(`${prefix}.${optionalKey}`, "CONFIG_FIELD_VALUE_INVALID");
+          }
+        }
+        if (item.notes !== undefined && item.notes !== null && (typeof item.notes !== "string" || [...item.notes].length > AGENT_PROFILE_NOTES_MAX_LENGTH || item.notes.includes("\0"))) {
+          pushUniqueIssue(`${prefix}.notes`, "CONFIG_FIELD_VALUE_INVALID");
+        }
+      });
+    }
+  }
+  const defaultCodeReviewProfileId = readConfigurationPath(value, "agents.defaults.codeReviewProfileId");
+  if (defaultCodeReviewProfileId !== undefined && defaultCodeReviewProfileId !== null && typeof defaultCodeReviewProfileId === "string") {
+    if (!defaultCodeReviewProfileId.trim() || !AGENT_PROFILE_ID_PATTERN.test(defaultCodeReviewProfileId)) {
+      pushUniqueIssue("agents.defaults.codeReviewProfileId", "CONFIG_FIELD_VALUE_INVALID");
+    } else if (!profileIds.has(defaultCodeReviewProfileId)) {
+      pushUniqueIssue("agents.defaults.codeReviewProfileId", "CONFIG_AGENT_PROFILE_NOT_FOUND");
+    }
   }
   for (const [domain, version] of Object.entries(value.domainVersions)) {
     if (domain === "agents.team") continue;

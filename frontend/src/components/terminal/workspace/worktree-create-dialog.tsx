@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { useMemoizedFn } from "ahooks";
+import type { ResolvedAgentProfile } from "@runweave/shared/agent-profiles";
 import type {
-  CreateWorktreeContextRequest,
-  RecyclableWorktreeSlot,
   WorktreeCreatePreviewResponse,
   WorktreeGovernanceItem,
 } from "@runweave/shared/terminal/project-context";
-import { ExternalLink } from "lucide-react";
+import { listAgentProfiles } from "../../../services/agent-profiles";
+import {
+  formatSlotPrSummary,
+  resolveWorktreeLaunchFields,
+  WorktreeLaunchSelect,
+  WorktreeRecyclePrBadge,
+} from "./worktree-launch-select";
 import {
   createWorktreeContext,
   getWorktreeGovernance,
@@ -29,20 +34,6 @@ export interface WorktreeDialogResult {
   projectId: string;
   terminalSessionId: string | null;
   setupStatus?: "skipped" | "running" | "revision_mismatch_skipped";
-}
-
-function formatSlotPrSummary(
-  slot: RecyclableWorktreeSlot,
-  prNumber?: number | null,
-): string {
-  if (slot.prState === "none" || slot.prState === "unknown") return "";
-  const status =
-    slot.prState === "merged"
-      ? "已合并"
-      : slot.prState === "open"
-        ? "开放"
-        : "已关闭";
-  return prNumber ? ` · PR #${prNumber} · ${status}` : ` · PR · ${status}`;
 }
 
 export function WorktreeCreateDialog({
@@ -73,8 +64,8 @@ export function WorktreeCreateDialog({
   const [branch, setBranch] = useState("");
   const [baseRef, setBase] = useState("");
   const [deletePreviousBranch, setDeletePreviousBranch] = useState(true);
-  const [agent, setAgent] =
-    useState<CreateWorktreeContextRequest["launchAgent"]>("none");
+  const [launchSelection, setLaunchSelection] = useState<string>("none");
+  const [profiles, setProfiles] = useState<ResolvedAgentProfile[]>([]);
   const [existing, setExisting] = useState(false);
   const [approved, setApproved] = useState(false);
   const [runSetupOnRecycle, setRunSetupOnRecycle] = useState(false);
@@ -86,6 +77,13 @@ export function WorktreeCreateDialog({
   useEffect(() => {
     let current = true;
     mounted.current = true;
+    void listAgentProfiles(apiBase, token)
+      .then((response) => {
+        if (current) setProfiles(response.profiles);
+      })
+      .catch(() => {
+        if (current) setProfiles([]);
+      });
     void Promise.all([
       previewWorktreeCreation(apiBase, token, parent),
       getWorktreeGovernance(apiBase, token, parent, false).catch(() => null),
@@ -120,6 +118,9 @@ export function WorktreeCreateDialog({
     };
   }, [apiBase, token, parent, initialRecycleSlotId]);
 
+  const { selectedProfile, launchFields: resolvedLaunchFields } =
+    resolveWorktreeLaunchFields(launchSelection, profiles);
+
   const submit = useMemoizedFn(async () => {
     if (busy || !preview) return;
     setBusy(true);
@@ -139,7 +140,7 @@ export function WorktreeCreateDialog({
           runSetup: runSetupOnRecycle && approved,
           approvedSetupRevision:
             runSetupOnRecycle && approved ? preview.setup?.revision : undefined,
-          launchAgent: agent,
+          ...resolvedLaunchFields,
         };
         const payload = JSON.stringify(["recycle", fields]);
         if (operation.current.payload !== payload) {
@@ -159,6 +160,9 @@ export function WorktreeCreateDialog({
             runSetup: fields.runSetup,
             approvedSetupRevision: fields.approvedSetupRevision,
             launchAgent: fields.launchAgent,
+            ...(fields.launchProfileId
+              ? { launchProfileId: fields.launchProfileId }
+              : {}),
           },
         );
         if (mounted.current) {
@@ -192,7 +196,7 @@ export function WorktreeCreateDialog({
         name,
         branch: branch || name,
         ...(existing ? {} : { baseRef }),
-        launchAgent: agent,
+        ...resolvedLaunchFields,
         checkoutExistingBranch: existing,
         runSetup: approved,
         approvedSetupRevision: approved ? preview.setup?.revision : undefined,
@@ -345,38 +349,10 @@ export function WorktreeCreateDialog({
                     ))}
                   </select>
                 </label>
-                {selectedRecycleSlot &&
-                selectedRecycleSlot.prState !== "none" &&
-                selectedRecycleSlot.prState !== "unknown" ? (
-                  <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                    <span>关联 PR：</span>
-                    {selectedSlotMeta?.prUrl?.startsWith("https://") ? (
-                      <a
-                        href={selectedSlotMeta.prUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        data-testid="worktree-recycle-slot-pr-badge"
-                        className="inline-flex items-center gap-1 rounded border border-purple-500/40 bg-purple-500/15 px-1.5 py-0.5 text-[11px] text-purple-200 hover:underline"
-                      >
-                        {formatSlotPrSummary(
-                          selectedRecycleSlot,
-                          selectedSlotMeta.prNumber,
-                        ).replace(/^ · /u, "")}
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                    ) : (
-                      <span
-                        data-testid="worktree-recycle-slot-pr-badge"
-                        className="inline-flex items-center rounded border border-purple-500/40 bg-purple-500/15 px-1.5 py-0.5 text-[11px] text-purple-200"
-                      >
-                        {formatSlotPrSummary(
-                          selectedRecycleSlot,
-                          selectedSlotMeta?.prNumber,
-                        ).replace(/^ · /u, "")}
-                      </span>
-                    )}
-                  </div>
-                ) : null}
+                <WorktreeRecyclePrBadge
+                  slot={selectedRecycleSlot}
+                  meta={selectedSlotMeta}
+                />
                 <label className="grid gap-1">
                   <span>新分支名</span>
                   <Input
@@ -407,19 +383,13 @@ export function WorktreeCreateDialog({
                     <code>git branch -d</code> 或已核验 Squash SHA）
                   </span>
                 </label>
-                <label className="flex items-center gap-2">
-                  <span>复用后启动</span>
-                  <select
-                    className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100"
-                    value={agent}
-                    onChange={(e) => setAgent(e.target.value as typeof agent)}
-                  >
-                    <option value="none">Shell</option>
-                    {["codex", "claude", "pi", "traex", "agy"].map((a) => (
-                      <option key={a}>{a}</option>
-                    ))}
-                  </select>
-                </label>
+                <WorktreeLaunchSelect
+                  label="复用后启动"
+                  value={launchSelection}
+                  profiles={profiles}
+                  selectedProfile={selectedProfile}
+                  onChange={setLaunchSelection}
+                />
                 {preview?.setup ? (
                   <label className="flex items-center gap-2 text-xs text-slate-400">
                     <input
@@ -506,19 +476,13 @@ export function WorktreeCreateDialog({
                     />
                   </label>
                 )}
-                <label className="flex items-center gap-2">
-                  <span>创建后启动</span>
-                  <select
-                    className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100"
-                    value={agent}
-                    onChange={(e) => setAgent(e.target.value as typeof agent)}
-                  >
-                    <option value="none">Shell</option>
-                    {["codex", "claude", "pi", "traex", "agy"].map((a) => (
-                      <option key={a}>{a}</option>
-                    ))}
-                  </select>
-                </label>
+                <WorktreeLaunchSelect
+                  label="创建后启动"
+                  value={launchSelection}
+                  profiles={profiles}
+                  selectedProfile={selectedProfile}
+                  onChange={setLaunchSelection}
+                />
                 {preview?.setup && (
                   <div className="grid gap-1 rounded border border-slate-800 bg-slate-900/60 p-2 text-xs">
                     <span>初始化命令 · {preview.setup.cwd}</span>

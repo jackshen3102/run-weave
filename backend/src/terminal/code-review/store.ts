@@ -30,6 +30,8 @@ export interface ReviewRecord {
   snapshotId: string | null;
   reviewerTaskId: string;
   reviewerThreadId: string | null;
+  reviewerModel?: string | null;
+  reviewerReasoningEffort?: string | null;
   reuseFromReviewId?: string;
   startedAt: number;
   dispatchId: string;
@@ -104,6 +106,8 @@ export class CodeReviewStore {
         record.run.caseId ??= record.run.reviewId;
         record.run.round ??= 1;
         record.run.caseStatus ??= record.run.phase === "completed" && record.run.findingCount === 0 ? "passed" : "open";
+        record.run.reviewerProvider ??= "codex";
+        record.run.reviewerProfileId ??= null;
         record.recovered = true;
         if (record.run.delivery === "writing") { record.run.delivery = "unknown"; record.run.deliveryError = "Backend 重启前回传结果不确定，不自动重复注入"; }
         this.records.set(record.run.reviewId, record);

@@ -1,4 +1,4 @@
-import { resolveAgyConfiguration } from "@runweave/config-node/agy";
+import { buildAgyProcessEnvironment, resolveAgyConfiguration } from "@runweave/config-node/agy";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -75,7 +75,7 @@ export class AgyScheduledTaskProvider implements ScheduledProviderAdapter {
     ];
     const child = spawn(this.binary, args, {
       cwd: request.workingDirectory,
-      env: process.env,
+      env: buildAgyProcessEnvironment(process.env),
       stdio: ["ignore", "pipe", "pipe"],
       detached: process.platform !== "win32",
       windowsHide: true,

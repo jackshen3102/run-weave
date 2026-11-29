@@ -2,6 +2,10 @@ import { randomUUID } from "node:crypto";
 import { chmod, realpath } from "node:fs/promises";
 import path from "node:path";
 import type { CodeReviewDetail, CodeReviewPage, CodeReviewRun, CreateCodeReviewRequest } from "@runweave/shared/terminal/code-review";
+import {
+  AgentProfileResolutionError,
+  type AgentProfilesService,
+} from "../../agent-profiles/service";
 import type { TerminalSessionManager } from "../manager/manager";
 import type { TerminalSessionCreationOptions } from "../application/create-session";
 import type { TerminalTaskService } from "../tasks/service";
@@ -24,7 +28,8 @@ export class CodeReviewService {
   private started = false;
   private queued = false;
   constructor(private readonly store: CodeReviewStore, private readonly manager: TerminalSessionManager,
-    private readonly tasks: TerminalTaskService, private readonly options: TerminalSessionCreationOptions) {}
+    private readonly tasks: TerminalTaskService, private readonly options: TerminalSessionCreationOptions,
+    private readonly agentProfiles?: AgentProfilesService) {}
   async initialize() {
     await this.store.initialize();
     // A null attempt proves no PTY write was started. Requeue saved reports
@@ -110,25 +115,64 @@ export class CodeReviewService {
       const reply = request.replyTo ? bindReviewReply(this.manager, this.options, source, request.replyTo,
         () => this.tasks.hasHumanControlHandoff(terminalId)) : undefined;
       if (reply) source.replyTarget = reply.target;
+      let selection: {
+        provider: "codex" | "agy";
+        profileId: string | null;
+        model: string | null;
+        reasoningEffort: string | null;
+      };
+      if (this.agentProfiles) {
+        try {
+          selection = await this.agentProfiles.resolveExecutionSelection({
+            profileId: request.profileId,
+            provider: request.provider,
+            useDefaultCodeReviewProfile: true,
+          });
+        } catch (error) {
+          if (error instanceof AgentProfileResolutionError) {
+            throw new CodeReviewError(error.status, error.code, error.message);
+          }
+          throw error;
+        }
+      } else {
+        if (request.profileId) {
+          throw new CodeReviewError(400, "profile_not_found", `未找到指定的 Agent 预设：${request.profileId}`);
+        }
+        selection = {
+          provider: request.provider ?? "codex",
+          profileId: null,
+          model: null,
+          reasoningEffort: null,
+        };
+      }
       const previous = [...this.store.records.values()].reverse().find((record) => record.source.terminalId === terminalId);
       const continuing = previous?.run.caseStatus === "open" && previous.source.projectId === source.projectId && previous.source.rootPath === source.rootPath;
       if (continuing && active(previous.run)) {
-        if (reply && (reviewDigest(previous.source.replyTarget ?? null) !== reviewDigest(reply.target) || !this.replies.has(previous)))
+        if (reply && (reviewDigest(previous.source.replyTarget ?? null) !== reviewDigest(reply.target) || !this.replies.has(previous)) ||
+            (previous.run.reviewerProvider ?? "codex") !== selection.provider ||
+            (previous.run.reviewerProfileId ?? null) !== selection.profileId)
           throw new CodeReviewError(409, "review_in_progress", "此终端已有一轮 Review，请在 Review 记录中查看");
         previous.requests.push({ terminalId, request }); await this.touch(previous); return structuredClone(previous.run);
       }
       if ((continuing || previous?.source.replyTarget) && ["pending", "writing"].includes(previous.run.delivery))
         throw new CodeReviewError(409, "delivery_pending", "本轮结果尚在回传，请等待回传结束后复审");
+      const sameReviewerConfig =
+        continuing &&
+        (previous.run.reviewerProvider ?? "codex") === selection.provider &&
+        (previous.run.reviewerProfileId ?? null) === selection.profileId;
       const id = randomUUID(); const now = new Date().toISOString();
       const record: ReviewRecord = { source, requests: [{ terminalId, request }], snapshotId: null,
         reviewerTaskId: `code-review:${id}`, reviewerThreadId: null,
-        ...(continuing && previous.reviewerThreadId && previous.run.reviewerTerminalId ? { reuseFromReviewId: previous.run.reviewId } : {}),
+        reviewerModel: selection.model,
+        reviewerReasoningEffort: selection.reasoningEffort,
+        ...(sameReviewerConfig && previous.reviewerThreadId && previous.run.reviewerTerminalId ? { reuseFromReviewId: previous.run.reviewId } : {}),
         startedAt: Date.now(), dispatchId: `review:${id}`, recovered: false,
         delivery: { deliveryId: `code-review-result:${id}`, reportHash: null, attemptedAt: null },
         run: { reviewId: id, caseId: continuing ? previous.run.caseId : id, caseStatus: "open", round: continuing ? previous.run.round + 1 : 1,
           ...(reply ? { resultDelivery: "source_conversation" as const } : {}),
           requestId: request.requestId, projectId: source.projectId, phase: "preparing", createdAt: now, updatedAt: now,
           reviewerTerminalId: null, reviewerPanelId: null,
+          reviewerProvider: selection.provider, reviewerProfileId: selection.profileId,
           reportId: null, stale: false, delivery: "not_ready", error: null,
           deliveryError: null, summary: null, findingCount: null } };
       if (reply) this.replies.set(record, reply);
@@ -218,9 +262,11 @@ export class CodeReviewService {
       }
       const previous = record.reuseFromReviewId ? this.store.records.get(record.reuseFromReviewId) : undefined;
       if (previous) {
-        // Reuse only an idle Reviewer that still belongs to the observed conversation.
+        // Reuse only an idle Reviewer that still belongs to the observed conversation and matches the requested provider/profile.
         const candidate = await this.tasks.observe(previous.reviewerTaskId).catch(() => null);
         if (candidate?.availability === "available" && candidate.task.phase === "ready" && candidate.task.control === "supervisor" &&
+            candidate.task.provider === (run.reviewerProvider ?? "codex") &&
+            (candidate.task.profileId ?? null) === (run.reviewerProfileId ?? null) &&
             candidate.task.threadId === previous.reviewerThreadId && candidate.task.terminalSessionId === previous.run.reviewerTerminalId &&
             candidate.terminalState?.state === "agent_idle") {
           record.reviewerTaskId = previous.reviewerTaskId;
@@ -237,7 +283,13 @@ export class CodeReviewService {
       } else {
         if (record.recovered)
           throw new CodeReviewError(409, "restart_requires_human", "已有终端仅恢复观察，不自动重启 Reviewer");
-        const launch = await prepareReviewerLaunch(record.source.rootPath);
+        const reviewerProvider = run.reviewerProvider ?? "codex";
+        const launch = await prepareReviewerLaunch({
+          cwd: record.source.rootPath,
+          provider: reviewerProvider,
+          model: record.reviewerModel ?? null,
+          reasoningEffort: record.reviewerReasoningEffort ?? null,
+        });
         const usePty = process.platform === "win32";
         const task = await this.tasks.create(
           {
@@ -246,6 +298,10 @@ export class CodeReviewService {
             cwd: record.source.rootPath,
             goal: `Independent code review ${id}`,
             sourceTerminalSessionId: record.source.terminalId,
+            provider: reviewerProvider,
+            ...(run.reviewerProfileId ? { profileId: run.reviewerProfileId } : {}),
+            ...(record.reviewerModel ? { model: record.reviewerModel } : {}),
+            ...(record.reviewerReasoningEffort ? { reasoningEffort: record.reviewerReasoningEffort } : {}),
           },
           usePty ? launch : undefined,
           {

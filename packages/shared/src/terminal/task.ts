@@ -1,6 +1,8 @@
 import type { AppServerThreadDetailTurn } from "../app-server/events.js";
 import type { TerminalState } from "./runtime/state.js";
 
+export type TerminalTaskProvider = "codex" | "agy";
+
 /** Backend-scoped caller key. It is not a Dots internal task ID. */
 export interface CreateTerminalTaskRequest {
   taskId: string;
@@ -8,6 +10,10 @@ export interface CreateTerminalTaskRequest {
   cwd: string;
   goal: string;
   sourceTerminalSessionId?: string;
+  provider?: TerminalTaskProvider;
+  profileId?: string;
+  model?: string;
+  reasoningEffort?: string;
 }
 
 export interface TerminalTaskDispatch {
@@ -39,7 +45,10 @@ export interface TerminalTask {
   sourceTerminalSessionId?: string;
   terminalSessionId: string | null;
   panelId: string | null;
-  provider: "codex";
+  provider: TerminalTaskProvider;
+  profileId?: string | null;
+  model?: string | null;
+  reasoningEffort?: string | null;
   threadId: string | null;
   launchOperationId: string | null;
   phase: "creating" | "created" | "starting" | "ready" | "unavailable";

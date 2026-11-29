@@ -8,6 +8,7 @@ import type { CreateWorktreeContextRequest } from "@runweave/shared/terminal/pro
 import { terminalShellName } from "@runweave/shared/terminal/shell";
 import { prepareTerminalAgent } from "../application/agent-preparation";
 import { sendInputToSession } from "../application/input-dispatcher";
+import { buildProviderModelArgs } from "../code-review/hooks";
 import {
   buildPaneTarget,
   type TerminalPanelOptions,
@@ -87,6 +88,7 @@ export async function startWorktreeTerminal(
   setup: Setup | undefined,
   agent: CreateWorktreeContextRequest["launchAgent"],
   inputChanged: () => boolean,
+  launchSpec?: { model?: string | null; reasoningEffort?: string | null },
 ) {
   if (!setup && (!agent || agent === "none")) return;
   const panelId = manager.getPanelWorkspace(session.id)?.activePanelId;
@@ -129,12 +131,26 @@ export async function startWorktreeTerminal(
       agent === "pi"
         ? "pi"
         : (settingText(`agents.${agent}.binary`)?.trim() || agent);
+    const args =
+      agent === "codex" || agent === "agy"
+        ? buildProviderModelArgs(
+            agent,
+            launchSpec?.model ?? null,
+            launchSpec?.reasoningEffort ?? null,
+          )
+        : [];
     if (panel && tmux && agent !== "claude") {
       await prepareTerminalAgent(
         manager,
         session,
         options,
-        { agent, panelId: panel.id, command, prompt: "" },
+        {
+          agent,
+          panelId: panel.id,
+          command,
+          ...(args.length > 0 ? { args } : {}),
+          prompt: "",
+        },
         {
           reuseReadyShell: true,
           supervisorInput: true,
@@ -143,17 +159,17 @@ export async function startWorktreeTerminal(
         },
       );
     } else if (process.platform === "win32") {
-      await send(
-        /^[A-Za-z0-9._\\:-]+$/u.test(command)
-          ? command
-          : '"' + command.replaceAll('"', '""') + '"',
-      );
+      const quoteWin = (token: string) =>
+        /^[A-Za-z0-9._\\:-]+$/u.test(token)
+          ? token
+          : '"' + token.replaceAll('"', '""') + '"';
+      await send([command, ...args].map(quoteWin).join(" "));
     } else {
-      await send(
-        /^[A-Za-z0-9._/-]+$/u.test(command)
-          ? command
-          : "'" + command.replaceAll("'", "'\\''") + "'",
-      );
+      const quotePosix = (token: string) =>
+        /^[A-Za-z0-9._/-]+$/u.test(token)
+          ? token
+          : "'" + token.replaceAll("'", "'\\''") + "'";
+      await send([command, ...args].map(quotePosix).join(" "));
     }
   };
 

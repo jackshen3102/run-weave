@@ -4,6 +4,7 @@ import Foundation
 final class TerminalCodeReviewModel: ObservableObject {
   @Published var showingReport = false
   @Published private(set) var page: TerminalCodeReviewPage?
+  @Published private(set) var profiles: [AgentProfile] = []
   @Published private(set) var writing = false
   @Published private(set) var failure: String?
   @Published private(set) var actionFailure: String?
@@ -15,6 +16,7 @@ final class TerminalCodeReviewModel: ObservableObject {
   private var sequence = 0
   private var loading = false
   private var requestID: String?
+  private var requestProfileID: String?
   private var operation: Task<Void, Never>?
   init(session: AppSession, controller: SessionController, terminalID: String) {
     self.session = session; self.controller = controller; self.terminalID = terminalID; generation = session.generation
@@ -68,35 +70,45 @@ final class TerminalCodeReviewModel: ObservableObject {
     let revision = sequence; loading = true
     defer { if revision == sequence { loading = false } }
     do {
-      let value = try await session.withConnection(reportFailure: false) { try await TerminalCodeReviewService(api: $0).list(terminalID: self.terminalID) }
+      let (value, loadedProfiles) = try await session.withConnection(reportFailure: false) { api -> (TerminalCodeReviewPage, [AgentProfile]?) in
+        let service = TerminalCodeReviewService(api: api)
+        let page = try await service.list(terminalID: self.terminalID)
+        let profileList = try? await service.profiles().profiles
+        return (page, profileList)
+      }
       guard current, revision == sequence, !Task.isCancelled else { return }
       page = value; failure = nil
-      if value.runs.contains(where: { $0.requestId == requestID }) { requestID = nil }
+      if let loadedProfiles { profiles = loadedProfiles }
+      if value.runs.contains(where: { $0.requestId == requestID }) { requestID = nil; requestProfileID = nil }
     } catch {
       guard current, revision == sequence, !Task.isCancelled, !(error is CancellationError) else { return }
       failure = message(error)
     }
   }
-  func start() {
+  func start(profileID: String? = nil) {
     guard canStart, let session else { return }
     sequence += 1; loading = false; writing = true; actionFailure = nil
     let revision = sequence
-    if requestID == nil { requestID = UUID().uuidString }
+    if requestID == nil || requestProfileID != profileID {
+      requestID = UUID().uuidString
+      requestProfileID = profileID
+    }
     let requestID = self.requestID!
     operation = Task { [weak self] in
-      guard let self else { return }
-      defer { if self.sequence == revision { self.writing = false; self.operation = nil } }
+      guard self != nil else { return }
+      defer { if self?.sequence == revision { self?.writing = false; self?.operation = nil } }
       do {
         _ = try await session.withConnection(reportFailure: false) {
-          try await TerminalCodeReviewService(api: $0).start(terminalID: self.terminalID, requestID: requestID)
+          try await TerminalCodeReviewService(api: $0).start(terminalID: self!.terminalID, requestID: requestID, profileID: profileID)
         }
-        guard self.current, self.sequence == revision, !Task.isCancelled else { return }
+        guard let self, self.current, self.sequence == revision, !Task.isCancelled else { return }
         self.requestID = nil
+        self.requestProfileID = nil
       } catch {
-        guard self.current, self.sequence == revision, !Task.isCancelled, !(error is CancellationError) else { return }
+        guard let self, self.current, self.sequence == revision, !Task.isCancelled, !(error is CancellationError) else { return }
         self.actionFailure = self.message(error)
       }
-      guard self.current, self.sequence == revision, !Task.isCancelled else { return }
+      guard let self, self.current, self.sequence == revision, !Task.isCancelled else { return }
       self.writing = false
       await self.refresh()
     }
