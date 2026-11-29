@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { CreateTerminalContextHandoffRequest } from "@runweave/shared/terminal/context-handoff";
 import type {
@@ -8,10 +9,81 @@ import type {
 import type { TerminalTextAttachmentDelivery } from "../attachments/text-attachment-delivery";
 import { readCodexContext } from "../runtime/codex-context";
 import { getAgentForCommand } from "../state/terminal-state-service";
-import { TMUX_AGENT_PREPARE_EXIT_OPTION } from "../tmux/service";
+import { isInteractiveShellName } from "../tmux/internals";
+import type { TmuxPaneInfo } from "../tmux/service";
 import type { TerminalSessionCreationOptions } from "./create-session";
 import { sendInputToSession } from "./input-dispatcher";
 import { buildPaneTarget } from "./panel-common";
+import { resolveEffectivePanelActiveCommand } from "./panel-metadata";
+
+function isShellForeground(paneCommand: string | null): boolean {
+  const normalized = paneCommand?.trim();
+  if (!normalized) return true;
+  return isInteractiveShellName(path.basename(normalized));
+}
+
+function resolveLiveHandoffAgent(
+  livePane: TmuxPaneInfo,
+  panelActiveCommand: string | null | undefined,
+  generation?: string,
+) {
+  // Wait until the foreground process has actually left the interactive shell,
+  // so shell prompts (e.g. zsh `❯`) cannot satisfy a CLI screen readiness probe.
+  if (isShellForeground(livePane.paneCommand)) {
+    return null;
+  }
+  const direct =
+    getAgentForCommand(livePane.paneCommand) ??
+    getAgentForCommand(livePane.activeCommand);
+  if (direct) {
+    return direct;
+  }
+  if (generation && livePane.agentPrepareExit === `pending:${generation}`) {
+    const prepared = getAgentForCommand(livePane.agentPrepareCommand);
+    if (prepared) {
+      return prepared;
+    }
+  }
+  return getAgentForCommand(
+    resolveEffectivePanelActiveCommand(livePane, panelActiveCommand),
+  );
+}
+
+function isScreenReadyForHandoff(
+  agent: CreateTerminalContextHandoffRequest["targetAgent"],
+  screen: string,
+): boolean {
+  if (agent === "claude") {
+    const isTrustPrompt = /Yes, I trust this folder|Quick safety check:/u.test(
+      screen,
+    );
+    return !isTrustPrompt && /^\s*❯/mu.test(screen);
+  }
+  if (agent === "codex") {
+    return /^\s*›/mu.test(screen);
+  }
+  if (agent === "agy") {
+    const parts = screen.split(/^─+[ \t]*$/m);
+    const composer = parts.at(-2)?.trim();
+    const footer = parts.at(-1)?.trim();
+    return (
+      parts.length >= 3 &&
+      Boolean(composer?.startsWith(">")) &&
+      Boolean(footer && /^\? for shortcuts(?:\s|$)/m.test(footer))
+    );
+  }
+  if (agent === "traex") {
+    const parts = screen.split(/^─+[ \t]*$/m);
+    const composer = parts.at(-2)?.trim();
+    const footer = parts.at(-1)?.trim();
+    return (
+      parts.length >= 3 &&
+      Boolean(composer?.startsWith("❯")) &&
+      Boolean(footer && /\? for shortcuts|← for agents/.test(footer))
+    );
+  }
+  return false;
+}
 
 export async function deliverHandoff(
   manager: TerminalSessionManager,
@@ -51,25 +123,36 @@ export async function deliverHandoff(
     validate();
     const state = (panel ?? session).terminalState;
     const codex = panel && agent === "codex" ? readCodexContext(panel) : null;
-    const live = pane && (await options.tmuxService!.readPaneMetadata(pane));
-    const cli =
-      getAgentForCommand(live?.paneCommand ?? null) ??
-      getAgentForCommand(live?.activeCommand ?? null);
+    const livePane = pane
+      ? (await options.tmuxService!.listPanes(pane)).find(
+          (candidate) => candidate.paneId === pane.paneId,
+        )
+      : undefined;
+    if (pane && !livePane) {
+      throw new Error("目标终端面板已退出");
+    }
+    const cli = livePane
+      ? resolveLiveHandoffAgent(livePane, panel?.activeCommand, generation)
+      : null;
     const registered = agent === "pi" && !!panel?.pi;
-    if (generation && codex?.managed && codex.context && codex.context.operationId !== generation)
+    if (
+      generation &&
+      codex?.managed &&
+      codex.context &&
+      codex.context.operationId !== generation
+    )
       throw new Error("目标 Codex 启动代次已变化");
-    if (generation && pane) {
-      const exitOption = await options.tmuxService!.readPaneOption(
-        pane,
-        TMUX_AGENT_PREPARE_EXIT_OPTION,
-      );
-      if (exitOption?.startsWith(`exit:${generation}:`)) {
-        throw new Error("目标 CLI 启动后提前退出");
-      }
+    if (
+      generation &&
+      livePane?.agentPrepareExit?.startsWith(`exit:${generation}:`)
+    ) {
+      throw new Error("目标 CLI 启动后提前退出");
     }
     if (
       codex?.managed
-        ? codex.context?.inputReady && !codex.context.closed && codex.context.primaryThreadId === codex.context.displayedThreadId
+        ? codex.context?.inputReady &&
+          !codex.context.closed &&
+          codex.context.primaryThreadId === codex.context.displayedThreadId
         : registered ||
           (state?.state === "agent_idle" &&
             state.agent === agent &&
@@ -80,17 +163,13 @@ export async function deliverHandoff(
       !codex?.managed &&
       pane &&
       cli === agent &&
-      (agent === "claude" || agent === "codex")
+      (agent === "claude" ||
+        agent === "codex" ||
+        agent === "agy" ||
+        agent === "traex")
     ) {
       const screen = await options.tmuxService!.capturePaneSnapshot(pane);
-      const isTrustPrompt =
-        agent === "claude" &&
-        /Yes, I trust this folder|Quick safety check:/u.test(screen);
-      if (
-        !isTrustPrompt &&
-        (agent === "claude" ? /^\s*❯/mu : /^\s*›/mu).test(screen)
-      )
-        break;
+      if (isScreenReadyForHandoff(agent, screen)) break;
     }
     if (Date.now() >= deadline) throw new Error("等待目标 CLI 输入就绪超时");
     await delay(250);
