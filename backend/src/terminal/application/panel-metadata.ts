@@ -203,14 +203,23 @@ export function isEnvironmentAssignmentOnlyActiveCommand(
 }
 
 function getCommandBasename(activeCommand: string | null): string | null {
-  const normalized = activeCommand?.trim();
+  let normalized = activeCommand?.trim();
   if (!normalized) {
     return null;
+  }
+  if (
+    normalized.length >= 2 &&
+    ((normalized.startsWith("'") && normalized.endsWith("'")) ||
+      (normalized.startsWith('"') && normalized.endsWith('"')))
+  ) {
+    normalized = normalized.slice(1, -1);
   }
   return normalized.split(/[\\/]/).at(-1) ?? normalized;
 }
 
 const NODE_WRAPPED_ACTIVE_COMMANDS = new Set([
+  "agy",
+  "claude",
   "codex",
   "npm",
   "npx",

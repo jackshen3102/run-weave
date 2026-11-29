@@ -1,0 +1,141 @@
+version: 1
+name: YouTube 浏览采集与两阶段回顾验收
+description: >
+  验证 YouTube 观看记录接入随记浏览模块的完整闭环：授权提取会话与稳定身份校验、
+  纯 HTTP（强制 IPv4）与备选浏览器通道只读采集、相对日期与精确时间对齐、两阶段初筛与
+  youtube-reading 字幕/本地 Whisper 增强、幂等导入与恢复、登录失效/切号拦截、
+  按日折叠昨日回顾以及 iOS 客户端展示。每条用例使用独立隔离的随记连接和运行状态，
+  真实账号只做授权只读操作，故障与切换在独立受控连接中构造。
+
+cases:
+  - id: BROWSEYT-001
+    name: 交互授权提取 YouTube 会话并绑定稳定账号身份
+    required: true
+    description: >
+      验证 authorize-http 仅在非定时交互模式下从已授权 Runweave Profile 提取 YouTube/Google
+      私有会话，按 DATASYNC_ID 校验账号归属并原子写入 0600 sessionFile，不泄露凭据且拒绝切号与定时执行。
+    preconditions:
+      - 用户已在指定 Mac 的 Runweave Profile 中登录目标 Google/YouTube 账号，且存在匹配的私有 youtube-http 配置。
+      - 目标 sessionFile 所在目录为 0700 私有目录，无符号链接。
+    steps:
+      - 使用 $toolkit:using-rw 核对 Profile/Group，在交互环境运行 browse_job.py authorize-http --config <youtube配置>；确认命令退出 0，仅输出账号哈希摘要而非 Cookie 明文，sessionFile 权限为 0600 且包含 machine/profile/externalAccountId 绑定。
+      - 将配置中的 externalAccountId 改为其他值后在独立隔离路径再次运行 authorize-http；确认以 ACCOUNT_CHANGED 拒绝且不覆盖原 sessionFile。
+      - 设置 RUNWEAVE_SCHEDULED_TASK_RUN_ID 后运行 authorize-http；确认以 INTERACTIVE_HTTP_AUTHORIZATION_REQUIRED 拒绝且不发起浏览器附着。
+
+  - id: BROWSEYT-002
+    name: 纯 HTTP 强制 IPv4 采集真实历史与分页并区分长视频与 Shorts
+    required: true
+    description: >
+      验证 youtube-http 强制走 IPv4 读取 youtube.com/feed/history 首屏及 InnerTube 续页，
+      正确解析 lockupViewModel 与 reelShelfRenderer，保留时长与 progressPct，生成冻结 payload 与 adapter-receipt.json。
+    preconditions:
+      - 本用例独立隔离随记连接与私有 youtube-http 配置已就绪，sessionFile 有效。
+      - 目标账号在声明日期范围内存在真实可读观看历史（优先含长视频，若含 Shorts 一并核对）。
+    steps:
+      - 执行 browse_job.py prepare --config <youtube配置> --from <起始日> --to <结束日>；确认单次 HTTP 请求在合理时间内完成而未触发百秒级 IPv6 超时，返回 frozen batch 路径、coverage 与 adapterReceipt。
+      - 检查批次 payload.json 与 adapter-receipt.json；确认开始与结束均校验 DATASYNC_ID 一致，长视频 contentType 为 video 且含 sourceUrl、时长与观看进度，Shorts 归类为 short，所有 occurredAt 均落在声明窗口内。
+      - 若请求范围跨越首屏日期边界，核对 POST /youtubei/v1/browse 续页轨迹；确认仅访问允许域名、拒绝重定向且在声明日期下界或页上限处有界终止。
+
+  - id: BROWSEYT-003
+    name: 相对日期头解析与可选 MyActivity 精确时间对齐
+    required: true
+    description: >
+      验证相对日期文案（今天/昨天/星期X/M月D日 或英文等价项）按 Asia/Shanghai 正确映射为业务日期，
+      MyActivity 可用时补齐精确分钟时间，不可用时安全回退为日粒度并在正文中如实标注而非失败丢数据。
+    preconditions:
+      - 本用例具备独立隔离连接及包含相对日期头（跨周与跨月）和可选 MyActivity 响应的受控或真实输入。
+    steps:
+      - 在 MyActivity 可读时执行 prepare；确认匹配到同 videoId 与同日的条目 occurredAt 精确到分钟且与 browseDate（Asia/Shanghai）一致，MyActivity 中的搜索记录不被误导入为观看视频。
+      - 在隔离配置中关闭或模拟 MyActivity 不可用后重新采集同一历史输入；确认仍产出有效批次，browseDate 准确，occurredAt 落入对应上海自然日内且元数据标明时间仅精确到日，覆盖说明记录时间对齐降级。
+
+  - id: BROWSEYT-004
+    name: 两阶段初筛与 youtube-reading 转写增强遵守预算边界
+    required: true
+    description: >
+      验证 Stage 1 跳过 Shorts 与低于进度阈值的视频，仅对选定重要/工作相关视频在 Stage 2 复用
+      youtube-reading 获取字幕或本地 Whisper 音频转写并写入结构化要点，超出每日预算时记录缺口而不阻塞整批导入。
+    preconditions:
+      - 本用例独立批次已由 prepare 冻结，包含至少一条 Shorts 或低进度视频、至少一条入选的重要视频（含无在线字幕需回退 Whisper 的样本）。
+      - youtube-reading 专用运行时 doctor 检查通过。
+    steps:
+      - 执行两阶段筛选输入导出（enrich-prepare）并按既定规则生成筛选清单；确认 Shorts 与进度低于阈值的视频默认保持 metadata-only（对应 short-skipped / not-selected），不触发音频下载与 ASR。
+      - 对入选的重要视频运行 Stage 2 获取（字幕优先，无字幕回退本地 Metal Whisper）；确认原始 source.json 仅保存在本地私有目录，再次对同一视频运行命中内容哈希缓存而不重复转写。
+      - 将 Agent 提炼的结构化要点通过 enrich-apply 写回批次并检查冻结摘要；确认入选条目 contentState 变为 available 且正文为要点而非万字逐字稿，未入选条目正文未被篡改，超预算视频在 coverage.errors 中明确披露。
+
+  - id: BROWSEYT-005
+    name: 幂等导入、丢响应恢复与 Set-Cookie 原子回写不清空已有正文
+    required: true
+    description: >
+      验证 import/reconcile 按原 runId 幂等提交并独立回读确认，重跑不增加条目数；
+      后续若仅采集到元数据不覆盖已保存的 available 要点；HTTP 成功响应返回的 Set-Cookie 原子回写 sessionFile。
+    preconditions:
+      - 本用例独立隔离随记 owner、youtube 连接与已准备好的批次就绪，支持在测试中模拟一次导入丢响应。
+    steps:
+      - 发起 import 并模拟响应丢失后执行 reconcile --batch <原批次>；确认服务仅存一份记录与 BrowseRun，独立回读确认后才推进 checkpoint。
+      - 原样重放同日条目以及仅含 metadata-only 的同视频新批次；确认条目总数不增加、用户备注保持不变，且服务端保留此前已保存的 available 要点正文。
+      - 核对成功执行 youtube-http 后的 sessionFile；确认权限仍为 0600，响应返回的新 Cookie 值已原子更新且未破坏其他绑定字段。
+
+  - id: BROWSEYT-006
+    name: 登录失效、Cookie 过期与账号切换拦截不伪造零条成功
+    required: true
+    description: >
+      验证 Google 会话失效、重定向到登录页或稳定账号身份变更时，采集器明确失败并上报失败回执，
+      不伪造 complete 零条成功，不删除或覆盖已有浏览条目和旧回顾。
+    preconditions:
+      - 本用例独立隔离连接已有上一轮成功浏览记录与 lastSuccessAt。
+      - 准备独立的失效会话样本与不同 DATASYNC_ID 的账号样本，不注销用户真实 Profile。
+    steps:
+      - 使用失效会话执行 prepare；确认返回 needs-login，adapter-receipt.json 状态为 unavailable，服务端记录失败回执，既有浏览条目和旧回顾保持不变。
+      - 使用与绑定 externalAccountId 不一致的 DATASYNC_ID 响应执行 prepare；确认返回 identity-changed 且不向原连接提交任何条目，checkpoint 未推进。
+
+  - id: BROWSEYT-007
+    name: 显式切换 youtube-browser 备选通道独立采集且不自动回退
+    required: true
+    description: >
+      验证 youtube-http 失败时不会自动切换到浏览器；仅当使用显式 transport=youtube-browser 独立配置时，
+      才通过 $toolkit:using-rw 与 $toolkit:playwright-cli 附着授权 Profile/Group 完成只读采集并清理临时标签。
+    preconditions:
+      - 存在独立新建的 youtube-browser 私有配置（保留原 youtube-http 配置不动），目标 Profile/Group 已登录 YouTube。
+    steps:
+      - 在 youtube-http 配置使用失效会话执行 prepare；确认直接报 needs-login 结束，不尝试解析 CDP 或启动 Playwright。
+      - 使用 youtube-browser 配置执行 prepare；确认通过 $toolkit:using-rw 解析绑定 Profile/Group，通过 $toolkit:playwright-cli 在临时标签页读取 history 与 DATASYNC_ID，结束后关闭临时标签并 detach，保留用户原有标签页。
+      - 核对产出的 payload 与 adapter-receipt.json；确认数据结构与 youtube-http 一致并可正常执行 import。
+
+  - id: BROWSEYT-008
+    name: 生成并发布 YouTube 昨日回顾且隔离工作域
+    required: true
+    description: >
+      验证 read 与 publish-digest 按配置的 provider=youtube 动态读取昨日全部有效条目，
+      生成包含重点工作相关视频精炼与当日观看统计的昨日回顾，引用覆盖全部条目且不写入工作事实。
+    preconditions:
+      - 本用例独立隔离 youtube 连接在目标日 D-1 已成功导入包含至少 1 条 available 重点视频和 1 条 metadata-only 视频的条目。
+    steps:
+      - 执行 browse_job.py read --config <youtube配置> --date <D-1>；确认仅拉取该 youtube 连接的 D-1 条目，不再硬编码过滤 source=zhihu，返回冻结 input.json、entryRefs 与 inputRevision。
+      - 基于冻结输入生成含「重点/工作相关视频提炼」与「当日观看统计」的 0600 摘要 JSON，执行 publish-digest；确认发布成功并通过 list_browse_digests 独立回读确认。
+      - 检查工作事实与普通记录列表；确认本次流程未写入任何工作事实、周报或普通待办，且同输入重跑复用原回顾 ID 与版本不重写。
+
+  - id: BROWSEYT-009
+    name: iOS 随记 App 正确展示 YouTube 回顾折叠、详情与连接状态
+    required: true
+    description: >
+      验证随记 iOS 端在浏览列表正确显示 YouTube 来源筛选、昨日回顾折叠、进入回顾后按引用跳转视频详情与打开原链接，
+      并在连接状态页与内容类型筛选中正确显示 YouTube、视频、短视频及降级原因中文文案。
+    preconditions:
+      - 隔离随记 owner 已包含真实或可控导入的 YouTube 条目（含 available 重点视频、not-selected 与 short-skipped 条目）及当日 current 昨日回顾。
+      - 已按共享设备池规则申请 iOS Simulator（或已连接真机）并安装新版随记 App，使用 $toolkit:agent-device 取得控制权。
+    steps:
+      - 使用 $toolkit:agent-device 打开随记「浏览」页；确认来源筛选栏出现「YouTube」，当日主时间线折叠为「YouTube 昨日回顾」卡片而不平铺已覆盖条目。
+      - 点击进入「YouTube 昨日回顾」；确认顶部展示重点工作相关视频要点与观看统计，点击底部引用条目进入详情页，确认展示完整要点且点击「打开原文」可触发对应 YouTube URL。
+      - 打开「内容类型」筛选与「采集状态与连接」页；确认显示「视频」「短视频」「YouTube」中文名称，非全文条目显示明确的降级原因文案，且「记录」与「工作」页均不出现 YouTube 条目。
+
+  - id: BROWSEYT-010
+    name: 每日联合同步中 YouTube 故障与其他来源严格隔离
+    required: false
+    description: >
+      验证按每日浏览同步流程顺序执行 App 使用时长、知乎与 YouTube 三个独立来源时，
+      任一来源受阻不影响另外两个来源的导入与各自回顾生成。
+    preconditions:
+      - 本用例具备三个独立隔离的连接配置（app-usage、zhihu、youtube），其中 youtube 连接模拟 needs-login 失败，另两个连接健康。
+    steps:
+      - 按 daily-reporting 顺序执行三源同步；确认 app-usage 与 zhihu 均成功完成导入和独立回读，且知乎昨日回顾正常生成或复用。
+      - 核对 youtube 批次与汇总结果；确认 youtube 明确记为 blocked（needs-login），未回滚已完成的另两个来源，也未将缺失误报为零条成功。

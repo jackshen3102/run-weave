@@ -2,6 +2,7 @@ import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { settingText } from "@runweave/config-node";
+import { logger } from "../../logging/index";
 import type {
   CreateTerminalContextHandoffRequest as Request,
   CreateTerminalContextHandoffResponse as Result,
@@ -355,6 +356,16 @@ export class TerminalContextHandoffService {
         };
       } catch (error) {
         if (switchedInPlace) {
+          logger.warn("terminal.context-handoff.delivery-unconfirmed", {
+            message: "In-place handoff delivery could not be confirmed",
+            sourceTerminalId: id,
+            terminalSessionId: id,
+            panelId: request.panelId,
+            targetAgent,
+            mode,
+            placement: "in_place",
+            error,
+          });
           throw new HandoffConflict(
             "handoff_delivery_unconfirmed",
             "当前面板已切换为目标 Agent，但交接上下文投递未确认，请核对终端输出；原会话仍保留在本地历史中",
@@ -480,12 +491,22 @@ export class TerminalContextHandoffService {
           ? (error.details as { terminalSessionId?: string })
           : undefined;
       const terminalSessionId = createdId ?? details?.terminalSessionId;
-      if (terminalSessionId)
+      if (terminalSessionId) {
+        logger.warn("terminal.context-handoff.delivery-unconfirmed", {
+          message: "New-terminal handoff delivery could not be confirmed",
+          sourceTerminalId: id,
+          terminalSessionId,
+          targetAgent,
+          mode,
+          placement: "new_terminal",
+          error,
+        });
         throw new HandoffConflict(
           "handoff_delivery_unconfirmed",
           "交接投递未确认，请核对新终端",
           { terminalSessionId, placement: "new_terminal" },
         );
+      }
       throw error;
     }
   }
