@@ -5,9 +5,17 @@ export function createAgentModelCatalogRouter(
   service: AgentModelCatalogService,
 ): Router {
   const router = Router();
-  router.get("/", async (_request, response, next) => {
+  router.get("/", async (request, response, next) => {
     try {
-      response.json(await service.getCatalogs());
+      if (request.query.refresh !== undefined && request.query.refresh !== "1") {
+        response.status(400).json({ message: "Invalid refresh query" });
+        return;
+      }
+      response.json(
+        await service.getCatalogs({
+          forceProbe: request.query.refresh === "1",
+        }),
+      );
     } catch (error) {
       next(error);
     }

@@ -1,7 +1,7 @@
 # 主 Agent 控制终端任务
 
 `rw terminal task` 用于 Dots 等主 Agent 创建专用终端、持续交办、读取原生结果并记录验收。
-通过 `rw terminal task create` 创建的任务在 tmux 中运行 Codex。任务绑定一个终端和固定面板，返工沿用该终端。
+通过 `rw terminal task create` 创建的任务可在 tmux 中运行 `codex`（默认）或 `agy`，也可引用实例配置的命名 `agents.profiles` 预设。任务绑定一个终端和固定面板，返工沿用该终端。
 主 Agent 决定目标和下一步，Backend 保存执行事实，不运行第二个调度器。
 不需要持久 `taskId`/revision 账本的单次交互编排（`rw terminal send --wait`、`wait-output`、`snapshot --unwrap`、`state --explain`）见 [Agent CLI 控制面](./terminal-cli.md)。
 独立 Reviewer 的启动与审查流程见[下文](#原生-cli-与终端页面独立代码-review)。
@@ -13,8 +13,10 @@
 `node packages/runweave-cli/dist/index.js`；目标 Backend 也必须包含本功能。
 
 ```bash
+rw agent-profile list --json
 rw terminal task create issue-123 --project-id PROJECT_ID --cwd /absolute/project/path \
-  --goal '修复问题并提供验证证据' --json
+  --goal '修复问题并提供验证证据' [--agent-profile PROFILE_ID] [--provider codex|agy] \
+  [--model MODEL_ID] [--effort EFFORT] [--source-terminal TERMINAL_ID] --json
 rw terminal task start issue-123 --revision REVISION --json
 rw terminal task send issue-123 --revision REVISION --dispatch-id round-1 \
   --text '具体目标、边界、验收要求和上下文路径' --json
@@ -25,11 +27,11 @@ rw terminal task observe issue-123 --json
 写操作。不要自动重试 revision 冲突。CLI 返回不含凭据的 `connection`，调用方将连接
 引用与 taskId 一起保存。taskId 是调用方选择的 Backend 内唯一键，不要求 Dots 内部 ID。
 
-- `create` 同 key、同项目/目录/目标返回已有记录，参数不同返回冲突。创建意图先落盘，
+- `create` 同 key、同项目/目录/目标与预设/Provider 参数返回已有记录，参数不同返回冲突。`--agent-profile` 与 `--provider` 冲突时返回 `400 profile_provider_conflict`；指定模型在当前账号目录不可用时直接返回 `409 model_unavailable`，不静默降级换模型。创建意图先落盘，
   终端 ID 在启动运行时前保存。失败或崩溃遗留记录不会自动再建一个终端。
 - `start` 只启动一次，默认等待最多 120 秒，`--wait-ms 0..120000` 可调整。
   `waitTimedOut=true` 不代表启动失败。固定面板的原生 bootstrap 完成、Agent idle、启动
-  代次与 thread 一致后才进入 ready，业务正文不会提前发送。
+  代次与 thread（AGY 为 `rootConversationId`）一致后才进入 ready，业务正文不会提前发送。`provider=agy` 启动前会校验 `agents.agy` 可执行文件与 Runweave 托管 AGY Hooks，默认附带 `--dangerously-skip-permissions` 与 `agents.agy.authMode` 凭据环境规则。
 - `--agent-start-command` 可指定 Codex 参数，例如合成验收使用
   `codex -c check_for_update_on_startup=false --sandbox read-only`。
 - `send` 默认 `--delivery when_idle`。运行中追加显式使用 `--delivery queue`，使用 TUI
@@ -113,7 +115,8 @@ Review 服务。当前 Agent 发起后可结束本轮，Backend 将结果回传�
 这是提交后的 Skill 调用，不增加原生 CLI 的 @ 自动补全，也不要求打开 Runweave 图形界面。
 
 ```sh
-rw terminal review start [terminalSessionId] --request-id <uuid> [--panel-id <id>] --json
+rw terminal review start [terminalSessionId] --request-id <uuid> [--panel-id <id>] \
+  [--agent-profile <profileId>] [--provider codex|agy] --json
 rw terminal review list [terminalSessionId] [--before <reviewId>] --json
 rw terminal review show <reviewId> --json
 ```
@@ -150,7 +153,7 @@ GET 同一路径返回最近 20 条记录和 before 游标；
 零 Bug 但有必需验证缺口时，阶段为 blocked，完整报告保留未执行项和缺失证据。
 菜单入口与发送旧请求的客户端回传已复现 Bug，其他结果从 Review 记录读取。
 此时再次点击 Review 会复用该事项的独立 Reviewer，在新快照上执行新一轮全范围审查，保留旧报告。
-仅复用原会话仍可用、空闲且保有自动控制权的 Reviewer；重启后或人工接管时为同一事项新建 Reviewer，不夺回人工控制权。
+仅复用原会话仍可用、空闲、保有自动控制权且未切换 `provider / profileId` 的 Reviewer；复审显式切换预设、重启后或人工接管时为同一事项新建对应 Reviewer 并保留旧报告，不夺回人工控制权。
 `POST /api/terminal/code-reviews/:reviewId/close` 由用户主动结束当前事项，caseStatus 为 closed；
 不修改问题结论，不代表 Bug 已修复。结束后再次发起 Review 必须新建事项和 Reviewer。
 正在执行或等待回传的一轮不能开始复审或关闭事项；跨端共享 Backend 状态，报告仍可从菜单读取。
@@ -178,10 +181,10 @@ summary 与客户端明确“未核验用户目标”；需求缺失本身不阻
 Reviewer 自行选择审查方法和必要验证。终端最终回复显示结论、已复现问题和关键缺口。
 Reviewer 将完整 JSON 写入本轮输出目录，Backend 在同一评审轮次结束后校验并归档报告及证据。
 没有待复现疑点或必要运行检查时 checks 可为空；有问题时必须关联已执行的同版复现检查，记录步骤、预期与实际结果及证据。
-新 Reviewer 使用现有 Codex provider 和用户模型配置；缺少原生 thread/final 或工具环境时
-明确阻塞或记录未执行，不切换模型制造通过。本功能没有新增文件系统安全沙箱。
-Reviewer 专用启动参数显式固定 `--sandbox danger-full-access --ask-for-approval never`，
-不依赖本机 Codex 权限默认值；通用启动器同时传入 `-c check_for_update_on_startup=false`。
+新 Reviewer 支持 `codex` 与 `agy`（未显式传 `--agent-profile` / `--provider` 时优先采用 `agents.defaults.codeReviewProfileId`，未配置时回退 `codex`），支持同构及 `agy <-> codex` 异构交叉审查与原会话回传；模型不可用、缺少原生 thread/final 或工具环境时
+明确返回 `409 model_unavailable`、阻塞或记录未执行，不切换模型制造通过。本功能没有新增文件系统安全沙箱。
+Codex Reviewer 专用启动参数显式固定 `--sandbox danger-full-access --ask-for-approval never`，
+不依赖本机 Codex 权限默认值；通用启动器同时传入 `-c check_for_update_on_startup=false`。AGY Reviewer 启动前核验可执行路径与托管 AGY Hooks，固定传入 `--dangerously-skip-permissions` 与所选预设的 `--model` / `--effort`。
 
 数据保存在 Backend 数据目录的 `terminal-code-reviews/`。冻结输入和保存报告分目录，
 原生完成轮次、完整 final 与执行侧 idle 必须同时成立，才校验并保存报告；证据复制到
@@ -210,7 +213,7 @@ Reviewer 启动前通过原生 `hooks/list` 核对工作区配置。默认要求
 已停用的 Hook 继续停用，Codex 的持久信任记录保留原值。配置不可核验时，Backend 会拒绝启动。
 预检解析 `agents.codex.binary`（缺省为 PATH 中的 Codex）后，将同一绝对可执行路径用于
 Hooks 查询和 Reviewer 启动，避免预检与实际启动使用不同版本；解析失败时停止启动。
-对应行为验收见 [Reviewer Hooks 启动计划](../testing/terminal/independent-code-review-hooks.testplan.yaml)。
+对应行为验收见 [Reviewer Hooks 启动计划](../testing/terminal/independent-code-review-hooks.testplan.yaml) 与 [AGY 预设与任务审查验收](../testing/terminal/agy-profiles-and-task-review.testplan.yaml)。
 
 Review 反馈使用 `[runweave-code-review-feedback:<reviewId>]` 标记，后续 Review 需求冻结和任务监督目标提取都排除该自动反馈，避免把反馈当成用户新增要求。超过48000字节的反馈仅投递明确标记的摘要与完整报告路径，不声称已传递全部条目。written 仍不表示原 Agent 已消费。
 

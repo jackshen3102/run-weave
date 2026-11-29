@@ -14,6 +14,8 @@ struct TerminalCodeReviewRun: Decodable, Identifiable {
   let updatedAt: String
   let reviewerTerminalId: String?
   let reviewerPanelId: String?
+  let reviewerProvider: String?
+  let reviewerProfileId: String?
   let reportId: String?
   let stale: Bool
   let delivery: String

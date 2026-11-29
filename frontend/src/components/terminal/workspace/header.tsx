@@ -1,5 +1,7 @@
 import { ContextHandoffDialog } from "../session/context-handoff-dialog";
+import { CodeReviewLaunchDialog } from "../code-review/launch-dialog";
 import { useSideChat } from "../../../features/side-chat/use-side-chat";
+import { useAgentProfiles } from "../../../features/terminal/queries/agent-profiles";
 import { useStartCodeReview, useCodeReviewActionState, useCodeReviews } from "../../../features/terminal/queries/code-review";
 import { useTerminalBrowserTunnelBinding } from "../../../features/tunnels/terminal-binding";
 import { useTunnelStore } from "../../../features/tunnels/store";
@@ -195,10 +197,22 @@ export function TerminalWorkspaceHeader({
     : !!activeSession?.tmuxSessionName && activeSession.terminalState?.state === "agent_idle" &&
       ["codex", "pi"].includes(activeSession.terminalState.agent ?? "");
   const startCodeReview = useStartCodeReview(activeSession);
+  const agentProfilesQuery = useAgentProfiles();
+  const agentProfiles = agentProfilesQuery.data?.profiles ?? [];
+  const defaultCodeReviewProfileId = agentProfilesQuery.data?.defaultCodeReviewProfileId ?? null;
+  const [reviewDialogOpen, setReviewDialogOpen] = useState(false);
   const codeReviewAction = useCodeReviewActionState(activeSessionId);
   const codeReviews = useCodeReviews(activeSessionId);
   const latestReview = codeReviews.data?.runs[0];
+  const reviewAgain = latestReview?.caseStatus === "open" && Boolean(latestReview.reportId);
   const reviewBusy = !!latestReview && (["preparing", "starting", "reviewing"].includes(latestReview.phase) || ["pending", "writing"].includes(latestReview.delivery));
+  const handleSelectCodeReview = useMemoizedFn(() => {
+    if (agentProfiles.length > 0) {
+      setReviewDialogOpen(true);
+      return;
+    }
+    void startCodeReview();
+  });
   const previousProject = projectNavigationHistory[projectNavigationIndex - 1];
   const nextProject = projectNavigationHistory[projectNavigationIndex + 1];
   const projectHistoryLabel = (entry: ProjectNavigationEntry): string => {
@@ -415,8 +429,8 @@ export function TerminalWorkspaceHeader({
             <DropdownMenuContent align="end" className="min-w-40">
               <DropdownMenuItem disabled={loading || !activeSessionId} onSelect={() => setHandoff(activeSessionId)}>换 Agent / 交接…</DropdownMenuItem>
               <DropdownMenuGroup>
-                <DropdownMenuItem disabled={loading || !activeSession || codeReviewAction?.pending || reviewBusy} onSelect={() => void startCodeReview()}>
-                  {latestReview?.caseStatus === "open" && latestReview.reportId ? "重新 Review" : "代码 Review"}
+                <DropdownMenuItem data-testid="menu-start-code-review" disabled={loading || !activeSession || codeReviewAction?.pending || reviewBusy} onSelect={handleSelectCodeReview}>
+                  {reviewAgain ? "重新 Review" : "代码 Review"}
                 </DropdownMenuItem>
                 {latestReview ? <DropdownMenuItem onSelect={() => useTerminalPreviewStore.getState().openCodeReview({ scope, reviewId: latestReview.reviewId })}>审查报告</DropdownMenuItem> : null}
               </DropdownMenuGroup>
@@ -515,6 +529,17 @@ export function TerminalWorkspaceHeader({
           </DropdownMenu>
         ) : null}
       </div>
+      {agentProfiles.length > 0 ? (
+        <CodeReviewLaunchDialog
+          open={reviewDialogOpen}
+          onOpenChange={setReviewDialogOpen}
+          profiles={agentProfiles}
+          defaultProfileId={defaultCodeReviewProfileId}
+          reviewAgain={reviewAgain}
+          pending={Boolean(codeReviewAction?.pending)}
+          onConfirm={startCodeReview}
+        />
+      ) : null}
     </div>
   );
 }

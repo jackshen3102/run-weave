@@ -5,7 +5,7 @@ import type {
   ScheduledExecutionPolicy,
   ScheduledTaskCapabilities,
 } from "@runweave/shared/scheduled-tasks";
-import { resolveAgyConfiguration } from "@runweave/config-node/agy";
+import { buildAgyProcessEnvironment, resolveAgyConfiguration } from "@runweave/config-node/agy";
 import { AgyScheduledTaskProvider } from "./agy";
 import { CodexScheduledTaskProvider } from "./codex";
 import type { ScheduledProviderAdapter } from "./types";
@@ -95,8 +95,9 @@ export async function probeScheduledProviders(env: NodeJS.ProcessEnv): Promise<{
   let agyExecutionPolicies: ScheduledExecutionPolicy[] = ["sandbox"];
   try {
     const agyBinary = resolveAgyConfiguration(env).binary;
-    await execFileAsync(agyBinary, ["--version"], { timeout: 10_000, env });
-    const { stdout, stderr } = await execFileAsync(agyBinary, ["--help"], { timeout: 10_000, env });
+    const agyEnv = buildAgyProcessEnvironment(env);
+    await execFileAsync(agyBinary, ["--version"], { timeout: 10_000, env: agyEnv });
+    const { stdout, stderr } = await execFileAsync(agyBinary, ["--help"], { timeout: 10_000, env: agyEnv });
     const helpOutput = `${stdout ?? ""}\n${stderr ?? ""}`;
     if (!helpOutput.includes("--json-schema") || !helpOutput.includes("--output-format")) {
       throw new Error("structured_result_unsupported");

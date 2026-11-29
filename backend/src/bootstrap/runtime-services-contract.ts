@@ -77,6 +77,7 @@ export interface RuntimeServices extends DeviceMonitoringRuntime {
   terminalStateService: TerminalStateService;
   agentModelCatalogStore: AgentModelCatalogStore;
   agentModelCatalogService: import("../agent-model-catalog/service").AgentModelCatalogService;
+  agentProfilesService: import("../agent-profiles/service").AgentProfilesService;
   agentCapabilitiesService: import("../agent-capabilities/service").AgentCapabilitiesService;
   raceService: RaceService;
   appServerHistoryGateway: AppServerHistoryGateway;

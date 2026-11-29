@@ -100,6 +100,26 @@ Claude 的正文、生命周期与通知分别接入；受管操作能力仍以�
 现有任务、默认 provider 和活跃会话保持原归属；后续接入须分别核对平台、版本和实际执行策略。
 验收入口与未完成边界见[Claude 集成验收](../testing/README.md#claude-code-集成验收)。
 
+## Antigravity CLI 凭据环境与 Agent 配置预设
+
+`agents.agy.authMode`（默认 `"inherit"`）用于统一消除桌面启动 Backend 与 SSH 终端混用时的
+AGY 双态凭据错位（`Antigravity CLI #1336`）：
+
+- `"inherit"`：保留进程既有环境变量；若存在非空 `SSH_CONNECTION`、`SSH_CLIENT` 或 `SSH_TTY`，生效凭据源为 `ssh-token`，否则为 `keychain`。
+- `"keychain"`：启动模型目录探测、配额读取与受控终端会话时显式剥离 `SSH_CONNECTION`、`SSH_CLIENT`、`SSH_TTY`，强制走系统钥匙串。
+- `"ssh-token"`：当前环境缺少上述 SSH 会话变量时注入 `SSH_CONNECTION=runweave`，统一读取本机 token 文件。
+
+探测响应（`GET /api/agent-model-catalogs`、`GET /api/agy/quota`）返回当前 `authMode` 与生效分支 `effectiveAuthSource`，不读取、复制或持久化任何原生凭据内容。
+
+`agents.profiles` 在实例 `settings.yaml` 中声明人机共用的轻量命名预设（最多 24 条），每条包含唯一 `id`（`^[a-z0-9][a-z0-9_-]{0,39}$`）、`label`、`provider`（`codex` 或 `agy`）及可选 `model`、`reasoningEffort`、`notes`（不超过 280 字符的适用场景说明）。`agents.defaults.codeReviewProfileId` 可指向其中一条已声明预设作为独立代码 Review 的默认选项；断链引用会被 `rw config validate` 静态拦截（`CONFIG_AGENT_PROFILE_NOT_FOUND`）。
+
+```bash
+rw agent-profile list --instance stable --profile local --json
+rw agent-profile list --refresh --instance stable --profile local --json
+```
+
+`GET /api/agent-profiles` 与 `rw agent-profile list` 对照 `AgentModelCatalogService` 实时返回每条预设的 `availability`（`available`、`provider_unavailable`、`model_unavailable`）及 `notes` 说明；当所选模型在当前登录账号目录不可用时明确标记 `model_unavailable` 并在受控任务/独立 Review 启动时拒绝执行（`409 model_unavailable`），绝不静默篡改或回退用户保存的模型字段。对应行为验收见 [AGY 预设与受控任务及独立 Review 验收](../testing/terminal/agy-profiles-and-task-review.testplan.yaml)。
+
 ## 默认终端 Shell
 
 `terminal.defaultShell.command` 和 `terminal.defaultShell.args` 都可不设置，缺失或 `null`

@@ -2,6 +2,7 @@ import type {
   AppServerThreadDetailResponse,
   AppServerThreadListResponse,
 } from "@runweave/shared/app-server-events";
+import type { AppServerConversationQuery } from "@runweave/shared/terminal/conversation";
 import { discoverAppServer } from "@runweave/config-node/app-server/discovery";
 import { AppServerClient } from "../app-server/client";
 
@@ -24,8 +25,12 @@ export class AppServerHistoryGateway {
     const timeout = AbortSignal.timeout(this.timeoutMs);
     return (await this.createClient()).getAnalysisEvidence(threadID,cursor,signal ? AbortSignal.any([signal,timeout]) : timeout);
   }
-  async getConversation(threadId: string) {
-    return (await this.createClient()).getConversation(threadId, AbortSignal.timeout(this.timeoutMs));
+  async getConversation(threadId: string, query?: AppServerConversationQuery) {
+    return (await this.createClient()).getConversation(
+      threadId,
+      AbortSignal.timeout(this.timeoutMs),
+      query,
+    );
   }
 
   async getSupervisionContext(threadId: string, requiredIds: string[] = [], signal?: AbortSignal) {

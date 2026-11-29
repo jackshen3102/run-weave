@@ -20,6 +20,8 @@ export interface AgentProviderCatalog {
   capturedAt: string | null;
   models: AgentCatalogModel[];
   errorCode: "cli_missing" | "catalog_unavailable" | null;
+  authMode?: "inherit" | "keychain" | "ssh-token" | null;
+  effectiveAuthSource?: "keychain" | "ssh-token" | null;
 }
 
 export interface AgentModelCatalogsResponse {

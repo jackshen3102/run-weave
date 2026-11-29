@@ -21,5 +21,8 @@ export function initializeBackendConfiguration(resources: ResourceScope) {
     component: "backend", logDir: loggerState.logDir, logToFile: loggerState.logToFile,
   });
   resources.defer("terminal-shell-configuration", config.register("terminal.defaultShell", () => {}));
+  resources.defer("agy-configuration", config.register("agents.agy", () => {}));
+  resources.defer("agent-profiles-configuration", config.register("agents.profiles", () => {}));
+  resources.defer("agent-defaults-configuration", config.register("agents.defaults", () => {}));
   return config;
 }

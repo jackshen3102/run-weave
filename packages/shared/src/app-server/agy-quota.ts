@@ -36,6 +36,8 @@ export interface AgyQuotaSnapshot {
   observedAt: string | null;
   sampleAgeMs: number | null;
   groups: AgyQuotaGroup[];
+  authMode?: "inherit" | "keychain" | "ssh-token";
+  effectiveAuthSource?: "keychain" | "ssh-token";
 }
 
 export type QuotaPaceState = "ahead" | "on" | "under";
@@ -195,12 +197,22 @@ export function parseAgyQuotaSnapshot(value: unknown): AgyQuotaSnapshot | null {
     if (!parsed) return null;
     groups.push(parsed);
   }
+  const authMode =
+    data.authMode === "inherit" || data.authMode === "keychain" || data.authMode === "ssh-token"
+      ? data.authMode
+      : undefined;
+  const effectiveAuthSource =
+    data.effectiveAuthSource === "keychain" || data.effectiveAuthSource === "ssh-token"
+      ? data.effectiveAuthSource
+      : undefined;
   return {
     protocolVersion: 1,
     status: data.status as AgyQuotaStatus,
     observedAt: data.observedAt as string | null,
     sampleAgeMs: data.sampleAgeMs as number | null,
     groups,
+    ...(authMode ? { authMode } : {}),
+    ...(effectiveAuthSource ? { effectiveAuthSource } : {}),
   };
 }
 

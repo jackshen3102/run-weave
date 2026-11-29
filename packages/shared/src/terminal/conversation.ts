@@ -36,6 +36,8 @@ export interface ConversationTurn {
   id: string;
   messages: ConversationMessage[];
   rawTurnId?: string;
+  startedAt?: string;
+  completedAt?: string;
   /** Populated only when caller requests includeActions=true. */
   actions?: ConversationTurnActions;
   /** True when the turn is still in progress (no final settled answer yet). */

@@ -1147,6 +1147,126 @@ Antigravity CLI 原生配置目录的外部引用；会话根为其 brain 子目
 | 约束              | 按字段类型校验                                                                                                                         |
 | 显式迁移来源      | AGY_CONFIG_DIR、RUNWEAVE_AGY_CONFIG_DIR                                                                                                |
 
+### agents.agy.authMode
+
+Antigravity CLI 凭据环境模式：inherit 保持宿主环境，keychain 剥离 SSH 变量强制使用系统钥匙串，ssh-token 注入 SSH_CONNECTION 走本机 token 文件
+
+| 属性              | 合同                               |
+| ----------------- | ---------------------------------- |
+| 类型              | string；允许 null 恢复默认         |
+| 默认              | "inherit"                          |
+| 所属模块          | backend+app-server                 |
+| 生效              | 所属消费者重载                     |
+| 敏感 / 远端可修改 | 否 / 否                            |
+| 约束              | 枚举：inherit、keychain、ssh-token |
+| 显式迁移来源      | new-field:no-legacy-source         |
+
+## Agent 配置预设
+
+配置域：`agents.profiles`。
+
+### agents.profiles[].id
+
+命名 Agent 预设全局唯一标识（^[a-z0-9][a-z0-9_-]{0,39}$）
+
+| 属性              | 合同                       |
+| ----------------- | -------------------------- |
+| 类型              | string；允许 null 恢复默认 |
+| 默认              | null                       |
+| 所属模块          | backend/agent-profiles     |
+| 生效              | 所属消费者重载             |
+| 敏感 / 远端可修改 | 否 / 是                    |
+| 约束              | 按字段类型校验             |
+| 显式迁移来源      | new-field:no-legacy-source |
+
+### agents.profiles[].label
+
+命名 Agent 预设展示名称
+
+| 属性              | 合同                       |
+| ----------------- | -------------------------- |
+| 类型              | string；允许 null 恢复默认 |
+| 默认              | null                       |
+| 所属模块          | backend/agent-profiles     |
+| 生效              | 所属消费者重载             |
+| 敏感 / 远端可修改 | 否 / 是                    |
+| 约束              | 按字段类型校验             |
+| 显式迁移来源      | new-field:no-legacy-source |
+
+### agents.profiles[].provider
+
+命名 Agent 预设底层 CLI Provider（codex 或 agy）
+
+| 属性              | 合同                       |
+| ----------------- | -------------------------- |
+| 类型              | string；允许 null 恢复默认 |
+| 默认              | null                       |
+| 所属模块          | backend/agent-profiles     |
+| 生效              | 所属消费者重载             |
+| 敏感 / 远端可修改 | 否 / 是                    |
+| 约束              | 枚举：codex、agy           |
+| 显式迁移来源      | new-field:no-legacy-source |
+
+### agents.profiles[].model
+
+命名 Agent 预设显式模型 ID；缺省沿用对应 CLI 默认模型
+
+| 属性              | 合同                       |
+| ----------------- | -------------------------- |
+| 类型              | string；允许 null 恢复默认 |
+| 默认              | null                       |
+| 所属模块          | backend/agent-profiles     |
+| 生效              | 所属消费者重载             |
+| 敏感 / 远端可修改 | 否 / 是                    |
+| 约束              | 按字段类型校验             |
+| 显式迁移来源      | new-field:no-legacy-source |
+
+### agents.profiles[].reasoningEffort
+
+命名 Agent 预设推理强度；缺省沿用对应模型默认强度
+
+| 属性              | 合同                       |
+| ----------------- | -------------------------- |
+| 类型              | string；允许 null 恢复默认 |
+| 默认              | null                       |
+| 所属模块          | backend/agent-profiles     |
+| 生效              | 所属消费者重载             |
+| 敏感 / 远端可修改 | 否 / 是                    |
+| 约束              | 按字段类型校验             |
+| 显式迁移来源      | new-field:no-legacy-source |
+
+### agents.profiles[].notes
+
+供编排主 Agent 与用户判断预设适用场景的说明（不超过 280 字符）
+
+| 属性              | 合同                       |
+| ----------------- | -------------------------- |
+| 类型              | string；允许 null 恢复默认 |
+| 默认              | null                       |
+| 所属模块          | backend/agent-profiles     |
+| 生效              | 所属消费者重载             |
+| 敏感 / 远端可修改 | 否 / 是                    |
+| 约束              | 按字段类型校验             |
+| 显式迁移来源      | new-field:no-legacy-source |
+
+## Agent 默认预设
+
+配置域：`agents.defaults`。
+
+### agents.defaults.codeReviewProfileId
+
+独立代码 Review 默认选用的命名预设 ID；设置时必须引用已声明的 agents.profiles[].id
+
+| 属性              | 合同                       |
+| ----------------- | -------------------------- |
+| 类型              | string；允许 null 恢复默认 |
+| 默认              | null                       |
+| 所属模块          | backend/agent-profiles     |
+| 生效              | 所属消费者重载             |
+| 敏感 / 远端可修改 | 否 / 是                    |
+| 约束              | 按字段类型校验             |
+| 显式迁移来源      | new-field:no-legacy-source |
+
 ## 伴随窗口
 
 配置域：`agents.companion`。

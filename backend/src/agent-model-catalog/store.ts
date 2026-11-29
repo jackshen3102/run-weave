@@ -14,6 +14,7 @@ export interface PersistedAgentProviderCatalog {
   version: string | null;
   capturedAt: string;
   models: AgentCatalogModel[];
+  effectiveAuthSource?: "keychain" | "ssh-token" | null;
 }
 
 interface AgentModelStoreData {
@@ -72,6 +73,15 @@ export class AgentModelCatalogStore {
       this.getDatabase().data.catalogs[catalog.provider] =
         structuredClone(catalog);
       await this.getDatabase().write();
+    });
+  }
+
+  async deleteCatalog(provider: AgentModelProvider): Promise<void> {
+    if (!this.database) return;
+    await this.enqueueWrite(async () => {
+      if (!this.database) return;
+      delete this.database.data.catalogs[provider];
+      await this.database.write();
     });
   }
 
