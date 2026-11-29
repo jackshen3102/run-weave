@@ -40,11 +40,12 @@ export function isNewerAgyContext(next: AgyAgentContext, previous?: AgyAgentCont
   if (!previous) return true;
   if (next.instanceId !== previous.instanceId) return next.startedAt > previous.startedAt;
   if (next.observedAt <= previous.observedAt) return false;
-  // Explicit SessionStart may establish a new conversation on the same pane instance
-  // only when the previous conversation is idle; subagent SessionStart hooks fire
-  // while the parent conversation is still running or waiting (fullyIdle === false).
   if (next.conversationId === previous.conversationId) return true;
-  return next.event === "sessionstart" && agyHookStatus(previous) === "idle";
+  // Subagent conversations are filtered by native hierarchy checks before reaching here.
+  // Within the same agy process, a verified root conversation may take over on SessionStart
+  // (/clear or /new, even if the previous turn aborted without Stop) or on active work
+  // (/resume or missed SessionStart). Delayed Stop hooks from an old conversation cannot.
+  return next.event === "sessionstart" || agyHookStatus(next) === "running";
 }
 
 export function agyHookStatus(context: AgyAgentContext): "running" | "idle" | null {

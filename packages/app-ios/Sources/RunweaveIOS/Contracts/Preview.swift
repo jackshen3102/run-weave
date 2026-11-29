@@ -229,7 +229,7 @@ private let terminalFileLinkExtensions: Set<String> = [
   "png", "jpg", "jpeg", "gif", "webp", "avif", "mp4", "m4v", "mov", "webm",
   "ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "md", "mdx",
   "css", "scss", "less", "html", "htm", "xml", "svg", "yaml", "yml",
-  "py", "go", "rs", "rb", "java", "kt", "swift", "c", "cpp", "h", "hpp",
+  "py", "pyi", "go", "rs", "rb", "java", "kt", "swift", "c", "cpp", "h", "hpp",
   "cs", "sh", "bash", "zsh", "sql", "graphql", "gql", "toml", "dockerfile",
   "lua", "php", "r", "vue", "txt", "log", "csv", "tsv", "ini", "conf",
 ]

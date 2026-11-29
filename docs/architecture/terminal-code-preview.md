@@ -108,6 +108,7 @@ TraeX（含 trae/traecli）从受控会话目录读取 `history_mutation` 的用
 替代摘要与重复消息；普通 replace 则重新建立当前历史。工具、思考和注入上下文不进入正文。
 Pi 从已注册文件核对 session header，沿当前 leaf 的祖先链只取 user/assistant text，
 不拼接 sibling branch 或摘要。既有首页短摘要、detail 和终端 History 保持独立语义。
+AGY 从实例配置引用的 `brain/<conversation UUID>/.system_generated/logs/transcript_full.jsonl`（缺失时回退 `transcript.jsonl`）只读投影 `USER_INPUT` 与 `PLANNER_RESPONSE` 正文；同进程派生的子 Agent 与 Workflow 子会话通过 `conversation_summaries.db`（`conversation_summaries` / `conversation_parents`）及 `.system_generated/subagents` 识别隔离，经核验的根会话可在同一 `agy` 进程内随 `SessionStart`（`/clear`、`/new`，即使上一轮中断未发出 `Stop`）或实际执行事件（`/resume`）接管归属，旧会话迟到的 `Stop` 不可覆盖当前根会话。
 
 Claude 的[原生只读 reader](../../app-server/src/claude/conversation-reader.ts)从
 [实例配置引用](../cli/configuration.md#claude-code-原生引用与能力)下的 `projects/<project>/<session UUID>.jsonl`
@@ -197,7 +198,7 @@ Web/Electron 的文件名搜索、文本正文和 Diff 查询在没有观察者�
 - 变更预览由 `file-diff` 的内容能力与两侧状态决定；图片直接预览，Markdown/SVG/HTML 保留 Diff/Preview，
   普通文本默认 Diff。空文件、无文本变化、不支持格式、超限和读取失败分别展示，不用空字符串隐去错误。
 - 原生 iOS 的[文本 Diff 渲染器](../../packages/app-ios/Sources/RunweaveIOS/Features/Preview/DiffView.swift)
-  对服务端返回的文本按行比较。大文件也保留未变更上下文和对应的新旧行号，连续的未变更区段会折叠中间行。
+  对服务端返回的文本按行比较。大文件也保留未变更上下文和对应的新旧行号，连续的未变更区段会折叠中间行；在单侧不超过 150 KiB 且总渲染行数不超过 800 行并可识别代码语言时，分别对新旧全文离线高亮后再按行切片回填以保持多行语法上下文，超限或纯文本自动降级为单色 Diff。
 - Staged 比较 HEAD → index，Working 比较 index → 工作区，`branch` 比较 `mergeBaseOid → 工作区`（携带必传 `baseOid`），`commit` 比较 `commitOid^1 → commitOid`（携带必传 `commitOid`）；重命名保留原路径。读取期间若 rebase 或 amend 导致 `mergeBaseOid` 变化或 `commitOid` 脱离当前分支窗口，返回 `409`（`terminal_preview_stale_diff`）并触发最多一次列表协调刷新。图片使用鉴权
   `preview/change-asset`，参数限于 path、kind、side、version（及对应的 `baseOid` / `commitOid`），默认新侧，删除时展示旧侧并标注版本。
   version 为响应字节摘要，变化返回 409 供重新加载；不会用磁盘图片冒充暂存或历史版本。旧 Backend 缺少能力字段时，
@@ -213,14 +214,14 @@ iOS 连接旧 Backend 时，新增分支或提交列表路由返回 404 会提�
 
 ## 内容渲染
 
-| 内容          | 当前视图与边界                                                        |
-| ------------- | --------------------------------------------------------------------- |
-| 普通文本/代码 | Monaco；是否可编辑由文件能力决定，Diff 始终只读                       |
-| Markdown      | 默认 Preview，可切 Source/Split；沿用文件编辑权限，不创建新的顶层任务 |
-| 独立 SVG      | 默认 Preview，可切 Source；XML 经净化后在无权限 sandbox iframe 中预览 |
-| 本地 HTML     | 默认 Preview，可切 Source；短期票据提供同目录静态资源，隔离执行脚本   |
-| 图片          | 独立 asset 读取；Web 使用公共图片预览与 lightbox，支持缩放和平移      |
-| 视频          | MP4/M4V/MOV/WebM；Web 使用原生 video，iOS 使用 AVPlayer 系统控制条    |
+| 内容          | 当前视图与边界                                                                                                                              |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| 普通文本/代码 | 桌面/Web 使用 Monaco；原生 iOS 使用离线语法高亮与等宽行号视图（跟随深/浅色外观，超限或纯文本降级）；是否可编辑由文件能力决定，Diff 始终只读 |
+| Markdown      | 默认 Preview，可切 Source/Split；沿用文件编辑权限，不创建新的顶层任务                                                                       |
+| 独立 SVG      | 默认 Preview，可切 Source；XML 经净化后在无权限 sandbox iframe 中预览                                                                       |
+| 本地 HTML     | 默认 Preview，可切 Source；短期票据提供同目录静态资源，隔离执行脚本                                                                         |
+| 图片          | 独立 asset 读取；Web 使用公共图片预览与 lightbox，支持缩放和平移                                                                            |
+| 视频          | MP4/M4V/MOV/WebM；Web 使用原生 video，iOS 使用 AVPlayer 系统控制条                                                                          |
 
 Markdown 默认值以 store 为准，不能沿用旧草图中的 Split 默认值。Split 的滚动同步、行引用与选区行为见
 [Markdown renderer](../../frontend/src/components/terminal/preview/renderers/markdown.tsx)。
@@ -235,7 +236,8 @@ Markdown 默认值以 store 为准，不能沿用旧草图中的 Split 默认值
 - 客户端经鉴权 `POST /api/terminal/project/:id/preview/video-ticket` 获取一小时票据，再通过 `/video-preview` 读取。票据独立于 access token，绑定会话、项目、真实绝对路径和文件版本；不授予同目录其他文件权限，登出或会话失效后拒绝后续请求。日志隐藏该 URL 的票据和路径。
 - 视频 GET/HEAD 响应使用 `no-store`、正确 MIME 和 `Accept-Ranges: bytes`；单段范围支持闭区间、开放结尾和后缀，返回 206，非法或多段范围返回 416。Backend 持有验证后的同一文件描述符，使用带背压的流读取；请求中断后释放句柄。每次读取核对 inode、大小和修改时间，文件变化拒绝旧票据，用户显式重新加载后获取新票据。
 - 两端默认不自动播放，提供播放、暂停、进度和全屏系统控制。关闭预览、切换文件/连接时释放播放器；桌面切换到其他工具也释放，iOS 进入后台暂停。正常时只显示播放器，加载时显示进度；仅失败时显示原因和“重试”入口，恢复后移除，不自动循环请求。
-- Monaco 与富内容渲染按需加载；只读能力不能仅靠隐藏按钮，后端写接口仍执行路径和文件类型校验。
+- Monaco 与富内容渲染按需加载；只读能力不能仅靠隐藏按钮，后端写接口仍执行路径和文件类型校验。Backend 文件预览语言判定复用 `preview-core.ts` 的 `extensionToLanguageHint`（覆盖 `.py`/`.pyi` 等常见语言），Monaco 映射将 `typescriptreact`/`javascriptreact` 归一化为对应语言。
+- 原生 iOS 的[源码预览](../../packages/app-ios/Sources/RunweaveIOS/Features/Preview/CodeSourceView.swift)、Markdown/会话代码块（[MarkdownContent](../../packages/app-ios/Sources/RunweaveIOS/Features/Preview/MarkdownContent.swift)）与[文本 Diff](../../packages/app-ios/Sources/RunweaveIOS/Features/Preview/DiffView.swift) 共用固定版本 `HighlightSwift` 离线高亮引擎（[CodeSyntaxHighlighter](../../packages/app-ios/Sources/RunweaveIOS/Features/Preview/CodeSyntaxHighlighter.swift)）及有界内存缓存，跟随应用深/浅色外观自动切换 GitHub 主题，不启用自动语言猜测；`.txt`/`.log`/`.csv`/`.tsv` 与超限内容（单文件 > 200 KiB 或 > 4,000 行、Markdown 代码块 > 32 KiB、Diff 单侧 > 150 KiB 或 > 800 行）自动降级为纯等宽文本，独立编辑页保持原生纯文本编辑器。
 - Web 图片基础能力属于 `packages/common`；原生 Swift 实现独立维护，不能由 Web 实现推断 iOS 已具备相同行为。
 
 ## 多项目原型轮巡库

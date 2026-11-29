@@ -14,18 +14,10 @@ struct MarkdownContent: View {
             .id(configuration.content)
             .markdownMargin(top: 0, bottom: 16)
         } else {
-          ScrollView(.horizontal) {
-            configuration.label
-              .fixedSize(horizontal: false, vertical: true)
-              .relativeLineSpacing(.em(0.225))
-              .markdownTextStyle {
-                FontFamilyVariant(.monospaced)
-                FontSize(.em(0.85))
-              }
-              .padding(16)
-          }
-          .background(Color(uiColor: .secondarySystemBackground))
-          .clipShape(RoundedRectangle(cornerRadius: 6))
+          HighlightedMarkdownCodeBlock(
+            code: configuration.content,
+            rawLanguage: configuration.language
+          )
           .markdownMargin(top: 0, bottom: 16)
         }
       }
@@ -74,5 +66,71 @@ private struct MarkdownTableCellLayout: Layout {
 
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
     subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
+  }
+}
+
+private struct HighlightedMarkdownCodeBlock: View {
+  @Environment(\.colorScheme) private var colorScheme
+  let code: String
+  let rawLanguage: String?
+
+  private let fontSize: CGFloat = 13
+
+  @State private var highlighted: AttributedString?
+  @State private var highlightedKey: TaskKey?
+
+  private struct TaskKey: Equatable {
+    let code: String
+    let language: String?
+    let colorScheme: ColorScheme
+  }
+
+  private var resolvedLanguage: String? {
+    CodeLanguageResolver.resolveMarkdownFence(rawLanguage)
+  }
+
+  private var currentKey: TaskKey {
+    TaskKey(code: code, language: resolvedLanguage, colorScheme: colorScheme)
+  }
+
+  private var activeHighlighted: AttributedString? {
+    highlightedKey == currentKey ? highlighted : nil
+  }
+
+  var body: some View {
+    ScrollView(.horizontal) {
+      Group {
+        if let activeHighlighted {
+          Text(activeHighlighted)
+        } else {
+          Text(verbatim: code)
+            .font(.system(size: fontSize, design: .monospaced))
+        }
+      }
+      .lineSpacing(3)
+      .fixedSize(horizontal: true, vertical: true)
+      .textSelection(.enabled)
+      .padding(16)
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .background(Color(uiColor: .secondarySystemBackground))
+    .clipShape(RoundedRectangle(cornerRadius: 6))
+    .task(id: currentKey) {
+      let key = currentKey
+      guard let language = key.language else {
+        highlighted = nil
+        highlightedKey = key
+        return
+      }
+      let result = await CodeSyntaxHighlighter.shared.highlightMarkdown(
+        key.code,
+        language: language,
+        colorScheme: key.colorScheme,
+        fontSize: fontSize
+      )
+      guard !Task.isCancelled else { return }
+      highlighted = result
+      highlightedKey = key
+    }
   }
 }

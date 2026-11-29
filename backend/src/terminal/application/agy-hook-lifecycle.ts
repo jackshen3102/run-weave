@@ -43,7 +43,13 @@ export async function recordAgyHookContext(
   const status = agyHookStatus(next);
   // Subagent conversations run inside the same agy process and must never
   // hijack the terminal/panel binding or emit terminal completions.
-  if (resolveAgyConversationHierarchy(next.conversationId).isSubagent) {
+  if (
+    resolveAgyConversationHierarchy(
+      next.conversationId,
+      undefined,
+      previous?.conversationId,
+    ).isSubagent
+  ) {
     return {
       accepted: false,
       activityReplayAllowed: false,
@@ -70,7 +76,9 @@ export async function recordAgyHookContext(
       activityReplayAllowed: isDeepStrictEqual(previous, next),
     };
   }
-  const alreadyRunning = owner.terminalState?.state === "agent_running";
+  const alreadyRunning =
+    previous?.conversationId === next.conversationId &&
+    owner.terminalState?.state === "agent_running";
   owner.agy = next;
   if (panel) {
     await manager.upsertPanel(panel);

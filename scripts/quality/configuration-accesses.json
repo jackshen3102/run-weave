@@ -12289,6 +12289,14 @@
     "reason": "CODEX_HOME：保留外部工具自有配置，仅显式引用；作用仅限此调用点。"
   },
   {
+    "file": "scripts/toolkit/verify/agy-lifecycle.mjs",
+    "kind": "file-io",
+    "expression": "fs.writeFileSync(target)",
+    "count": 1,
+    "category": "test",
+    "reason": "隔离验证 fixture 的临时 AGY 会话与消息文件；fs.writeFileSync(target)"
+  },
+  {
     "file": "scripts/toolkit/verify/fixture.mjs",
     "kind": "file-io",
     "expression": "readFile(launcherPath)",

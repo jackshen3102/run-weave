@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { access, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import type { TerminalPreviewBase } from "@runweave/shared/terminal/preview";
+import { extensionToLanguageHint } from "@runweave/shared/terminal-preview-core";
 
 export class TerminalPreviewError extends Error {
   constructor(
@@ -118,34 +119,7 @@ export async function resolvePreviewPath(
 }
 
 export function detectLanguage(filePath: string): string {
-  const extension = path.extname(filePath).toLowerCase();
-  switch (extension) {
-    case ".css":
-      return "css";
-    case ".html":
-    case ".htm":
-      return "html";
-    case ".js":
-    case ".jsx":
-    case ".mjs":
-    case ".cjs":
-      return "javascript";
-    case ".json":
-      return "json";
-    case ".md":
-    case ".mdx":
-      return "markdown";
-    case ".svg":
-      return "svg";
-    case ".ts":
-    case ".tsx":
-      return "typescript";
-    case ".yaml":
-    case ".yml":
-      return "yaml";
-    default:
-      return "plaintext";
-  }
+  return extensionToLanguageHint(filePath) ?? "plaintext";
 }
 
 export function isLikelyBinary(buffer: Buffer): boolean {

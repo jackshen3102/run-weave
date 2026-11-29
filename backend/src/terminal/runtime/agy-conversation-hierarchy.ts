@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type Database from "better-sqlite3";
 import { resolveAgyConfiguration } from "@runweave/config-node/agy";
@@ -25,23 +25,60 @@ function openReadonlySqlite(file: string): Database.Database | null {
   try {
     const stat = lstatSync(file);
     if (!stat.isFile() || stat.isSymbolicLink()) return null;
+    const configuredPkg = process.env.RUNWEAVE_BETTER_SQLITE3_PACKAGE_DIR;
+    const configuredBinding = process.env.RUNWEAVE_BETTER_SQLITE3_NATIVE_BINDING;
     const Driver = require(
-      process.env.RUNWEAVE_BETTER_SQLITE3_PACKAGE_DIR ?? "better-sqlite3",
+      configuredPkg && existsSync(configuredPkg)
+        ? configuredPkg
+        : "better-sqlite3",
     ) as typeof Database;
     return new Driver(file, {
       readonly: true,
       fileMustExist: true,
-      nativeBinding: process.env.RUNWEAVE_BETTER_SQLITE3_NATIVE_BINDING,
+      nativeBinding:
+        configuredBinding && existsSync(configuredBinding)
+          ? configuredBinding
+          : undefined,
     });
   } catch {
     return null;
   }
 }
 
+function hasSubagentRegistration(
+  brainDirectory: string,
+  parentId: string,
+  childId: string,
+): boolean {
+  if (!parentId || parentId === childId || !UUID_PATTERN.test(parentId)) {
+    return false;
+  }
+  const subagentRegPath = path.join(
+    brainDirectory,
+    parentId,
+    ".system_generated",
+    "subagents",
+    `${childId}.json`,
+  );
+  try {
+    const regStat = lstatSync(subagentRegPath);
+    return regStat.isFile() && !regStat.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 function findFsParentConversationId(
   brainDirectory: string,
   conversationId: string,
+  candidateParentId?: string,
 ): string | null {
+  if (
+    candidateParentId &&
+    hasSubagentRegistration(brainDirectory, candidateParentId, conversationId)
+  ) {
+    return candidateParentId;
+  }
   const messagesDir = path.join(
     brainDirectory,
     conversationId,
@@ -50,9 +87,8 @@ function findFsParentConversationId(
   );
   try {
     const entries = readdirSync(messagesDir, { withFileTypes: true });
-    let checked = 0;
+    const candidates: Array<{ msgPath: string; orderTime: number }> = [];
     for (const entry of entries) {
-      if (checked >= 20) break;
       if (
         !entry.isFile() ||
         !entry.name.endsWith(".json") ||
@@ -60,12 +96,21 @@ function findFsParentConversationId(
       ) {
         continue;
       }
-      checked += 1;
       const msgPath = path.join(messagesDir, entry.name);
-      const stat = lstatSync(msgPath);
-      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 1024 * 1024) {
+      try {
+        const stat = lstatSync(msgPath);
+        if (stat.isFile() && !stat.isSymbolicLink() && stat.size <= 1024 * 1024) {
+          candidates.push({
+            msgPath,
+            orderTime: stat.birthtimeMs || stat.mtimeMs,
+          });
+        }
+      } catch {
         continue;
       }
+    }
+    candidates.sort((a, b) => a.orderTime - b.orderTime);
+    for (const { msgPath } of candidates.slice(0, 50)) {
       let parsed: unknown;
       try {
         parsed = JSON.parse(readFileSync(msgPath, "utf8"));
@@ -74,29 +119,27 @@ function findFsParentConversationId(
       }
       if (!parsed || typeof parsed !== "object") continue;
       const record = parsed as Record<string, unknown>;
-      const sender =
-        typeof record.sender === "string" ? record.sender.trim() : "";
-      if (!sender || sender === conversationId || !UUID_PATTERN.test(sender)) {
-        continue;
-      }
       if (
         typeof record.recipient === "string" &&
         record.recipient.trim() !== conversationId
       ) {
         continue;
       }
-      const subagentRegPath = path.join(
-        brainDirectory,
-        sender,
-        ".system_generated",
-        "subagents",
-        `${conversationId}.json`,
-      );
-      try {
-        const regStat = lstatSync(subagentRegPath);
-        if (regStat.isFile() && !regStat.isSymbolicLink()) return sender;
-      } catch {
-        // Not registered as a subagent of this sender.
+      const sender =
+        typeof record.sender === "string" ? record.sender.trim() : "";
+      if (hasSubagentRegistration(brainDirectory, sender, conversationId)) {
+        return sender;
+      }
+      const sourceMetadata =
+        record.sourceMetadata && typeof record.sourceMetadata === "object"
+          ? (record.sourceMetadata as Record<string, unknown>)
+          : null;
+      const metaParent =
+        typeof sourceMetadata?.conversationId === "string"
+          ? sourceMetadata.conversationId.trim()
+          : "";
+      if (hasSubagentRegistration(brainDirectory, metaParent, conversationId)) {
+        return metaParent;
       }
     }
   } catch {
@@ -113,6 +156,7 @@ function findFsParentConversationId(
 export function resolveAgyConversationHierarchy(
   conversationId: string,
   explicitConfigDirectory?: string,
+  candidateParentId?: string,
 ): AgyConversationHierarchy {
   const normalized = conversationId.trim();
   const fallback: AgyConversationHierarchy = {
@@ -131,20 +175,35 @@ export function resolveAgyConversationHierarchy(
     }
   }
   const brainDirectory = path.join(configDirectory, "brain");
+  const normalizedCandidateParent = candidateParentId?.trim() || undefined;
   const dbPath = path.join(configDirectory, "conversation_summaries.db");
   const db = openReadonlySqlite(dbPath);
   try {
-    const query = db
-      ? db.prepare(
+    let summaryQuery: Database.Statement | null = null;
+    let parentTableQuery: Database.Statement | null = null;
+    if (db) {
+      try {
+        summaryQuery = db.prepare(
           "SELECT parent_conversation_id, nesting_depth FROM conversation_summaries WHERE conversation_id = ?",
-        )
-      : null;
+        );
+      } catch {
+        summaryQuery = null;
+      }
+      try {
+        parentTableQuery = db.prepare(
+          "SELECT parent_id FROM conversation_parents WHERE conversation_id = ?",
+        );
+      } catch {
+        parentTableQuery = null;
+      }
+    }
     const lookupParent = (
       id: string,
+      hintParentId?: string,
     ): { parentId: string | null; isSubagent: boolean } => {
-      if (query) {
+      if (summaryQuery) {
         try {
-          const row = query.get(id) as
+          const row = summaryQuery.get(id) as
             | {
                 parent_conversation_id?: unknown;
                 nesting_depth?: unknown;
@@ -163,20 +222,40 @@ export function resolveAgyConversationHierarchy(
               typeof row.nesting_depth === "number" ? row.nesting_depth : 0;
             if (parentId || depth > 0) {
               return {
-                parentId: parentId ?? findFsParentConversationId(brainDirectory, id),
+                parentId:
+                  parentId ??
+                  findFsParentConversationId(brainDirectory, id, hintParentId),
                 isSubagent: true,
               };
             }
           }
         } catch {
-          // Fall back to filesystem check if schema differs or DB is busy.
+          // Fall back to conversation_parents / filesystem check.
         }
       }
-      const fsParent = findFsParentConversationId(brainDirectory, id);
+      if (parentTableQuery) {
+        try {
+          const row = parentTableQuery.get(id) as
+            | { parent_id?: unknown }
+            | undefined;
+          const rawParent =
+            typeof row?.parent_id === "string" ? row.parent_id.trim() : "";
+          if (rawParent && rawParent !== id && UUID_PATTERN.test(rawParent)) {
+            return { parentId: rawParent, isSubagent: true };
+          }
+        } catch {
+          // Fall back to filesystem check.
+        }
+      }
+      const fsParent = findFsParentConversationId(
+        brainDirectory,
+        id,
+        hintParentId,
+      );
       return { parentId: fsParent, isSubagent: Boolean(fsParent) };
     };
 
-    const first = lookupParent(normalized);
+    const first = lookupParent(normalized, normalizedCandidateParent);
     if (!first.isSubagent) return fallback;
     let current = first.parentId ?? normalized;
     const visited = new Set<string>([normalized]);
