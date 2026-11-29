@@ -265,6 +265,19 @@ export class TerminalManagerSessionRuntime extends TerminalManagerAgentActivityR
     return session;
   }
 
+  async setSessionDone(terminalSessionId: string, done: boolean): Promise<TerminalSessionRecord | undefined> {
+    const session = this.sessions.get(terminalSessionId);
+    if (!session) return undefined;
+    const nextDoneAt = done ? (session.doneAt ?? new Date().toISOString()) : null;
+    if ((session.doneAt ?? null) !== nextDoneAt) {
+      session.doneAt = nextDoneAt;
+      await this.sessionStore.setSessionDone(terminalSessionId, nextDoneAt);
+      this.observer.onSessionDoneChanged?.({ terminalSessionId: session.id, projectId: session.projectId, doneAt: nextDoneAt });
+    }
+    if (done) await this.acknowledgeSessionCompletion(terminalSessionId, session.completionRevision);
+    return session;
+  }
+
   async updateSessionPanelSplitEnabled(
     terminalSessionId: string,
     panelSplitEnabled: boolean,
@@ -473,19 +486,14 @@ export class TerminalManagerSessionRuntime extends TerminalManagerAgentActivityR
       return undefined;
     }
 
-    if (
-      session.terminalState?.state === terminalState.state &&
-      session.terminalState.agent === terminalState.agent
-    ) {
-      return session;
-    }
-
+    const previousState = session.terminalState?.state;
+    if (previousState === terminalState.state && session.terminalState?.agent === terminalState.agent) return session;
     invalidateTerminalInput(session);
     session.terminalState = terminalState;
-    await this.sessionStore.updateSessionTerminalState({
-      terminalSessionId,
-      terminalState,
-    });
+    await this.sessionStore.updateSessionTerminalState({ terminalSessionId, terminalState });
+    if (previousState !== "agent_running" && terminalState.state === "agent_running" && session.doneAt) {
+      await this.setSessionDone(terminalSessionId, false);
+    }
     return session;
   }
 

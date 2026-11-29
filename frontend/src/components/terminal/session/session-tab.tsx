@@ -13,7 +13,7 @@ import {
 import { createPortal } from "react-dom";
 import type { TerminalSessionListItem } from "@runweave/shared/terminal/session";
 import { aggregateProgramStatus } from "@runweave/shared/terminal/program-status";
-import { Copy, FolderInput, GitFork, Link2, MessageCircle, PanelsTopLeft, Pencil, X } from "lucide-react";
+import { CheckCircle2, Copy, FolderInput, GitFork, Link2, MessageCircle, PanelsTopLeft, Pencil, X } from "lucide-react";
 import { useTerminalProjectsQuery, EMPTY_TERMINAL_PROJECTS } from "../../../features/terminal/queries/workspace";
 import { useForkTerminalAgent } from "../../../features/terminal/use-fork-agent";
 import { formatTerminalSessionName } from "../../../features/terminal/state/session-name";
@@ -56,6 +56,7 @@ export function TerminalSessionTab({
   onRequestEditAlias,
   onMoveSession,
   onPanelSplitEnabledChange,
+  onToggleDone,
 }: {
   session: TerminalSessionListItem;
   hasContextLink?: boolean;
@@ -67,6 +68,7 @@ export function TerminalSessionTab({
   onRequestEditAlias: (session: TerminalSessionListItem) => void;
   onMoveSession: (terminalSessionId: string, projectId: string) => Promise<void>;
   onPanelSplitEnabledChange: (enabled: boolean) => void;
+  onToggleDone: (done: boolean) => void;
 }) {
   const { scope } = useTerminalRuntime();
   const [handoff, setHandoff] = useState(false);
@@ -97,6 +99,7 @@ export function TerminalSessionTab({
   const canFork = session.status === "running" &&
     forkState?.agent === "codex" && forkState.state === "agent_idle";
   const isActive = session.terminalSessionId === activeSessionId;
+  const isDone = Boolean(session.doneAt);
   const hasBell = !isActive && Boolean(hasBellMarker);
   const panelSplitEnabled = session.panelSplitEnabled;
   const tabRef = useRef<HTMLDivElement | null>(null);
@@ -175,23 +178,32 @@ export function TerminalSessionTab({
       }}
       onFocusCapture={openDetails}
       onBlurCapture={closeDetailsOnBlur}
+      data-terminal-done={isDone ? "true" : undefined}
       className={[
-        "relative flex h-full shrink-0 items-center gap-2 border-r border-slate-800 pl-2 pr-3",
+        "relative flex h-full shrink-0 items-center gap-2 border-r border-slate-800 pl-2 pr-3 transition-opacity",
         isDragging
           ? "bg-sky-500/20 text-slate-50 opacity-90"
           : isActive
             ? "overflow-hidden bg-slate-900/35 text-slate-50 before:absolute before:inset-x-0 before:bottom-0 before:h-0.5 before:bg-sky-500"
-            : "text-slate-300 hover:bg-slate-900/45 hover:text-slate-100",
+            : isDone
+              ? "text-slate-500 opacity-70 hover:bg-slate-900/45 hover:text-slate-300 hover:opacity-100"
+              : "text-slate-300 hover:bg-slate-900/45 hover:text-slate-100",
       ].join(" ")}
     >
       <button
         type="button"
-        aria-label={displayName}
+        aria-label={isDone ? `${displayName}（已完成）` : displayName}
         aria-description={reportStatus && programStatusLabels[reportStatus.state]}
         data-terminal-session-id={session.terminalSessionId}
         className={[
           "inline-flex h-full min-w-0 max-w-[220px] items-center gap-1.5 py-0 text-xs",
-          isActive ? "text-slate-50" : "text-slate-200",
+          isActive
+            ? isDone
+              ? "text-slate-200"
+              : "text-slate-50"
+            : isDone
+              ? "text-slate-500"
+              : "text-slate-200",
         ].join(" ")}
         onMouseEnter={openDetails}
         onPointerEnter={openDetails}
@@ -200,6 +212,12 @@ export function TerminalSessionTab({
           onSelectSession(session.terminalSessionId);
         }}
       >
+        {isDone ? (
+          <CheckCircle2
+            aria-label="已标记完成"
+            className="size-3 shrink-0 text-emerald-500/80"
+          />
+        ) : null}
         {isWorking ? (
           <ShimmerText
             className="truncate shimmer-invert"
@@ -290,6 +308,18 @@ export function TerminalSessionTab({
       <ContextMenu>
         <ContextMenuTrigger asChild>{tab}</ContextMenuTrigger>
         <ContextMenuContent className="w-56">
+          <ContextMenuItem
+            className="gap-2"
+            disabled={mutationLoading}
+            onSelect={() => {
+              onToggleDone(!isDone);
+            }}
+          >
+            <CheckCircle2
+              className={isDone ? "h-4 w-4 text-emerald-400" : "h-4 w-4"}
+            />
+            {isDone ? "取消已完成标记" : "标记为已完成"}
+          </ContextMenuItem>
           <ContextMenuItem
             className="gap-2"
             onSelect={() => { void copyTerminalId(); }}

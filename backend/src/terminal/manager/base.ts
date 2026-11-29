@@ -32,6 +32,11 @@ import { WorktreeProjectRegistry } from "../workspace-service/worktree-project-r
 
 export interface TerminalSessionManagerObserver {
   onCompletionAcknowledged?: (session: TerminalSessionRecord) => void;
+  onSessionDoneChanged?: (input: {
+    terminalSessionId: string;
+    projectId: string | null;
+    doneAt: string | null;
+  }) => void;
   onSessionExited?: (sessionId: string) => void;
   onSessionDeleted?: (sessionId: string) => Promise<void>;
   onPanelProgramStatusChanged?: (session: TerminalSessionRecord, panel?: TerminalPanelRecord) => void;

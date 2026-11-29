@@ -287,6 +287,30 @@ export class LowDbTerminalSessionStore
     return pinnedAt;
   }
 
+  async setSessionDone(
+    terminalSessionId: string,
+    doneAt: string | null,
+  ): Promise<string | null> {
+    let persistedDoneAt: string | null = null;
+    await this.enqueueWrite(async () => {
+      const database = this.getDatabase();
+      const session = database.data.sessions.find(
+        (candidate) => candidate.id === terminalSessionId,
+      );
+      if (!session) throw new Error("Terminal session not found");
+      persistedDoneAt = doneAt;
+      if ((session.doneAt ?? null) === persistedDoneAt) return;
+      await database.adapter.write({
+        ...database.data,
+        sessions: database.data.sessions.map((record) =>
+          record === session ? { ...record, doneAt: persistedDoneAt } : record,
+        ),
+      });
+      session.doneAt = persistedDoneAt;
+    });
+    return persistedDoneAt;
+  }
+
   async updateSessionThreadId(
     params: UpdateTerminalSessionThreadIdParams,
   ): Promise<void> {

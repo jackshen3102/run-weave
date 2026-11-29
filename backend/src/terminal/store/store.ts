@@ -44,6 +44,7 @@ export interface PersistedTerminalSessionRecord {
   feishuNotificationState?: FeishuNotificationState;
   source?: TerminalSessionSource;
   pinnedAt?: string | null;
+  doneAt?: string | null;
   id: string;
   projectId: string;
   alias?: string | null;
@@ -343,6 +344,7 @@ export interface TerminalSessionStore {
   updateSessionLaunch(params: UpdateTerminalSessionLaunchParams): Promise<void>;
   updateSessionAlias(params: UpdateTerminalSessionAliasParams): Promise<void>;
   setSessionPinned(terminalSessionId: string, pinned: boolean): Promise<string | null>;
+  setSessionDone(terminalSessionId: string, doneAt: string | null): Promise<string | null>;
   updateSessionThreadId(
     params: UpdateTerminalSessionThreadIdParams,
   ): Promise<void>;

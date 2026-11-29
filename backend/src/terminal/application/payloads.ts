@@ -118,6 +118,7 @@ export function toSessionListItem(
     projectId: session.projectId,
     alias: session.alias,
     pinnedAt: session.pinnedAt ?? null,
+    doneAt: session.doneAt ?? null,
     threadId: session.threadId,
     threadProvider: session.threadProvider,
     preview: session.preview,

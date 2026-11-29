@@ -3,7 +3,7 @@ import { ScreenRecordingAnalysisRuntime } from "../screen-recording-analysis/run
 import { ScreenRecordingService } from "../screen-recording/service";
 import { SideChatService } from "../side-chat/service";
 import { SideChatStore } from "../side-chat/store";
-import { observeCodexPane, publishCodexPanelStatus } from "../terminal/application/codex-context-sync";
+import { observeCodexPane } from "../terminal/application/codex-context-sync";
 import { createFeishuNode } from "../feishu/runtime";
 import { createAuthRuntime } from "./auth-runtime";
 import { DevResourcesService } from "../dev-resources/service";
@@ -38,6 +38,10 @@ import { TerminalQuickInputService } from "../terminal/quick-input/service";
 import { loadOrCreateHookToken } from "../terminal/application/hook-token";
 import { createTerminalSnapshotShares } from "./terminal-snapshot-shares";
 import { PtyService } from "../terminal/runtime/pty-service";
+import {
+  createTerminalSessionManagerObserver,
+  registerTerminalDoneInputObserver,
+} from "./terminal-session-observer";
 import { registerTerminalRuntimeRegistry } from "./terminal-runtime";
 import { TerminalRuntimeRegistry } from "../terminal/runtime/registry";
 import { TmuxLifecycleCoordinator } from "../terminal/tmux/lifecycle-coordinator";
@@ -153,89 +157,25 @@ async function assembleRuntimeServices(
   let textAttachmentFiles: TerminalTextAttachmentService | null = null;
   let prWatchOwner: import("../pr-watch/service").PrWatchService | null = null;
   let sideChatService: SideChatService | null = null;
-  const terminalSessionManager = new TerminalSessionManager(terminalSessionStore,
-    {
-      onPanelProgramStatusChanged: (session, panel) => {
-        publishCodexPanelStatus(terminalSessionManager, terminalEventService, session, panel);
-        const status = panel ? panel.oscProgramStatus : session.oscProgramStatus;
-        if (status?.state === "blocked") {
-          const kind = status.kind;
-          const actionKind = kind ?? "agent_prompt";
-          const title = kind === "permission" ? "终端请求权限确认"
-            : kind === "question" ? "终端等你回答"
-              : kind === "auth" ? "终端需要认证" : "Agent 等你确认";
-          const body = kind === "permission" ? "打开 Runweave 回到原终端确认权限。"
-            : kind === "question" ? "打开 Runweave 回到原终端确认选项。"
-              : kind === "auth" ? "打开 Runweave 回到原终端完成认证。"
-                : "打开 Runweave 回到原终端继续处理。";
-          terminalSessionManager.mobilePrompts?.observePrompt({
-            terminalId: session.id,
-            panelId: panel?.id ?? null,
-            source: "osc",
-            actionKind,
-            dedupeKey: `osc:${panel?.id ?? "session"}:${kind ?? "generic"}:${status.observedAt ?? Date.now()}`,
-            title,
-            body,
-            specificity: 200,
-            settleMs: 500,
-          });
-        } else {
-          terminalSessionManager.mobilePrompts?.resolvePrompt(
-            session.id,
-            panel?.id ?? null,
-            status?.state === "working" || status?.state === "done" ? "resolved" : "closed",
-            { onlySource: "osc" },
-          );
-        }
-      },
-      onConversationChanged: (session, panel) => publishCodexPanelStatus(terminalSessionManager, terminalEventService, session, panel),
-      onCompletionAcknowledged: (session) => terminalEventService.record({
-        kind: "completion_acknowledged", terminalSessionId: session.id, projectId: session.projectId,
-        payload: { completionRevision: session.completionRevision, acknowledgedCompletionRevision: session.acknowledgedCompletionRevision },
-      }),
-      onSessionExited: (id) => {
-        prWatchOwner?.remove(id);
-        terminalSessionManager.mobilePrompts?.closeTerminal(id);
-      },
-      onSessionDeleted: async (id) => {
-        prWatchOwner?.remove(id);
-        terminalSessionManager.mobilePrompts?.closeTerminal(id);
-        await Promise.all([textAttachmentFiles?.deleted(id), sideChatService?.deleted(id)]);
-      },
-      onBell: ({ terminalSessionId, projectId, count }) => {
-        terminalEventService.record({
-          kind: "terminal_bell",
-          terminalSessionId,
-          projectId,
-          payload: { count },
-        });
-      },
-      onMetadataChanged: ({
-        terminalSessionId,
-        projectId,
-        session,
-        previous,
-        next,
-      }) => {
-        terminalEventService.record({
-          kind: "terminal_session_metadata_changed",
-          terminalSessionId,
-          projectId,
-          payload: { previous, next },
-        });
-        terminalStateService?.setShellActiveCommand(
-          terminalSessionId,
-          session,
-          {
-            projectId,
-            reason: session.status === "exited" ? "exit" : "metadata",
-          },
-        );
-      },
-    },
+  const terminalSessionManager: TerminalSessionManager = new TerminalSessionManager(
+    terminalSessionStore,
+    createTerminalSessionManagerObserver({
+      getTerminalSessionManager: () => terminalSessionManager,
+      getTerminalStateService: () => terminalStateService,
+      getTextAttachmentFiles: () => textAttachmentFiles,
+      getPrWatchOwner: () => prWatchOwner,
+      getSideChatService: () => sideChatService,
+      terminalEventService,
+    }),
   );
   resources.defer("terminal-session-manager", () =>
     terminalSessionManager.dispose(),
+  );
+  const stopObservingSubmittedInput = registerTerminalDoneInputObserver(
+    terminalSessionManager,
+  );
+  resources.defer("terminal-submitted-input-observer", () =>
+    stopObservingSubmittedInput(),
   );
   const { appServerHistoryGateway, taskHandoffService, taskSupervisionService } = await createTerminalTaskMonitoring(
     storagePaths.browserProfileDir, terminalSessionManager, activityStore, resources,

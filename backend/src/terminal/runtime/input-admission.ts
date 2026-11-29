@@ -28,11 +28,22 @@ interface InputAdmission {
 // WS input targets the selected pane, so the safety boundary is the whole session.
 const admissions = new WeakMap<TerminalSessionRecord, InputAdmission>();
 const inputObservers = new WeakMap<TerminalSessionRecord, () => void>();
+const submittedInputObservers = new Set<(session: TerminalSessionRecord) => void>();
 
 /** Ordinary input relinquishes an external supervisor's automatic write control. */
 export function observeTerminalInput(session: TerminalSessionRecord, observer: () => void): () => void {
   inputObservers.set(session, observer);
   return () => { if (inputObservers.get(session) === observer) inputObservers.delete(session); };
+}
+
+/** Observe submitted human/API inputs across sessions (excludes browse, interrupt and unsent edits). */
+export function observeTerminalSubmittedInput(
+  observer: (session: TerminalSessionRecord) => void,
+): () => void {
+  submittedInputObservers.add(observer);
+  return () => {
+    submittedInputObservers.delete(observer);
+  };
 }
 
 export function terminalInputAdmission(
@@ -80,7 +91,12 @@ function recordInputIntent(session: TerminalSessionRecord, paneId: string | null
   const alreadyPending = admission.pendingUserInput.has(paneId);
   admission.pendingUserInput.add(paneId);
   admission.edits.set(paneId, admission.revision);
-  if (intent.submit) admission.submissions.set(paneId, admission.revision);
+  if (intent.submit) {
+    admission.submissions.set(paneId, admission.revision);
+    for (const observer of submittedInputObservers) {
+      observer(session);
+    }
+  }
   if (!alreadyPending || intent.submit) logger.info("terminal.input.draft-uncertain", {
     terminalSessionId: session.id, paneId, source: intent.source,
     inputVersion: admission.inputVersion, submit: intent.submit === true,

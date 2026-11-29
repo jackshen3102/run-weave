@@ -267,6 +267,34 @@ export function useTerminalWorkspaceEvents({
         });
       }
 
+      const doneBySessionId = new Map<string, string | null>();
+      for (const event of events) {
+        if (event.kind === "terminal_session_done_changed") {
+          doneBySessionId.set(event.terminalSessionId, event.payload.doneAt);
+        }
+      }
+      if (doneBySessionId.size > 0) {
+        updateTerminalSessions(queryClient, scope, (currentSessions) => {
+          let changed = false;
+          const nextSessions = currentSessions.map((session) => {
+            if (!doneBySessionId.has(session.terminalSessionId)) {
+              return session;
+            }
+            const nextDoneAt =
+              doneBySessionId.get(session.terminalSessionId) ?? null;
+            if ((session.doneAt ?? null) === nextDoneAt) {
+              return session;
+            }
+            changed = true;
+            return {
+              ...session,
+              doneAt: nextDoneAt,
+            };
+          });
+          return changed ? nextSessions : currentSessions;
+        });
+      }
+
       if (events.some(isTerminalListInvalidationEvent)) {
         const latestCreatedSession = getLatestCreatedSessionEvent(events);
         if (latestCreatedSession) {

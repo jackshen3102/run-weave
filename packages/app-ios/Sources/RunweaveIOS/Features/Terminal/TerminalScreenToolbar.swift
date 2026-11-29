@@ -42,6 +42,7 @@ extension TerminalScreen {
         canReply: currentTerminal?.terminalState.agent == "codex", reply: openReplyAssistant,
         openDesktop: { remoteDesktop.requestOpen(backendConnectionID: session.connection?.id) },
         supervisionEnabled: supervision.watch?.enabled == true,
+        isDone: presentation.value.doneAt != nil,
         canFork: session.canWrite && currentTerminal?.terminalState.agent == "codex"
           && currentTerminal?.terminalState.state == "agent_idle",
         showingBranchUpdates: $showingBranchUpdates, showingSupervision: $showingSupervision,

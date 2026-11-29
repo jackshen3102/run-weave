@@ -305,14 +305,9 @@ final class AppSession: ObservableObject {
     overviewRevision += 1
     loadingRequest += 1
     loading = false
-    if let index = overview?.sessions.firstIndex(where: { $0.id == id }) {
-      switch change {
-      case .pinned: overview?.sessions[index].pinnedAt = value.pinnedAt
-      case .project: overview?.sessions[index].projectId = value.projectId
-      case .alias:
-        overview?.sessions[index].alias = value.alias
-        if let alias = value.alias { overview?.sessions[index].title = alias }
-      }
+    if var current = overview {
+      HomeOverviewEventPatcher.applyMetadataChange(change, value: value, into: &current)
+      overview = current
     }
     if case .alias = change, terminal?.id == id { terminal?.alias = value.alias }
     if case .project = change, terminal?.id == id { terminal?.projectId = value.projectId }
@@ -543,6 +538,7 @@ final class AppSession: ObservableObject {
     }
     let updates = batch.filter {
       $0.kind == "terminal_state_changed" || $0.kind == "terminal_session_metadata_changed"
+        || $0.kind == "terminal_session_done_changed"
         || $0.kind == "completion" || $0.kind == "completion_acknowledged"
     }
     if loading {

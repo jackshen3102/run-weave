@@ -193,6 +193,47 @@ export function TerminalWorkspaceShell({
       }
     },
   );
+  const setSessionDone = useMemoizedFn(
+    async (
+      terminalSessionId: string,
+      done: boolean,
+    ): Promise<TerminalSessionListItem | null> => {
+      try {
+        const updatedSession = await updateTerminalSession(
+          apiBase,
+          token,
+          terminalSessionId,
+          { done },
+        );
+        setRequestError(null);
+        updateTerminalSessions(queryClient, scope, (currentSessions) =>
+          currentSessions.map((session) =>
+            session.terminalSessionId === terminalSessionId
+              ? updatedSession
+              : session,
+          ),
+        );
+        if (done) {
+          useTerminalWorkspaceStore
+            .getState()
+            .setCompletionMarkers((current) => {
+              if (!(terminalSessionId in current)) return current;
+              const next = { ...current };
+              delete next[terminalSessionId];
+              return next;
+            });
+        }
+        return updatedSession;
+      } catch (error) {
+        if (error instanceof HttpError && error.status === 401) {
+          onAuthExpired?.();
+          return null;
+        }
+        setRequestError(String(error));
+        return null;
+      }
+    },
+  );
   const resizePanel = useMemoizedFn(
     async (
       terminalSessionId: string,
@@ -338,6 +379,9 @@ export function TerminalWorkspaceShell({
             }
             onPanelSplitEnabledChange={(terminalSessionId, enabled) => {
               void setPanelSplitEnabled(terminalSessionId, enabled);
+            }}
+            onToggleSessionDone={(terminalSessionId, done) => {
+              void setSessionDone(terminalSessionId, done);
             }}
             onRequestCreateSession={onRequestCreateSession}
             onMoveSession={sessionCommands.onMove}

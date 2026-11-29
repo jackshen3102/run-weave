@@ -60,6 +60,7 @@ struct HomeTerminal: Codable, Identifiable, Equatable {
   var projectId: String
   var alias: String?
   var pinnedAt: String?
+  var doneAt: String? = nil
   var title: String
   var subtitle: String
   var conversationKey: String?
@@ -78,6 +79,7 @@ struct HomeTerminal: Codable, Identifiable, Equatable {
   var acknowledgedCompletionRevision: Int?
   let lastActivityAt: String
   var id: String { terminalSessionId }
+  var isDone: Bool { doneAt != nil }
   var hasUnreadCompletion: Bool {
     (completionRevision ?? 0) > (acknowledgedCompletionRevision ?? 0)
   }
@@ -197,6 +199,9 @@ struct UpdatedTerminal: Decodable {
   let projectId: String
   let alias: String?
   let pinnedAt: String?
+  let doneAt: String?
+  let completionRevision: Int?
+  let acknowledgedCompletionRevision: Int?
 }
 
 struct TerminalCompletionAcknowledgement: Decodable {
@@ -207,12 +212,14 @@ struct TerminalCompletionAcknowledgement: Decodable {
 
 enum TerminalMetadataChange {
   case pinned(Bool)
+  case done(Bool)
   case alias(String?)
   case project(String)
 
   var body: [String: Any] {
     switch self {
     case .pinned(let value): return ["pinned": value]
+    case .done(let value): return ["done": value]
     case .alias(let value): return ["alias": value as Any? ?? NSNull()]
     case .project(let value): return ["projectId": value]
     }

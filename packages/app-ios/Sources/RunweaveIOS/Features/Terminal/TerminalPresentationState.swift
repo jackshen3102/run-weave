@@ -15,6 +15,7 @@ struct TerminalPresentationSnapshot: Equatable {
   let turnID: String?
   let completionRevision: Int?
   let acknowledgedRevision: Int?
+  let doneAt: String?
   let draft: TerminalDraftStore.Snapshot
   let metadataWriting: Bool
   let acknowledging: Bool
@@ -29,6 +30,7 @@ struct TerminalPresentationSnapshot: Equatable {
     turnID = terminal?.conversationPreview?.turnId
     completionRevision = terminal?.completionRevision
     acknowledgedRevision = terminal?.acknowledgedCompletionRevision
+    doneAt = terminal?.doneAt
     self.draft = draft
     metadataWriting = record.metadataWriting; acknowledging = record.acknowledging; bell = record.bell
   }

@@ -5,6 +5,7 @@ enum TerminalOverviewEvents {
   ])
   static let refresh = structural.union([
     "completion", "completion_acknowledged", "terminal_state_changed", "terminal_session_metadata_changed",
+    "terminal_session_done_changed",
     "terminal_panel_created", "terminal_panel_updated", "terminal_panel_deleted", "terminal_panel_focused",
   ])
 }

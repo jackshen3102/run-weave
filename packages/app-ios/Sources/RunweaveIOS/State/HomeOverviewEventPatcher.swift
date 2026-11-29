@@ -55,6 +55,29 @@ enum HomeOverviewEventPatcher {
     return needsOverviewReload
   }
 
+  static func applyMetadataChange(
+    _ change: TerminalMetadataChange, value: UpdatedTerminal, into overview: inout HomeOverview
+  ) {
+    guard let index = overview.sessions.firstIndex(where: { $0.id == value.terminalSessionId }) else { return }
+    switch change {
+    case .pinned: overview.sessions[index].pinnedAt = value.pinnedAt
+    case .done:
+      overview.sessions[index].doneAt = value.doneAt
+      if let revision = value.acknowledgedCompletionRevision {
+        overview.sessions[index].acknowledgedCompletionRevision = max(
+          overview.sessions[index].acknowledgedCompletionRevision ?? 0, revision)
+      }
+      if let completion = value.completionRevision {
+        overview.sessions[index].completionRevision = max(
+          overview.sessions[index].completionRevision ?? 0, completion)
+      }
+    case .project: overview.sessions[index].projectId = value.projectId
+    case .alias:
+      overview.sessions[index].alias = value.alias
+      if let alias = value.alias { overview.sessions[index].title = alias }
+    }
+  }
+
   static func patch(_ batch: [TerminalEvent], into overview: inout HomeOverview) {
     for event in batch {
       guard let id = event.terminalSessionId,
@@ -71,6 +94,10 @@ enum HomeOverviewEventPatcher {
         if let completion = event.payload.completionRevision {
           overview.sessions[index].completionRevision = max(overview.sessions[index].completionRevision ?? 0, completion)
         }
+        continue
+      }
+      if event.kind == "terminal_session_done_changed" {
+        overview.sessions[index].doneAt = event.payload.doneAt
         continue
       }
       guard let next = event.payload.next else { continue }

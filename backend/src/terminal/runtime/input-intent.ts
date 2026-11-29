@@ -17,5 +17,9 @@ export function rawTerminalInputIntent(data: string): TerminalInputIntent {
     return { kind: "browse", source: "terminal-report" };
   if (data === "\x1b" || data === "\x03")
     return { kind: "interrupt", source: "interrupt-key" };
-  return { kind: "edit", source: "raw-input", submit: data === "\r" || data === "\n" };
+  const isSubmittedRawInput =
+    data === "\r" ||
+    data === "\n" ||
+    (!data.includes("\x1b") && /[\r\n]/.test(data));
+  return { kind: "edit", source: "raw-input", submit: isSubmittedRawInput };
 }
