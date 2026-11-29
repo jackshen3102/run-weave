@@ -53,7 +53,7 @@ export class TmuxPaneService extends TmuxSessionService {
           `#{${TMUX_AGENT_PREPARE_COMMAND_OPTION}}`, `#{${TMUX_AGENT_PREPARE_EXIT_OPTION}}`,
           "#{pane_current_command}", "#{pane_active}",
           "#{pane_left}", "#{pane_top}", "#{pane_width}", "#{pane_height}",
-          "#{window_width}", "#{window_height}",
+          "#{window_width}", "#{window_height}", "#{pane_dead}",
         ].join(TMUX_METADATA_FIELD_SEPARATOR),
       ],
       target,
@@ -62,21 +62,24 @@ export class TmuxPaneService extends TmuxSessionService {
       .split(/\r?\n/)
       .map((line) => line.trimEnd())
       .filter(Boolean)
-      .map((line) => {
+      .flatMap((line) => {
         const [
           paneId = "", rawPaneIndex = "0", rawCwd = "", rawMissingCwd = "", rawFallbackCwd = "",
           rawRunweaveCommand = "", rawRunweavePanelId = "",
           rawAgentPrepareCommand = "", rawAgentPrepareExit = "",
           rawCommand = "", rawActive = "0",
           rawPaneLeft = "0", rawPaneTop = "0", rawPaneWidth = "0", rawPaneHeight = "0",
-          rawWindowWidth = "0", rawWindowHeight = "0",
+          rawWindowWidth = "0", rawWindowHeight = "0", rawPaneDead = "0",
         ] = line.split(TMUX_METADATA_FIELD_SEPARATOR);
+        if (!paneId.startsWith("%") || rawPaneDead.trim() === "1") {
+          return [];
+        }
         const liveCwd = rawCwd.trim();
         const missingCwd = rawMissingCwd.trim() || null;
         const fallbackCwd = rawFallbackCwd.trim() || null;
         const cwd = missingCwd && fallbackCwd && liveCwd === fallbackCwd ? missingCwd : liveCwd;
         const activeCommand = resolvePaneActiveCommand(rawRunweaveCommand, rawCommand);
-        return {
+        return [{
           paneId,
           runweavePanelId: rawRunweavePanelId.trim() || null,
           agentPrepareCommand: rawAgentPrepareCommand.trim() || null,
@@ -96,9 +99,8 @@ export class TmuxPaneService extends TmuxSessionService {
           paneHeight: parseNonNegativeInteger(rawPaneHeight),
           windowWidth: parseNonNegativeInteger(rawWindowWidth),
           windowHeight: parseNonNegativeInteger(rawWindowHeight),
-        };
-      })
-      .filter((pane) => pane.paneId.startsWith("%") && pane.cwd);
+        }];
+      });
   }
 
   async splitPane(
