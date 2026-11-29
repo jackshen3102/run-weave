@@ -15,6 +15,7 @@ final class HomeViewState: ObservableObject {
     let displayStatus: String
     let unread: Bool
     let pinnedAt: String?
+    let doneAt: String?
   }
   private struct Group: Equatable {
     let project: TerminalProject
@@ -78,7 +79,8 @@ final class HomeViewState: ObservableObject {
       members: (overview?.sessions ?? []).map {
         Member(id: $0.id, projectID: $0.projectId, cwd: $0.cwd, conversationKey: $0.conversationKey,
           state: $0.terminalState, programStatus: $0.programStatus, status: $0.status,
-          displayStatus: $0.displayStatus, unread: $0.hasUnreadCompletion, pinnedAt: $0.pinnedAt)
+          displayStatus: $0.displayStatus, unread: $0.hasUnreadCompletion, pinnedAt: $0.pinnedAt,
+          doneAt: $0.doneAt)
       },
       attentionSlots: session.attentionSnapshot?.slots ?? [],
       order: session.attentionRetention.orderedIDs,

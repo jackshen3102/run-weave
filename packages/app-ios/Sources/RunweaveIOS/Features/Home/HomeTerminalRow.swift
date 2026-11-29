@@ -61,6 +61,8 @@ struct HomeTerminalRow: View, Equatable {
   }
   private var pinned: Bool { terminal.pinnedAt != nil }
   private var pinLabel: String { pinned ? "取消置顶" : "置顶" }
+  private var isDone: Bool { terminal.doneAt != nil }
+  private var doneLabel: String { isDone ? "取消已完成" : "标记已完成" }
   private var hasConversation: Bool { terminal.conversationKey != nil || terminal.terminalState.agent != nil }
   private var previewStatus: String {
     guard session.health.status == .online else { return "离线，预览暂停更新" }
@@ -82,6 +84,13 @@ struct HomeTerminalRow: View, Equatable {
     }
   }
 
+  private func setDone() {
+    Task {
+      guard session.connection?.scope == connectionScope, let current = record.snapshot.terminal else { return }
+      try? await session.updateTerminal(current.id, change: .done(current.doneAt == nil))
+    }
+  }
+
   var body: some View {
     ZStack {
       Button {
@@ -93,7 +102,15 @@ struct HomeTerminalRow: View, Equatable {
       } label: {
         VStack(alignment: .leading, spacing: 4) {
           HStack {
-            Text(terminal.title).font(.headline).foregroundColor(.primary).lineLimit(1)
+            if isDone {
+              Image(systemName: "checkmark.circle.fill")
+                .font(.caption)
+                .foregroundColor(.green)
+                .accessibilityLabel("已标记完成")
+            }
+            Text(terminal.title).font(.headline)
+              .foregroundColor(isDone ? .secondary : .primary)
+              .lineLimit(1)
               .layoutPriority(1)
             TerminalAttentionBadge(
               unread: terminal.hasUnreadCompletion, bell: state.value.bell,
@@ -140,7 +157,7 @@ struct HomeTerminalRow: View, Equatable {
           } else {
             Text(terminal.subtitle).lineLimit(1).font(.caption).foregroundColor(.secondary)
           }
-        }.padding(.vertical, 4).contentShape(Rectangle())
+        }.padding(.vertical, 4).opacity(isDone ? 0.68 : 1.0).contentShape(Rectangle())
       }
       .buttonStyle(.plain)
     }
@@ -163,7 +180,19 @@ struct HomeTerminalRow: View, Equatable {
       Button(action: setPinned) { Label(pinLabel, systemImage: pinned ? "pin.slash" : "pin") }
         .tint(.orange).disabled(!session.canEditTerminal(terminal.id))
     }
+    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+      Button(action: setDone) {
+        Label(doneLabel, systemImage: isDone ? "arrow.uturn.backward.circle" : "checkmark.circle")
+      }
+      .tint(.green)
+      .disabled(!session.canEditTerminal(terminal.id))
+    }
     .contextMenu {
+      Button(action: setDone) {
+        Label(doneLabel, systemImage: isDone ? "checkmark.circle.fill" : "checkmark.circle")
+      }
+      .disabled(!session.canEditTerminal(terminal.id))
+      .accessibilityIdentifier("terminal-toggle-done")
       Button { handoff = true } label: { Label("换 Agent / 交接…", systemImage: "arrow.left.arrow.right") }
         .disabled(!session.canEditTerminal(terminal.id))
       Button {

@@ -110,6 +110,8 @@ export interface TerminalSessionListItem {
   source?: TerminalSessionSource;
   /** Backend-generated UTC timestamp; missing/null means unpinned. */
   pinnedAt?: string | null;
+  /** Backend-generated UTC timestamp when manually marked done; cleared on new submitted input or agent turn start. Missing/null means not marked done. */
+  doneAt?: string | null;
   terminalSessionId: string;
   projectId: string;
   alias?: string | null;
@@ -201,6 +203,7 @@ export interface UpdateTerminalSessionRequest {
   /** Move to an existing primary project; preserves cwd, process and panels. Send alone. */
   projectId?: string;
   pinned?: boolean;
+  done?: boolean;
   alias?: string | null;
   panelSplitEnabled?: boolean;
   acknowledgedCompletionRevision?: number;

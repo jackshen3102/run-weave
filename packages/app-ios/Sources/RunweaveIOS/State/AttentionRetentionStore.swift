@@ -56,6 +56,16 @@ final class AttentionRetentionStore: ObservableObject {
       changed = true
     }
     for terminal in next.sessions {
+      if terminal.doneAt != nil {
+        let revision = max(
+          terminal.acknowledgedCompletionRevision ?? 0,
+          entries[terminal.id]?.acknowledgedRevision ?? 0)
+        if entries[terminal.id]?.until != nil || revision > (entries[terminal.id]?.acknowledgedRevision ?? 0) {
+          entries[terminal.id] = Entry(acknowledgedRevision: revision, until: nil)
+          changed = true
+        }
+        continue
+      }
       guard let prior = old[terminal.id], prior.hasUnreadCompletion,
         !terminal.hasUnreadCompletion else { continue }
       let revision = terminal.acknowledgedCompletionRevision ?? 0

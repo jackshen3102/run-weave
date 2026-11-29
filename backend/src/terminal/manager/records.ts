@@ -53,6 +53,7 @@ export interface TerminalSessionRecord {
   feishuNotificationState?: FeishuNotificationState;
   source?: TerminalSessionSource;
   pinnedAt?: string | null;
+  doneAt?: string | null;
   id: string;
   projectId: string;
   alias: string | null;
@@ -201,6 +202,7 @@ export function buildSessionRecord(
     projectId: persisted.projectId,
     alias: persisted.alias ?? null,
     pinnedAt: persisted.pinnedAt ?? null,
+    doneAt: persisted.doneAt ?? null,
     threadId: persisted.threadId,
     pi: persisted.pi,
     agy: persisted.agy,
@@ -289,6 +291,7 @@ export function toPersistedSession(
     projectId: session.projectId,
     alias: session.alias,
     pinnedAt: session.pinnedAt ?? null,
+    doneAt: session.doneAt ?? null,
     threadId: session.threadId,
     threadProvider: session.threadProvider,
     pi: session.pi,

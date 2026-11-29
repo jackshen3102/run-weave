@@ -41,6 +41,10 @@ export interface TerminalSessionMetadataChangedEventPayload {
   next: TerminalSessionMetadataSnapshot;
 }
 
+export interface TerminalSessionDoneChangedEventPayload {
+  doneAt: string | null;
+}
+
 export interface TerminalNotificationEventPayload {
   level: "info" | "success" | "warning" | "error";
   title: string;
@@ -118,6 +122,7 @@ export type TerminalEventKind =
   | "terminal_bell"
   | "completion_acknowledged"
   | "terminal_session_metadata_changed"
+  | "terminal_session_done_changed"
   | "terminal_notification"
   | "terminal_panel_created"
   | "terminal_panel_updated"
@@ -165,6 +170,12 @@ export type TerminalEventEnvelope =
       terminalSessionId: string;
       projectId: string;
       payload: TerminalSessionMetadataChangedEventPayload;
+    })
+  | (TerminalEventEnvelopeBase & {
+      kind: "terminal_session_done_changed";
+      terminalSessionId: string;
+      projectId: string | null;
+      payload: TerminalSessionDoneChangedEventPayload;
     })
   | (TerminalEventEnvelopeBase & {
       kind: "terminal_notification";

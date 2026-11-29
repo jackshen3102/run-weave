@@ -163,6 +163,14 @@ export function TerminalTabStateCard({
         <span className="truncate text-slate-200">
           {formatActivityTime(session.lastActivityAt)}
         </span>
+        {session.doneAt ? (
+          <>
+            <span className="text-slate-500">Status</span>
+            <span className="truncate text-emerald-400">
+              已完成 · {formatActivityTime(session.doneAt)}
+            </span>
+          </>
+        ) : null}
       </div>
     </div>
   );

@@ -23,6 +23,7 @@ interface TerminalSessionTabStripProps {
     terminalSessionId: string,
     enabled: boolean,
   ) => void;
+  onToggleSessionDone: (terminalSessionId: string, done: boolean) => void;
   onRequestCreateSession: () => void;
   onMoveSession: (terminalSessionId: string, projectId: string) => Promise<void>;
 }
@@ -36,6 +37,7 @@ export function TerminalSessionTabStrip({
   onRequestCloseSession,
   onRequestEditAlias,
   onPanelSplitEnabledChange,
+  onToggleSessionDone,
   onRequestCreateSession,
   onMoveSession,
 }: TerminalSessionTabStripProps) {
@@ -84,6 +86,9 @@ export function TerminalSessionTabStrip({
                 onMoveSession={onMoveSession}
                 onPanelSplitEnabledChange={(enabled) => {
                   onPanelSplitEnabledChange(session.terminalSessionId, enabled);
+                }}
+                onToggleDone={(done) => {
+                  onToggleSessionDone(session.terminalSessionId, done);
                 }}
               />
             );

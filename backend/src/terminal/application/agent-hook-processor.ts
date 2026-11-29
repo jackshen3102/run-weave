@@ -573,6 +573,7 @@ async function processTerminalAgentHookUnlocked(
       session.id,
       session.completionRevision,
     );
+    await options.terminalSessionManager.setSessionDone(session.id, false);
   }
   return {
     status: "recorded",

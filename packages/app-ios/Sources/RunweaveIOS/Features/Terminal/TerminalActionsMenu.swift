@@ -24,6 +24,7 @@ struct TerminalActionsMenu: View, Equatable {
   let reply: () -> Void
   let openDesktop: () -> Void
   let supervisionEnabled: Bool
+  let isDone: Bool
   let canFork: Bool
   @Binding var showingBranchUpdates: Bool
   @Binding var showingSupervision: Bool
@@ -40,6 +41,7 @@ struct TerminalActionsMenu: View, Equatable {
       && lhs.canReconnect == rhs.canReconnect && lhs.canDelete == rhs.canDelete
       && lhs.canShare == rhs.canShare && lhs.sharing == rhs.sharing
       && lhs.supervisionEnabled == rhs.supervisionEnabled
+      && lhs.isDone == rhs.isDone
       && lhs.canReview == rhs.canReview
       && lhs.reviewAgain == rhs.reviewAgain
       && lhs.reviewProfiles == rhs.reviewProfiles
@@ -49,6 +51,16 @@ struct TerminalActionsMenu: View, Equatable {
 
   var body: some View {
     Menu {
+      Button {
+        Task {
+          do { try await session.updateTerminal(terminalID, change: .done(!isDone)) }
+          catch { if !(error is CancellationError) { session.error = displayError(error) } }
+        }
+      } label: {
+        Label(isDone ? "取消已完成" : "标记已完成", systemImage: isDone ? "checkmark.circle.fill" : "checkmark.circle")
+      }
+      .disabled(!session.canEditTerminal(terminalID))
+      .accessibilityIdentifier("terminal-menu-toggle-done")
       Button { handoff = true } label: { Label("换 Agent / 交接…", systemImage: "arrow.left.arrow.right") }
         .disabled(!session.canEditTerminal(terminalID))
         .accessibilityIdentifier("terminal-menu-handoff")

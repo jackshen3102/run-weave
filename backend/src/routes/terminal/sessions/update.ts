@@ -70,6 +70,10 @@ export function registerTerminalSessionUpdateRoute(
         updatedSession =
           (await terminalSessionManager.setSessionPinned(session.id, parsed.data.pinned)) ?? updatedSession;
       }
+      if (parsed.data.done !== undefined) {
+        updatedSession =
+          (await terminalSessionManager.setSessionDone(session.id, parsed.data.done)) ?? updatedSession;
+      }
       if (parsed.data.panelSplitEnabled !== undefined) {
         const runningPanelCount = terminalSessionManager
           .listPanels(session.id)
