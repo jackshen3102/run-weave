@@ -297,12 +297,9 @@ def prepare(c, config_path, start, end):
             transport = c.get("transport", "browser")
             if transport == "app-usage":
                 result = app_usage.collect(c, options)
-            elif transport == "http":
-                write(path / "http-binding.json", {"machine": c["machine"], "profile": c["profile"], "transport": "http", "scheduledRunId": os.environ.get("RUNWEAVE_SCHEDULED_TASK_RUN_ID")})
-                result = zhihu_http.collect(c, options)
-            elif transport == "youtube-http":
-                write(path / "http-binding.json", {"machine": c["machine"], "profile": c["profile"], "transport": "youtube-http", "scheduledRunId": os.environ.get("RUNWEAVE_SCHEDULED_TASK_RUN_ID")})
-                result = youtube_http.collect(c, options)
+            elif transport in ("http", "youtube-http"):
+                write(path / "http-binding.json", {"machine": c["machine"], "profile": c["profile"], "transport": transport, "scheduledRunId": os.environ.get("RUNWEAVE_SCHEDULED_TASK_RUN_ID")})
+                result = zhihu_http.collect(c, options) if transport == "http" else youtube_http.collect(c, options)
             elif transport == "youtube-browser":
                 yt_policy = youtube_http.merge_youtube_policy(c)
                 raw_bundle = browser_read(c, {**options, "enableMyActivityTimestamps": yt_policy["enableMyActivityTimestamps"]}, path, script_name="youtube-read.js")
