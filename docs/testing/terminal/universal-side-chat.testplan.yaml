@@ -1,7 +1,7 @@
 version: 1
 name: 通用独立旁聊与统一上下文投影验收
 description: >
-  对应 docs/plans/2026-11-28-universal-side-chat-and-inject-back.md 的待实现验收合同，不表示能力已上线或已通过验收。
+  通用独立旁聊与结论回注的待实现验收合同，不表示能力已上线或已通过验收。
   验证跨 CLI（AGY / Claude Code / Codex / Pi）统一的动作骨架上下文投影、48 KiB 分区预算裁剪、双轨只读沙箱执行器（含 AGY 常驻与降级恢复）、
   手动增量同步以及结论「带回主终端」闭环，同时保证既有 Codex 原生 thread/fork 路径零退化。
   每条用例使用自有隔离 Backend、临时项目与测试会话，不操作用户工作终端；浏览器操作使用 $toolkit:playwright-cli，原生 iOS 使用 $toolkit:agent-device。

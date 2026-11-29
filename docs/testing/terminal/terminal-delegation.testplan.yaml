@@ -1,7 +1,7 @@
 version: 1
 name: 以 AGY 为主力的终端内跨 CLI 委派与父子谱系验收
 description: >
-  对应 docs/plans/2026-11-28-agy-terminal-delegation-and-lineage.md 的待实现验收合同，不表示能力已上线或已通过验收。
+  终端内跨 CLI 子 Agent 委派与父子谱系的待实现验收合同，不表示能力已上线或已通过验收。
   验证 AGY 会话级极简委派 MCP 与 rw CLI 通用入口、优先复用 Worktree 槽位、落盘下游任务单与三段式客观证据回执、
   Pending Inbox 可控回传、Attention 父子冒泡、防套娃与并发护栏、人工接管隔离，以及桌面与原生 iOS 父子谱系展示。
   每条用例使用自有隔离 Backend、临时仓库与测试终端，不操作用户工作终端；浏览器操作使用 $toolkit:playwright-cli，原生 iOS 使用 $toolkit:agent-device。
