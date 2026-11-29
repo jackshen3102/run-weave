@@ -192,16 +192,10 @@ def browser_read(c, options, folder, script_name="zhihu-read.js"):
         command(cli + ["detach"])
 
 
-def authorize_http(c):
-    transport = c.get("transport")
-    require(transport in ("http", "youtube-http") and not os.environ.get("RUNWEAVE_SCHEDULED_TASK_RUN_ID"), "INTERACTIVE_HTTP_AUTHORIZATION_REQUIRED")
-    path = Path(c["sessionFile"])
-    directory(path.parent)
-    if path.exists() or path.is_symlink():
-        suiji.private_read(path)
-    resolution = json.loads(command([os.environ.get("RUNWEAVE_CLI_BIN", "rw"), "browser", "profile", "resolve", "--profile", c["profile"].split("-")[-1], "--group-id", c["group"], "--json"]))
-    require(resolution.get("profileId") == c["profile"] and resolution.get("browserGroupId") == c["group"], "BROWSER_BINDING_CHANGED")
-    cli = ["pnpm", "exec", "playwright", "cli", "-s=browse-http-auth-" + c["connectionId"]]
+def _extract_browser_auth(transport, profile, group, session_tag):
+    resolution = json.loads(command([os.environ.get("RUNWEAVE_CLI_BIN", "rw"), "browser", "profile", "resolve", "--profile", profile.split("-")[-1], "--group-id", group, "--json"]))
+    require(resolution.get("profileId") == profile and resolution.get("browserGroupId") == group, "BROWSER_BINDING_CHANGED")
+    cli = ["pnpm", "exec", "playwright", "cli", "-s=" + session_tag]
     command(cli + ["attach", "--cdp=" + resolution["cdpEndpoint"]])
     try:
         if transport == "youtube-http":
@@ -226,18 +220,95 @@ def authorize_http(c):
         auth = json.JSONDecoder().raw_decode(output.split("### Result\n", 1)[1])[0]
         if transport == "youtube-http":
             auth["cookies"] = [cookie for cookie in auth["cookies"] if cookie.get("domain", "").lstrip(".").lower() in youtube_http.ALLOWED_COOKIE_DOMAINS]
-            auth.update(schemaVersion=1, **{k: c[k] for k in ("machine", "profile", "externalAccountId")})
-            session = youtube_http.Session(auth, c)
-            require(session.identity() == c["externalAccountId"], "ACCOUNT_CHANGED")
-            auth = session.auth
         else:
             auth["cookies"] = [cookie for cookie in auth["cookies"] if cookie.get("domain", "").lstrip(".") in ("zhihu.com", "www.zhihu.com", "api.zhihu.com", "zhuanlan.zhihu.com")]
-            auth.update(schemaVersion=1, **{k: c[k] for k in ("machine", "profile", "externalAccountId")})
-            require(zhihu_http.Session(auth, c).identity() == c["externalAccountId"], "ACCOUNT_CHANGED")
-        write(path, auth)
-        return {"authorized": True, "transport": transport, "sessionFile": str(path), "accountHash": hashlib.sha256(c["externalAccountId"].encode()).hexdigest()[:12]}
+        return auth
     finally:
         command(cli + ["detach"])
+
+
+def authorize_http(c):
+    transport = c.get("transport")
+    require(transport in ("http", "youtube-http") and not os.environ.get("RUNWEAVE_SCHEDULED_TASK_RUN_ID"), "INTERACTIVE_HTTP_AUTHORIZATION_REQUIRED")
+    path = Path(c["sessionFile"])
+    directory(path.parent)
+    if path.exists() or path.is_symlink():
+        suiji.private_read(path)
+    auth = _extract_browser_auth(transport, c["profile"], c["group"], "browse-http-auth-" + c["connectionId"])
+    auth.update(schemaVersion=1, **{k: c[k] for k in ("machine", "profile", "externalAccountId")})
+    if transport == "youtube-http":
+        session = youtube_http.Session(auth, c)
+        require(session.identity() == c["externalAccountId"], "ACCOUNT_CHANGED")
+        auth = session.auth
+    else:
+        require(zhihu_http.Session(auth, c).identity() == c["externalAccountId"], "ACCOUNT_CHANGED")
+    write(path, auth)
+    return {"authorized": True, "transport": transport, "sessionFile": str(path), "accountHash": hashlib.sha256(c["externalAccountId"].encode()).hexdigest()[:12]}
+
+
+def register_connection(args):
+    require(not os.environ.get("RUNWEAVE_SCHEDULED_TASK_RUN_ID"), "INTERACTIVE_HTTP_AUTHORIZATION_REQUIRED")
+    provider = args.provider
+    require(provider in ("youtube", "zhihu"), "INVALID_PROVIDER")
+    transport = args.transport or ("youtube-http" if provider == "youtube" else "http")
+    require((provider == "youtube" and transport in ("youtube-http", "youtube-browser")) or (provider == "zhihu" and transport in ("http", "browser")), "INVALID_TRANSPORT")
+    require(args.profile in ("profile-1", "profile-2", "profile-3") and all(isinstance(v, str) and v.strip() for v in (args.group, args.config, args.suiji_config, args.token_file)), "INVALID_REGISTER_ARGS")
+    suiji_cfg = read(args.suiji_config)
+    require(suiji_cfg.get("mcpPath") == "/mcp/browse", "WRONG_SUIJI_MCP_DOMAIN")
+    cli, info = suiji.connect(suiji_cfg, args.token_file)
+    require(info.get("features", {}).get("browse"), "BROWSE_SERVICE_UNAVAILABLE")
+    machine = socket.gethostname()
+    auth = None
+    ext_id = args.external_account_id
+    if not ext_id:
+        probe_transport = "youtube-http" if provider == "youtube" else "http"
+        auth = _extract_browser_auth(probe_transport, args.profile, args.group, "browse-register-" + provider)
+        probe = {"machine": machine, "profile": args.profile, "externalAccountId": "pending"}
+        auth.update(schemaVersion=1, **probe)
+        if provider == "youtube":
+            session = youtube_http.Session(auth, probe)
+            ext_id = session.identity()
+            auth = session.auth
+        else:
+            ext_id = zhihu_http.Session(auth, probe).identity()
+        auth["externalAccountId"] = ext_id
+    existing = cli.call("list_browse_connections", {}).get("items", [])
+    matched = next((item for item in existing if item.get("provider") == provider and item.get("state") == "active" and item.get("externalAccountId") == ext_id and item.get("machine") == machine and item.get("profile") == args.profile and item.get("group") == args.group), None)
+    reused = matched is not None
+    if not matched:
+        created = cli.call("create_browse_connection", {"idempotencyKey": str(uuid.uuid4()), "input": {"provider": provider, "externalAccountId": ext_id, "machine": machine, "profile": args.profile, "group": args.group}})
+        matched = created.get("connection", created) if isinstance(created, dict) else created
+    conn_id = matched["id"]
+    cfg_path = Path(args.config).expanduser()
+    require(cfg_path.is_absolute(), "ABSOLUTE_PATH_REQUIRED")
+    directory(cfg_path.parent)
+    if cfg_path.exists() or cfg_path.is_symlink():
+        suiji.private_read(cfg_path)
+    state_dir = Path(args.state_dir).expanduser() if args.state_dir else (cfg_path.parent / (provider + "-state"))
+    directory(state_dir)
+    effective_from = args.effective_from or dt.datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    cfg = {
+        "schemaVersion": 1, "timeZone": "Asia/Shanghai", "serverId": info["serverId"], "ownerId": info["ownerId"],
+        "connectionId": conn_id, "externalAccountId": ext_id, "machine": machine, "profile": args.profile, "group": args.group,
+        "stateDir": str(state_dir), "suijiConfig": str(Path(args.suiji_config).expanduser().resolve()), "tokenFile": str(Path(args.token_file).expanduser().resolve()),
+        "transport": transport, "provider": provider, "effectiveFrom": effective_from,
+    }
+    session_file = None
+    if transport in ("http", "youtube-http"):
+        session_path = Path(args.session_file).expanduser() if args.session_file else (cfg_path.parent / (provider + "-http-session.json"))
+        require(session_path.is_absolute(), "ABSOLUTE_PATH_REQUIRED")
+        directory(session_path.parent)
+        if session_path.exists() or session_path.is_symlink():
+            suiji.private_read(session_path)
+        cfg["sessionFile"] = str(session_path)
+        session_file = str(session_path)
+        if auth is not None:
+            write(session_path, auth)
+    if provider == "youtube":
+        cfg["youtube"] = {"enableMyActivityTimestamps": True, "minProgressPercent": 10, "maxDailyEnrichVideos": 5, "maxDailyAudioMinutes": 180, "maxSingleVideoMinutes": 90}
+    write(cfg_path, cfg)
+    config(str(cfg_path))
+    return {"registered": True, "reused": reused, "provider": provider, "connectionId": conn_id, "config": str(cfg_path), "sessionFile": session_file, "authorized": auth is not None and session_file is not None, "accountHash": hashlib.sha256(ext_id.encode()).hexdigest()[:12]}
 
 
 def client(c):
@@ -450,10 +521,12 @@ def publish_digest(path, input_path):
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["authorize-http", "prepare", "enrich-prepare", "enrich-acquire", "enrich-apply", "import", "reconcile", "read", "publish-digest"])
-    for name in ("config", "from", "to", "batch", "date", "input", "selection"):
+    parser.add_argument("command", choices=["register-connection", "authorize-http", "prepare", "enrich-prepare", "enrich-acquire", "enrich-apply", "import", "reconcile", "read", "publish-digest"])
+    for name in ("config", "from", "to", "batch", "date", "input", "selection", "provider", "transport", "profile", "group", "suiji-config", "token-file", "state-dir", "session-file", "external-account-id", "effective-from"):
         parser.add_argument("--" + name)
     args = parser.parse_args()
+    if args.command == "register-connection":
+        return register_connection(args)
     if args.command == "enrich-prepare":
         return enrich_prepare(args.batch)
     if args.command == "enrich-acquire":

@@ -25,8 +25,19 @@ YouTube 观看记录通过私有本机配置接入随记「浏览」模块，沿
 
 ## 交互授权与传输约束
 
-1. 管理员先通过随记服务的 `POST /api/suiji/v1/browse/connections` 建立 `provider: "youtube"` 连接绑定；更换 Google 账号须新建连接。
-2. 首次授权或登录失效后，仅在非定时交互终端中由用户确认执行：
+1. 在非定时交互终端通过现有 `/mcp/browse` 凭据注册 `provider: "youtube"` 连接并生成私有 0600 配置与会话（复用已激活同绑定连接，无需随记账号密码；更换 Google 账号须新建连接）：
+
+```bash
+python3 <skill-dir>/scripts/browse_job.py register-connection \
+  --provider youtube \
+  --suiji-config <private-suiji-browse-config> \
+  --token-file <private-suiji-browse-token-file> \
+  --profile profile-1 \
+  --group <browser-group-id> \
+  --config <private-youtube-http-config>
+```
+
+2. 后续登录失效需要重新导出本机会话时，仅在非定时交互终端中由用户确认执行：
 
 ```bash
 python3 <skill-dir>/scripts/browse_job.py authorize-http --config <private-youtube-http-config>

@@ -8688,6 +8688,14 @@
   {
     "file": "plugins/toolkit/skills/browse-record/scripts/browse_job.py",
     "kind": "native-or-shell",
+    "expression": "require(not os.environ.get(\"RUNWEAVE_SCHEDULED_TASK_RUN_ID\"), \"INTERACTIVE_HTTP_AUTHORIZATION_REQUIRED\")",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "检查 Backend 注入的运行身份，禁止后台定时任务执行需要用户明确授权的连接注册与本机会话导出。"
+  },
+  {
+    "file": "plugins/toolkit/skills/browse-record/scripts/browse_job.py",
+    "kind": "native-or-shell",
     "expression": "require(transport in (\"http\", \"youtube-http\") and not os.environ.get(\"RUNWEAVE_SCHEDULED_TASK_RUN_ID\"), \"INTERACTIVE_HTTP_AUTHORIZATION_REQUIRED\")",
     "count": 1,
     "category": "runtime-context",
@@ -8696,7 +8704,7 @@
   {
     "file": "plugins/toolkit/skills/browse-record/scripts/browse_job.py",
     "kind": "native-or-shell",
-    "expression": "resolution = json.loads(command([os.environ.get(\"RUNWEAVE_CLI_BIN\", \"rw\"), \"browser\", \"profile\", \"resolve\", \"--profile\", c[\"profile\"].split(\"-\")[-1], \"--group-id\", c[\"group\"], \"--json\"]))",
+    "expression": "resolution = json.loads(command([os.environ.get(\"RUNWEAVE_CLI_BIN\", \"rw\"), \"browser\", \"profile\", \"resolve\", \"--profile\", profile.split(\"-\")[-1], \"--group-id\", group, \"--json\"]))",
     "count": 1,
     "category": "runtime-context",
     "reason": "从运行上下文取得当前实例 rw 可执行入口，解析显式授权的原 Profile 和 Group，不读取其他实例身份。"
