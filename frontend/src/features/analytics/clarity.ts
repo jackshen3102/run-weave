@@ -7,6 +7,8 @@ type ClarityQueue = ((...args: unknown[]) => unknown) & { q?: unknown[][]; v?: s
 
 const SCRIPT_ID = "runweave-clarity-script";
 const DEFAULT_PROJECT_ID = "yo8dc0des6";
+const MAX_STARTUP_ACTION_EVENTS = 32;
+const STARTUP_ACTION_EVENT_TTL_MS = 10_000;
 let enabled = false;
 let anonymousId: string | null = null;
 let currentScreen: AnalyticsScreen | null = null;
@@ -14,8 +16,21 @@ let reportedScreen: AnalyticsScreen | null = null;
 let identifying = false;
 let pageGeneration = 0;
 let sdkStarted = false;
+let scriptFailed = false;
+let startupActionEvents: Array<{ event: string; at: number }> = [];
 let recoveryTimer: ReturnType<typeof setTimeout> | null = null;
 let lastRecoveryAt = -Infinity;
+
+export function isPrivateIpv4Host(hostname: string): boolean {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(hostname);
+  if (!match) return false;
+  const a = Number(match[1]);
+  const b = Number(match[2]);
+  const c = Number(match[3]);
+  const d = Number(match[4]);
+  if ([a, b, c, d].some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return false;
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+}
 
 function scheduleClarityRecovery(): void {
   const clarity = (window as Window & { clarity?: ClarityQueue }).clarity;
@@ -78,7 +93,7 @@ export function initializeClarity(): void {
   const isDesktop = window.electronAPI?.isElectron === true;
   const supportedProtocol = isDesktop
     ? window.location.protocol === "runweave:"
-    : ["http:", "https:"].includes(window.location.protocol);
+    : ["http:", "https:"].includes(window.location.protocol) && !isPrivateIpv4Host(window.location.hostname);
   if (
     import.meta.env.VITE_CLARITY_ENABLED === "false" ||
     import.meta.env.DEV ||
@@ -112,11 +127,29 @@ export function initializeClarity(): void {
     // Keep this marker on load failure: only a new Document should retry.
     document.head.append(script);
     enabled = true;
+    scriptFailed = false;
+    startupActionEvents = [];
     setActionDiagnosticEmitter((event) => {
       const current = (window as Window & { clarity?: ClarityQueue }).clarity;
-      if (enabled && current?.v) current("event", event);
+      if (!enabled) return;
+      if (current?.v) {
+        current("event", event);
+        return;
+      }
+      // Preserve early mount events only while the initial Clarity tag is still downloading.
+      if (!sdkStarted && !scriptFailed && navigator.onLine) {
+        startupActionEvents.push({ event, at: Date.now() });
+        if (startupActionEvents.length > MAX_STARTUP_ACTION_EVENTS) {
+          startupActionEvents.splice(0, startupActionEvents.length - MAX_STARTUP_ACTION_EVENTS);
+        }
+      }
     });
-    script.addEventListener("error", () => beginDiagnosticAction("analytics").stage("failed"), { once: true });
+    script.addEventListener("error", () => {
+      scriptFailed = true;
+      startupActionEvents = [];
+      beginDiagnosticAction("analytics").stage("failed");
+    }, { once: true });
+    window.addEventListener("offline", () => { startupActionEvents = []; });
     window.addEventListener("online", scheduleClarityRecovery);
     window.addEventListener("focus", scheduleClarityRecovery);
     window.addEventListener("pointerdown", scheduleClarityRecovery, { capture: true, passive: true });
@@ -124,6 +157,7 @@ export function initializeClarity(): void {
     // The hosted SDK recalls this callback after each SPA restart. Reapply the
     // latest fixed page ID without retaining the callback's metadata.
     clarityWindow.clarity("metadata", () => {
+      const isInitialStart = !sdkStarted;
       sdkStarted = true;
       const build = runtimeBuildInfo();
       const tags = { diagnostic_launch_id: diagnosticLaunchId,
@@ -132,6 +166,14 @@ export function initializeClarity(): void {
         source_revision: build.sourceRevision ?? "unknown" };
       try {
         for (const [key, value] of Object.entries(tags)) clarityWindow.clarity?.("set", key, value);
+        if (isInitialStart && startupActionEvents.length) {
+          const cutoff = Date.now() - STARTUP_ACTION_EVENT_TTL_MS;
+          const pending = startupActionEvents;
+          startupActionEvents = [];
+          for (const item of pending) {
+            if (item.at >= cutoff && clarityWindow.clarity?.v) clarityWindow.clarity("event", item.event);
+          }
+        }
         beginDiagnosticAction("analytics").stage("confirmed");
       } catch { beginDiagnosticAction("analytics").stage("failed"); }
       pageGeneration += 1;

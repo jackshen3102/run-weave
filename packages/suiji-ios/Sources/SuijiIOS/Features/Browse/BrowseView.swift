@@ -113,7 +113,7 @@ struct BrowseConnectionsView: View {
       }
       if model.connections.isEmpty { Text("尚未配置自动采集") }
       if !model.message.isEmpty { Text(model.message) }
-    }.clarityMask().navigationTitle("采集状态与连接").task { await model.loadConnections() }
+    }.clarityMask().mobileAnalyticsScreen(.browseConnections).navigationTitle("采集状态与连接").task { await model.loadConnections() }
   }
 }
 struct BrowseTrashView: View {
@@ -121,7 +121,7 @@ struct BrowseTrashView: View {
   init(model:BrowseModel) { _model = StateObject(wrappedValue:BrowseModel(session:model.session)) }
   var body: some View {
     List { ForEach(model.items) { entry in NavigationLink { BrowseDetailView(model:model,original:entry) } label: { Text(entry.title) } }; if let cursor = model.nextCursor { Button("加载更多") { Task { await model.load(more:true,trash:true) } }.id(cursor) } }
-      .navigationTitle("浏览回收站").task { await model.load(trash:true) }
+      .clarityMask().mobileAnalyticsScreen(.browseTrash).navigationTitle("浏览回收站").task { await model.load(trash:true) }
   }
 }
 

@@ -31,7 +31,7 @@ SDK 尚未就绪或正在重启时跳过抽屉事件，不补发历史打开，�
 | `VITE_CLARITY_PROJECT_ID` | Web 与 Mac Stable 缺省使用项目 `yo8dc0des6`；可覆盖为独立验收项目 `yo6azwkf18`。非空 ID 仅允许 ASCII 字母数字。 |
 | `VITE_CLARITY_ENABLED`    | 缺省启用；显式字符串 `false` 关闭。                                                                             |
 
-Vite 开发服务（包括 Dev Session）不初始化；即使 Dev Session 使用生产模式构建，存在 `VITE_RUNWEAVE_DEV_SESSION_ID` 时也不初始化。`VITE_RUNWEAVE_CHANNEL=beta` 的构建不初始化。普通 Web 只在 `http:`/`https:` Document 初始化；Mac Stable 主窗口只在 Electron bridge 与 `runweave:` 协议同时存在时初始化。Companion bridge、独立 `companion.html` 和 overlay harness 继续排除。初始化只加载 `https://www.clarity.ms/tag/<projectId>` 一次；SPA 导航不重复安装。脚本下载或上传失败不阻塞产品操作。
+Vite 开发服务（包括 Dev Session）不初始化；即使 Dev Session 使用生产模式构建，存在 `VITE_RUNWEAVE_DEV_SESSION_ID` 时也不初始化。`VITE_RUNWEAVE_CHANNEL=beta` 的构建不初始化。普通 Web 只在非私有局域网 IPv4（排除 RFC1918 与链路本地地址，保留 `localhost`/`127.0.0.1` 及域名）的 `http:`/`https:` Document 初始化；Mac Stable 主窗口只在 Electron bridge 与 `runweave:` 协议同时存在时初始化。Companion bridge、独立 `companion.html` 和 overlay harness 继续排除。初始化只加载 `https://www.clarity.ms/tag/<projectId>` 一次；SPA 导航不重复安装；首次脚本下载期间仅保留有界（最多 32 条、10 秒内）操作阶段事件并在首次 `metadata` 回调一次性发送，脚本失败或离线立即清空。脚本下载或上传失败不阻塞产品操作。
 
 如需云端验收，使用隔离的**生产模式构建**并覆盖项目 ID：
 

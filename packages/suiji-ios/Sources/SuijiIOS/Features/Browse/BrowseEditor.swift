@@ -17,7 +17,7 @@ struct BrowseEditor: View {
         }.disabled(model.local.draft.pending != nil || model.busy)
         if model.local.draft.pending != nil { Text("保存结果待确认；再次保存沿用原请求，不修改已发送内容。").foregroundStyle(.orange) }
         if !model.message.isEmpty { Text(model.message).foregroundStyle(.orange) }
-      }.clarityMask().navigationTitle("保存浏览").environment(\.timeZone,TimeZone(identifier:"Asia/Shanghai")!)
+      }.clarityMask().mobileAnalyticsScreen(.browseEditor).navigationTitle("保存浏览").environment(\.timeZone,TimeZone(identifier:"Asia/Shanghai")!)
         .toolbar { ToolbarItem(placement:.cancellationAction) { Button("收起") { model.saveDraft(); dismiss() } }; ToolbarItem(placement:.confirmationAction) { Button("保存") { Task { await model.save() } }.disabled(model.busy) } }
         .onChange(of:model.local.draft.body) { _,_ in model.saveDraft() }.onChange(of:model.local.draft.url) { _,_ in model.saveDraft() }.onChange(of:model.local.draft.date) { _,_ in model.saveDraft() }
         .onChange(of:photo) { _, value in Task {

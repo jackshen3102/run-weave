@@ -9,12 +9,7 @@ import type {
 } from "@runweave/shared/terminal/websocket";
 import { HttpError } from "../../../services/http";
 import { createTerminalWsTicket } from "../../../services/terminal/index";
-import {
-  getTerminalReconnectDelay,
-  MAX_TERMINAL_RECONNECT_ATTEMPTS,
-  MIN_TERMINAL_RECONNECT_LIFETIME_MS,
-  shouldAutoReconnectTerminalClose,
-} from "./reconnect-policy";
+import { getTerminalCloseDiagnostic, getTerminalConnectErrorDiagnostic, getTerminalReconnectDelay, MAX_TERMINAL_RECONNECT_ATTEMPTS, MIN_TERMINAL_RECONNECT_LIFETIME_MS, shouldAutoReconnectTerminalClose } from "./reconnect-policy";
 import { logTerminalPerf, summarizeTerminalChunk } from "../output/performance";
 import { buildTerminalWsUrl, sendMessage } from "./socket-transport";
 import {
@@ -239,7 +234,8 @@ export function useTerminalConnection(params: {
           }
         });
         socket.addEventListener("close", (event) => {
-          diagnostics.stage(cancelled || socketRef.current !== socket ? "cancelled" : "failed");
+          const isCancelled = cancelled || socketRef.current !== socket;
+          diagnostics.stage(isCancelled ? "cancelled" : "failed", isCancelled ? undefined : getTerminalCloseDiagnostic(event.code));
           if (socketRef.current !== socket) {
             return;
           }
@@ -454,7 +450,7 @@ export function useTerminalConnection(params: {
           }
         });
       } catch (error) {
-        diagnostics.stage("failed", error);
+        diagnostics.stage("failed", getTerminalConnectErrorDiagnostic(error));
         if (cancelled) {
           return;
         }

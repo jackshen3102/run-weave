@@ -11,6 +11,7 @@ export type QualityCommand =
   | { op: "ingest"; batch: QualityBatch; projects: Record<string, string | null>; checkpoint?: LogCheckpoint }
   | { op: "events"; cursor?: string; limit: number } | { op: "coverage" } | { op: "ledger"; issueId?: string }
   | { op: "latencyBaselines" } | { op: "eventsByIds"; ids: number[] }
+  | { op: "resolveKnownTerminals"; ids: string[] }
   | { op: "context"; request: QualityContextRequest }
   | { op: "commit"; request: QualityLedgerCommit } | { op: "offsets" } | { op: "close" } | { op: "ready" };
 export class QualityStore {
@@ -52,6 +53,7 @@ export class QualityStore {
   ledger(issueId?: string) { return this.request<QualityLedger>({ op: "ledger", issueId }); }
   latencyBaselines() { return this.request<QualityLatencyBaselinesResponse>({ op: "latencyBaselines" }); }
   eventsByIds(ids: number[]) { return this.request<{ events: QualityEvidence[]; expiredCount: number }>({ op: "eventsByIds", ids }); }
+  resolveKnownTerminals(ids: string[]) { return this.request<Record<string, string | null>>({ op: "resolveKnownTerminals", ids }); }
   commit(request: QualityLedgerCommit) { return this.request<{ revision: number; replayed: boolean }>({ op: "commit", request }); }
   offsets() { return this.request<Record<string, { identity: string; offset: number; missing?: boolean }>>({ op: "offsets" }); }
   dispose(): Promise<void> { return this.disposal ??= this.close(); }

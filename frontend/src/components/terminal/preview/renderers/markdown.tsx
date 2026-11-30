@@ -1,7 +1,7 @@
 import { RunweaveImageLightbox } from "@runweave/common/terminal";
 import "@runweave/common/terminal/image-lightbox.css";
 import { useMemoizedFn } from "ahooks";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import DOMPurify from "dompurify";
 import MarkdownIt from "markdown-it";
 import anchor from "markdown-it-anchor";
@@ -207,7 +207,7 @@ function TerminalMarkdownImageLightbox({
   );
 }
 
-export function TerminalMarkdownPreview({
+export const TerminalMarkdownPreview = memo(function TerminalMarkdownPreview({
   apiBase,
   token,
   projectId,
@@ -266,6 +266,9 @@ export function TerminalMarkdownPreview({
   }, [scrollRatio]);
 
   useEffect(() => {
+    if (rendered.mermaidBlocks.length === 0) {
+      return;
+    }
     let cancelled = false;
     initializeMermaid();
     const renderDiagrams = async (): Promise<void> => {
@@ -307,6 +310,9 @@ export function TerminalMarkdownPreview({
   }, [path, rendered, instanceId]);
 
   useEffect(() => {
+    if (!rendered.html.includes("terminal-markdown-local-image")) {
+      return;
+    }
     let cancelled = false;
     const objectUrls: string[] = [];
     const loadLocalImages = async (): Promise<void> => {
@@ -372,6 +378,9 @@ export function TerminalMarkdownPreview({
   }, [apiBase, onAuthExpired, path, projectId, rendered, token]);
 
   useEffect(() => {
+    if (!rendered.html.includes("<blockquote")) {
+      return;
+    }
     const container = containerRef.current;
     if (!container) {
       return;
@@ -540,4 +549,4 @@ export function TerminalMarkdownPreview({
       />
     </TerminalMarkdownReferenceControls>
   );
-}
+});

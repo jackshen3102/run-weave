@@ -28,6 +28,12 @@ struct WorkRecordsView: View {
       .sheet(isPresented: $filtering) { WorkDateFilter(model: model) }
       .task { await model.initialize() }
       .clarityMask()
+      .mobileAnalyticsScreen(
+        model.reportDetail != nil ? .workReport
+          : model.editorID != nil ? .workEditor
+          : model.detail != nil ? .workDetail
+          : .work
+      )
   }
   private var dates: [String] { Array(Set(model.items.map(\.workDate) + model.reports.map(\.to))).sorted(by: >) }
   private var feed: some View {

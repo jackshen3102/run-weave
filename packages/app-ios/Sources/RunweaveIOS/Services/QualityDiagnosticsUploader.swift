@@ -65,14 +65,43 @@ import IOSDiagnostics
   private func save(_ queue: Queue) throws {
     try JSONEncoder().encode(queue).write(to: file(queue.backendId), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
   }
+  static func connectionFailureCode(closeCode: Int?, error: Error) -> String {
+    if let closeCode, closeCode > 0 { return "WS_CLOSE_\(closeCode)" }
+    if case APIError.http(let status) = error { return "HTTP_\(status)" }
+    if let urlError = error as? URLError { return "URL_ERROR_\(abs(urlError.errorCode))" }
+    return "SOCKET_ERROR"
+  }
+
+  private static func derivedFailureFields(_ record: ClientDiagnosticRecord) -> (failureCode: String?, status: Int?, closeCode: Int?) {
+    var failureCode = record.failureCode
+    if failureCode == nil, let domain = record.errorDomain, let code = record.errorCode {
+      if domain == NSURLErrorDomain {
+        failureCode = "URL_ERROR_\(abs(code))"
+      } else if domain == NSPOSIXErrorDomain {
+        failureCode = "POSIX_ERROR_\(abs(code))"
+      }
+    }
+    var status: Int?
+    var closeCode: Int?
+    if let code = failureCode {
+      if code.hasPrefix("HTTP_"), let parsed = Int(code.dropFirst(5)), (100...999).contains(parsed) {
+        status = parsed
+      } else if code.hasPrefix("WS_CLOSE_"), let parsed = Int(code.dropFirst(9)), (0...65535).contains(parsed) {
+        closeCode = parsed
+      }
+    }
+    return (failureCode, status, closeCode)
+  }
+
   private func append(_ record: ClientDiagnosticRecord, backendId: String, terminalID: String, attemptID: String?) {
     guard var queue = queues[backendId] else { return }
     let context = record.context
+    let failure = Self.derivedFailureFields(record)
     let event = QualityEvent(seq: queue.nextSeq, at: record.at, action: record.action.rawValue, stage: record.stage.rawValue,
       operationId: record.operationID, launchId: context["launch_id"] ?? ClientDiagnostics.launchID, elapsedMs: record.elapsedMs,
       appVersion: context["app_version"] ?? "unknown", buildId: context["build_id"] ?? "unknown", sourceRevision: context["source_revision"] ?? "unknown",
       sourceState: context["source_state"] ?? "unknown", terminalSessionId: terminalID, attemptId: attemptID,
-      relatedOperationId: record.relatedOperationID, failureCode: record.failureCode, status: nil, closeCode: nil)
+      relatedOperationId: record.relatedOperationID, failureCode: failure.failureCode, status: failure.status, closeCode: failure.closeCode)
     queue.nextSeq += 1; queue.events.append(event)
     do {
       while try queue.events.count > 10_000 || JSONEncoder().encode(queue).count > 2 * 1024 * 1024 {

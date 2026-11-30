@@ -53,7 +53,7 @@ struct CaptureHome: View {
       }
       .onReceive(session.$selectedTag.dropFirst()) { _ in if tab == "ai" { tab = "records" } }
       .onDisappear { review.stopWatching() }
-      .sheet(isPresented: $aiPresented) { NavigationStack { ReviewView(session: session, model: review).toolbar { ToolbarItem(placement: .cancellationAction) { Button("返回") { aiPresented = false } } } } }
+      .sheet(isPresented: $aiPresented) { NavigationStack { ReviewView(session: session, model: review).toolbar { ToolbarItem(placement: .cancellationAction) { Button("返回") { aiPresented = false } } } }.mobileAnalyticsScreen(.aiReview) }
       .onChange(of: tab) { _, value in if value == "work" { Task { await work.load() } } }
       .sheet(isPresented:$trashPresented, onDismiss:{ Task { await session.load(kind:kind,status:status,q:query,tag:session.selectedTag,hideClosedTasks:tab == "records",category:category) } }) {
         NavigationStack { List {
@@ -61,11 +61,18 @@ struct CaptureHome: View {
           Section("记录回收站") { ForEach(session.records.filter { $0.deletedAt != nil }) { record in NavigationLink { RecordDetail(session:session,original:record) } label: { Text(record.body).lineLimit(3) } }
             if session.nextCursor != nil { Button("加载更多") { Task { await session.load(kind:nil,status:nil,q:"",more:true,trash:true) } } }
           }
-        }.navigationTitle("回收站").toolbar { Button("关闭") { trashPresented = false } }.task { await session.load(kind:nil,status:nil,q:"",trash:true) } }
+        }.clarityMask().navigationTitle("回收站").toolbar { Button("关闭") { trashPresented = false } }.task { await session.load(kind:nil,status:nil,q:"",trash:true) } }.mobileAnalyticsScreen(.trash)
       }
       .sheet(isPresented: $settings) { ConnectionSettingsView(session: session) }
       .modifier(SuijiBrowserHost(session: session, settingsPresented: $settings))
-      .mobileAnalyticsScreen(tab == "tasks" ? .tasks : tab == "trash" ? .trash : tab == "ai" ? .aiReview : .records)
+      .mobileAnalyticsScreen(
+        tab == "tasks" ? .tasks
+          : tab == "browse" ? .browse
+          : tab == "work" ? .work
+          : tab == "trash" ? .trash
+          : tab == "ai" ? .aiReview
+          : .records
+      )
   }
   private var feed: some View {
     ScrollView {

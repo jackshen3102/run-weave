@@ -141,9 +141,17 @@ export async function sendTerminalInput(
   terminalSessionId: string,
   payload: SendTerminalInputRequest,
   signal?: AbortSignal,
-  diagnostics = beginDiagnosticAction("terminal_send", payload.operationId, { apiBase, terminalSessionId }),
+  diagnostics?: ReturnType<typeof beginDiagnosticAction> | null,
 ): Promise<SendTerminalInputResponse> {
-  diagnostics.stage("request_started");
+  // Exiting tmux copy mode is a viewport control command, not a user terminal_send action.
+  const activeDiagnostics =
+    diagnostics !== undefined
+      ? diagnostics
+      : payload.mode === "tmux_exit_copy_mode"
+        ? null
+        : beginDiagnosticAction("terminal_send", payload.operationId, { apiBase, terminalSessionId });
+  const operationId = payload.operationId ?? activeDiagnostics?.id ?? crypto.randomUUID();
+  activeDiagnostics?.stage("request_started");
   try {
     const result = await requestJson<SendTerminalInputResponse>(
     apiBase,
@@ -154,16 +162,16 @@ export async function sendTerminalInput(
         "Content-Type": "application/json",
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ ...payload, operationId: payload.operationId ?? diagnostics.id }),
+      body: JSON.stringify({ ...payload, operationId }),
       signal,
     },
     );
-    const confirmed = result.operationId === (payload.operationId ?? diagnostics.id) &&
+    const confirmed = result.operationId === operationId &&
       result.terminalSessionId === terminalSessionId && result.inputAccepted && result.inputEnqueued;
-    diagnostics.stage(confirmed ? "confirmed" : "unknown");
+    activeDiagnostics?.stage(confirmed ? "confirmed" : "unknown");
     return result;
   } catch (error) {
-    diagnostics.stage(error instanceof HttpError && error.status >= 400 && error.status < 500 && error.status !== 408 ? "failed" : "unknown", error);
+    activeDiagnostics?.stage(error instanceof HttpError && error.status >= 400 && error.status < 500 && error.status !== 408 ? "failed" : "unknown", error);
     throw error;
   }
 }

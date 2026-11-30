@@ -1,6 +1,7 @@
 import { useMemoizedFn } from "ahooks";
 import { useQuery } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { beginDiagnosticAction } from "../../../lib/action-diagnostics";
 import type { ScheduledRun } from "@runweave/shared/scheduled-tasks";
 import type {
   TerminalQuickInputBackgroundRuntime,
@@ -135,17 +136,36 @@ export function TerminalQuickInputPopover({
       }
     },
   );
+  const pendingUiDiagnostics = useRef<ReturnType<typeof beginDiagnosticAction> | null>(null);
+  useEffect(() => {
+    if (!feedback || !pendingUiDiagnostics.current) return;
+    pendingUiDiagnostics.current.stage("ui_updated");
+    pendingUiDiagnostics.current = null;
+  }, [feedback]);
   const send = useMemoizedFn((item: TerminalQuickInputItem, insert = false) => {
     if (!activeSession || !canTargetTerminal || (insert && !canInsertRaw(item)))
       return;
     void action(item, async () => {
-      await sendTerminalInput(apiBase, token, activeSession.terminalSessionId, {
-        data: item.data,
-        mode: insert ? "raw" : item.mode,
-        recordQuickInput: false,
-        quickInputSource: "web_terminal_quick_input",
+      const diagnostics = beginDiagnosticAction("terminal_send", undefined, {
+        apiBase,
+        terminalSessionId: activeSession.terminalSessionId,
       });
+      await sendTerminalInput(
+        apiBase,
+        token,
+        activeSession.terminalSessionId,
+        {
+          data: item.data,
+          mode: insert ? "raw" : item.mode,
+          recordQuickInput: false,
+          quickInputSource: "web_terminal_quick_input",
+        },
+        undefined,
+        diagnostics,
+      );
       await markTerminalQuickInputUsed(apiBase, token, item.id);
+      diagnostics.stage("state_updated");
+      pendingUiDiagnostics.current = diagnostics;
       setFeedback(insert ? "已插入终端" : "已发送到终端");
     });
   });

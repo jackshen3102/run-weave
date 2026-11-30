@@ -76,11 +76,14 @@ export function beginDiagnosticAction(action: DiagnosticAction, operationId?: st
       load();
       const status = error && typeof error === "object" && "status" in error &&
         typeof error.status === "number" ? error.status : undefined;
+      const closeCode = error && typeof error === "object" && "closeCode" in error &&
+        typeof error.closeCode === "number" && Number.isInteger(error.closeCode) && error.closeCode >= 0 && error.closeCode <= 65535
+        ? error.closeCode : undefined;
       const code = error && typeof error === "object" && "code" in error &&
         typeof error.code === "string" && /^[A-Z0-9_]{1,64}$/.test(error.code) ? error.code : undefined;
       const related = relatedOperationId && /^[a-f0-9-]{36}$/i.test(relatedOperationId) ? relatedOperationId : undefined;
       records.push({ at: new Date().toISOString(), source: "frontend:action", message: action,
-        details: { ...context, stage, elapsedMs: Math.round(performance.now() - started), ...(status === undefined ? {} : { status }), ...(code ? { failureCode: code } : {}), ...(related ? { relatedOperationId: related } : {}) } });
+        details: { ...context, stage, elapsedMs: Math.round(performance.now() - started), ...(status === undefined ? {} : { status }), ...(closeCode === undefined ? {} : { closeCode }), ...(code ? { failureCode: code } : {}), ...(related ? { relatedOperationId: related } : {}) } });
       try { onRecord?.(records[records.length - 1]!); } catch { /* Preserve existing recording behavior. */ }
       if (records.length > limit) records.splice(0, records.length - limit);
       if (saveTimer === undefined) saveTimer = setTimeout(persist, 500);

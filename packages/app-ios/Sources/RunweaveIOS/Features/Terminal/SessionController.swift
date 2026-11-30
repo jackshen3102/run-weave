@@ -218,9 +218,9 @@ public final class SessionController: ObservableObject {
           }
         } catch {
           guard self.generation == epoch, !Task.isCancelled, !self.stopped else { return }
-          action.stage(.failed, error: error)
-          self.connected = false
           let closeCode = self.socket?.closeCode.rawValue
+          action.stage(.failed, error: error, failureCode: QualityDiagnosticsUploader.connectionFailureCode(closeCode: closeCode, error: error))
+          self.connected = false
           var details: [String: Any] = DiagnosticRecord.errorFields(error).mapValues { $0 as Any }
           details["attemptId"] = attemptID
           details["closeCode"] = closeCode ?? 0
