@@ -1,7 +1,6 @@
 import { resolveTerminalParentProjectId } from "@runweave/shared/terminal/project-context";
 import { create } from "zustand";
 import type { ConversationTarget } from "@runweave/shared/terminal/conversation";
-import type { TaskHandoffEvidence } from "@runweave/shared/task-handoff";
 import { getTerminalConversation } from "../../../services/terminal/conversation";
 import { getTerminalSession } from "../../../services/terminal/sessions";
 import { setTerminalNavigation } from "../state/navigation";
@@ -27,6 +26,14 @@ export const useConversationLocation = create<{
     ),
 }));
 
+export interface ConversationOrigin {
+  target: Pick<ConversationTarget, "terminalSessionId" | "panelId" | "threadId">;
+  provider: "codex";
+  turnId?: string;
+  messageId?: string;
+  activityEventId?: string;
+}
+
 /** Read-only verification before selecting an existing terminal. Never starts/resumes an Agent. */
 export async function openHandoffConversation({
   origin,
@@ -35,7 +42,7 @@ export async function openHandoffConversation({
   navigate,
   isCurrent,
 }: {
-  origin: NonNullable<TaskHandoffEvidence["origin"]>;
+  origin: ConversationOrigin;
   projectId: string;
   runtime: { scope: string; apiBase: string; token: string };
   navigate: (path: string) => void;

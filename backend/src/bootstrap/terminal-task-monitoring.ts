@@ -14,9 +14,7 @@ import {
   terminalInputAdmission,
 } from "../terminal/runtime/input-admission";
 import path from "node:path";
-import type { ActivityStore } from "../activity/recording/store";
 import type { ExperienceLearningRuntime } from "../experience/learning-runtime";
-import { TaskHandoffService } from "../task-handoff/service";
 import { TaskSupervisionService } from "../task-supervision/service";
 import { resolveSupervisionTarget } from "../task-supervision/target";
 import { TerminalCompletionEventService } from "../terminal/completion/event-service";
@@ -29,27 +27,12 @@ export function createTerminalCompletionEvents(
   terminalEventService: TerminalEventService,
   terminalSessionManager: TerminalSessionManager,
   experienceLearning: Pick<ExperienceLearningRuntime, "enqueue">,
-  taskHandoffService?: Pick<TaskHandoffService, "completed">,
 ): TerminalCompletionEventService {
   return new TerminalCompletionEventService(
     terminalEventService,
     terminalSessionManager,
     async (event) => {
-      let enqueueError: unknown;
-      try {
-        await experienceLearning.enqueue(event);
-      } catch (error) {
-        enqueueError = error;
-      }
-      if (event.kind === "completion" && event.terminalSessionId) {
-        await taskHandoffService?.completed(
-          event.terminalSessionId,
-          event.payload.panelId ?? null,
-        );
-      }
-      if (enqueueError !== undefined) {
-        throw enqueueError;
-      }
+      await experienceLearning.enqueue(event);
     },
   );
 }
@@ -57,17 +40,9 @@ export function createTerminalCompletionEvents(
 export async function createTerminalTaskMonitoring(
   directory: string,
   manager: TerminalSessionManager,
-  activity: ActivityStore | null,
   resources: ResourceScope,
 ) {
   const appServerHistoryGateway = new AppServerHistoryGateway();
-  const taskHandoffService = new TaskHandoffService(
-    path.join(directory, "task-handoff"),
-    manager,
-    appServerHistoryGateway,
-    activity,
-  );
-  resources.defer("task-handoff", () => taskHandoffService.dispose());
   const taskSupervisionService = new TaskSupervisionService(
     path.join(directory, "task-supervision"),
     manager,
@@ -77,7 +52,6 @@ export async function createTerminalTaskMonitoring(
   await taskSupervisionService.initialize();
   return {
     appServerHistoryGateway,
-    taskHandoffService,
     taskSupervisionService,
   };
 }
