@@ -158,7 +158,11 @@ function installForCodex(pluginName, marketplaceName) {
   }
   ensureCodexMarketplace(pluginName, marketplaceName);
   run("codex", ["plugin", "add", `${pluginName}@${marketplaceName}`]);
-  const listing = runCapture("codex", ["plugin", "list", "--json"], { quiet: true });
+  const listing = runCapture(
+    "codex",
+    ["plugin", "list", "--marketplace", marketplaceName, "--json"],
+    { quiet: true },
+  );
   if (!listing.includes(`${pluginName}@${marketplaceName}`)) {
     throw new Error(`Codex plugin list does not include ${pluginName}@${marketplaceName}.`);
   }
