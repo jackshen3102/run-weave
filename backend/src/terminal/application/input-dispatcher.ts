@@ -1,3 +1,4 @@
+import { readAgyQueuedMessagesMode } from "@runweave/config-node/agy";
 import { usesStandaloneClipboardImagePaste } from "../runtime/clipboard-image-paste";
 import type { CodexInputContext } from "@runweave/shared/terminal/codex-context";
 import { readCodexContext } from "../runtime/codex-context";
@@ -7,7 +8,6 @@ import { resolveEffectivePanelActiveCommand } from "./panel-metadata";
 import { getAgentAdapter } from "../runtime/agent-adapters";
 import {
   hasBlockingAgyPrompt,
-  readAgyQueuedMessagesMode,
   resolveAgySubmitKey,
 } from "../runtime/agy-submit-key";
 import {

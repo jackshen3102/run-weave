@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type {
@@ -108,4 +109,22 @@ export function resolveAgyConfiguration(env: NodeJS.ProcessEnv = process.env): {
     authMode,
     effectiveAuthSource,
   };
+}
+
+export type AgyQueuedMessagesMode = "queue" | "send-immediately";
+
+export async function readAgyQueuedMessagesMode(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<AgyQueuedMessagesMode> {
+  try {
+    const { configDirectory } = resolveAgyConfiguration(env);
+    const parsed = JSON.parse(
+      await readFile(path.join(configDirectory, "settings.json"), "utf8"),
+    ) as { queuedMessages?: unknown };
+    return parsed.queuedMessages === "send-immediately"
+      ? "send-immediately"
+      : "queue";
+  } catch {
+    return "queue";
+  }
 }

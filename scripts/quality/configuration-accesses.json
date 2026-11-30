@@ -6184,6 +6184,14 @@
     "reason": "Copy parent environment before stripping or injecting SSH session markers per agents.agy.authMode."
   },
   {
+    "file": "packages/config-node/src/agy.ts",
+    "kind": "file-io",
+    "expression": "readFile(path.join(configDirectory, \"settings.json\"))",
+    "count": 1,
+    "category": "external-protocol",
+    "reason": "Read the native AGY queuedMessages preference at dispatch time to resolve the terminal submit key."
+  },
+  {
     "file": "packages/config-node/src/app-server/discovery.ts",
     "kind": "environment",
     "expression": "env.RUNWEAVE_APP_SERVER_TOKEN",
