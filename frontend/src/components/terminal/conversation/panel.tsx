@@ -100,6 +100,7 @@ export function TerminalConversationPanel({ sessionId, panelId, projectId, title
       <div className="flex flex-wrap items-center gap-2">
         <ConversationSessionMetricsPill
           metrics={data?.sessionMetrics}
+          provider={data?.target?.provider}
           onHandoff={() => setHandoffOpen(true)}
         />
         <Button variant="ghost" size="sm" disabled={loading} onClick={() => {

@@ -16,7 +16,6 @@ import {
   ArrowLeft,
   ArrowLeftRight,
   ArrowRight,
-  BookOpen,
   CalendarClock,
   ClipboardList,
   Copy,
@@ -34,7 +33,7 @@ import { useState } from "react";
 import { formatShortcutForAction } from "../../../features/keyboard/bindings";
 import { useCommandCenterStore } from "../../../features/command-center/contributions";
 import { useHeaderCommandCenterRegistration } from "./effects";
-import { useHeaderAgySessionMetrics } from "./use-header-agy-session-metrics";
+import { useHeaderSessionMetrics } from "./use-header-session-metrics";
 import { ConversationSessionMetricsPill } from "../conversation/session-metrics-pill";
 import { useSnapshotShareStore } from "../../../features/terminal/state/snapshot-share-store";
 import type { ConnectionConfig } from "../../../features/connection/types";
@@ -182,7 +181,7 @@ export function TerminalWorkspaceHeader({
     ? (activePanelIdBySessionId[activeSession.terminalSessionId] ??
       activeSession.activePanelId)
     : null;
-  const agySessionMetrics = useHeaderAgySessionMetrics(activeSession, activePanelId, isMobileMonitor);
+  const sessionMetrics = useHeaderSessionMetrics(activeSession, activePanelId, isMobileMonitor);
   const sideChat = useSideChat(
     activeSession?.terminalSessionId ?? null,
     activePanelId ?? null,
@@ -354,7 +353,8 @@ export function TerminalWorkspaceHeader({
         {!isMobileMonitor && activeSession ? (
           <ConversationSessionMetricsPill
             compact
-            metrics={agySessionMetrics}
+            metrics={sessionMetrics.metrics}
+            provider={sessionMetrics.provider}
             onHandoff={() => setHandoff(activeSession.terminalSessionId)}
           />
         ) : null}
@@ -395,13 +395,6 @@ export function TerminalWorkspaceHeader({
             disabled={loading}
           />
         ) : null}
-        {!isMobileMonitor ? <Tooltip content="阅读会话">
-          <Button variant="ghost" size="sm" aria-label="阅读会话" disabled={!activeSession}
-            className="h-6 shrink-0 gap-1.5 px-2 text-emerald-200"
-            onClick={() => { if (activeSession) useTerminalPreviewStore.getState().openConversation({
-              scope, sessionId: activeSession.terminalSessionId, panelId: activePanelId ?? null,
-            }); }}><BookOpen className="h-3.5 w-3.5" />阅读会话</Button>
-        </Tooltip> : null}
         {!isMobileMonitor ? <Tooltip content={sideChat.state.capabilities?.reason ?? "独立只读旁聊（不打断主终端）"}>
           <Button
             type="button"
@@ -443,18 +436,6 @@ export function TerminalWorkspaceHeader({
             <NotebookPen className="h-3.5 w-3.5" />
           </Button>
         </Tooltip>
-        <Tooltip content="定时任务">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            aria-label="定时任务"
-            className="h-6 w-6 shrink-0 rounded-md px-0 text-slate-300 hover:bg-slate-800 hover:text-slate-100"
-            onClick={() => enterScheduledTasks()}
-          >
-            <CalendarClock className="h-3.5 w-3.5" />
-          </Button>
-        </Tooltip>
         <RuntimeStatusEntry
           iconOnly
           className="h-6 w-6 border-slate-700 bg-slate-900 text-slate-300"
@@ -489,6 +470,10 @@ export function TerminalWorkspaceHeader({
                   订阅额度
                 </DropdownMenuItem>
               ) : null}
+              <DropdownMenuItem onSelect={() => enterScheduledTasks()}>
+                <CalendarClock className="h-4 w-4" />
+                定时任务
+              </DropdownMenuItem>
               <DropdownMenuItem
                 disabled={loading || !activeProjectId}
                 onSelect={() => {

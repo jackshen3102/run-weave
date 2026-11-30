@@ -62,7 +62,7 @@ async function resolveReadingTarget(manager: TerminalSessionManager, sessionId: 
 
 export async function readTerminalConversation(
   manager: TerminalSessionManager, sessionId: string,
-  query: { panelId?: string; expectedThreadId?: string; handoffCwd?: string; includeActions?: boolean }, signal: AbortSignal,
+  query: { panelId?: string; expectedThreadId?: string; handoffCwd?: string; includeActions?: boolean; metricsOnly?: boolean }, signal: AbortSignal,
   tmux?: TmuxService,
 ): Promise<TerminalConversationResponse> {
   try {
@@ -82,6 +82,7 @@ export async function readTerminalConversation(
         provider: target.provider,
         handoffCwd: query.handoffCwd,
         includeActions: query.includeActions,
+        metricsOnly: query.metricsOnly,
       });
     const after = await resolveReadingTarget(manager, sessionId, query.panelId, tmux);
     if (JSON.stringify(before) !== JSON.stringify(after) || response.threadId !== target.threadId ||

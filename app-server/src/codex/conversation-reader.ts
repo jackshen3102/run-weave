@@ -1,5 +1,5 @@
-import type { ConversationTurn } from "@runweave/shared/terminal/conversation";
-import { asRecord, readString } from "./helpers.js";
+import type { ConversationSessionMetrics, ConversationTurn } from "@runweave/shared/terminal/conversation";
+import { asRecord, readNonNegativeNumber, readString } from "./helpers.js";
 import type { CodexRolloutLifecycleReader } from "./lifecycle-reader.js";
 import { conversationText, isInjectedCodexContext, scanConversationSource } from "../agents/conversation-source.js";
 import { extractPatchFilePaths, TurnActionsCollector } from "../agents/turn-actions.js";
@@ -28,17 +28,32 @@ function parseJsonObject(raw: unknown): Record<string, unknown> | null {
   }
 }
 
+function readUsage(infoValue: unknown): ConversationSessionMetrics | undefined {
+  const info = asRecord(infoValue);
+  const last = asRecord(info?.last_token_usage);
+  const input = readNonNegativeNumber(last?.input_tokens);
+  const cached = readNonNegativeNumber(last?.cached_input_tokens);
+  const used = readNonNegativeNumber(last?.total_tokens) ?? input;
+  if (used === undefined) return undefined;
+  return {
+    latestContextTokens: used,
+    contextWindowLimit: readNonNegativeNumber(info?.model_context_window),
+    cacheHitRatio: input && cached !== undefined && cached <= input ? cached / input : undefined,
+  };
+}
+
 export class CodexConversationReader {
   constructor(private readonly paths: CodexRolloutLifecycleReader) {}
 
   async read(
     threadId: string,
     signal?: AbortSignal,
-    options?: { includeActions?: boolean },
+    options?: { includeActions?: boolean; metricsOnly?: boolean },
   ) {
     const file = await this.paths.findThreadPath(threadId);
     if (!file) return null;
     const includeActions = options?.includeActions === true;
+    let sessionMetrics: ConversationSessionMetrics | undefined;
     let valid = false;
     let identityMismatch = false;
     let turnId: string | null = null;
@@ -62,7 +77,7 @@ export class CodexConversationReader {
       return collector;
     };
 
-    const result = await scanConversationSource(file, (record, offset, truncated) => {
+    const consume = (record: Record<string, unknown>, offset: number, truncated: boolean) => {
       const item = asRecord(record.payload);
       if (!item) return;
       if (record.type === "session_meta") {
@@ -71,6 +86,11 @@ export class CodexConversationReader {
         sessionCwd = readString(item.cwd) ?? sessionCwd;
         return;
       }
+      if (record.type === "event_msg" && item.type === "token_count") {
+        sessionMetrics = readUsage(item.info) ?? sessionMetrics;
+        return;
+      }
+      if (options?.metricsOnly) return;
       if (record.type === "event_msg" && item.type === "task_started") {
         turnId = readString(item.turn_id) ?? readString(item.turnId);
         current = undefined;
@@ -182,7 +202,15 @@ export class CodexConversationReader {
         ...(item.role === "assistant" && (item.phase ?? item.channel) != null
           ? { phase: (item.phase ?? item.channel) === "commentary" ? "commentary" as const : "final" as const } : {}),
         ...(typeof record.timestamp === "string" ? { createdAt: record.timestamp } : {}) });
-    }, signal);
+    };
+    // Most recent requests fit in the tail. Fall back to the normal read window
+    // when a large tool result follows the last usage event.
+    let result = await scanConversationSource(file, consume, signal, undefined,
+      options?.metricsOnly ? 256 * 1024 : undefined);
+    if (options?.metricsOnly && result?.truncated && valid && !identityMismatch && !sessionMetrics) {
+      valid = false;
+      result = await scanConversationSource(file, consume, signal);
+    }
     if (!result || !valid || identityMismatch) return null;
     if (includeActions) {
       for (const turn of turns) {
@@ -192,6 +220,6 @@ export class CodexConversationReader {
       const last = turns.at(-1);
       if (last && !lastTurnSettled) last.inProgress = true;
     }
-    return { ...result, turns };
+    return { ...result, turns, ...(sessionMetrics && { sessionMetrics }) };
   }
 }

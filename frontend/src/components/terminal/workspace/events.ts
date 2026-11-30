@@ -86,6 +86,7 @@ export function useTerminalWorkspaceEvents({
   const completionBellPlayerRef = useRef<ReturnType<
     typeof createTerminalBellPlayer
   > | null>(null);
+  const bellMarkerTimersRef = useRef(new Map<string, number>());
 
   const resetTerminalEventCursor = useMemoizedFn(() => {
     terminalEventCursorRef.current = null;
@@ -124,6 +125,10 @@ export function useTerminalWorkspaceEvents({
   useEffect(
     () => () => {
       cancelTerminalListRefresh();
+      for (const timerId of bellMarkerTimersRef.current.values()) {
+        window.clearTimeout(timerId);
+      }
+      bellMarkerTimersRef.current.clear();
     },
     [cancelTerminalListRefresh],
   );
@@ -333,7 +338,12 @@ export function useTerminalWorkspaceEvents({
             return changed ? next : current;
           });
           for (const terminalSessionId of bellSessionIds) {
-            window.setTimeout(() => {
+            const existingTimer = bellMarkerTimersRef.current.get(terminalSessionId);
+            if (existingTimer !== undefined) {
+              window.clearTimeout(existingTimer);
+            }
+            const timerId = window.setTimeout(() => {
+              bellMarkerTimersRef.current.delete(terminalSessionId);
               setBellMarkers((current) => {
                 if (!current[terminalSessionId]) {
                   return current;
@@ -343,6 +353,7 @@ export function useTerminalWorkspaceEvents({
                 return next;
               });
             }, BELL_MARKER_DURATION_MS);
+            bellMarkerTimersRef.current.set(terminalSessionId, timerId);
           }
         }
       }

@@ -6,6 +6,7 @@ import { readTerminalConversation, TerminalConversationError } from "../../termi
 
 const querySchema = z.object({
   panelId: z.string().trim().min(1).max(200).optional(),
+  metricsOnly: z.literal("1").transform(() => true).optional(),
   expectedThreadId: z.string().trim().min(1).max(200).optional(),
 }).strict();
 

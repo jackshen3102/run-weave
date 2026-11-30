@@ -1,3 +1,5 @@
+import type { AttentionSlot } from "@runweave/shared/attention";
+import type { TerminalPanelWorkspace } from "@runweave/shared/terminal/panel";
 import type { TerminalProjectListItem } from "@runweave/shared/terminal/project";
 import type { TerminalProjectContextListItem } from "@runweave/shared/terminal/project-context";
 import {
@@ -9,6 +11,11 @@ import type { TerminalState } from "@runweave/shared/terminal/state";
 import { loadRecentTerminalSelection } from "../terminal/input/recent-selection";
 import { formatTerminalSessionName } from "../terminal/state/session-name";
 import type { ProjectNavigationEntry } from "../terminal/state/workspace-store";
+import {
+  isSessionRunning,
+  resolveLiveSessionProgramStatus,
+  resolveSessionActionState,
+} from "../terminal/status/cleanup-safety";
 import type {
   CommandCenterStatusTone,
   CommandCenterWorkspaceItem,
@@ -70,31 +77,38 @@ function formatRelativeAge(timestampMs: number): string | null {
 
 function resolveSessionStatus(
   session: TerminalSessionListItem,
-  terminalState: TerminalState | undefined,
-  bellMarkers: Record<string, boolean>,
+  terminalStateBySessionId: Readonly<Record<string, TerminalState>>,
+  panelWorkspaceBySessionId: Readonly<Record<string, TerminalPanelWorkspace>>,
+  attentionSlotsBySessionId: Readonly<Record<string, AttentionSlot>>,
   completionMarkers: Record<string, number>,
 ): { tone: CommandCenterStatusTone; label: string | null } {
-  if (
-    bellMarkers[session.terminalSessionId] ||
-    session.programStatus?.state === "blocked" ||
-    session.programStatus?.state === "error"
-  ) {
+  const actionState = resolveSessionActionState(
+    session,
+    panelWorkspaceBySessionId,
+    attentionSlotsBySessionId,
+  );
+  if (actionState) {
     return {
       tone: "attention",
-      label: session.programStatus?.state === "error" ? "出错" : "待确认",
+      label: actionState.badgeLabel,
     };
   }
   if (
-    terminalState?.state === "agent_running" ||
-    terminalState?.state === "agent_starting" ||
-    session.programStatus?.state === "working" ||
-    session.programStatus?.state === "starting"
+    isSessionRunning(
+      session,
+      terminalStateBySessionId,
+      panelWorkspaceBySessionId,
+    )
   ) {
     return { tone: "working", label: "运行中" };
   }
+  const programStatus = resolveLiveSessionProgramStatus(
+    session,
+    panelWorkspaceBySessionId,
+  );
   if (
     completionMarkers[session.terminalSessionId] ||
-    session.programStatus?.state === "done"
+    programStatus?.state === "done"
   ) {
     return { tone: "completed", label: "已完成" };
   }
@@ -112,7 +126,8 @@ export interface BuildWorkspaceItemsInput {
   activeParentProjectId: string | null;
   activeProjectId: string | null;
   activeSessionId: string | null;
-  bellMarkers: Record<string, boolean>;
+  panelWorkspaceBySessionId: Readonly<Record<string, TerminalPanelWorkspace>>;
+  attentionSlotsBySessionId: Readonly<Record<string, AttentionSlot>>;
   completionMarkers: Record<string, number>;
   terminalStateBySessionId: Record<string, TerminalState>;
   projectNavigationHistory: readonly ProjectNavigationEntry[];
@@ -194,8 +209,9 @@ export function buildCommandCenterWorkspaceItems(
       session.terminalState;
     const status = resolveSessionStatus(
       session,
-      terminalState,
-      input.bellMarkers,
+      input.terminalStateBySessionId,
+      input.panelWorkspaceBySessionId,
+      input.attentionSlotsBySessionId,
       input.completionMarkers,
     );
     const sessionName = formatTerminalSessionName(session);

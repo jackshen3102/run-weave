@@ -26,6 +26,8 @@ import {
   useSidebarViewStore,
 } from "../../../features/terminal/state/sidebar-view-store";
 import { useTerminalWorkspaceStore } from "../../../features/terminal/state/workspace-store";
+import { isSessionNeedsAction } from "../../../features/terminal/status/cleanup-safety";
+import { useConnectionAttentionSlots } from "../../../features/terminal/status/use-attention-slots";
 import {
   evaluateWorktreeCleanupSafety,
   resolveStatusItemCleanupCandidate,
@@ -71,16 +73,17 @@ export function TerminalWorktreeRail({
   parentProjectId,
   onSelectContext,
 }: TerminalWorktreeRailProps) {
-  const { apiBase, scope, token } = useTerminalRuntime();
+  const { activeConnectionId, apiBase, scope, token } = useTerminalRuntime();
   const projects = useTerminalProjectsQuery().data ?? EMPTY_TERMINAL_PROJECTS;
   const contexts =
     useTerminalProjectContextsQuery(parentProjectId).data ??
     EMPTY_TERMINAL_PROJECT_CONTEXTS;
   const sessions = useTerminalSessionsQuery().data ?? EMPTY_TERMINAL_SESSIONS;
+  const attentionSlotsBySessionId = useConnectionAttentionSlots(activeConnectionId);
   const {
     activeProjectId,
     activeSessionId,
-    bellMarkers,
+    panelWorkspaceBySessionId,
     completionMarkers,
     terminalStateBySessionId,
     selectProjectContext,
@@ -88,7 +91,7 @@ export function TerminalWorktreeRail({
     useShallow((state) => ({
       activeProjectId: state.activeProjectId,
       activeSessionId: state.activeSessionId,
-      bellMarkers: state.bellMarkers,
+      panelWorkspaceBySessionId: state.panelWorkspaceBySessionId,
       completionMarkers: state.completionMarkers,
       terminalStateBySessionId: state.terminalStateBySessionId,
       selectProjectContext: state.selectProjectContext,
@@ -197,7 +200,8 @@ export function TerminalWorktreeRail({
       currentContexts: contexts,
       currentGovernanceItems: governanceQuery.data?.items,
       sessions,
-      bellMarkers,
+      panelWorkspaceBySessionId,
+      attentionSlotsBySessionId,
       completionMarkers,
       terminalStateBySessionId,
       pendingRemovalKeys,
@@ -248,21 +252,18 @@ export function TerminalWorktreeRail({
 
   const needsActionCount = useMemo(
     () =>
-      sessions.filter((session) => {
-        if (
-          pendingRemovalKeys.has(
+      sessions.filter(
+        (session) =>
+          !pendingRemovalKeys.has(
             makeSidebarSelectionKey("terminal", session.terminalSessionId),
-          )
-        ) {
-          return false;
-        }
-        return (
-          Boolean(bellMarkers[session.terminalSessionId]) ||
-          session.programStatus?.state === "blocked" ||
-          session.programStatus?.state === "error"
-        );
-      }).length,
-    [sessions, bellMarkers, pendingRemovalKeys],
+          ) &&
+          isSessionNeedsAction(
+            session,
+            panelWorkspaceBySessionId,
+            attentionSlotsBySessionId,
+          ),
+      ).length,
+    [sessions, panelWorkspaceBySessionId, attentionSlotsBySessionId, pendingRemovalKeys],
   );
 
   const visibleSelectableKeys = useMemo(() => {
@@ -311,7 +312,8 @@ export function TerminalWorktreeRail({
         context,
         governance: governanceById.get(context.projectId),
         sessions,
-        bellMarkers,
+        panelWorkspaceBySessionId,
+        attentionSlotsBySessionId,
         terminalStateBySessionId,
         projectName: currentProjectName,
       });
@@ -329,7 +331,8 @@ export function TerminalWorktreeRail({
         item,
         governanceByParentProjectId,
         sessions,
-        bellMarkers,
+        panelWorkspaceBySessionId,
+        attentionSlotsBySessionId,
         terminalStateBySessionId,
       }),
   );
@@ -347,7 +350,8 @@ export function TerminalWorktreeRail({
             context,
             governance: governanceById.get(context.projectId),
             sessions,
-            bellMarkers,
+            panelWorkspaceBySessionId,
+            attentionSlotsBySessionId,
             terminalStateBySessionId,
             projectName: currentProjectName,
           }),

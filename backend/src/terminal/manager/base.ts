@@ -29,6 +29,7 @@ import {
   type RecentAgentActivityRecord,
 } from "../completion/source-gate";
 import { WorktreeProjectRegistry } from "../workspace-service/worktree-project-registry";
+import type { TerminalBellScanner } from "../runtime/bell-scanner";
 
 export interface TerminalSessionManagerObserver {
   onCompletionAcknowledged?: (session: TerminalSessionRecord) => void;
@@ -80,6 +81,7 @@ export abstract class TerminalManagerBase {
   protected readonly pendingScrollbackChunks = new Map<string, string[]>();
   protected readonly activityFlushTimers = new Map<string, NodeJS.Timeout>();
   protected readonly pendingActivityUpdates = new Map<string, Date>();
+  protected readonly bellScanners = new Map<string, TerminalBellScanner>();
   private readonly panelMutationListeners = new Map<
     string,
     Set<TerminalPanelMutationListener>

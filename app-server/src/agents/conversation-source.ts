@@ -15,6 +15,7 @@ export async function scanConversationSource(
   consume: (record: Record<string, unknown>, offset: number, truncated: boolean) => void,
   signal?: AbortSignal,
   validateSource?: (stat: Stats) => Promise<void>,
+  windowBytes = 64 * 1024 * 1024,
 ): Promise<{ partial: boolean; truncated: boolean } | null> {
   if (!path.isAbsolute(file) || path.extname(file) !== ".jsonl") return null;
   let handle;
@@ -27,7 +28,6 @@ export async function scanConversationSource(
     const stat = await handle.stat();
     if (!stat.isFile()) return null;
     await validateSource?.(stat);
-    const windowBytes = 64 * 1024 * 1024;
     const truncated = stat.size > windowBytes;
     let partial = truncated;
     const chunk = Buffer.alloc(256 * 1024);

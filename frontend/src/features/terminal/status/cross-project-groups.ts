@@ -1,3 +1,5 @@
+import type { AttentionSlot } from "@runweave/shared/attention";
+import type { TerminalPanelWorkspace } from "@runweave/shared/terminal/panel";
 import type { TerminalProjectListItem } from "@runweave/shared/terminal/project";
 import {
   resolveTerminalParentProjectId,
@@ -21,6 +23,7 @@ import {
   getNeedsActionLabel,
   isSessionNeedsAction,
   isSessionRunning,
+  resolveLiveSessionProgramStatus,
 } from "./cleanup-safety";
 
 export {
@@ -75,7 +78,8 @@ export interface SelectCrossProjectStatusGroupsInput {
     Record<string, ReadonlyMap<string, WorktreeGovernanceItem>>
   >;
   sessions: readonly TerminalSessionListItem[];
-  bellMarkers: Readonly<Record<string, boolean>>;
+  panelWorkspaceBySessionId?: Readonly<Record<string, TerminalPanelWorkspace>>;
+  attentionSlotsBySessionId?: Readonly<Record<string, AttentionSlot>>;
   completionMarkers: Readonly<Record<string, number>>;
   terminalStateBySessionId: Readonly<Record<string, TerminalState>>;
   pendingRemovalKeys: ReadonlySet<string>;
@@ -138,7 +142,8 @@ export function selectCrossProjectStatusGroups(
     contextsByParentProjectId,
     governanceByParentProjectId,
     sessions,
-    bellMarkers,
+    panelWorkspaceBySessionId,
+    attentionSlotsBySessionId,
     completionMarkers,
     terminalStateBySessionId,
     pendingRemovalKeys,
@@ -180,14 +185,26 @@ export function selectCrossProjectStatusGroups(
     const terminalState =
       terminalStateBySessionId[session.terminalSessionId] ??
       session.terminalState;
-    const needsAction = isSessionNeedsAction(session, bellMarkers);
-    const running = isSessionRunning(session, terminalStateBySessionId);
+    const programStatus = resolveLiveSessionProgramStatus(
+      session,
+      panelWorkspaceBySessionId,
+    );
+    const needsAction = isSessionNeedsAction(
+      session,
+      panelWorkspaceBySessionId,
+      attentionSlotsBySessionId,
+    );
+    const running = isSessionRunning(
+      session,
+      terminalStateBySessionId,
+      panelWorkspaceBySessionId,
+    );
     const hasUnreadCompletion =
       Boolean(completionMarkers[session.terminalSessionId]) ||
       session.completionRevision > session.acknowledgedCompletionRevision;
     const isDone =
       hasUnreadCompletion ||
-      session.programStatus?.state === "done" ||
+      programStatus?.state === "done" ||
       Boolean(session.doneAt);
 
     let statusMask = 0;
@@ -225,7 +242,11 @@ export function selectCrossProjectStatusGroups(
 
     if (needsAction) {
       activeOrBlockedContextIds.add(session.projectId);
-      const reason = getNeedsActionLabel(session, bellMarkers);
+      const reason = getNeedsActionLabel(
+        session,
+        panelWorkspaceBySessionId,
+        attentionSlotsBySessionId,
+      );
       needsActionItems.push({
         ...baseItem,
         group: "needs_action",
@@ -240,10 +261,13 @@ export function selectCrossProjectStatusGroups(
     if (running) {
       activeOrBlockedContextIds.add(session.projectId);
       const runningLabel =
-        terminalState?.state === "agent_starting" ||
-        session.programStatus?.state === "starting"
-          ? "启动中"
-          : "运行中";
+        programStatus?.source === "osc"
+          ? programStatus.state === "starting"
+            ? "启动中"
+            : "运行中"
+          : terminalState?.state === "agent_starting"
+            ? "启动中"
+            : "运行中";
       runningItems.push({
         ...baseItem,
         group: "running",

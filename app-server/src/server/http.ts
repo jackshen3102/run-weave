@@ -336,6 +336,7 @@ export function createHttpApp(options: {
     res.setHeader("Cache-Control", "no-store");
     const query = z.object({
       handoffCwd: z.string().min(1).max(8192).optional(),
+      metricsOnly: z.literal("1").optional(),
       includeActions: z.enum(["1", "true", "0", "false"]).optional(),
       provider: z.enum(["claude", "codex", "trae", "traecli", "traex", "pi", "agy", "unknown"]).optional(),
     }).strict().safeParse(req.query);
@@ -360,7 +361,7 @@ export function createHttpApp(options: {
       const response = await options.conversations.read(
         thread ? { ...thread, agent: provider ?? thread.agent }
           : { agent: provider ?? "codex", threadId: req.params.threadId }, controller.signal, query.data.handoffCwd,
-        includeActions ? { includeActions: true } : undefined,
+        { includeActions, metricsOnly: query.data.metricsOnly === "1" },
       );
       if (controller.signal.aborted) return;
       if (!thread && response.availability === "source_missing") {

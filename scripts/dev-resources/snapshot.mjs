@@ -170,17 +170,25 @@ async function inspectSessions(generation, backendPid) {
       const processGroups = await (processGroupsRead ??= Promise.resolve().then(
         readProcessGroupSnapshot,
       ));
-      const hasResidual = Object.values(manifest.services).some((service) => {
-        if (service?.ownership !== "dedicated" || !service.process?.pid)
-          return false;
-        if (!Number.isInteger(service.process.pid) || service.process.pid <= 1)
-          throw new Error("不安全的进程组 ID");
-        return (
-          isProcessLive(service.process.pid) ||
-          (processGroups.get(service.process.pid)?.length ?? 0) > 0
-        );
-      });
-      if (released && !hasResidual) continue;
+      const hasLiveOwnedProcess = Object.values(manifest.services).some(
+        (service) => {
+          if (service?.ownership !== "dedicated" || !service.process?.pid)
+            return false;
+          const pid = service.process.pid;
+          if (!Number.isInteger(pid) || pid <= 1)
+            throw new Error("不安全的进程组 ID");
+          const members = processGroups.get(pid) ?? [];
+          if (isProcessLive(pid) || members.includes(pid)) {
+            // A recorded signature mismatch (or a PID now owned by another OS user)
+            // means the OS recycled this PID, which also proves the old process group is gone.
+            return service.process.processSignature
+              ? processIdentityMatches(service.process)
+              : isProcessLive(pid);
+          }
+          return members.some((memberPid) => isProcessLive(memberPid));
+        },
+      );
+      if (!hasLiveOwnedProcess) continue;
       const inspection = await inspectSessionServices(manifest.services);
       const resource = emptyResource(
         `session:${manifest.devSessionId}`,
