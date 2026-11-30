@@ -278,6 +278,12 @@ OSC 7501 `blocked` 与 Trae 等待通知统一投影为
 - `rw terminal handoff` 读取当前 `TerminalState`，并把它作为 handoff 的权威状态字段；tail/echo 推断只用于短确认和诊断。
 - App 首页 overview 返回基于同一状态服务折叠出的展示状态，避免 App 列表和详情页使用不同状态机。Codex session 如果有可读 `threadId`，overview 会读取线程 preview 和 Codex 线程状态，用于列表标题、副标题和展示状态；这只是 App overview 的展示增强，不改变终端状态服务的状态来源。
 
+## 桌面与 Web 工作台交互
+
+- macOS 用 `Cmd+K` 打开 Command Center。Windows/Linux 在终端内用 `Ctrl+Shift+K`，终端外也可用 `Ctrl+K`。命令面板按工作区、当前工作区文件和动作搜索。全局路由保护可编辑目标、输入法组合态和终端原生控制键。设置页的快捷键说明与运行时共用[绑定表](../../frontend/src/features/keyboard/bindings.ts)。
+- 侧栏可按项目或跨项目按状态查看，并支持多选。通过安全检查的批量清理在客户端保留 6 秒撤销窗口，撤销发生在服务端删除请求发出前。含风险项的批次进入确认对话框，实际 Worktree 删除仍由后端校验。[侧栏清理入口](../../frontend/src/components/terminal/workspace/use-sidebar-batch-cleanup.ts)
+- AGY 会话阅读可显示原生记录投影出的上下文用量、缓存命中率和轮次耗时。指标字段可缺省，界面按可用数据展示。上下文接近上限时可从指标入口发起交接。[会话指标界面](../../frontend/src/components/terminal/conversation/session-metrics-pill.tsx)
+
 ## Web Floating Composer
 
 Web desktop terminal 的 floating composer 是 `TerminalState` 的消费方之一，但不是新的状态来源。它只在受支持 agent 命中、session 仍 running、搜索栏未打开、且终端处于 TUI/agent 场景时启用；Codex 与 Trae family 可以来自 `terminalState.agent`，Claude 首期只通过 `activeCommand` basename 命中。
@@ -322,5 +328,6 @@ Windows 中 Claude 以上的祖先进程退出或 PID 被复用时，终止祖�
 Backend 核对文件仍在来源工作区内，并将计划路径及附加指令带入交接。
 
 Backend 核对目标面板身份与 CLI 输入就绪后，通过权限为 0600 的受管文本附件投递上下文。
+启用可选的后置 Review 时，交接附带在计划实施、验证完成且确有代码改动后发起独立 Review 的指令，结果异步回传目标终端会话。
 来源版本冲突需刷新预览。同一操作 ID 的回执在本进程保留一小时，投递未确认时返回目标终端 ID。
 行为验收见 [便携交接测试计划](../testing/terminal/portable-context-handoff.testplan.yaml)。

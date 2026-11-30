@@ -20,6 +20,8 @@
 | 启动、部署、管理 Beta / Dev Session 或接入 ChatGPT MCP | [deployment/README.md](./deployment/README.md)                                                                                                             |
 | 选择质量门禁、日志或运行证据                           | [quality/README.md](./quality/README.md)                                                                                                                   |
 | 编写、查找或执行测试计划                               | [testing/README.md](./testing/README.md)                                                                                                                   |
+| 查找桌面/Web 终端快捷键、侧栏清理和会话指标 | [终端工作台交互](./architecture/terminal-state.md#桌面与-web-工作台交互) |
+| 查找随记自动待办的派发和交付边界 | [随记自动待办](./architecture/suiji.md#自动执行待办) |
 | 查看历史架构流程或交互原型                             | [历史产物](#历史产物冻结)                                                                                                                                  |
 
 改动某个运行时或包前，读取目标目录下的 `AGENTS.md`。

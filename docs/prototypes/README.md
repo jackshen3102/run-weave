@@ -10,6 +10,8 @@
 
 ## 当前参考入口
 
+- [每日大盘](./daily-ops-dashboard/README.md)记录桌面/Web 与 iOS 的方案评审，页面使用模拟数据。
+
 - [quality-workflow](./quality-workflow/index.html)：质量巡检、问题跟踪与复验闭环的冻结历史原型；交互为模拟，当前合同与验收边界见[说明](./quality-workflow/README.md)。
 
 - `terminal-quick-commands/`：终端快捷指令 Tab、全局后台任务看板和当前项目执行的冻结历史原型。
