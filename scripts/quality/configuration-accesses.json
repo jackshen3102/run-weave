@@ -669,9 +669,9 @@
     "file": "backend/src/evolution/providers/process-runner.ts",
     "kind": "environment",
     "expression": "env[key]",
-    "count": 1,
+    "count": 2,
     "category": "runtime-context",
-    "reason": "ENV_ALLOWLIST 只转发系统路径、语言、代理、TLS 和第三方 Agent 根目录。"
+    "reason": "ENV_ALLOWLIST 与 AGY_ENV_ALLOWLIST 只转发系统路径、语言、代理、TLS、SSH 认证上下文与第三方 Agent 根目录。"
   },
   {
     "file": "backend/src/evolution/providers/process-runner.ts",
@@ -14559,5 +14559,101 @@
     "count": 1,
     "category": "test",
     "reason": "更新器回归测试在临时目录写入过期锁文件，用于验证死锁进程自动回收。"
+  },
+  {
+    "file": "scripts/toolkit/verify/agy-hook-bridge.mjs",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_AGY_CONFIG_DIR",
+    "count": 4,
+    "category": "test",
+    "reason": "隔离 AGY hook-bridge 验证脚本在临时目录切换 AGY 配置根目录并在结束后恢复。"
+  },
+  {
+    "file": "scripts/toolkit/verify/agy-hook-bridge.mjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(hooksPath)",
+    "count": 3,
+    "category": "test",
+    "reason": "隔离验证临时 AGY hooks.json 安装幂等性与损坏文件保护；fs.readFileSync(hooksPath)"
+  },
+  {
+    "file": "scripts/toolkit/verify/agy-hook-bridge.mjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(path.join(brainDir, c1, \".runweave-agy-meta.json\"))",
+    "count": 1,
+    "category": "test",
+    "reason": "隔离验证 hook-bridge 写入的临时 AGY 会话元数据；fs.readFileSync(.runweave-agy-meta.json)"
+  },
+  {
+    "file": "scripts/toolkit/verify/agy-hook-bridge.mjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(readyFile)",
+    "count": 1,
+    "category": "test",
+    "reason": "读取隔离验证脚本临时 agy runner 的本地端口就绪文件；fs.readFileSync(readyFile)"
+  },
+  {
+    "file": "scripts/toolkit/verify/agy-hook-bridge.mjs",
+    "kind": "file-io",
+    "expression": "fs.writeFileSync(target)",
+    "count": 1,
+    "category": "test",
+    "reason": "隔离验证 fixture 写入临时 AGY hook、会话转录与消息文件；fs.writeFileSync(target)"
+  },
+  {
+    "file": "scripts/verify/agy/contract.ts",
+    "kind": "environment",
+    "expression": "process.env.HOME",
+    "count": 1,
+    "category": "test",
+    "reason": "AGY 真实二进制契约验证构造受控环境变量样本；process.env.HOME"
+  },
+  {
+    "file": "scripts/verify/agy/contract.ts",
+    "kind": "environment",
+    "expression": "process.env.PATH",
+    "count": 1,
+    "category": "test",
+    "reason": "AGY 真实二进制契约验证构造受控环境变量样本；process.env.PATH"
+  },
+  {
+    "file": "scripts/verify/agy/contract.ts",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_AGY_CONFIG_DIR",
+    "count": 4,
+    "category": "test",
+    "reason": "AGY 真实二进制契约验证在临时目录切换隔离 brain 目录并在结束后恢复。"
+  },
+  {
+    "file": "scripts/verify/agy/contract.ts",
+    "kind": "file-io",
+    "expression": "fs.writeFileSync(path.join(configRoot, \"settings.yaml\"))",
+    "count": 1,
+    "category": "test",
+    "reason": "AGY 契约验证在临时隔离配置根目录写入空配置；fs.writeFileSync(settings.yaml)"
+  },
+  {
+    "file": "scripts/verify/agy/contract.ts",
+    "kind": "file-io",
+    "expression": "fs.writeFileSync(path.join(directory, \"README.md\"))",
+    "count": 1,
+    "category": "test",
+    "reason": "AGY 契约验证初始化临时 Git 仓库提交样本；fs.writeFileSync(README.md)"
+  },
+  {
+    "file": "scripts/verify/agy/contract.ts",
+    "kind": "file-io",
+    "expression": "fs.writeFileSync(path.join(isolatedConvDir, \".runweave-agy-meta.json\"))",
+    "count": 1,
+    "category": "test",
+    "reason": "AGY 契约验证为隔离真实转录目录写入测试 cwd 元数据；fs.writeFileSync(.runweave-agy-meta.json)"
+  },
+  {
+    "file": "scripts/verify/agy/contract.ts",
+    "kind": "file-io",
+    "expression": "fs.writeFileSync(schemaFile)",
+    "count": 1,
+    "category": "test",
+    "reason": "AGY 契约验证写入临时 JSON Schema 供真实 agy --json-schema 读取；fs.writeFileSync(schemaFile)"
   }
 ]

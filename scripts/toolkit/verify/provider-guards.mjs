@@ -10,7 +10,27 @@ import {
   buildAgentResumeCommand,
   resolveAgentThreadToResume,
 } from "../../../backend/src/terminal/runtime/launcher.ts";
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { verifyAgyNativeLifecycle } from "./agy-lifecycle.mjs";
+
+function runAgyHookBridgeSubprocess() {
+  const scriptPath = fileURLToPath(new URL("./agy-hook-bridge.mjs", import.meta.url));
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      process.execPath,
+      [...process.execArgv, scriptPath],
+      { env: process.env, maxBuffer: 8 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        if (stdout) process.stdout.write(stdout);
+        if (stderr) process.stderr.write(stderr);
+        if (error) reject(error);
+        else resolve();
+      },
+    );
+    child.on("error", reject);
+  });
+}
 
 export async function verifyToolkitHookProviderGuards() {
   await verifyDelayedCrossProviderHookGuard();
@@ -18,6 +38,7 @@ export async function verifyToolkitHookProviderGuards() {
   await verifyClaudeCapabilityIsolation();
   await verifyClaudeNativeLifecycle();
   await verifyAgyNativeLifecycle();
+  await runAgyHookBridgeSubprocess();
   verifyAgentThreadResumeFallback();
   assert.equal(buildAgentResumeCommand({ provider: "claude", threadId: "session-claude" }),
     "claude --resume session-claude\n");

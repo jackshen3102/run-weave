@@ -186,9 +186,20 @@ function claudeRow(row: Row, state: NativeSessionState, location: NativeRecordLo
 }
 
 function stripAgyPromptTags(text: string): string {
-  const userRequestMatch = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/.exec(text);
-  const base = userRequestMatch ? userRequestMatch[1]! : text;
-  return base
+  let trimmed = text.trim();
+  for (;;) {
+    const next = trimmed
+      .replace(
+        /\s*<(ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>(?:(?!<\/?\1>)[\s\S])*?<\/\1>\s*$/,
+        "",
+      )
+      .trim();
+    if (next === trimmed) break;
+    trimmed = next;
+  }
+  const wrapped = /^<USER_REQUEST>\s*([\s\S]*)\s*<\/USER_REQUEST>$/.exec(trimmed);
+  if (wrapped) return wrapped[1]!.trim();
+  return trimmed
     .replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/g, "")
     .replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/g, "")
     .trim();
@@ -196,7 +207,7 @@ function stripAgyPromptTags(text: string): string {
 
 function agyRow(row: Row, state: NativeSessionState, location: NativeRecordLocation): NativeParseResult {
   if (!state.threadId) {
-    const match = /[\\/]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})[\\/]\.system_generated[\\/]logs[\\/]transcript\.jsonl$/i.exec(location.path);
+    const match = /[\\/]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})[\\/]\.system_generated[\\/]logs[\\/]transcript(?:_full)?\.jsonl$/i.exec(location.path);
     if (match?.[1]) state.threadId = match[1];
   }
   const source = string(row.source), type = string(row.type), at = timestamp(row.created_at ?? row.timestamp);

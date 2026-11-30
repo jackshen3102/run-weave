@@ -97,6 +97,7 @@
     "ios:run": "node packages/app-ios/scripts/ios.mjs run",
     "agents:build": "node scripts/agents/build.mjs",
     "agy:guard": "node scripts/agents/agy-guard.mjs",
+    "agy:verify-contract": "pnpm --dir backend exec tsx ../scripts/verify/agy/contract.ts",
     "pi:install": "node scripts/agents/install-pi.mjs",
     "configuration:check": "node ./scripts/quality/configuration.mjs && pnpm configuration:docs:check",
     "configuration:docs": "pnpm --dir backend exec tsx ../scripts/configuration-reference.ts",

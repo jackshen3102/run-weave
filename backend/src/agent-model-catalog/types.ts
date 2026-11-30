@@ -16,6 +16,7 @@ export function runCatalogCommand(
   command: string,
   args: string[],
   env: NodeJS.ProcessEnv,
+  timeoutMs = CATALOG_COMMAND_TIMEOUT_MS,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
@@ -23,7 +24,7 @@ export function runCatalogCommand(
       args,
       {
         env,
-        timeout: CATALOG_COMMAND_TIMEOUT_MS,
+        timeout: timeoutMs,
         maxBuffer: CATALOG_COMMAND_MAX_BUFFER,
         encoding: "utf8",
       },

@@ -1,4 +1,7 @@
-import { resolveAgyConfiguration } from "@runweave/config-node/agy";
+import {
+  buildAgyProcessEnvironment,
+  resolveAgyConfiguration,
+} from "@runweave/config-node/agy";
 import { runProviderProcess } from "./process-runner";
 import type {
   EvolutionProviderAdapter,
@@ -19,6 +22,7 @@ export class AgyEvolutionProvider implements EvolutionProviderAdapter {
       binary: this.binary,
       args: buildArgs(request),
       request,
+      env: buildAgyProcessEnvironment(process.env),
     });
   }
 }
