@@ -250,6 +250,7 @@ export class TerminalContextHandoffService {
       planFilePaths.length > 0
         ? await validatePlanFilePaths(source.cwd, planFilePaths)
         : [];
+    const planRelativePaths = planFiles.map((file) => file.relativePath);
     const handoffDocument =
       mode === "portable_handoff"
         ? applyPlanFilesToHandoffDocument(source.document, {
@@ -343,6 +344,7 @@ export class TerminalContextHandoffService {
           request,
           handoffDocument,
           started.operationId,
+          planRelativePaths,
         );
         return {
           terminalSessionId: id,
@@ -408,7 +410,7 @@ export class TerminalContextHandoffService {
         );
         createdId = result.terminalSessionId;
         panelId = result.panelId;
-        if (!request.prompt)
+        if (!request.prompt.trim() && !request.postReview?.enabled)
           return {
             terminalSessionId: createdId,
             panelId,
@@ -474,6 +476,7 @@ export class TerminalContextHandoffService {
         request,
         handoffDocument,
         generation,
+        planRelativePaths,
       );
       return {
         terminalSessionId: createdId,

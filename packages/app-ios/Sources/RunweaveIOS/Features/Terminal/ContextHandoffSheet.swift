@@ -29,12 +29,17 @@ struct ContextHandoffSheet: View {
   @State private var error = ""
   @State private var operationID = UUID().uuidString
   @State private var submit = true
+  @State private var postReviewEnabled = false
+  @State private var postReviewProfileID = ""
+  @State private var reviewProfiles: [AgentProfile] = []
+  @State private var defaultReviewProfileID: String?
   @State private var busy = false
   @State private var unknown = false
   @State private var epoch: Int?
   @State private var agentTouched = false
   @State private var placementTouched = false
   @State private var promptTouched = false
+  @State private var postReviewTouched = false
 
   private var path: String { "/api/terminal/session/\(APIClient.pathComponent(terminalID))/agent/" }
   private var sameWorkspace: Bool { preview.map { project == $0.sourceProjectId } ?? true }
@@ -196,6 +201,30 @@ struct ContextHandoffSheet: View {
             }
           }.disabled(unknown || busy)
 
+          Section("完成后置") {
+            Toggle(
+              "完成后发起独立 Review",
+              isOn: Binding(
+                get: { postReviewEnabled },
+                set: { next in
+                  postReviewTouched = true
+                  postReviewEnabled = next
+                }
+              )
+            )
+            .accessibilityIdentifier("handoff-post-review-toggle")
+            Text("计划全部实施并验证完后，由目标 Agent 异步发起独立 Review 并直接结束本轮，不等待结果；中途需要你确认或阻塞时不触发。")
+              .font(.footnote)
+              .foregroundColor(.secondary)
+            if postReviewEnabled, !availableReviewProfiles.isEmpty {
+              HandoffChoiceField(
+                title: "Reviewer 预设",
+                selection: $postReviewProfileID,
+                options: reviewProfileOptions
+              )
+            }
+          }.disabled(unknown || busy)
+
           Section {
             Button(busy
               ? (effectivePlacement == "in_place" ? "正在原位切换…" : "正在交接…")
@@ -220,6 +249,18 @@ struct ContextHandoffSheet: View {
     .task { epoch = session.generation; await load() }
     .onChange(of: session.generation) { _ in dismiss() }
     .interactiveDismissDisabled(busy)
+  }
+
+  private var availableReviewProfiles: [AgentProfile] {
+    reviewProfiles.filter(\.isAvailable)
+  }
+
+  private var reviewProfileOptions: [HandoffChoiceField.Option] {
+    let defaultProfile = reviewProfiles.first { $0.id == defaultReviewProfileID }
+    let defaultLabel = defaultProfile.map { "跟随默认预设（\($0.label) · \($0.provider)）" } ?? "跟随系统默认 Review 预设"
+    return [.init(id: "", name: defaultLabel)] + availableReviewProfiles.map {
+      .init(id: $0.id, name: $0.summaryLabel)
+    }
   }
 
   private func togglePlanFile(_ relativePath: String) {
@@ -275,6 +316,18 @@ struct ContextHandoffSheet: View {
       if !promptTouched, !selectedPlanPaths.isEmpty {
         prompt = executePlanPrompt
       }
+      if !postReviewTouched {
+        postReviewEnabled = !selectedPlanPaths.isEmpty
+      }
+      if let profileResponse = try? await TerminalCodeReviewService(api: api).profiles(),
+         epoch == session.generation, !Task.isCancelled {
+        reviewProfiles = profileResponse.profiles
+        defaultReviewProfileID = profileResponse.defaultCodeReviewProfileId
+        if !postReviewProfileID.isEmpty,
+           !profileResponse.profiles.contains(where: { $0.id == postReviewProfileID && $0.isAvailable }) {
+          postReviewProfileID = ""
+        }
+      }
       operationID = UUID().uuidString
       error = ""
     } catch { self.error = displayError(error) }
@@ -288,7 +341,7 @@ struct ContextHandoffSheet: View {
     var completedPlacement: String?
     do {
       let targetProjectID = effectivePlacement == "in_place" ? source.sourceProjectId : project
-      let result: ContextHandoffResult = try await api.authorized(path + "handoff", method: "POST", body: [
+      var requestBody: [String: Any] = [
         "operationId": operationID,
         "panelId": source.sourcePanelId,
         "expectedThreadId": source.sourceThreadId,
@@ -301,7 +354,15 @@ struct ContextHandoffSheet: View {
         "planFilePaths": effectivePlanPaths,
         "prompt": prompt,
         "submitPrompt": submit,
-      ], retryUnauthorized: false, requestTimeout: 100, decodeError: { status, data in
+      ]
+      if postReviewEnabled {
+        var postReview: [String: Any] = ["enabled": true]
+        if !postReviewProfileID.isEmpty {
+          postReview["profileId"] = postReviewProfileID
+        }
+        requestBody["postReview"] = postReview
+      }
+      let result: ContextHandoffResult = try await api.authorized(path + "handoff", method: "POST", body: requestBody, retryUnauthorized: false, requestTimeout: 100, decodeError: { status, data in
         guard status < 500 else { return nil }
         return try? JSONDecoder().decode(TerminalAgentForkFailure.self, from: data)
       })

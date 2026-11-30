@@ -110,3 +110,16 @@ cases:
     steps:
       - 执行 pnpm agy:verify-contract 与模型目录探测；确认真实 agy --version / models 解析成功，真实 agy -p --output-format json --json-schema 与 stream-json --json-schema 输出分别通过 parseAgyStdoutJson 与 extractAgyStreamEvent + parseScheduledResult 校验，且后台任务环境剥离 AUTH_*、RUNWEAVE_HOOK_TOKEN、RUNWEAVE_APP_SERVER_TOKEN 与 TMUX*。
       - 在测试项目创建包含 agy worker 的 Race 并运行一条显式指定 provider=agy 的只读后台任务；确认 Race 创建对应 worktree 终端，后台任务保存真实 conversationId 且仅在 structured_output 符合业务 schema 时标记为 succeeded。
+
+  - id: AGY-010
+    name: 运行中默认发送立即插入与手动排队自适应 queuedMessages 配置
+    required: true
+    description: >
+      iOS 与桌面悬浮输入框在 agy 终端显示「排队」入口，agent-capabilities 报告 agy queue=available；
+      无论实例引用的 settings.json 中 queuedMessages 为默认 queue 还是 send-immediately，普通发送在运行中始终立即插入当前轮次，手动点「排队」始终进入原生队列且不反转语义。
+    preconditions:
+      - 本例隔离 Backend 拥有运行中的真实 agy tmux 面板，可通过独立 AGY 配置目录分别设置 queuedMessages 为默认省略（queue）与 send-immediately。
+      - iOS 或桌面悬浮输入框连接到该终端。
+    steps:
+      - 在 queuedMessages 默认省略（queue）下，趁 agy 执行长步骤期间先后触发手动「排队」（submitKey="M-m"）与普通发送（mode="line" 及无 submitKey 的 prompt_replace）；确认排队消息在真实 agy 界面保持待执行队列条目，普通发送显示 Sending to agent 立即并入当前轮次。
+      - 将实例引用的 settings.json 中 queuedMessages 设为 send-immediately 后重复上述两类发送；确认普通发送仍立即并入当前轮次，手动「排队」仍进入待执行队列且草稿清空、焦点保留。

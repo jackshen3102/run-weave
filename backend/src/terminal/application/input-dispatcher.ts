@@ -1,10 +1,15 @@
-import { splitClipboardImagePaste, usesStandaloneClipboardImagePaste } from "../runtime/clipboard-image-paste";
+import { usesStandaloneClipboardImagePaste } from "../runtime/clipboard-image-paste";
 import type { CodexInputContext } from "@runweave/shared/terminal/codex-context";
 import { readCodexContext } from "../runtime/codex-context";
 import { replaceManagedCodexPrompt } from "../runtime/codex-input";
 import { resolveReplyThread } from "../completion/reply-preview";
 import { resolveEffectivePanelActiveCommand } from "./panel-metadata";
 import { getAgentAdapter } from "../runtime/agent-adapters";
+import {
+  hasBlockingAgyPrompt,
+  readAgyQueuedMessagesMode,
+  resolveAgySubmitKey,
+} from "../runtime/agy-submit-key";
 import {
   applyUserInterruptTerminalStateFallback,
   getAgentForCommand,
@@ -28,24 +33,29 @@ import {
   isTmuxBackedSession,
   resolveTmuxTarget,
 } from "../runtime/launcher";
-import type {
-  TmuxKeySequenceItem,
-  TmuxPaneTarget,
-  TmuxService,
-} from "../tmux/service";
+import type { TmuxPaneTarget, TmuxService } from "../tmux/service";
 import type { TmuxOutputWatcher } from "../tmux/output-watcher";
 import { beginTerminalInput, queueBehindTextAttachment } from "../runtime/input-admission";
 import { rawTerminalInputIntent, type TerminalInputIntent } from "../runtime/input-intent";
+import { buildTerminalInputOperationId } from "./input-operation";
 import {
-  buildTerminalInputOperationId,
-  TERMINAL_INTERRUPT_ESCAPE_INPUT,
-} from "./input-operation";
+  buildClipboardImagePaste,
+  buildCodexSlashCommandPtyInput,
+  buildCodexSlashCommandSequence,
+  buildPromptPasteInput,
+  buildPromptPasteSequence,
+  buildPromptReplaceSequence,
+  buildTerminalLineSequence,
+  CODEX_COMPOSER_SUBMIT_DELAY_MS,
+  delay,
+  describeTerminalInput,
+  normalizeCodexSlashCommand,
+  promptSubmitKeyToPtyInput,
+  resolveTerminalInputData,
+  writePromptReplacePtyInput,
+} from "./input-sequences";
 
-const CODEX_COMPOSER_SUBMIT_DELAY_MS = 200;
-const PROMPT_REPLACE_CLEAR_DELAY_MS = 50;
-const BRACKETED_PASTE_START = "\u001b[200~";
-const BRACKETED_PASTE_END = "\u001b[201~";
-const PROMPT_PASTE_CHUNK_SIZE = 3000;
+export { normalizeCodexSlashCommand } from "./input-sequences";
 
 type TerminalInputDispatchOptions = {
   /** Verified app login from the HTTP boundary; never accepted from request JSON. */
@@ -67,177 +77,9 @@ type TerminalInputDispatchOptions = {
   terminalStateService?: TerminalStateService;
 };
 
-function describeTerminalInput(data: string): Record<string, unknown> {
-  return {
-    byteLength: Buffer.byteLength(data, "utf8"),
-    charLength: data.length,
-    hasNewline: data.includes("\n") || data.includes("\r"),
-    isEscapeOnly: data === TERMINAL_INTERRUPT_ESCAPE_INPUT,
-    firstCodePoints: Array.from(data.slice(0, 8)).map((char) =>
-      char.codePointAt(0),
-    ),
-  };
-}
-
-export function normalizeCodexSlashCommand(data: string): string | null {
-  const command = data.trim();
-  if (
-    !command.startsWith("/") ||
-    command.includes("\n") ||
-    command.includes("\r")
-  ) {
-    return null;
-  }
-  return command;
-}
-
-function resolveTerminalInputData(
-  data: string,
-  mode: TerminalInputMode | undefined,
-): string {
-  if (mode === "line") {
-    return `${data}\r`;
-  }
-  return data;
-}
-
-function buildCodexSlashCommandSequence(
-  command: string,
-  submitKey: "Enter" | "Tab",
-): TmuxKeySequenceItem[] {
-  return [
-    { type: "key", key: "C-u" },
-    {
-      type: "literal",
-      value: command,
-      delayAfterMs: CODEX_COMPOSER_SUBMIT_DELAY_MS,
-    },
-    { type: "key", key: submitKey },
-  ];
-}
-
-function buildCodexSlashCommandPtyInput(
-  command: string,
-  submitKey: "Enter" | "Tab",
-): string {
-  return `\x15${command}${submitKey === "Tab" ? "\t" : "\r"}`;
-}
-
-function buildPromptPasteInput(text: string, attachClipboardImages = false): string {
-  return (attachClipboardImages ? buildClipboardImagePaste(text) : null)
-    ?? `${BRACKETED_PASTE_START}${text}${BRACKETED_PASTE_END}`;
-}
-
-function buildClipboardImagePaste(text: string): string | null {
-  const parts = splitClipboardImagePaste(text);
-  return parts?.map((value) => `${BRACKETED_PASTE_START}${value}${BRACKETED_PASTE_END}`).join("") ?? null;
-}
-
-function splitPromptPaste(value: string): string[] {
-  const chunks: string[] = [];
-  for (let index = 0; index < value.length; index += PROMPT_PASTE_CHUNK_SIZE) {
-    chunks.push(value.slice(index, index + PROMPT_PASTE_CHUNK_SIZE));
-  }
-  return chunks;
-}
-
-function buildPromptPasteSequence(
-  text: string,
-  submitKey: "Enter" | "Tab",
-  attachClipboardImages = false,
-): TmuxKeySequenceItem[] {
-  return [
-    ...splitPromptPaste(buildPromptPasteInput(text, attachClipboardImages)).map((value) => ({
-      type: "literal" as const,
-      value,
-    })),
-    { type: "key", key: submitKey },
-  ];
-}
-
-function buildPromptReplaceSequence(
-  text: string,
-  submit: boolean,
-  submitKey: TerminalPromptSubmitKey,
-  attachClipboardImages = false,
-  bracketedPaste = false,
-): TmuxKeySequenceItem[] {
-  return [
-    { type: "key", key: "C-u" },
-    {
-      type: "literal",
-      value: (attachClipboardImages ? buildClipboardImagePaste(text) : null)
-        ?? (submitKey === "Enter" && !bracketedPaste ? text : buildPromptPasteInput(text)),
-      delayAfterMs: submit ? CODEX_COMPOSER_SUBMIT_DELAY_MS : undefined,
-    },
-    ...(submit ? [{ type: "key" as const, key: submitKey }] : []),
-  ];
-}
-
-async function writePromptReplacePtyInput(
-  runtime: PtyRuntime,
-  text: string,
-  submit: boolean,
-  submitKey: TerminalPromptSubmitKey,
-  attachClipboardImages = false,
-  flushPasteBuffer = false,
-  operationId?: string,
-  beforeWrite?: () => void,
-): Promise<void> {
-  const submitInput = `${flushPasteBuffer && submitKey === "Enter" ? "\x05" : ""}${submitKey === "Tab" ? "\t" : submitKey === "M-Enter" ? "\x1b\r" : "\r"}`;
-  if (runtime.hosted) {
-    const paste = (attachClipboardImages ? buildClipboardImagePaste(text) : null)
-      ?? (submitKey === "Enter" ? text : buildPromptPasteInput(text));
-    beforeWrite?.();
-    await runtime.hosted.writeSteps([
-      { type: "text", data: "\x15" }, { type: "delay", ms: PROMPT_REPLACE_CLEAR_DELAY_MS },
-      { type: "text", data: "\x01" }, { type: "delay", ms: PROMPT_REPLACE_CLEAR_DELAY_MS },
-      { type: "text", data: "\x0b" }, { type: "delay", ms: PROMPT_REPLACE_CLEAR_DELAY_MS },
-      ...(text ? [{ type: "text" as const, data: paste }] : []),
-      ...(submit ? [{ type: "delay" as const, ms: CODEX_COMPOSER_SUBMIT_DELAY_MS },
-        { type: "text" as const, data: submitInput }] : []),
-    ], operationId);
-    return;
-  }
-  beforeWrite?.();
-  runtime.write("\x15");
-  await delay(PROMPT_REPLACE_CLEAR_DELAY_MS);
-  beforeWrite?.();
-  runtime.write("\x01");
-  await delay(PROMPT_REPLACE_CLEAR_DELAY_MS);
-  beforeWrite?.();
-  runtime.write("\x0b");
-  await delay(PROMPT_REPLACE_CLEAR_DELAY_MS);
-  if (text) {
-    beforeWrite?.();
-    runtime.write((attachClipboardImages ? buildClipboardImagePaste(text) : null)
-      ?? (submitKey === "Enter" ? text : buildPromptPasteInput(text)));
-  }
-  if (submit) {
-    await delay(CODEX_COMPOSER_SUBMIT_DELAY_MS);
-    beforeWrite?.();
-    runtime.write(submitInput);
-  }
-}
-
-function buildTerminalLineSequence(data: string): TmuxKeySequenceItem[] {
-  return [
-    {
-      type: "literal",
-      value: data,
-      delayAfterMs: CODEX_COMPOSER_SUBMIT_DELAY_MS,
-    },
-    { type: "key", key: "Enter" },
-  ];
-}
-
 export function isMissingTerminalRuntimeError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /can't find (pane|session)|no server running/i.test(message);
-}
-
-async function delay(ms: number): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export async function sendInputToSession(
@@ -346,8 +188,19 @@ export async function sendInputToSession(
               .listPanels(session.id)
               .find((candidate) => candidate.tmuxPaneId === target.paneId)
           : undefined;
-      const panelSubmitKey = (panel?.terminalState ?? currentTerminalState)?.state === "agent_running" ? "Tab" : "Enter";
-      const agent = getAgentForCommand(panel?.activeCommand ?? session.activeCommand);
+      const panelState = panel?.terminalState ?? currentTerminalState;
+      const panelSubmitKey = panelState?.state === "agent_running" ? "Tab" : "Enter";
+      const activeCommand = panel?.activeCommand ?? session.activeCommand;
+      const agent =
+        getAgentForCommand(activeCommand) ??
+        (!activeCommand && panelState?.state !== "shell_idle"
+          ? (panelState?.agent ?? null)
+          : null);
+      const agyQueuedMessages =
+        agent === "agy" && !options.agentLaunch && !options.supervisorInput
+          ? await readAgyQueuedMessagesMode()
+          : null;
+      const blockingAgyPrompt = hasBlockingAgyPrompt(panel ?? session, panel);
       const attachClipboardImages = usesStandaloneClipboardImagePaste(agent);
       if (options.supervisorInput) {
         if (!("paneId" in target)) throw new Error("Supervisor input requires a fixed pane");
@@ -422,23 +275,59 @@ export async function sendInputToSession(
         // supervision marker. Leave it on the fixed pane before writing any text.
         await options.tmuxService.cancelCopyMode(target, { strict: true });
         options.validateSupervisorTarget?.();
+        const pasteSubmitKey =
+          agyQueuedMessages !== null
+            ? panelState?.state === "agent_running"
+              ? resolveAgySubmitKey({
+                  intent: "queue",
+                  queuedMessages: agyQueuedMessages,
+                })
+              : "Enter"
+            : panelSubmitKey;
         await options.tmuxService.sendKeySequence(
           target,
-          buildPromptPasteSequence(data, panelSubmitKey, attachClipboardImages),
+          buildPromptPasteSequence(data, pasteSubmitKey, attachClipboardImages),
         );
       } else if (mode === "prompt_replace") {
         // Replace the prompt only after leaving scrollback on the same target pane.
         await options.tmuxService.cancelCopyMode(target, { strict: true });
         options.beforeTextAttachmentWrite?.();
+        const replaceSubmitKey =
+          submit === true && agyQueuedMessages !== null
+            ? resolveAgySubmitKey({
+                intent: submitKey === "M-m" ? "queue" : "immediate",
+                queuedMessages: agyQueuedMessages,
+                blockingPrompt: blockingAgyPrompt,
+              })
+            : submitKey;
         await options.tmuxService.sendKeySequence(
           target,
-          buildPromptReplaceSequence(data, submit === true, submitKey, attachImagesOnReplace(agent), !!options.handoffAgent),
+          buildPromptReplaceSequence(
+            data,
+            submit === true,
+            replaceSubmitKey,
+            attachImagesOnReplace(agent),
+            !!options.handoffAgent || (submit === true && agent === "agy"),
+          ),
         );
       } else if (mode === "line") {
         options.validateSupervisorTarget?.();
+        const lineSubmitKey =
+          agyQueuedMessages !== null
+            ? resolveAgySubmitKey({
+                intent: "immediate",
+                queuedMessages: agyQueuedMessages,
+                blockingPrompt: blockingAgyPrompt,
+              })
+            : "Enter";
         await options.tmuxService.sendKeySequence(
           target,
-          buildTerminalLineSequence(agent === "agy" && !options.agentLaunch ? buildClipboardImagePaste(data) ?? data : data),
+          buildTerminalLineSequence(
+            agent === "agy" && !options.agentLaunch
+              ? buildClipboardImagePaste(data) ?? data
+              : data,
+            lineSubmitKey,
+          ),
         );
       } else {
         await options.tmuxService.sendInput(target, dispatchData ?? "");
@@ -478,27 +367,62 @@ export async function sendInputToSession(
       }
       if (!exitTmuxCopyMode) {
         const activeAgent = getAgentForCommand(session.activeCommand);
-        const attachClipboardImages = usesStandaloneClipboardImagePaste(activeAgent);
-        const agent = activeAgent ?? session.terminalState?.agent;
+        const agent =
+          activeAgent ??
+          (!session.activeCommand && currentTerminalState?.state !== "shell_idle"
+            ? (currentTerminalState?.agent ?? session.terminalState?.agent ?? null)
+            : null);
+        const attachClipboardImages = usesStandaloneClipboardImagePaste(agent);
+        const agyQueuedMessages =
+          agent === "agy" && !options.agentLaunch && !options.supervisorInput
+            ? await readAgyQueuedMessagesMode()
+            : null;
+        const blockingAgyPrompt = hasBlockingAgyPrompt(session);
         const flushPasteBuffer = process.platform === "win32" &&
           (agent === "codex" || agent === "trae" || agent === "traecli" || agent === "traex");
         if (mode === "prompt_replace") {
+          const replaceSubmitKey =
+            submit === true && agyQueuedMessages !== null
+              ? resolveAgySubmitKey({
+                  intent: submitKey === "M-m" ? "queue" : "immediate",
+                  queuedMessages: agyQueuedMessages,
+                  blockingPrompt: blockingAgyPrompt,
+                })
+              : submitKey;
           await writePromptReplacePtyInput(
             ensured.runtime,
             data,
             submit === true,
-            submitKey,
-            attachImagesOnReplace(activeAgent),
+            replaceSubmitKey,
+            attachImagesOnReplace(agent),
             flushPasteBuffer,
             operationId,
             options.beforeTextAttachmentWrite,
+            !!options.handoffAgent || (submit === true && agent === "agy"),
           );
         } else if (mode === "line" || mode === "prompt_paste") {
           // Match tmux: a TUI can treat text and Enter in one PTY write as paste.
           const text = mode === "prompt_paste"
             ? buildPromptPasteInput(data, attachClipboardImages)
-            : activeAgent === "agy" && !options.agentLaunch ? buildClipboardImagePaste(data) ?? data : data;
-          let submitInput = mode === "prompt_paste" && composerSubmitKey === "Tab" ? "\t" : "\r";
+            : agent === "agy" && !options.agentLaunch ? buildClipboardImagePaste(data) ?? data : data;
+          const resolvedPtySubmitKey: TerminalPromptSubmitKey =
+            mode === "prompt_paste"
+              ? agyQueuedMessages !== null
+                ? currentTerminalState?.state === "agent_running"
+                  ? resolveAgySubmitKey({
+                      intent: "queue",
+                      queuedMessages: agyQueuedMessages,
+                    })
+                  : "Enter"
+                : composerSubmitKey
+              : agyQueuedMessages !== null
+                ? resolveAgySubmitKey({
+                    intent: "immediate",
+                    queuedMessages: agyQueuedMessages,
+                    blockingPrompt: blockingAgyPrompt,
+                  })
+                : "Enter";
+          let submitInput = promptSubmitKeyToPtyInput(resolvedPtySubmitKey);
           // Codex and TraeX buffer fast Windows paste bursts; flush before submitting.
           if (flushPasteBuffer || (mode === "prompt_paste" && process.platform === "win32" && activeAgent === "codex"))
             submitInput = `\x05${submitInput}`;

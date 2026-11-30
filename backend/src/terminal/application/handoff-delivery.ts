@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import type { CreateTerminalContextHandoffRequest } from "@runweave/shared/terminal/context-handoff";
+import type {
+  CreateTerminalContextHandoffRequest,
+  HandoffPostReviewOptions,
+} from "@runweave/shared/terminal/context-handoff";
 import type {
   TerminalSessionManager,
   TerminalSessionRecord,
@@ -85,6 +88,43 @@ function isScreenReadyForHandoff(
   return false;
 }
 
+export function composeHandoffDeliveryMessage(options: {
+  prompt: string;
+  planRelativePaths: readonly string[];
+  postReview?: HandoffPostReviewOptions;
+  hasDocument: boolean;
+}): string {
+  const sections: string[] = [];
+  if (options.planRelativePaths.length > 0) {
+    const formattedPaths = options.planRelativePaths
+      .map((relativePath) => `\`${relativePath}\``)
+      .join("、");
+    sections.push(`计划文件：${formattedPaths}`);
+  }
+  const trimmedPrompt = options.prompt.trim();
+  if (trimmedPrompt) {
+    sections.push(
+      options.hasDocument ? `本次附加指令：\n${trimmedPrompt}` : trimmedPrompt,
+    );
+  } else if (options.hasDocument) {
+    sections.push("请阅读交接上下文，等待下一步指令。");
+  }
+  if (options.postReview?.enabled) {
+    const profileFlag = options.postReview.profileId
+      ? ` --agent-profile ${options.postReview.profileId}`
+      : "";
+    sections.push(
+      [
+        "完成后置要求（独立代码 Review）：",
+        `- 仅当本次计划已全部实施并完成必要验证、且工作区存在实际代码改动时，按 \`$toolkit:review-agent\` 执行 \`"\${RUNWEAVE_CLI_BIN:-rw}" terminal review start --request-id <新UUID>${profileFlag} --json\` 发起一次独立代码 Review（不要自行代替审查，不要改用通用子 Agent 绕过）。`,
+        "- 如果中途需要用户确认、缺少关键信息、遇到阻塞，或计划尚未全部完成而暂停向用户汇报，不要发起 Review；等用户确认并彻底完成全部计划后再发起。",
+        "- 发起后确认返回 `reviewId` 且 `resultDelivery` 为 `source_conversation`，立即向用户简要汇报完成情况与 `reviewId` 并结束当前轮；切勿调用 `rw terminal review wait`、切勿轮询 `show` 或等待 Reviewer 完成，让独立 Reviewer 异步完成并自动回传结果。",
+      ].join("\n"),
+    );
+  }
+  return sections.join("\n\n");
+}
+
 export async function deliverHandoff(
   manager: TerminalSessionManager,
   options: TerminalSessionCreationOptions,
@@ -94,6 +134,7 @@ export async function deliverHandoff(
   request: CreateTerminalContextHandoffRequest,
   document: string | null,
   generation?: string,
+  planRelativePaths: readonly string[] = [],
 ) {
   const panel = manager.getPanel(panelId);
   const pane =
@@ -180,12 +221,18 @@ export async function deliverHandoff(
         panel.threadId ??
         panel.lastThreadId)
     : (session.threadId ?? session.lastThreadId);
+  const deliveryMessage = composeHandoffDeliveryMessage({
+    prompt: request.prompt,
+    planRelativePaths,
+    postReview: request.postReview,
+    hasDocument: document !== null,
+  });
   if (document === null) {
     await sendInputToSession(
       manager,
       { ...options, supervisorInput: true, handoffAgent: agent, validateSupervisorTarget: validate },
       session,
-      request.prompt,
+      deliveryMessage,
       "prompt_replace",
       request.operationId,
       pane,
@@ -209,9 +256,7 @@ export async function deliverHandoff(
       operationId: request.operationId,
       panelId,
       textAttachmentIds: [file.id],
-      data: request.prompt
-        ? `本次附加指令：\n${request.prompt}`
-        : "请阅读交接上下文，等待下一步指令。",
+      data: deliveryMessage,
       mode: "prompt_replace",
       submit: request.submitPrompt,
     },

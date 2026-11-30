@@ -120,7 +120,10 @@ export function TerminalFloatingComposer({
       !event.ctrlKey &&
       !event.metaKey &&
       ((queueKey === "Tab" && event.key === "Tab" && !event.altKey) ||
-        (queueKey === "M-Enter" && event.key === "Enter" && event.altKey));
+        (queueKey === "M-Enter" && event.key === "Enter" && event.altKey) ||
+        (queueKey === "M-m" &&
+          event.altKey &&
+          (event.code === "KeyM" || event.key.toLowerCase() === "m")));
     if (queueShortcut && (draft.length > 0 || textAttachments.ids.length > 0)) {
       event.preventDefault();
       if (!sending && !textAttachments.blocked && !richPaste.blocked && diagnostics.draftMirrorSupported) onQueue();
@@ -239,7 +242,7 @@ export function TerminalFloatingComposer({
                 <button
                   type="button"
                   aria-label="排队"
-                  title={`排队 (${queueKey === "Tab" ? "Tab" : "Alt+Enter"}) · 使用 Agent 原生行为`}
+                  title={`排队 (${queueKey === "Tab" ? "Tab" : queueKey === "M-m" ? "Alt+M" : "Alt+Enter"}) · 使用 Agent 原生行为`}
                   className="h-7 rounded-full border border-slate-600 bg-slate-900/70 px-2 text-xs text-slate-200 transition hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 disabled:cursor-not-allowed disabled:text-slate-500"
                   disabled={sending || textAttachments.blocked || richPaste.blocked || !diagnostics.draftMirrorSupported || (draft.length === 0 && textAttachments.ids.length === 0)}
                   onPointerDown={(event) => event.preventDefault()}
@@ -250,7 +253,7 @@ export function TerminalFloatingComposer({
                 >
                   排队{" "}
                   <span className="text-[10px] text-slate-400">
-                    {queueKey === "Tab" ? "⇥" : "Alt+Enter"}
+                    {queueKey === "Tab" ? "⇥" : queueKey === "M-m" ? "Alt+M" : "Alt+Enter"}
                   </span>
                 </button>
               ) : null}

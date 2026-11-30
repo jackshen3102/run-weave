@@ -9,7 +9,7 @@ export type TerminalInputMode =
   | "prompt_replace"
   | "tmux_exit_copy_mode";
 
-export type TerminalPromptSubmitKey = "Enter" | "Tab" | "M-Enter";
+export type TerminalPromptSubmitKey = "Enter" | "Tab" | "M-Enter" | "M-m";
 
 export type TerminalQuickInputListKind = "recent" | "pinned" | "all";
 
@@ -83,7 +83,11 @@ export interface SendTerminalInputRequest {
   expectedThreadId?: string;
   mode?: TerminalInputMode;
   submit?: boolean;
-  /** Native key for prompt_replace with submit=true; defaults to Enter. */
+  /**
+   * Native key for prompt_replace with submit=true; defaults to Enter.
+   * For AGY, omitting submitKey requests immediate insertion and "M-m" requests queueing,
+   * mapped by Backend against AGY's effective queuedMessages setting.
+   */
   submitKey?: TerminalPromptSubmitKey;
   operationId?: string;
   quickInputSource?: TerminalQuickInputSource;

@@ -272,8 +272,8 @@ iOS 收到完成和状态变化事件后刷新 overview，并丢弃刷新期间�
 失败则保留面板、错误和草稿。Agent 执行期间终端右下角独立显示停止按钮，
 不要求先打开输入面板。录音、麦克风权限请求或转写进行中时禁止交互关闭，避免视图销毁取消媒体操作。
 
-Codex / Trae / Traex / TraeCLI 与 Pi 的输入面板还提供“排队”：前者复用 Tab，Pi 复用 Alt+Enter，
-通过 `prompt_replace`、`submit=true` 和 `submitKey` 一次提交完整草稿。队列展示与消费归 Agent CLI，
+Codex / Trae / Traex / TraeCLI、Pi 与 AGY 的输入面板还提供“排队”：Codex / Trae 系列复用 Tab，Pi 复用 Alt+Enter，
+AGY 发送 `M-m` 排队意图并由 Backend 对照实例引用的 `settings.json` `queuedMessages`（默认 `queue` 或 `send-immediately`）将普通发送固定映射为立即插入、将“排队”固定映射为加入原生队列；均通过 `prompt_replace`、`submit=true` 和 `submitKey` 一次提交完整草稿。队列展示与消费归 Agent CLI，
 iOS 不保存第二套队列；Claude 和普通 Shell 不显示入口。排队确认后保留面板和输入焦点，
 只清理本次发送的草稿与附件；失败保留草稿且不自动重发。普通发送与停止语义保持不变。
 Codex / TraeX / AGY 的当前终端模型选择按连接 scope 与 terminal ID 保存在本机受保护缓存中：终端页预热并在打开输入面板首帧同步读取缓存展示，后台拉取最新设置对比后仅在有变更时更新缓存与界面，确认无可用 Agent 会话、终端回到普通 shell、删除终端或移除连接时清理缓存。

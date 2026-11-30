@@ -46,6 +46,33 @@ extension AppSession {
     }
   }
 
+  private static func executableBasename(_ command: String?) -> String? {
+    guard let tokens = command?.split(whereSeparator: { $0.isWhitespace }), !tokens.isEmpty else {
+      return nil
+    }
+    var index = 0
+    if tokens[index] == "env" {
+      index += 1
+      while index < tokens.count, tokens[index].hasPrefix("-") {
+        index += tokens[index] == "-u" ? 2 : 1
+      }
+    }
+    while index < tokens.count {
+      let token = tokens[index]
+      if let eq = token.firstIndex(of: "="), eq > token.startIndex,
+        token[..<eq].allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" })
+      {
+        index += 1
+      } else {
+        break
+      }
+    }
+    guard index < tokens.count else { return nil }
+    let cleaned = String(tokens[index]).trimmingCharacters(in: CharacterSet(charactersIn: "'\""))
+      .replacingOccurrences(of: "\\", with: "/")
+    return cleaned.split(separator: "/").last.map(String.init)?.lowercased()
+  }
+
   func composerQueueKey(terminalID: String) -> TerminalPromptSubmitKey? {
     guard terminal?.id == terminalID, let controller = terminalController else { return nil }
     let current = overview?.sessions.first { $0.id == terminalID }
@@ -54,14 +81,15 @@ extension AppSession {
     if let current { command = current.activeCommand }
     else if let metadata = controller.metadata { command = metadata.activeCommand }
     else { command = terminal?.activeCommand }
-    let token = command?.split(whereSeparator: { $0.isWhitespace }).first
-    let agent = token.flatMap {
-      String($0).replacingOccurrences(of: "\\", with: "/")
-        .split(separator: "/").last.map(String.init)?.lowercased()
+    let state = current?.terminalState
+    let stateAgent = state.flatMap {
+      ["agent_starting", "agent_idle", "agent_running"].contains($0.state) ? $0.agent : nil
     }
+    let agent = Self.executableBasename(command) ?? (command == nil ? stateAgent : nil)
     switch agent {
     case "codex", "trae", "traex", "traecli": return .tab
     case "pi": return .altEnter
+    case "agy": return .altM
     default: return nil
     }
   }

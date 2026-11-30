@@ -37,12 +37,23 @@ const X10_MOUSE_INPUT_RE = new RegExp(`^${ESCAPE}\\[M[\\s\\S]{3}$`);
 const X10_MOUSE_INPUT_PREFIX_RE = new RegExp(`^${ESCAPE}\\[M[\\s\\S]{3}`);
 
 function commandBasename(command: string | null): string | null {
-  const firstToken = command?.trim().split(/\s+/)[0];
-  if (!firstToken) {
+  const tokens = command?.trim().split(/\s+/) ?? [];
+  let index = 0;
+  if (tokens[index] === "env") {
+    index += 1;
+    while (tokens[index]?.startsWith("-")) {
+      index += tokens[index] === "-u" ? 2 : 1;
+    }
+  }
+  while (tokens[index] && /^[A-Za-z_][A-Za-z0-9_]*=.*/.test(tokens[index]!)) {
+    index += 1;
+  }
+  const executable = tokens[index]?.replace(/^['"]|['"]$/g, "");
+  if (!executable) {
     return null;
   }
 
-  const basename = firstToken.split(/[\\/]/).pop()?.toLowerCase();
+  const basename = executable.split(/[\\/]/).pop()?.toLowerCase();
   return basename || null;
 }
 
@@ -50,9 +61,16 @@ export function getFloatingComposerQueueKey(params: {
   activeCommand: string | null;
   terminalState?: TerminalState;
 }): Exclude<TerminalPromptSubmitKey, "Enter"> | null {
+  const stateAgent =
+    params.terminalState &&
+    SUPPORTED_TERMINAL_AGENT_STATES.has(params.terminalState.state)
+      ? params.terminalState.agent
+      : null;
   const agent =
-    commandBasename(params.activeCommand) ?? params.terminalState?.agent;
+    commandBasename(params.activeCommand) ??
+    (params.activeCommand === null ? stateAgent : null);
   if (agent === "pi") return "M-Enter";
+  if (agent === "agy") return "M-m";
   if (agent && ["codex", "trae", "traex", "traecli"].includes(agent))
     return "Tab";
   return null;
