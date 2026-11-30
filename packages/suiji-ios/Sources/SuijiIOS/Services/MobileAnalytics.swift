@@ -12,6 +12,9 @@ public enum MobileAnalytics {
     case followups, followupEditor = "followup_editor", aiReview = "ai_review"
     case connectionSettings = "connection_settings", attachmentPreview = "attachment_preview"
     case correction, browser, buildInfo = "build_info", tagPicker = "tag_picker"
+    case browse, browseDetail = "browse_detail", browseEditor = "browse_editor"
+    case browseDigest = "browse_digest", browseTrash = "browse_trash", browseConnections = "browse_connections"
+    case work, workDetail = "work_detail", workEditor = "work_editor", workReport = "work_report"
   }
 
   private struct VisibleScreen {

@@ -1,6 +1,7 @@
 import type { CodexInputContext } from "@runweave/shared/terminal/codex-context";
 import { useMemoizedFn } from "ahooks";
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { beginDiagnosticAction } from "../../../lib/action-diagnostics";
 import { logTerminalPerf } from "../../../features/terminal/output/performance";
 import { sendTerminalInput as sendTerminalInputRequest } from "../../../services/terminal/index";
 import type {
@@ -39,6 +40,15 @@ export function useTerminalInstantReplyController({
   const [feedback, setFeedback] = useState<TerminalInstantReplyFeedback | null>(
     null,
   );
+  const pendingUiDiagnostics = useRef<{ operation: ReturnType<typeof beginDiagnosticAction>; scope: object | null } | null>(null);
+
+  useEffect(() => {
+    if (!feedback || feedback.tone !== "success" || !pendingUiDiagnostics.current) return;
+    pendingUiDiagnostics.current.operation.stage(
+      requestScopeRef.current === pendingUiDiagnostics.current.scope ? "ui_updated" : "cancelled",
+    );
+    pendingUiDiagnostics.current = null;
+  }, [feedback, requestScopeRef]);
 
   useEffect(() => {
     setOpen(false);
@@ -84,6 +94,10 @@ export function useTerminalInstantReplyController({
         if (!scope || requestScopeRef.current !== scope) {
           return;
         }
+        const diagnostics = beginDiagnosticAction("terminal_send", undefined, {
+          apiBase,
+          terminalSessionId,
+        });
         await sendTerminalInputRequest(
           apiBase,
           token,
@@ -97,12 +111,16 @@ export function useTerminalInstantReplyController({
             ...(panelId ? { panelId } : {}),
           },
           AbortSignal.timeout(20_000),
+          diagnostics,
         );
         if (requestScopeRef.current !== scope) {
+          diagnostics.stage("cancelled");
           return;
         }
 
         onSent();
+        diagnostics.stage("state_updated");
+        pendingUiDiagnostics.current = { operation: diagnostics, scope };
         setFeedback({
           message: `已发送「${reply}」`,
           tone: "success",

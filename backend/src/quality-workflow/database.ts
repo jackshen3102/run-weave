@@ -27,8 +27,16 @@ export class QualityDatabase {
       CREATE TABLE IF NOT EXISTS commits (key TEXT PRIMARY KEY, hash TEXT NOT NULL, revision INTEGER NOT NULL, at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS fingerprints (key TEXT PRIMARY KEY, hash TEXT NOT NULL, at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS operation_durations (opKey TEXT PRIMARY KEY, client TEXT NOT NULL, action TEXT NOT NULL, appVersion TEXT NOT NULL, buildId TEXT NOT NULL, sourceRevision TEXT NOT NULL, sourceState TEXT NOT NULL, elapsedMs INTEGER NOT NULL, receiveId INTEGER NOT NULL, at TEXT NOT NULL);
-      CREATE INDEX IF NOT EXISTS operation_durations_bucket ON operation_durations(client, action, appVersion, buildId, sourceRevision, sourceState, at);`);
+      CREATE INDEX IF NOT EXISTS operation_durations_bucket ON operation_durations(client, action, appVersion, buildId, sourceRevision, sourceState, at);
+      CREATE TABLE IF NOT EXISTS known_terminals (terminalSessionId TEXT PRIMARY KEY, projectId TEXT, updatedAt TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS known_terminals_updated ON known_terminals(updatedAt);`);
     this.db.pragma("user_version = 1");
+    if (!(this.db.prepare("SELECT 1 FROM known_terminals LIMIT 1").get())) {
+      this.db.prepare(`INSERT OR IGNORE INTO known_terminals(terminalSessionId, projectId, updatedAt)
+        SELECT json_extract(body, '$.terminalSessionId'), json_extract(body, '$.projectId'), MAX(receivedAt)
+        FROM events WHERE json_extract(body, '$.terminalSessionId') IS NOT NULL
+        GROUP BY json_extract(body, '$.terminalSessionId')`).run();
+    }
     if (!this.db.prepare("SELECT 1 FROM state WHERE id=1").get()) this.save({ storageBlocked: false, epoch: randomUUID(), backendId, cleanedThrough: 0, streams: [], gaps: [], offsets: {}, ledger: {
       schemaVersion: 1, revision: 0, issues: [], readCursor: null, analysisCursor: null, pending: [], lease: null, reports: [],
     } });
@@ -37,7 +45,7 @@ export class QualityDatabase {
   private state(): State { return JSON.parse((this.db.prepare("SELECT body FROM state WHERE id=1").get() as { body: string }).body); }
   private save(state: State) { this.db.prepare("INSERT OR REPLACE INTO state VALUES(1,?)").run(JSON.stringify(state)); }
   private size(state: State = this.state()) {
-    const indexedBytes = (this.db.prepare("SELECT (SELECT coalesce(sum(bytes),0) FROM events) + (SELECT coalesce(sum(length(key)+length(hash)+length(at)),0) FROM fingerprints) + (SELECT coalesce(sum(length(key)+length(hash)+length(at)+8),0) FROM commits) + (SELECT coalesce(sum(length(opKey)+length(client)+length(action)+length(appVersion)+length(buildId)+length(sourceRevision)+length(sourceState)+length(at)+16),0) FROM operation_durations) AS n").get() as { n: number }).n;
+    const indexedBytes = (this.db.prepare("SELECT (SELECT coalesce(sum(bytes),0) FROM events) + (SELECT coalesce(sum(length(key)+length(hash)+length(at)),0) FROM fingerprints) + (SELECT coalesce(sum(length(key)+length(hash)+length(at)+8),0) FROM commits) + (SELECT coalesce(sum(length(opKey)+length(client)+length(action)+length(appVersion)+length(buildId)+length(sourceRevision)+length(sourceState)+length(at)+16),0) FROM operation_durations) + (SELECT coalesce(sum(length(terminalSessionId)+coalesce(length(projectId),0)+length(updatedAt)),0) FROM known_terminals) AS n").get() as { n: number }).n;
     return indexedBytes + Buffer.byteLength(JSON.stringify(state));
   }
   private receivedSequences(sourceId: string, streamId: string, after: number): number[] {
@@ -53,6 +61,7 @@ export class QualityDatabase {
     this.db.prepare("DELETE FROM fingerprints WHERE at<? AND key NOT IN (SELECT sourceId||':'||streamId||':'||seq FROM events)").run(cutoff);
     this.db.prepare("DELETE FROM commits WHERE at<?").run(cutoff);
     this.db.prepare("DELETE FROM operation_durations WHERE at<?").run(cutoff);
+    this.db.prepare("DELETE FROM known_terminals WHERE updatedAt<?").run(cutoff);
     let size = this.size(state);
     for (const row of this.db.prepare("SELECT receiveId,bytes,receivedAt FROM events ORDER BY receiveId").all() as { receiveId: number; bytes: number; receivedAt: string }[]) {
       if (pinned.has(row.receiveId)) continue;
@@ -67,6 +76,12 @@ export class QualityDatabase {
       for (const row of this.db.prepare("SELECT opKey FROM operation_durations ORDER BY at, opKey").all() as { opKey: string }[]) {
         if (this.size(state) + reserve <= this.maxBytes) break;
         this.db.prepare("DELETE FROM operation_durations WHERE opKey=?").run(row.opKey);
+      }
+    }
+    if (this.size(state) + reserve > this.maxBytes) {
+      for (const row of this.db.prepare("SELECT terminalSessionId FROM known_terminals ORDER BY updatedAt, terminalSessionId").all() as { terminalSessionId: string }[]) {
+        if (this.size(state) + reserve <= this.maxBytes) break;
+        this.db.prepare("DELETE FROM known_terminals WHERE terminalSessionId=?").run(row.terminalSessionId);
       }
     }
     return this.size(state) + reserve <= this.maxBytes;
@@ -151,7 +166,13 @@ export class QualityDatabase {
       const durationReserve = (batch.client === "desktop" || batch.client === "web" || batch.client === "ios")
         ? incoming.filter(item => item.event.action === "terminal_send" || item.event.action === "connection_recover").length * 240
         : 0;
-      if (!this.prune(state, reserve + durationReserve)) throw new QualityError(503, "storage_full");
+      const knownEntries = Object.entries(projects);
+      const knownReserve = knownEntries.reduce((bytes, [id, projectId]) => bytes + id.length + (projectId?.length ?? 0) + receivedAt.length, 0);
+      if (!this.prune(state, reserve + durationReserve + knownReserve)) throw new QualityError(503, "storage_full");
+      const upsertKnownTerminal = this.db.prepare("INSERT INTO known_terminals(terminalSessionId, projectId, updatedAt) VALUES(?,?,?) ON CONFLICT(terminalSessionId) DO UPDATE SET projectId=excluded.projectId, updatedAt=excluded.updatedAt");
+      for (const [terminalSessionId, projectId] of knownEntries) {
+        upsertKnownTerminal.run(terminalSessionId, projectId, receivedAt);
+      }
       for (const { event, hash, body } of incoming) {
         this.db.prepare("INSERT INTO events(sourceId,streamId,seq,receivedAt,hash,bytes,body) VALUES(?,?,?,?,?,?,?)").run(batch.sourceId, batch.streamId, event.seq, receivedAt, hash, Buffer.byteLength(body), body);
         this.db.prepare("INSERT INTO fingerprints VALUES(?,?,?)").run(`${batch.sourceId}:${batch.streamId}:${event.seq}`, hash, receivedAt);
@@ -167,6 +188,16 @@ export class QualityDatabase {
       }
       throw error;
     }
+  }
+  resolveKnownTerminals(ids: string[]): Record<string, string | null> {
+    const unique = [...new Set(ids.filter(Boolean))];
+    if (!unique.length) return {};
+    const rows = this.db.prepare(
+      `SELECT k.terminalSessionId, k.projectId FROM json_each(?) AS target JOIN known_terminals AS k ON k.terminalSessionId=target.value`,
+    ).all(JSON.stringify(unique)) as { terminalSessionId: string; projectId: string | null }[];
+    const result: Record<string, string | null> = {};
+    for (const row of rows) result[row.terminalSessionId] = row.projectId ?? null;
+    return result;
   }
   private cursor(state: State, after: number, upper = 0) { return Buffer.from(JSON.stringify({ epoch: state.epoch, after, upper })).toString("base64url"); }
   private parseCursor(state: State, cursor?: string, allowPruned = false) {

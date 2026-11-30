@@ -6,6 +6,7 @@ import {
   getTerminalState,
   sendTerminalInput,
 } from "../../../../services/terminal/index";
+import { beginDiagnosticAction } from "../../../../lib/action-diagnostics";
 import { buildBrowserAnnotationPrompt } from "./prompt";
 
 const EMPTY_ANNOTATION_STATE: TerminalBrowserAnnotationState = {
@@ -41,6 +42,13 @@ export function useTerminalBrowserAnnotations({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
+  const pendingUiDiagnostics = useRef<ReturnType<typeof beginDiagnosticAction> | null>(null);
+
+  useEffect(() => {
+    if (panelOpen || submitting || !pendingUiDiagnostics.current) return;
+    pendingUiDiagnostics.current.stage("ui_updated");
+    pendingUiDiagnostics.current = null;
+  }, [panelOpen, submitting]);
 
   const setAnnotationTabId = useMemoizedFn((tabId: string | null): void => {
     annotationTabIdRef.current = tabId;
@@ -91,15 +99,28 @@ export function useTerminalBrowserAnnotations({
       const prompt = buildBrowserAnnotationPrompt(submission, {
         evidence,
       });
-      const receipt = await sendTerminalInput(apiBase, token, terminalSessionId, {
-        data: prompt,
-        mode: "prompt_paste",
-        quickInputSource: "web_browser_annotation",
+      const diagnostics = beginDiagnosticAction("terminal_send", undefined, {
+        apiBase,
+        terminalSessionId,
       });
+      const receipt = await sendTerminalInput(
+        apiBase,
+        token,
+        terminalSessionId,
+        {
+          data: prompt,
+          mode: "prompt_paste",
+          quickInputSource: "web_browser_annotation",
+        },
+        undefined,
+        diagnostics,
+      );
       if (!receipt.inputAccepted || !receipt.inputEnqueued)
         throw new Error("发送结果未确认。评论已保留，请先检查终端，避免重复发送。");
       const next =
         await window.electronAPI?.terminalBrowserAnnotationStop?.(tabId);
+      diagnostics.stage("state_updated");
+      pendingUiDiagnostics.current = diagnostics;
       setState(next ?? EMPTY_ANNOTATION_STATE);
       setAnnotationTabId(null);
       setPanelOpen(false);

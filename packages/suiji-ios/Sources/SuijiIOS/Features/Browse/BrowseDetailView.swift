@@ -34,7 +34,7 @@ struct BrowseDetailView: View {
         }
         if !model.message.isEmpty { Text(model.message).foregroundStyle(.orange) }
       }.padding(20)
-    }.clarityMask().navigationTitle("浏览详情").navigationBarTitleDisplayMode(.inline)
+    }.clarityMask().mobileAnalyticsScreen(.browseDetail).navigationTitle("浏览详情").navigationBarTitleDisplayMode(.inline)
       .task {
         do {
           loaded = try await model.detail(original); note = entry.userNote; provider = entry.source.provider; sourceName = entry.source.displayName
@@ -56,7 +56,7 @@ struct BrowseDigestView: View {
       Text(digest.title).font(.title2); if digest.state != "current" { Text("来源已变化，此回顾待更新").foregroundStyle(.orange) }
       Text(digest.body).textSelection(.enabled)
       Section("原始条目（不额外计数）") { ForEach(Array(digest.entryRefs.enumerated()),id:\.element.id) { index, ref in if let entry = entries.first(where:{ $0.id == ref.id }) { NavigationLink { BrowseDetailView(model:model,original:entry) } label: { Text("[\(index + 1)] " + entry.title + (entry.version == ref.version ? "" : "（版本已更新）")) } } else { Text("[\(index + 1)] 条目暂不可读取") } } }
-    }.clarityMask().navigationTitle("阅读回顾").task {
+    }.clarityMask().mobileAnalyticsScreen(.browseDigest).navigationTitle("阅读回顾").task {
       guard let client = model.session.client else { return }
       var result:[BrowseEntry] = []
       for ref in digest.entryRefs {

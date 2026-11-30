@@ -51,3 +51,20 @@ export function getTerminalReconnectDelay(attempt: number): number {
     MAX_RECONNECT_DELAY_MS,
   );
 }
+
+export function getTerminalCloseDiagnostic(code: number): { closeCode: number; code: string } {
+  return {
+    closeCode: code,
+    code: Number.isInteger(code) && code >= 1000 && code <= 65535 ? `WS_CLOSE_${code}` : "WS_CLOSED",
+  };
+}
+
+export function getTerminalConnectErrorDiagnostic(error: unknown): { status?: number; code: string } {
+  if (error && typeof error === "object" && "status" in error && typeof error.status === "number") {
+    const rawCode = "code" in error && typeof error.code === "string" && /^[A-Z0-9_]{1,64}$/.test(error.code)
+      ? error.code
+      : `HTTP_${error.status}`;
+    return { status: error.status, code: rawCode };
+  }
+  return { code: error instanceof TypeError ? "NETWORK_ERROR" : "CONNECT_ERROR" };
+}

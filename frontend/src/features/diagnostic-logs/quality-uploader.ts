@@ -28,7 +28,7 @@ class QualityUploader {
         operationId: d.operationId as string, launchId: d.launchId as string, elapsedMs: d.elapsedMs as number,
         appVersion: d.app_version as string, buildId: d.build_id as string, sourceRevision: d.source_revision as string, sourceState: d.source_state as QualityEvent["sourceState"],
         ...(terminalSessionId ? { terminalSessionId } : {}), ...(attemptId ? { attemptId } : {}),
-        ...(d.failureCode ? { failureCode: d.failureCode as string } : {}), ...(typeof d.status === "number" ? { status: d.status } : {}), ...(d.relatedOperationId ? { relatedOperationId: d.relatedOperationId as string } : {}) };
+        ...(d.failureCode ? { failureCode: d.failureCode as string } : {}), ...(typeof d.status === "number" ? { status: d.status } : {}), ...(typeof d.closeCode === "number" ? { closeCode: d.closeCode } : {}), ...(d.relatedOperationId ? { relatedOperationId: d.relatedOperationId as string } : {}) };
       void queue.enqueue(event).then(() => { if (queue.snapshot().events.length >= 64 || event.stage === "failed") this.schedule(1000); }).catch(() => { /* Previous durable data remains available. */ });
     };
   }

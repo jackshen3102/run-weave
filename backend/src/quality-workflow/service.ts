@@ -8,12 +8,13 @@ export class QualityService {
   capabilities() { return { enabled: Boolean(this.store), schemaVersion: 1, backendId: this.backendId, limits: QUALITY_LIMITS }; }
   private available() { if (!this.store) throw new QualityStoreError(503, "quality_store_unavailable"); return this.store; }
   private target(id: string) { if (id !== this.backendId) throw new QualityStoreError(409, "backend_mismatch"); }
-  ingest(input: unknown) {
+  async ingest(input: unknown) {
     if (Buffer.byteLength(JSON.stringify(input) ?? "") > QUALITY_LIMITS.batchBytes) throw new QualityStoreError(413, "batch_too_large");
     const parsed = batchSchema.safeParse(input); if (!parsed.success) throw new QualityStoreError(400, "invalid_batch");
     const batch: QualityBatch = parsed.data; this.target(batch.backendId);
     // Client claims cannot impersonate trusted local log readers.
     if (batch.client === "backend") throw new QualityStoreError(403, "reserved_source");
+    const store = this.available();
     const projects: Record<string, string | null> = {};
     const unknownTerminals = new Set<string>();
     for (const event of batch.events) if (event.terminalSessionId) {
@@ -25,11 +26,18 @@ export class QualityService {
       projects[event.terminalSessionId] = project;
     }
     if (unknownTerminals.size > 0) {
+      const persisted = await store.resolveKnownTerminals([...unknownTerminals]);
+      for (const [id, project] of Object.entries(persisted)) {
+        projects[id] = project;
+        unknownTerminals.delete(id);
+      }
+    }
+    if (unknownTerminals.size > 0) {
       throw new QualityStoreError(403, "terminal_not_owned", {
         terminalSessionIds: [...unknownTerminals],
       });
     }
-    return this.available().ingest(batch, projects);
+    return store.ingest(batch, projects);
   }
   events(cursor?: string, limit = 200) { return this.available().events(cursor, limit); }
   context(input: unknown) {

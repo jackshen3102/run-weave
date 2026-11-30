@@ -223,7 +223,7 @@ export function TerminalWorkspaceStage({
               onWorkspaceChange={onPanelWorkspaceChange}
             />
           ) : null}
-          <div className="relative min-h-0 flex-1">
+          <div className="relative isolate min-h-0 flex-1">
             {visibleSessions.length > 0 ? (
               <>
                 {surfaceSessions.map((session) => {
@@ -234,12 +234,12 @@ export function TerminalWorkspaceStage({
                   return (
                     <div
                       aria-hidden={!isActive || sideVisible}
-                      inert={isActive && sideVisible ? true : undefined}
+                      inert={!isActive || sideVisible ? true : undefined}
                       className={[
-                        "absolute top-0 h-full w-full isolate",
+                        "absolute inset-0 h-full w-full isolate",
                         isActive
-                          ? "left-0"
-                          : "-left-[9999em] pointer-events-none",
+                          ? "visible z-10"
+                          : "invisible pointer-events-none z-0",
                       ].join(" ")}
                       key={`${apiBase}:${session.terminalSessionId}:surface:${agentRecoveryRevisionBySessionId[session.terminalSessionId] ?? 0}`}
                     >

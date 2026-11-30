@@ -41,6 +41,9 @@ export function TerminalConversationPanel({ sessionId, panelId, projectId, title
   const [handoffOpen, setHandoffOpen] = useState(false);
   const [fileLink, setFileLink] = useState<TerminalPreviewFileLinkIntent | null>(null);
   const fileLinkSequence = useRef(0);
+  const handleOpenFile = useMemoizedFn((path: string) => {
+    onOpenFile(path);
+  });
   const openFileReference = useMemoizedFn((reference: TerminalFileReference) => {
     capture();
     setFileLink({ ...reference, id: ++fileLinkSequence.current, scope, projectId,
@@ -174,7 +177,7 @@ export function TerminalConversationPanel({ sessionId, panelId, projectId, title
                 </div>
               ) : (
                 <TerminalMarkdownPreview apiBase={apiBase} token={token} projectId={projectId}
-                  content={message.text} externalScroll onOpenFile={(path) => onOpenFile(path)}
+                  content={message.text} externalScroll onOpenFile={handleOpenFile}
                   onOpenFileReference={openFileReference} onOpenWebLink={openWebLink} />
               )}
             </article>;
