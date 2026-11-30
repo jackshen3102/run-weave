@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
-import type { CodeReviewReport, CreateCodeReviewRequest } from "@runweave/shared/terminal/code-review";
+import type { CodeReviewFinding, CodeReviewReport, CreateCodeReviewRequest } from "@runweave/shared/terminal/code-review";
 import type { TerminalSessionManager } from "../manager/manager";
 import type { TerminalSessionCreationOptions } from "../application/create-session";
 import { sendInputToSession } from "../application/input-dispatcher";
@@ -70,12 +70,22 @@ export function bindReviewReply(manager: TerminalSessionManager, options: Termin
 }
 export type ReviewReply = ReturnType<typeof bindReviewReply>;
 
+export function isBlockingReviewFinding(finding: Pick<CodeReviewFinding, "basis" | "severity">): boolean {
+  return finding.basis === "runtime" && (finding.severity === "P0" || finding.severity === "P1");
+}
+
+function formatReviewFinding(finding: CodeReviewFinding): string {
+  return `${finding.severity} ${finding.path}:${finding.lineStart}-${finding.lineEnd} (${finding.changeKind}/${finding.side}) ${finding.title}\n${finding.impact}`;
+}
+
 export async function deliverCodeReview(store: CodeReviewStore, record: ReviewRecord, report: CodeReviewReport | null,
   manager: TerminalSessionManager, options: TerminalSessionCreationOptions, reply?: ReviewReply): Promise<void> {
   const { source, run } = record;
   // Older saved reports may contain static findings; never deliver those as bugs.
   const findings = report?.findings.filter((finding) => finding.basis === "runtime") ?? [];
-  if (!source.replyTarget && !findings.length) {
+  const blockingFindings = findings.filter(isBlockingReviewFinding);
+  const advisoryFindings = findings.filter((finding) => !isBlockingReviewFinding(finding));
+  if (!source.replyTarget && !blockingFindings.length) {
     run.delivery = "skipped"; run.deliveryError = null;
     await store.save(); return;
   }
@@ -105,10 +115,20 @@ export async function deliverCodeReview(store: CodeReviewStore, record: ReviewRe
       const reportPath = path.join(store.saved(run.reviewId), "report.json");
       const entry = report ? `完整报告与证据引用：${JSON.stringify(reportPath)}` : `运行记录：rw terminal review show ${run.reviewId} --json`;
       let text: string;
-      if (findings.length) {
-        const footer = `${entry}\n请按当前任务已有授权核对、修复并验证上述 Bug，不要仅确认收到，也无需再次索取修复授权。用户最新的只读、等待确认、停止或人工接管限制优先。`;
-        text = [header, ...findings.map((finding) => `${finding.severity} ${finding.path}:${finding.lineStart}-${finding.lineEnd} (${finding.changeKind}/${finding.side}) ${finding.title}\n${finding.impact}`), footer].join("\n\n");
-        if (Buffer.byteLength(text) > 48_000) text = `${header}\n已复现 Bug ${findings.length} 项，问题内容超过输入预算，请读取完整报告中的 findings 及其证据。\n${footer}`;
+      if (blockingFindings.length) {
+        const advisoryNote = advisoryFindings.length
+          ? `（另有 ${advisoryFindings.length} 项 P2/P3 非阻断建议保留在完整报告中，不阻断，无需自动修复或复审。）`
+          : "";
+        const footer = `${entry}${advisoryNote ? `\n${advisoryNote}` : ""}\n请按当前任务已有授权核对、修复并验证上述 P0/P1 阻断 Bug，不要仅确认收到，也无需再次索取修复授权；P2/P3 建议无需自动修复或触发复审。用户最新的只读、等待确认、停止或人工接管限制优先。`;
+        text = [header, ...blockingFindings.map(formatReviewFinding), footer].join("\n\n");
+        if (Buffer.byteLength(text) > 48_000) text = `${header}\n已复现 P0/P1 阻断 Bug ${blockingFindings.length} 项，问题内容超过输入预算，请读取完整报告中的 findings 及其证据。\n${footer}`;
+      } else if (advisoryFindings.length) {
+        const outcome = run.phase === "completed"
+          ? `本轮审查通过，未发现 P0/P1 阻断 Bug（仅发现 ${advisoryFindings.length} 项 P2/P3 非阻断建议）。${run.scope === "code" ? "本轮范围仅限代码。" : ""}`
+          : `${run.phase === "cancelled" ? "审查已中断" : report ? "验收阻塞" : "审查运行失败"}。${run.error?.message ?? "请查看本轮记录。"}（未发现 P0/P1 阻断 Bug，仅附 ${advisoryFindings.length} 项 P2/P3 建议。）`;
+        const footer = `${entry}\n请向用户简要报告本轮结果与上述 P2/P3 建议；除非用户明确要求，不要自动修改代码，也不要再次发起 Review。`;
+        text = [header, outcome, ...advisoryFindings.map(formatReviewFinding), footer].join("\n\n");
+        if (Buffer.byteLength(text) > 48_000) text = `${header}\n${outcome}\n建议内容超过输入预算，请按需查阅完整报告中的 P2/P3 findings。\n${footer}`;
       } else {
         const outcome = run.phase === "completed" ? `本轮审查通过，未发现已复现 Bug。${run.scope === "code" ? "本轮范围仅限代码。" : ""}`
           : `${run.phase === "cancelled" ? "审查已中断" : report ? "验收阻塞" : "审查运行失败"}。${run.error?.message ?? "请查看本轮记录。"}`;

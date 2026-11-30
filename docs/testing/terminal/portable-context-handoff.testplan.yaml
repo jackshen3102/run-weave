@@ -77,7 +77,7 @@ cases:
     preconditions:
       - 隔离测试 Backend 运行一个采用持久交互式 Shell 的 tmux 终端，当前活跃面板运行一个处于 agent_idle 且已有真实多轮问答的来源会话（如 Claude Code 或 Codex），并记录其 terminalSessionId、panelId 与 Tab 总数。
     steps:
-      - 使用 `$toolkit:playwright-cli` 在桌面终端顶栏点击「换 Agent」按钮；确认弹窗显示来源轮次与 48 KiB 预算占用，默认选中「原位替换当前面板」并预选与来源不同的目标 Agent。
+      - 使用 `$toolkit:playwright-cli` 在桌面终端顶栏点击「换 Agent」按钮；确认弹窗显示来源轮次与 48 KiB 预算占用，默认选中「原位替换当前面板」并默认选中 `agy` 作为目标 Agent。
       - 填写附加指令并提交；确认未新增终端 Tab，页面停留在同一 terminalSessionId 与 panelId，且旧 Agent 的运行态字段已清空。
       - 确认目标 CLI 在同一面板启动就绪并收到权限为 `0600` 的受管交接附件路径与完整附加指令，终端显示干净无上一任 CLI 残留画面，项目 Git 工作区未出现交接临时文件。
 

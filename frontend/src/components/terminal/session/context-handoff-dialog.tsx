@@ -40,11 +40,7 @@ const PROMPT_PRESETS = [
   { label: "先读上下文等我确认", prompt: "" },
 ] as const;
 
-function defaultTargetAgent(
-  sourceProvider: TerminalContextHandoffPreview["sourceProvider"],
-): HandoffTargetAgent {
-  return sourceProvider === "claude" ? "codex" : "claude";
-}
+const DEFAULT_TARGET_AGENT: HandoffTargetAgent = "agy";
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -62,7 +58,7 @@ export function ContextHandoffDialog({
   const sessions = useTerminalSessionsQuery();
   const profilesQuery = useAgentProfiles();
   const [preview, setPreview] = useState<TerminalContextHandoffPreview>();
-  const [agent, setAgent] = useState<HandoffTargetAgent>("codex");
+  const [agent, setAgent] = useState<HandoffTargetAgent>(DEFAULT_TARGET_AGENT);
   const [placement, setPlacement] = useState<HandoffPlacement>("in_place");
   const [project, setProject] = useState("");
   const [contextScope, setContextScope] =
@@ -94,7 +90,7 @@ export function ContextHandoffDialog({
         if (controller.signal.aborted) return;
         setPreview(value);
         if (!agentTouched.current) {
-          setAgent(defaultTargetAgent(value.sourceProvider));
+          setAgent(DEFAULT_TARGET_AGENT);
         }
         const nextProject = value.targetProjects.some(
           (item) => item.projectId === projectRef.current,

@@ -13,7 +13,7 @@ import { atomicJson, CodeReviewError, CodeReviewStore, readOwnedFile, type Revie
 import { captureReviewSnapshot, reviewDigest } from "./snapshot";
 import { saveReviewReport } from "./report";
 import { buildCodeReviewPrompt } from "./prompt";
-import { bindReviewReply, deliverCodeReview, readSourceBinding, type ReviewReply } from "./delivery";
+import { bindReviewReply, deliverCodeReview, isBlockingReviewFinding, readSourceBinding, type ReviewReply } from "./delivery";
 import { prepareReviewerLaunch } from "./hooks";
 import { readReviewRequirements } from "./requirements";
 
@@ -372,15 +372,16 @@ export class CodeReviewService {
       run.stale ||= current.digest !== requirements.digest;
     }
     run.reportId = id; run.scope = report.scope; run.summary = report.summary; run.findingCount = report.findings.length;
-    const unverified = !report.findings.length && !report.coverageComplete;
+    const hasBlockingFindings = report.findings.some(isBlockingReviewFinding);
+    const unverified = !hasBlockingFindings && !report.coverageComplete;
     run.phase = unverified ? "blocked" : "completed";
-    run.delivery = record.source.replyTarget || report.findings.some((finding) => finding.basis === "runtime") ? "pending" : "skipped";
+    run.delivery = record.source.replyTarget || hasBlockingFindings ? "pending" : "skipped";
     const goalFailed = report.checks.some((check) => check.description.startsWith("目标核验：") && check.status === "failed");
     run.error = unverified ? goalFailed
       ? { code: "review_goal_failed", message: "目标核验发现未达成项，请查看报告中的实际结果与证据" }
       : { code: "review_incomplete", message: "验收阻塞：存在覆盖或复现缺口" } : null;
     for (const item of this.store.records.values()) {
-      if (item.run.caseId === run.caseId) item.run.caseStatus = !report.findings.length && !unverified ? "passed" : "open";
+      if (item.run.caseId === run.caseId) item.run.caseStatus = !hasBlockingFindings && !unverified ? "passed" : "open";
     }
     record.delivery.reportHash = reviewDigest(report);
     await this.touch(record);

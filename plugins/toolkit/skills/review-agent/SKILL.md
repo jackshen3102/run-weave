@@ -1,6 +1,6 @@
 ---
 name: review-agent
-description: 在原生 CLI 中通过 @review、@review-agent 或明确的独立代码审查请求，异步代发给 Runweave 独立 Review Agent，接收本轮结果；当前 Agent 已是 Reviewer 时不触发。
+description: CLI 的 @review、@review-agent 或独立代码审查请求，代发给独立 Reviewer 并收取结果。
 ---
 
 # 代发独立 Review
@@ -39,8 +39,10 @@ Backend 回传带 `[runweave-code-review-feedback:<reviewId>]` 的本轮结果�
 `rw terminal review show <reviewId> --json`。结果对应本轮冻结快照，注意过期标记和核验范围。
 覆盖缺口的细节留在完整报告，只把实际复现的问题报告为 Bug。
 
-独立 Reviewer 只审查、不修改业务代码；来源实现 Agent 收到问题后，按原任务已有授权继续
-修复并验证，不因调用 Review 或收到自动反馈而要求用户重复授权。用户明确要求只审查、
-不修改、等待确认、停止或已人工接管时遵循最新限制；超出原任务范围的操作仍需相应授权。
-复审按新请求冻结新快照，Backend 决定安全复用原 Reviewer 或创建新会话。
-这不是任意聊天转发，目前仅有 Review 一个目标。
+独立 Reviewer 只审查、不修改业务代码。来源实现 Agent 收到结果后按级别处理：
+
+- **仅对 `P0`/`P1` 阻断 Bug** 按原任务已有授权继续修复、验证并按需复审，不因调用 Review 或收到自动反馈而要求用户重复授权。
+- **只有 `P2`/`P3` 建议（无 `P0`/`P1`）** 视为不阻断：直接向用户简要汇报即可，**不得为了 `P2`/`P3` 自动改代码或循环发起复审**（除非用户明确要求处理特定 `P2`/`P3`）。
+- 用户明确要求只审查、不修改、等待确认、停止或已人工接管时遵循最新限制；超出原任务范围的操作仍需相应授权。
+  复审按新请求冻结新快照，Backend 决定安全复用原 Reviewer 或创建新会话。
+  这不是任意聊天转发，目前仅有 Review 一个目标。

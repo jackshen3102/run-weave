@@ -9054,6 +9054,22 @@
     "reason": "随记 MCP helper 的显式 tokenEnv 客户端授权合同；凭据不复制到 Runweave 主机配置。"
   },
   {
+    "file": "plugins/toolkit/skills/suiji-auto-todo/scripts/dispatch.py",
+    "kind": "native-or-shell",
+    "expression": "run_parser.add_argument(\"--rw-bin\", default=os.environ.get(\"RUNWEAVE_CLI_BIN\") or \"rw\", help=\"Runweave CLI binary\")",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "定时派发优先使用调度进程提供的实例绑定 CLI，显式参数可指定 CLI 路径。"
+  },
+  {
+    "file": "plugins/toolkit/skills/suiji-auto-todo/scripts/run-review.py",
+    "kind": "native-or-shell",
+    "expression": "env = dict(os.environ)",
+    "count": 1,
+    "category": "system",
+    "reason": "只读 Git 远端查询继承现有系统环境，仅为子进程关闭交互式凭证提示。"
+  },
+  {
     "file": "scripts/agents/agy-guard.mjs",
     "kind": "environment",
     "expression": "process.env.AGY_CLI_BIN",

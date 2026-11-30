@@ -20,7 +20,7 @@ struct ContextHandoffSheet: View {
   let terminalID: String
   @Environment(\.dismiss) private var dismiss
   @State private var preview: ContextHandoffPreview?
-  @State private var agent = "codex"
+  @State private var agent = "agy"
   @State private var placement = "in_place"
   @State private var project = ""
   @State private var contextScope = "full_conversation"
@@ -290,7 +290,7 @@ struct ContextHandoffSheet: View {
       guard epoch == session.generation, !Task.isCancelled else { return }
       preview = value
       if !agentTouched {
-        agent = value.sourceProvider == "claude" ? "codex" : "claude"
+        agent = "agy"
       }
       if !value.targetProjects.contains(where: { $0.projectId == project }) {
         project = value.sourceProjectId
