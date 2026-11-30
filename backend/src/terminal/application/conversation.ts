@@ -86,8 +86,15 @@ export async function readTerminalConversation(
     const after = await resolveReadingTarget(manager, sessionId, query.panelId, tmux);
     if (JSON.stringify(before) !== JSON.stringify(after) || response.threadId !== target.threadId ||
       response.provider !== target.provider) changed();
-    return { target, availability: response.availability, readAt: response.readAt,
-      partial: response.partial, turns: response.turns, ...(response.handoff && { handoff: response.handoff }) };
+    return {
+      target,
+      availability: response.availability,
+      readAt: response.readAt,
+      partial: response.partial,
+      turns: response.turns,
+      ...(response.sessionMetrics ? { sessionMetrics: response.sessionMetrics } : {}),
+      ...(response.handoff && { handoff: response.handoff }),
+    };
   } catch (error) {
     if (error instanceof TerminalConversationError) throw error;
     if (error instanceof AppServerConversationError && error.status === 409) {

@@ -15,4 +15,5 @@ export type TerminalStateChangeReason =
   | "agent_hook"
   | "metadata"
   | "interrupt"
+  | "user_interrupt"
   | "exit";

@@ -2,8 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 import type { TerminalProjectListItem } from "@runweave/shared/terminal/project";
 import type { TerminalSessionListItem } from "@runweave/shared/terminal/session";
-import type { AttentionSnapshot } from "@runweave/shared/attention";
+import type {
+  AttentionNotificationCategory,
+  AttentionSnapshot,
+} from "@runweave/shared/attention";
 import { useScopedAuth } from "../auth/use-scoped-auth";
+import { useNotificationPreference } from "../system-monitor/notification-preference";
 import { useTerminalEventsConnection } from "../terminal/connection/use-events";
 import { listTerminalProjects, listTerminalSessions } from "../../services/terminal/index";
 import { useAttentionSnapshot } from "../attention/use-attention-snapshot";
@@ -50,8 +54,13 @@ function publishNewAttention(connection: ConnectionConfig, snapshot: AttentionSn
   while (seen.size > 500) seen.delete(seen.values().next().value!);
   observedAttentionIds.set(connection.id, seen);
   if (!previous) return;
+  const preferences = useNotificationPreference.getState();
   for (const slot of snapshot.slots) {
     if (previous.has(slot.attentionId) || slot.state === "working") continue;
+    const category: AttentionNotificationCategory =
+      slot.state === "completed" ? "turn_completed" : "needs_input";
+    if (category === "needs_input" && !preferences.needsInput) continue;
+    if (category === "turn_completed" && !preferences.turnCompleted) continue;
     void window.electronAPI?.showAttentionNotification?.({
       connectionId: connection.id,
       attentionId: slot.attentionId,
@@ -61,6 +70,7 @@ function publishNewAttention(connection: ConnectionConfig, snapshot: AttentionSn
       panelId: slot.panelId,
       title: `${connection.name} · ${slot.projectName}`,
       body: slot.title,
+      category,
     }).catch(() => undefined);
   }
 }

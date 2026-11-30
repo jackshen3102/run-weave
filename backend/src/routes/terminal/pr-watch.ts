@@ -18,6 +18,11 @@ const change = z
     expectedInputVersion: z.string().max(128).optional(),
   })
   .strict();
+const checkLog = z
+  .object({
+    checkId: z.string().trim().min(1).max(256),
+  })
+  .strict();
 export function registerPrWatch(router: Router, service: PrWatchService) {
   const path = "/session/:id/pr-watch";
   const handle =
@@ -64,6 +69,21 @@ export function registerPrWatch(router: Router, service: PrWatchService) {
     handle(async (_req, res, id) => {
       service.remove(id);
       res.sendStatus(204);
+    }),
+  );
+  router.get(
+    `${path}/checks`,
+    handle(async (_req, res, id) => {
+      res.json(await service.listChecks(id));
+    }),
+  );
+  router.post(
+    `${path}/check-log`,
+    handle(async (req, res, id) => {
+      const body = checkLog.safeParse(req.body);
+      if (!body.success)
+        throw new SupervisionError("请指定要拉取日志的 Check ID。", 400);
+      res.json(await service.getFailedCheckLog(id, body.data.checkId));
     }),
   );
 }

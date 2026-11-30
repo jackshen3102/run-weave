@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type {
   ChangePrWatchRequest,
+  PrWatchCheckItem,
+  PrWatchCheckLogResponse,
+  PrWatchChecksResponse,
   PrWatchResponse,
   StartPrWatchRequest,
   TerminalPrWatchPauseReason,
@@ -19,7 +22,14 @@ import { SupervisionError } from "../task-supervision/errors";
 import { resolveSupervisionTarget } from "../task-supervision/target";
 import { logger } from "../logging/index";
 import { combine, evaluate, prompt } from "./evaluator";
-import { findPr, readPr, validatePrUrl } from "./gh-reader";
+import {
+  classifyPrCheckBucket,
+  findPr,
+  parseGitHubActionsCheckUrl,
+  readFailedCheckLog,
+  readPr,
+  validatePrUrl,
+} from "./gh-reader";
 import { PrWatchStore, type WatchRecord } from "./store";
 
 export type DeliverPrompt = (
@@ -131,6 +141,112 @@ export class PrWatchService {
     return {
       watch: r?.state ?? null,
       ...(!r && detect ? { candidatePr: await findPr(s.cwd, {}) } : {}),
+    };
+  }
+  async listChecks(id: string): Promise<PrWatchChecksResponse> {
+    const s = this.session(id);
+    const r = this.store.get(id);
+    const prTarget = r
+      ? {
+          repoNameWithOwner: r.state.repoNameWithOwner,
+          prNumber: r.state.prNumber,
+          prUrl: r.state.prUrl,
+          prTitle: r.state.prTitle,
+        }
+      : await findPr(s.cwd, {});
+    if (!prTarget) {
+      return { pr: null, headSha: null, checks: [], fetchedAt: now() };
+    }
+    const snap = await readPr(s.cwd, prTarget);
+    const checks: PrWatchCheckItem[] = snap.checks.map((item) => {
+      const bucket = classifyPrCheckBucket(item.status);
+      const actionsRef = parseGitHubActionsCheckUrl(
+        snap.repoNameWithOwner,
+        item.url,
+      );
+      return {
+        id: item.id,
+        name: item.name,
+        status: item.status || "PENDING",
+        bucket,
+        url: item.url,
+        runId: actionsRef?.runId ?? null,
+        jobId: actionsRef?.jobId ?? null,
+        canFetchLog: bucket === "failed" && actionsRef !== null,
+      };
+    });
+    const order = { failed: 0, pending: 1, passed: 2 } as const;
+    checks.sort(
+      (a, b) => order[a.bucket] - order[b.bucket] || a.name.localeCompare(b.name),
+    );
+    return {
+      pr: {
+        repoNameWithOwner: snap.repoNameWithOwner,
+        prNumber: snap.prNumber,
+        prUrl: snap.prUrl,
+        prTitle: snap.prTitle,
+      },
+      headSha: snap.head,
+      checks,
+      fetchedAt: now(),
+    };
+  }
+  async getFailedCheckLog(
+    id: string,
+    checkId: string,
+  ): Promise<PrWatchCheckLogResponse> {
+    const s = this.session(id);
+    const r = this.store.get(id);
+    const prTarget = r
+      ? {
+          repoNameWithOwner: r.state.repoNameWithOwner,
+          prNumber: r.state.prNumber,
+          prUrl: r.state.prUrl,
+          prTitle: r.state.prTitle,
+        }
+      : await findPr(s.cwd, {});
+    if (!prTarget) {
+      throw new SupervisionError("当前分支未关联打开的 GitHub PR。", 404);
+    }
+    const snap = await readPr(s.cwd, prTarget);
+    const target = snap.checks.find((item) => item.id === checkId);
+    if (!target) {
+      throw new SupervisionError("未找到对应的 Check，请刷新后重试。", 404);
+    }
+    if (classifyPrCheckBucket(target.status) !== "failed") {
+      throw new SupervisionError("仅支持拉取失败状态的 Check 日志。", 422);
+    }
+    const actionsRef = parseGitHubActionsCheckUrl(
+      snap.repoNameWithOwner,
+      target.url,
+    );
+    let log = "";
+    let truncated = false;
+    if (actionsRef) {
+      const fetched = await readFailedCheckLog(
+        s.cwd,
+        snap.repoNameWithOwner,
+        actionsRef,
+      );
+      log = fetched.log;
+      truncated = fetched.truncated;
+    }
+    const headerLines = [
+      `PR #${snap.prNumber} 失败 Check「${target.name}」(${target.status || "FAILED"})`,
+      ...(target.url ? [`链接：${target.url}`] : []),
+      "以下为 CI 失败日志摘录（仅供参考，请分析失败原因并修复）：",
+    ];
+    const draftText = log
+      ? `${headerLines.join("\n")}\n${truncated ? "（日志已按 8KB 上限保留末尾关键片段）\n" : ""}\`\`\`log\n${log}\n\`\`\``
+      : `${headerLines.join("\n")}\n（该 Check 未提供可直接拉取的 GitHub Actions 失败日志，请结合上方链接排查。）`;
+    return {
+      checkId: target.id,
+      checkName: target.name,
+      status: target.status || "FAILED",
+      url: target.url,
+      log,
+      truncated,
+      draftText,
     };
   }
   private save(r: WatchRecord) {

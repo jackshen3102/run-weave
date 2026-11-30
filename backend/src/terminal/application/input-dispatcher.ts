@@ -5,7 +5,11 @@ import { replaceManagedCodexPrompt } from "../runtime/codex-input";
 import { resolveReplyThread } from "../completion/reply-preview";
 import { resolveEffectivePanelActiveCommand } from "./panel-metadata";
 import { getAgentAdapter } from "../runtime/agent-adapters";
-import { getAgentForCommand } from "../state/terminal-state-service";
+import {
+  applyUserInterruptTerminalStateFallback,
+  getAgentForCommand,
+  type TerminalStateService,
+} from "../state/terminal-state-service";
 import type {
   SendTerminalInputResponse,
   TerminalInputMode,
@@ -30,7 +34,6 @@ import type {
   TmuxService,
 } from "../tmux/service";
 import type { TmuxOutputWatcher } from "../tmux/output-watcher";
-import type { TerminalStateService } from "../state/terminal-state-service";
 import { beginTerminalInput, queueBehindTextAttachment } from "../runtime/input-admission";
 import { rawTerminalInputIntent, type TerminalInputIntent } from "../runtime/input-intent";
 import {
@@ -439,6 +442,23 @@ export async function sendInputToSession(
         );
       } else {
         await options.tmuxService.sendInput(target, dispatchData ?? "");
+        if (
+          intent.kind === "interrupt" &&
+          !options.supervisorInput &&
+          !options.textAttachmentLease
+        ) {
+          const targetPanel =
+            panel ??
+            (inputPanelId
+              ? terminalSessionManager.getPanel(inputPanelId)
+              : undefined);
+          await applyUserInterruptTerminalStateFallback({
+            terminalSessionManager,
+            terminalStateService: options.terminalStateService,
+            session,
+            panel: targetPanel,
+          });
+        }
       }
     } else {
       if (!ensured) throw new Error("Supervisor input requires an existing terminal runtime");
@@ -503,6 +523,17 @@ export async function sendInputToSession(
           );
           if (ensured.runtime.hosted) await ensured.runtime.hosted.writeSteps([{ type: "text", data: value }], operationId);
           else ensured.runtime.write(value);
+          if (
+            intent.kind === "interrupt" &&
+            !options.supervisorInput &&
+            !options.textAttachmentLease
+          ) {
+            await applyUserInterruptTerminalStateFallback({
+              terminalSessionManager,
+              terminalStateService: options.terminalStateService,
+              session,
+            });
+          }
         }
       }
     }

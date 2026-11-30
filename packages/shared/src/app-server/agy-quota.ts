@@ -41,11 +41,15 @@ export interface AgyQuotaSnapshot {
 }
 
 export type QuotaPaceState = "ahead" | "on" | "under";
+export type QuotaForecastTone = "ok" | "warn" | "danger";
 
 export interface QuotaWindowPace {
   remainingPercent: number;
   evenPaceRemainingPercent: number | null;
   pace: QuotaPaceState | null;
+  projectedExhaustedAtSec: number | null;
+  projectedRemainingAtResetPercent: number | null;
+  forecastTone: QuotaForecastTone | null;
 }
 
 export const QUOTA_PACE_LABELS: Record<QuotaPaceState, string> = {
@@ -54,33 +58,139 @@ export const QUOTA_PACE_LABELS: Record<QuotaPaceState, string> = {
   under: "余量充裕",
 };
 
+const QUOTA_FORECAST_MIN_ELAPSED_SEC = 5 * 60;
+const QUOTA_FORECAST_MIN_USED_PERCENT = 1;
+const QUOTA_FORECAST_WARN_REMAINING_PERCENT = 10;
+
+export interface QuotaWindowPaceOptions {
+  /** Hide forecast when showing cached data after a failed refresh. */
+  stale?: boolean;
+  /** Snapshot observation timestamp (ms) used to anchor burn rate between refreshes. */
+  observedAtMs?: number | null;
+}
+
 /**
- * T3 Code style even-pace benchmark calculation for a rolling quota window.
- * Compares actual used percentage against elapsed time fraction in the window.
+ * Even-pace benchmark and exhaustion forecast calculation for a rolling quota window.
+ * Compares actual used percentage against elapsed time fraction in the window and
+ * projects exhaustion timestamp or remaining percentage at reset when guarded thresholds pass.
  */
 export function computeQuotaWindowPace(
   window: { usedPercent: number; windowDurationMins: number; resetsAt: number | null },
   nowMs = Date.now(),
+  options?: QuotaWindowPaceOptions,
 ): QuotaWindowPace {
   const remainingPercent = Math.max(0, Math.min(100, 100 - window.usedPercent));
+  const emptyForecast = {
+    projectedExhaustedAtSec: null,
+    projectedRemainingAtResetPercent: null,
+    forecastTone: null,
+  } as const;
   if (
     window.resetsAt === null ||
     !Number.isFinite(window.resetsAt) ||
     window.windowDurationMins <= 0 ||
     !Number.isFinite(window.windowDurationMins)
   ) {
-    return { remainingPercent, evenPaceRemainingPercent: null, pace: null };
+    return {
+      remainingPercent,
+      evenPaceRemainingPercent: null,
+      pace: null,
+      ...emptyForecast,
+    };
   }
   const durationSec = window.windowDurationMins * 60;
-  const remainingTimeSec = window.resetsAt - nowMs / 1_000;
+  const nowSec = nowMs / 1_000;
+  const remainingTimeSec = window.resetsAt - nowSec;
   if (remainingTimeSec <= 0 || remainingTimeSec > durationSec) {
-    return { remainingPercent, evenPaceRemainingPercent: null, pace: null };
+    return {
+      remainingPercent,
+      evenPaceRemainingPercent: null,
+      pace: null,
+      ...emptyForecast,
+    };
   }
   const elapsedFraction = Math.max(0, Math.min(1, (durationSec - remainingTimeSec) / durationSec));
   const evenPaceRemainingPercent = Math.max(0, Math.min(100, (1 - elapsedFraction) * 100));
   const delta = window.usedPercent - elapsedFraction * 100;
   const pace: QuotaPaceState = delta > 5 ? "ahead" : delta < -5 ? "under" : "on";
-  return { remainingPercent, evenPaceRemainingPercent, pace };
+
+  if (options?.stale) {
+    return {
+      remainingPercent,
+      evenPaceRemainingPercent,
+      pace,
+      ...emptyForecast,
+    };
+  }
+
+  if (window.usedPercent >= 100) {
+    return {
+      remainingPercent,
+      evenPaceRemainingPercent,
+      pace,
+      projectedExhaustedAtSec: null,
+      projectedRemainingAtResetPercent: 0,
+      forecastTone: "danger",
+    };
+  }
+
+  const windowStartSec = window.resetsAt - durationSec;
+  const observedSec =
+    options?.observedAtMs != null && Number.isFinite(options.observedAtMs)
+      ? options.observedAtMs / 1_000
+      : nowSec;
+  const rateSampleSec =
+    observedSec > windowStartSec && observedSec < window.resetsAt
+      ? observedSec
+      : nowSec;
+  const elapsedForRateSec = rateSampleSec - windowStartSec;
+
+  if (
+    elapsedForRateSec < QUOTA_FORECAST_MIN_ELAPSED_SEC ||
+    window.usedPercent < QUOTA_FORECAST_MIN_USED_PERCENT
+  ) {
+    return {
+      remainingPercent,
+      evenPaceRemainingPercent,
+      pace,
+      ...emptyForecast,
+    };
+  }
+
+  const ratePerSec = window.usedPercent / elapsedForRateSec;
+  const remainingFromSampleSec = window.resetsAt - rateSampleSec;
+  const timeToExhaustFromSampleSec = remainingPercent / ratePerSec;
+
+  if (timeToExhaustFromSampleSec < remainingFromSampleSec) {
+    const projectedExhaustedAtSec = Math.round(rateSampleSec + timeToExhaustFromSampleSec);
+    return {
+      remainingPercent,
+      evenPaceRemainingPercent,
+      pace,
+      projectedExhaustedAtSec,
+      projectedRemainingAtResetPercent: null,
+      forecastTone: "danger",
+    };
+  }
+
+  const projectedUsedAtReset = Math.min(100, ratePerSec * durationSec);
+  const projectedRemainingAtResetPercent = Math.max(
+    0,
+    Math.min(100, Math.round(100 - projectedUsedAtReset)),
+  );
+  const forecastTone: QuotaForecastTone =
+    projectedRemainingAtResetPercent <= QUOTA_FORECAST_WARN_REMAINING_PERCENT
+      ? "warn"
+      : "ok";
+
+  return {
+    remainingPercent,
+    evenPaceRemainingPercent,
+    pace,
+    projectedExhaustedAtSec: null,
+    projectedRemainingAtResetPercent,
+    forecastTone,
+  };
 }
 
 export function emptyAgyQuota(status: AgyQuotaStatus): AgyQuotaSnapshot {

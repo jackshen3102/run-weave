@@ -45,3 +45,37 @@ export interface ChangePrWatchRequest {
   expectedRevision: number;
   expectedInputVersion?: string;
 }
+
+export type PrWatchCheckBucket = "passed" | "pending" | "failed";
+
+export interface PrWatchCheckItem {
+  id: string;
+  name: string;
+  status: string;
+  bucket: PrWatchCheckBucket;
+  url: string;
+  runId: string | null;
+  jobId: string | null;
+  canFetchLog: boolean;
+}
+
+export interface PrWatchChecksResponse {
+  pr: PrWatchCandidate | null;
+  headSha: string | null;
+  checks: PrWatchCheckItem[];
+  fetchedAt: string;
+}
+
+export interface PrWatchCheckLogRequest {
+  checkId: string;
+}
+
+export interface PrWatchCheckLogResponse {
+  checkId: string;
+  checkName: string;
+  status: string;
+  url: string;
+  log: string;
+  truncated: boolean;
+  draftText: string;
+}

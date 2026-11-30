@@ -1,5 +1,6 @@
 import { BrowserWindow, Notification, ipcMain } from "electron";
 import type { ResourceNotificationTarget } from "@runweave/shared/resource-monitor";
+import { getDesktopNotificationPreferences } from "./attention-notifications";
 export function registerResourceNotificationHandlers(
   getMainWindow: () => BrowserWindow | null,
 ): void {
@@ -32,6 +33,8 @@ export function registerResourceNotificationHandlers(
         target.body.length > 300
       )
         throw new Error("Invalid resource notification");
+      const preferences = getDesktopNotificationPreferences();
+      if (preferences && !preferences.resourceAlerts) return "skipped";
       if (!Notification.isSupported()) return "unavailable";
       const key = `${target.hostId}:${target.alertId}`;
       if (shown.has(key) || (window.isVisible() && window.isFocused()))

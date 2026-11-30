@@ -14,7 +14,7 @@ import {
   type ConfigurationValue, type EnvironmentContext, type ConfigurationUpgradePreview, type ConfigurationUpgradeResult, CONFIGURATION_SCHEMA_VERSION, CONFIGURATION_DOMAIN_VERSIONS, CONFIGURATION_COMPATIBILITY, supportsConfiguration,
 } from "@runweave/shared/configuration";
 import { ConfigurationError } from "./errors";
-import { validateDomains, validateEnvelope, domainForPath, fieldForPath, isConfigurationContainer, flattenConfiguration } from "./validation";
+import { validateDomains, validateEnvelope, domainForPath, fieldForPath, isConfigurationContainer, isRemoteConfigurationContainer, flattenConfiguration } from "./validation";
 import { assertPrivateDirectory, readPrivateFile } from "./private-file";
 import { assertWindowsPrivatePath } from "./windows-permissions";
 import { syncDirectory } from "./platform";
@@ -157,7 +157,12 @@ export class ConfigurationStore {
         const field = fieldForPath(key);
         // Objects/arrays are checked leaf by leaf by the same schema after patch.
         if (!field && !(isConfigurationObject(value) && isConfigurationContainer(key)) && !(Array.isArray(value) && isConfigurationContainer(key, true)) && !(value === null && (isConfigurationContainer(key) || isConfigurationContainer(key, true)))) throw new ConfigurationError("CONFIG_FIELD_UNKNOWN", [key]);
-        if (options.remote && (!field || !field.remote)) throw new ConfigurationError("CONFIG_FIELD_FORBIDDEN", [key]);
+        const remoteAllowed = field
+          ? field.remote
+          : (isConfigurationObject(value) && isRemoteConfigurationContainer(key)) ||
+            (Array.isArray(value) && isRemoteConfigurationContainer(key, true)) ||
+            (value === null && (isRemoteConfigurationContainer(key) || isRemoteConfigurationContainer(key, true)));
+        if (options.remote && !remoteAllowed) throw new ConfigurationError("CONFIG_FIELD_FORBIDDEN", [key]);
         if (field?.sensitive && (typeof value !== "string" && value !== null || value === "<redacted>" || value === "********")) throw new ConfigurationError("CONFIG_SECRET_VALUE_INVALID", [key]);
         if (["schemaVersion", "revision", "kind", "instanceId", "domainVersions", "migrations"].includes(segments[0]!)) throw new ConfigurationError("CONFIG_METADATA_IMMUTABLE");
         const target: (string | number)[] = [];

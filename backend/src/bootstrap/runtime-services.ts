@@ -149,6 +149,7 @@ async function assembleRuntimeServices(
   await agentModelCatalogStore.initialize();
   const agentModelCatalogService = new AgentModelCatalogService(agentModelCatalogStore, process.env);
   resources.defer("agent-model-catalog-service", () => agentModelCatalogService.dispose());
+  agentModelCatalogService.startBackgroundRefresh();
   const terminalQuickInputService = new TerminalQuickInputService(
     terminalQuickInputStore,
   );

@@ -3,9 +3,21 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import type {
   PrWatchCandidate,
+  PrWatchCheckBucket,
   StartPrWatchRequest,
 } from "@runweave/shared/pr-watch";
 import { SupervisionError } from "../task-supervision/errors";
+
+const MAX_FAILED_CHECK_LOG_BYTES = 8 * 1024;
+const FAILED_CHECK_STATUSES = new Set([
+  "FAILURE",
+  "ERROR",
+  "CANCELLED",
+  "TIMED_OUT",
+  "ACTION_REQUIRED",
+  "STARTUP_FAILURE",
+]);
+const PASSED_CHECK_STATUSES = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
 
 const exec = promisify(execFile);
 async function run(cwd: string, program: string, args: string[]) {
@@ -403,3 +415,81 @@ export async function readPr(cwd: string, target: PrWatchCandidate) {
   };
 }
 export type PrSnapshot = Awaited<ReturnType<typeof readPr>>;
+
+export function classifyPrCheckBucket(status: string): PrWatchCheckBucket {
+  const normalized = status.trim().toUpperCase();
+  if (FAILED_CHECK_STATUSES.has(normalized)) return "failed";
+  if (PASSED_CHECK_STATUSES.has(normalized)) return "passed";
+  return "pending";
+}
+
+export function parseGitHubActionsCheckUrl(
+  repoNameWithOwner: string,
+  url: string,
+): { runId: string; jobId: string | null } | null {
+  const normalizedRepo = repoNameWithOwner.trim().toLowerCase();
+  if (!normalizedRepo || !url) return null;
+  const escapedRepo = normalizedRepo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(
+    `^https://github\\.com/${escapedRepo}/actions/runs/([1-9][0-9]*)(?:/jobs?/([1-9][0-9]*))?(?:[/?#].*)?$`,
+    "i",
+  );
+  const match = pattern.exec(url.trim());
+  if (!match?.[1]) return null;
+  return {
+    runId: match[1],
+    jobId: match[2] ?? null,
+  };
+}
+
+function sanitizeCheckLog(raw: string): string {
+  // Strip ANSI escape sequences and non-printable control characters while keeping tabs and newlines.
+  // eslint-disable-next-line no-control-regex
+  const withoutAnsi = raw.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "");
+  // eslint-disable-next-line no-control-regex
+  return withoutAnsi.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
+}
+
+function truncateTailUtf8(
+  text: string,
+  maxBytes: number,
+): { log: string; truncated: boolean } {
+  const buffer = Buffer.from(text, "utf8");
+  if (buffer.byteLength <= maxBytes) {
+    return { log: text.trim(), truncated: false };
+  }
+  let start = buffer.byteLength - maxBytes;
+  // Advance past any UTF-8 continuation byte (0b10xxxxxx) to keep valid UTF-8.
+  while (start < buffer.byteLength && (buffer[start]! & 0xc0) === 0x80) {
+    start += 1;
+  }
+  let tail = buffer.subarray(start).toString("utf8");
+  const firstNewline = tail.indexOf("\n");
+  if (firstNewline >= 0 && firstNewline < Math.min(200, tail.length - 1)) {
+    tail = tail.slice(firstNewline + 1);
+  }
+  return { log: tail.trim(), truncated: true };
+}
+
+export async function readFailedCheckLog(
+  cwd: string,
+  repoNameWithOwner: string,
+  target: { runId: string; jobId: string | null },
+): Promise<{ log: string; truncated: boolean }> {
+  const normalizedRepo = repoNameWithOwner.trim().toLowerCase();
+  if (!(await repositories(cwd)).includes(normalizedRepo)) {
+    throw new SupervisionError("仅允许读取当前 GitHub 仓库的 CI 日志。", 403);
+  }
+  if (
+    !/^[1-9][0-9]*$/.test(target.runId) ||
+    (target.jobId !== null && !/^[1-9][0-9]*$/.test(target.jobId))
+  ) {
+    throw new SupervisionError("无效的 GitHub Actions Run/Job ID。", 400);
+  }
+  const args = target.jobId
+    ? ["run", "view", "--repo", normalizedRepo, "--job", target.jobId, "--log-failed"]
+    : ["run", "view", "--repo", normalizedRepo, target.runId, "--log-failed"];
+  const raw = await run(cwd, "gh", args);
+  const cleaned = sanitizeCheckLog(raw);
+  return truncateTailUtf8(cleaned, MAX_FAILED_CHECK_LOG_BYTES);
+}

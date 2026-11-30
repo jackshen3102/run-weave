@@ -46,6 +46,9 @@ export class ConversationReader {
       threadId: thread.threadId, provider: thread.agent,
       availability: !supported ? "provider_unsupported" : content ? "available" : "source_missing",
       readAt: new Date().toISOString(), partial: content?.partial ?? false, turns: content?.turns ?? [],
+      ...(content && "sessionMetrics" in content && content.sessionMetrics
+        ? { sessionMetrics: content.sessionMetrics }
+        : {}),
     };
     if (handoffCwd !== undefined) {
       if (response.partial || response.availability !== "available") return { ...response, turns: [] };

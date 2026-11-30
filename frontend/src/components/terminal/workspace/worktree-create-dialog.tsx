@@ -66,6 +66,9 @@ export function WorktreeCreateDialog({
   const [deletePreviousBranch, setDeletePreviousBranch] = useState(true);
   const [launchSelection, setLaunchSelection] = useState<string>("none");
   const [profiles, setProfiles] = useState<ResolvedAgentProfile[]>([]);
+  const [defaultCodeReviewProfileId, setDefaultCodeReviewProfileId] = useState<
+    string | null
+  >(null);
   const [existing, setExisting] = useState(false);
   const [approved, setApproved] = useState(false);
   const [runSetupOnRecycle, setRunSetupOnRecycle] = useState(false);
@@ -79,10 +82,16 @@ export function WorktreeCreateDialog({
     mounted.current = true;
     void listAgentProfiles(apiBase, token)
       .then((response) => {
-        if (current) setProfiles(response.profiles);
+        if (current) {
+          setProfiles(response.profiles);
+          setDefaultCodeReviewProfileId(response.defaultCodeReviewProfileId);
+        }
       })
       .catch(() => {
-        if (current) setProfiles([]);
+        if (current) {
+          setProfiles([]);
+          setDefaultCodeReviewProfileId(null);
+        }
       });
     void Promise.all([
       previewWorktreeCreation(apiBase, token, parent),
@@ -248,6 +257,12 @@ export function WorktreeCreateDialog({
       <DialogContent
         aria-describedby={undefined}
         className="max-h-[90vh] max-w-lg overflow-y-auto overflow-x-hidden"
+        onInteractOutside={(event) => {
+          const target = event.target as HTMLElement | null;
+          if (target?.closest("[data-status-notice]")) {
+            event.preventDefault();
+          }
+        }}
       >
         <DialogTitle>Worktree 工作区</DialogTitle>
         <form
@@ -389,6 +404,14 @@ export function WorktreeCreateDialog({
                   profiles={profiles}
                   selectedProfile={selectedProfile}
                   onChange={setLaunchSelection}
+                  apiBase={apiBase}
+                  token={token}
+                  defaultCodeReviewProfileId={defaultCodeReviewProfileId}
+                  onProfilesUpdated={(nextProfiles, nextDefaultReviewId) => {
+                    setProfiles(nextProfiles);
+                    setDefaultCodeReviewProfileId(nextDefaultReviewId);
+                  }}
+                  onBeforeNavigateSettings={close}
                 />
                 {preview?.setup ? (
                   <label className="flex items-center gap-2 text-xs text-slate-400">
@@ -482,6 +505,14 @@ export function WorktreeCreateDialog({
                   profiles={profiles}
                   selectedProfile={selectedProfile}
                   onChange={setLaunchSelection}
+                  apiBase={apiBase}
+                  token={token}
+                  defaultCodeReviewProfileId={defaultCodeReviewProfileId}
+                  onProfilesUpdated={(nextProfiles, nextDefaultReviewId) => {
+                    setProfiles(nextProfiles);
+                    setDefaultCodeReviewProfileId(nextDefaultReviewId);
+                  }}
+                  onBeforeNavigateSettings={close}
                 />
                 {preview?.setup && (
                   <div className="grid gap-1 rounded border border-slate-800 bg-slate-900/60 p-2 text-xs">

@@ -1,6 +1,7 @@
 import {
   Activity,
   Bell,
+  Bot,
   Keyboard,
   Link,
   LockKeyhole,
@@ -58,6 +59,13 @@ export const settingsPages = [
     group: "连接与服务",
     scope: "account",
     icon: User,
+  },
+  {
+    id: "agent-profiles",
+    title: "Agent 预设",
+    group: "所选电脑",
+    scope: "computer",
+    icon: Bot,
   },
   {
     id: "access",

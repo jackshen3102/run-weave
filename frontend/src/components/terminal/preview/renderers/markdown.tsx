@@ -17,6 +17,12 @@ import { HttpError } from "../../../../services/http";
 import { getTerminalProjectPreviewAsset } from "../../../../services/terminal/index";
 import { TerminalMarkdownReferenceControls } from "../../markdown/controls";
 import { addMarkdownSourceLineMetadata } from "../../markdown/markdown-reference";
+import {
+  enhanceTopLevelBlockquotes,
+  extractBlockquoteCopyPayload,
+  setQuoteCopyButtonState,
+  writeBlockquoteToClipboard,
+} from "../../markdown/quote-copy";
 
 interface TerminalMarkdownPreviewProps {
   apiBase: string;
@@ -223,6 +229,7 @@ export function TerminalMarkdownPreview({
 }: TerminalMarkdownPreviewProps) {
   const instanceId = useId().replace(/:/g, "");
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const quoteCopyTimersRef = useRef<Map<HTMLButtonElement, number>>(new Map());
   const [linkError, setLinkError] = useState<string | null>(null);
   const [zoomedImage, setZoomedImage] = useState<ZoomedMarkdownImage | null>(
     null,
@@ -364,6 +371,22 @@ export function TerminalMarkdownPreview({
     };
   }, [apiBase, onAuthExpired, path, projectId, rendered, token]);
 
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) {
+      return;
+    }
+    const timers = quoteCopyTimersRef.current;
+    const cleanup = enhanceTopLevelBlockquotes(container);
+    return () => {
+      for (const timer of timers.values()) {
+        window.clearTimeout(timer);
+      }
+      timers.clear();
+      cleanup();
+    };
+  }, [rendered]);
+
   return (
     <TerminalMarkdownReferenceControls
       externalScroll={externalScroll}
@@ -393,6 +416,56 @@ export function TerminalMarkdownPreview({
           return;
         }
         const target = event.target;
+        const quoteCopyButton = target.closest("[data-quote-copy-button='true']");
+        if (quoteCopyButton instanceof HTMLButtonElement) {
+          event.preventDefault();
+          event.stopPropagation();
+          const blockquote = quoteCopyButton.closest<HTMLElement>(
+            "blockquote[data-quote-copy-root='true']",
+          );
+          if (!blockquote) {
+            return;
+          }
+          const timers = quoteCopyTimersRef.current;
+          const existingTimer = timers.get(quoteCopyButton);
+          if (existingTimer !== undefined) {
+            window.clearTimeout(existingTimer);
+            timers.delete(quoteCopyButton);
+          }
+          const payload = extractBlockquoteCopyPayload(blockquote);
+          void writeBlockquoteToClipboard(payload)
+            .then(() => {
+              if (!quoteCopyButton.isConnected) return;
+              setQuoteCopyButtonState(quoteCopyButton, "copied");
+              setLinkError(null);
+              timers.set(
+                quoteCopyButton,
+                window.setTimeout(() => {
+                  timers.delete(quoteCopyButton);
+                  if (quoteCopyButton.isConnected) {
+                    setQuoteCopyButtonState(quoteCopyButton, "idle");
+                  }
+                }, 1800),
+              );
+            })
+            .catch((error: unknown) => {
+              if (!quoteCopyButton.isConnected) return;
+              setQuoteCopyButtonState(quoteCopyButton, "error");
+              setLinkError(
+                error instanceof Error ? error.message : "复制引用失败，请重试",
+              );
+              timers.set(
+                quoteCopyButton,
+                window.setTimeout(() => {
+                  timers.delete(quoteCopyButton);
+                  if (quoteCopyButton.isConnected) {
+                    setQuoteCopyButtonState(quoteCopyButton, "idle");
+                  }
+                }, 2400),
+              );
+            });
+          return;
+        }
         const anchorElement = target.closest("a[href]");
         if (anchorElement instanceof HTMLAnchorElement) {
           const href = anchorElement.getAttribute("href") ?? "";

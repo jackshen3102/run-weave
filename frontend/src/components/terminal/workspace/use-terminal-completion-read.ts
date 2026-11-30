@@ -21,9 +21,14 @@ export function useTerminalCompletionRead({
   const { queryClient } = useTerminalWorkspaceQueryClient();
   const opened = useRef(false);
   const tabSelection = useRef<string | null>(null);
+  /**
+   * Mark-as-read strictly acknowledges completion unread markers (`completionRevision`).
+   * Pending approval / question / blocked attention slots carry `completionRevision: null`
+   * and live in backend pending state, so they are never cleared here.
+   */
   const acknowledge = useMemoizedFn((terminalSessionId: string, completionRevision: number) => {
     if (terminalSessionId !== initialTerminalSessionId) tabSelection.current = terminalSessionId;
-    if (!completionRevision) return;
+    if (!Number.isInteger(completionRevision) || completionRevision <= 0) return;
     const { setCompletionMarkers } = useTerminalWorkspaceStore.getState();
     setCompletionMarkers((current) => {
       if (current[terminalSessionId] !== completionRevision) return current;

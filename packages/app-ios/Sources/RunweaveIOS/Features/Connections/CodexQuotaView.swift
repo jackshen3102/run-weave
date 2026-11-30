@@ -77,7 +77,13 @@ struct CodexQuotaView: View {
           footer: agyGroupFooter(group: group, isLast: index == groups.count - 1)
         ) {
           ForEach(group.windows) { window in
-            quotaWindow(window.label, value: window.asQuotaWindow, provider: .agy)
+            quotaWindow(
+              window.label,
+              value: window.asQuotaWindow,
+              provider: .agy,
+              observedAt: parsedObservation(quota.agySnapshot?.observedAt),
+              stale: agyIsStale
+            )
           }
           if index == groups.count - 1, let message = quota.agyFailure ?? quota.agySnapshot?.message {
             Text(message + (quota.agySnapshot?.observedAt != nil ? "；额度为上次记录" : ""))
@@ -130,9 +136,21 @@ struct CodexQuotaView: View {
       },
       footer: Text("\(session.connection?.name ?? "当前连接") · App Server 的 ChatGPT 订阅")
     ) {
-      quotaWindow("每周剩余", value: quota.snapshot?.weekly, provider: .codex)
+      quotaWindow(
+        "每周剩余",
+        value: quota.snapshot?.weekly,
+        provider: .codex,
+        observedAt: parsedObservation(quota.snapshot?.observedAt),
+        stale: codexIsStale
+      )
       if let shortWindow = quota.snapshot?.shortWindow {
-        quotaWindow("短周期剩余", value: shortWindow, provider: .codex)
+        quotaWindow(
+          "短周期剩余",
+          value: shortWindow,
+          provider: .codex,
+          observedAt: parsedObservation(quota.snapshot?.observedAt),
+          stale: codexIsStale
+        )
       }
       if let message = quota.failure ?? quota.snapshot?.message {
         Text(message + (quota.snapshot?.observedAt != nil ? "；额度为上次记录" : ""))
@@ -147,23 +165,38 @@ struct CodexQuotaView: View {
     }
   }
 
-  private func formattedObservation(_ value: String) -> String {
+  private var agyIsStale: Bool {
+    quota.agyStale || quota.agyFailure != nil || (quota.agySnapshot != nil && quota.agySnapshot?.status != "ok")
+  }
+
+  private var codexIsStale: Bool {
+    quota.stale || quota.failure != nil || (quota.snapshot != nil && quota.snapshot?.status != "ok")
+  }
+
+  private func parsedObservation(_ value: String?) -> Date? {
+    guard let value else { return nil }
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     if let date = formatter.date(from: value) {
-      return date.formatted(date: .abbreviated, time: .standard)
+      return date
     }
     formatter.formatOptions = [.withInternetDateTime]
-    return formatter.date(from: value)?.formatted(date: .abbreviated, time: .standard) ?? value
+    return formatter.date(from: value)
+  }
+
+  private func formattedObservation(_ value: String) -> String {
+    parsedObservation(value)?.formatted(date: .abbreviated, time: .standard) ?? value
   }
 
   private func quotaWindow(
     _ title: String,
     value: CodexQuotaSnapshot.Window?,
-    provider: QuotaProvider
+    provider: QuotaProvider,
+    observedAt: Date? = nil,
+    stale: Bool = false
   ) -> some View {
     TimelineView(.periodic(from: .now, by: 60)) { context in
-      let paceInfo = value?.paceInfo(at: context.date)
+      let paceInfo = value?.paceInfo(at: context.date, observedAt: observedAt, stale: stale)
       VStack(alignment: .leading, spacing: 10) {
         HStack(spacing: 8) {
           Text(title)
@@ -185,6 +218,7 @@ struct CodexQuotaView: View {
             title: title,
             remainingPercent: paceInfo.remainingPercent,
             evenPaceRemainingPercent: paceInfo.evenPaceRemainingPercent,
+            forecastTone: paceInfo.forecastTone,
             provider: provider
           )
           HStack(alignment: .firstTextBaseline) {
@@ -213,7 +247,13 @@ struct CodexQuotaView: View {
                 .foregroundColor(.secondary)
             }
             Spacer(minLength: 4)
-            if let evenPace = paceInfo.evenPaceRemainingPercent {
+            if let forecast = forecastCaption(for: value, paceInfo: paceInfo, at: context.date),
+               let tone = paceInfo.forecastTone {
+              Text(forecast)
+                .font(.caption2.weight(.medium))
+                .foregroundColor(forecastColor(tone))
+                .monospacedDigit()
+            } else if let evenPace = paceInfo.evenPaceRemainingPercent {
               Text("匀速应剩 \(Int(evenPace.rounded()))%")
                 .font(.caption2)
                 .foregroundColor(.secondary)
@@ -228,6 +268,50 @@ struct CodexQuotaView: View {
       }
       .padding(.vertical, 4)
     }
+  }
+
+  private func forecastColor(_ tone: QuotaForecastTone) -> Color {
+    switch tone {
+    case .ok: return .green
+    case .warn: return .orange
+    case .danger: return .red
+    }
+  }
+
+  private func forecastCaption(
+    for value: CodexQuotaSnapshot.Window,
+    paceInfo: QuotaWindowPaceInfo,
+    at date: Date
+  ) -> String? {
+    guard let tone = paceInfo.forecastTone else { return nil }
+    if tone == .danger {
+      if value.usedPercent >= 100 { return "已耗尽" }
+      if let exhaustedAt = paceInfo.projectedExhaustedAtSec {
+        let exhaustInSec = max(0, exhaustedAt - date.timeIntervalSince1970)
+        return exhaustInSec <= 0
+          ? "预计即将耗尽"
+          : "预计 \(shortDuration(exhaustInSec)) 后耗尽"
+      }
+      return nil
+    }
+    if let projectedRemaining = paceInfo.projectedRemainingAtResetPercent {
+      return "重置时预计剩 ~\(projectedRemaining)%"
+    }
+    return nil
+  }
+
+  private func shortDuration(_ durationSec: TimeInterval) -> String {
+    let totalMinutes = max(0, Int(durationSec / 60))
+    if totalMinutes < 1 { return "不足 1m" }
+    if totalMinutes < 60 { return "\(totalMinutes)m" }
+    let totalHours = totalMinutes / 60
+    let days = totalHours / 24
+    let hours = totalHours % 24
+    let mins = totalMinutes % 60
+    if days > 0 {
+      return hours > 0 ? "\(days)天 \(hours)h" : "\(days)天"
+    }
+    return mins > 0 ? "\(hours)h \(mins)m" : "\(hours)h"
   }
 
   private func paceBadge(_ pace: QuotaPaceState) -> some View {
@@ -250,9 +334,13 @@ struct CodexQuotaView: View {
     title: String,
     remainingPercent: Double,
     evenPaceRemainingPercent: Double?,
+    forecastTone: QuotaForecastTone?,
     provider: QuotaProvider
   ) -> some View {
     let fillColor: Color = {
+      if let forecastTone {
+        return forecastColor(forecastTone)
+      }
       if remainingPercent <= 10 { return .red }
       if remainingPercent <= 30 { return .orange }
       return provider.accentColor

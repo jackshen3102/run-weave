@@ -32,6 +32,23 @@ export interface ConversationTurnActions {
   omittedCount?: number;
 }
 
+export interface ConversationTurnMetrics {
+  model?: string;
+  elapsedMs?: number;
+  inputTokens?: number;
+  cacheReadTokens?: number;
+  outputTokens?: number;
+}
+
+export interface ConversationSessionMetrics {
+  model?: string;
+  latestContextTokens?: number;
+  contextWindowLimit?: number | null;
+  cacheHitRatio?: number | null;
+  totalOutputTokens?: number;
+  lastTurnElapsedMs?: number;
+}
+
 export interface ConversationTurn {
   id: string;
   messages: ConversationMessage[];
@@ -40,6 +57,8 @@ export interface ConversationTurn {
   completedAt?: string;
   /** Populated only when caller requests includeActions=true. */
   actions?: ConversationTurnActions;
+  /** Optional read-only per-turn token/timing metrics when natively recorded by the provider. */
+  metrics?: ConversationTurnMetrics;
   /** True when the turn is still in progress (no final settled answer yet). */
   inProgress?: boolean;
 }
@@ -55,6 +74,8 @@ export interface ConversationContent {
   readAt: string;
   partial: boolean;
   turns: ConversationTurn[];
+  /** Optional read-only session-level token/context metrics when natively recorded by the provider. */
+  sessionMetrics?: ConversationSessionMetrics;
   /** Optional portable projection, computed before the recent-message transport limit. */
   handoff?: import("./context-handoff.js").HandoffProjection;
 }

@@ -43,6 +43,14 @@ export interface AttentionSnapshot {
   slots: AttentionSlot[];
 }
 
+export type AttentionNotificationCategory = "needs_input" | "turn_completed";
+
+export interface DesktopNotificationPreferences {
+  needsInput: boolean;
+  turnCompleted: boolean;
+  resourceAlerts: boolean;
+}
+
 export interface AttentionNotificationTarget {
   connectionId: string;
   attentionId: string;
@@ -52,6 +60,7 @@ export interface AttentionNotificationTarget {
   panelId: string | null;
   title: string;
   body: string;
+  category?: AttentionNotificationCategory;
 }
 
 export type CompanionPresentationLoadState =

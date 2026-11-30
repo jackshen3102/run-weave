@@ -7,6 +7,7 @@ import {
   computeQuotaWindowPace,
   type AgyQuotaGroup,
   type AgyQuotaSnapshot,
+  type QuotaForecastTone,
   type QuotaPaceState,
 } from "@runweave/shared/app-server/agy-quota";
 import {
@@ -33,6 +34,18 @@ const PACE_BADGE_CLASSES: Record<QuotaPaceState, string> = {
   under: "border-emerald-500/40 bg-emerald-500/10 text-emerald-500",
 };
 
+const FORECAST_TEXT_CLASSES: Record<QuotaForecastTone, string> = {
+  ok: "text-emerald-500",
+  warn: "text-amber-500",
+  danger: "text-red-500",
+};
+
+const FORECAST_BAR_CLASSES: Record<QuotaForecastTone, string> = {
+  ok: "bg-emerald-500",
+  warn: "bg-amber-500",
+  danger: "bg-red-500",
+};
+
 function formatCountdown(remainingSec: number): string {
   const totalMins = Math.max(0, Math.floor(remainingSec / 60));
   if (totalMins < 60) {
@@ -46,32 +59,81 @@ function formatCountdown(remainingSec: number): string {
   return mins > 0 ? `距重置还有 ${hours} 小时 ${mins} 分钟` : `距重置还有 ${hours} 小时`;
 }
 
+function formatShortDuration(durationSec: number): string {
+  const totalMins = Math.max(0, Math.floor(durationSec / 60));
+  if (totalMins < 1) return "不足 1m";
+  if (totalMins < 60) return `${totalMins}m`;
+  const totalHours = Math.floor(totalMins / 60);
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  const mins = totalMins % 60;
+  if (days > 0) return hours > 0 ? `${days}天 ${hours}h` : `${days}天`;
+  return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+}
+
+function parseObservedAtMs(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 function QuotaWindow({
   title,
   value,
   provider = "codex",
+  nowMs,
+  observedAtMs,
+  stale = false,
 }: {
   title: string;
   value: CodexQuotaWindow | null;
   provider?: "codex" | "agy";
+  nowMs: number;
+  observedAtMs?: number | null;
+  stale?: boolean;
 }) {
-  const nowMs = Date.now();
-  const paceInfo = value ? computeQuotaWindowPace(value, nowMs) : null;
+  const paceInfo = value
+    ? computeQuotaWindowPace(value, nowMs, { stale, observedAtMs })
+    : null;
   const remaining = paceInfo ? Number(paceInfo.remainingPercent.toFixed(1)) : null;
   const fillColor =
     remaining === null
       ? "bg-primary"
-      : remaining <= 10
-        ? "bg-red-500"
-        : remaining <= 30
-          ? "bg-amber-500"
-          : provider === "agy"
-            ? "bg-[#8c7bd1]"
-            : "bg-primary";
-  const remainingSec = value?.resetsAt != null ? value.resetsAt - nowMs / 1_000 : null;
+      : paceInfo?.forecastTone
+        ? FORECAST_BAR_CLASSES[paceInfo.forecastTone]
+        : remaining <= 10
+          ? "bg-red-500"
+          : remaining <= 30
+            ? "bg-amber-500"
+            : provider === "agy"
+              ? "bg-[#8c7bd1]"
+              : "bg-primary";
+  const nowSec = nowMs / 1_000;
+  const remainingSec = value?.resetsAt != null ? value.resetsAt - nowSec : null;
+  const forecastLabel = (() => {
+    if (!paceInfo || !paceInfo.forecastTone || !value) return null;
+    if (paceInfo.forecastTone === "danger") {
+      if (value.usedPercent >= 100) return "已耗尽";
+      if (paceInfo.projectedExhaustedAtSec != null) {
+        const exhaustInSec = Math.max(0, paceInfo.projectedExhaustedAtSec - nowSec);
+        return exhaustInSec <= 0
+          ? "预计即将耗尽"
+          : `预计 ${formatShortDuration(exhaustInSec)} 后耗尽`;
+      }
+      return null;
+    }
+    if (paceInfo.projectedRemainingAtResetPercent != null) {
+      return `重置时预计剩 ~${paceInfo.projectedRemainingAtResetPercent}%`;
+    }
+    return null;
+  })();
 
   return (
-    <section className="space-y-2 rounded-lg border border-border/60 bg-card/40 p-3.5">
+    <section
+      data-testid="quota-window-card"
+      data-forecast-tone={paceInfo?.forecastTone ?? "none"}
+      className="space-y-2 rounded-lg border border-border/60 bg-card/40 p-3.5"
+    >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <h4 className="truncate text-sm font-medium">{title}</h4>
@@ -122,7 +184,14 @@ function QuotaWindow({
                   ? `下次重置：${new Date(value.resetsAt * 1_000).toLocaleString()}（已到期，请刷新确认）`
                   : `下次重置：${new Date(value.resetsAt * 1_000).toLocaleString()} · ${formatCountdown(remainingSec ?? 0)}`}
             </span>
-            {paceInfo?.evenPaceRemainingPercent != null ? (
+            {forecastLabel && paceInfo?.forecastTone ? (
+              <span
+                data-testid="quota-window-forecast"
+                className={`font-medium tabular-nums ${FORECAST_TEXT_CLASSES[paceInfo.forecastTone]}`}
+              >
+                {forecastLabel}
+              </span>
+            ) : paceInfo?.evenPaceRemainingPercent != null ? (
               <span className="tabular-nums">
                 匀速基准：应剩 {Math.round(paceInfo.evenPaceRemainingPercent)}%
               </span>
@@ -136,7 +205,17 @@ function QuotaWindow({
   );
 }
 
-function AgyQuotaGroupCard({ group }: { group: AgyQuotaGroup }) {
+function AgyQuotaGroupCard({
+  group,
+  nowMs,
+  observedAtMs,
+  stale,
+}: {
+  group: AgyQuotaGroup;
+  nowMs: number;
+  observedAtMs: number | null;
+  stale: boolean;
+}) {
   return (
     <div className="space-y-2.5 rounded-xl border border-border/70 bg-background/50 p-3.5">
       <div className="space-y-1">
@@ -157,6 +236,9 @@ function AgyQuotaGroupCard({ group }: { group: AgyQuotaGroup }) {
             title={window.label}
             value={window}
             provider="agy"
+            nowMs={nowMs}
+            observedAtMs={observedAtMs}
+            stale={stale}
           />
         ))}
       </div>
@@ -181,6 +263,7 @@ export function CodexQuotaProvider({
   onUnauthorized: () => void;
 }) {
   const [open, setOpen] = useState(embedded);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [snapshot, setSnapshot] = useState<CodexQuotaSnapshot | null>(null);
   const [agySnapshot, setAgySnapshot] = useState<AgyQuotaSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
@@ -255,9 +338,18 @@ export function CodexQuotaProvider({
   });
 
   useEffect(() => {
-    if (open) void refresh(false);
+    if (open) {
+      setNowMs(Date.now());
+      void refresh(false);
+    }
     return () => request.current?.abort();
   }, [open, refresh]);
+
+  useEffect(() => {
+    if (!open) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [open]);
 
   const codexAge =
     snapshot?.sampleAgeMs == null
@@ -267,6 +359,16 @@ export function CodexQuotaProvider({
     agySnapshot?.sampleAgeMs == null
       ? null
       : agySnapshot.sampleAgeMs + performance.now() - agyReceivedAt.current;
+  const codexStale =
+    Boolean(failure) ||
+    (snapshot != null && snapshot.status !== "ok") ||
+    (codexAge !== null && codexAge >= CODEX_QUOTA_CACHE_MS);
+  const agyStale =
+    Boolean(agyFailure) ||
+    (agySnapshot != null && agySnapshot.status !== "ok") ||
+    (agyAge !== null && agyAge >= AGY_QUOTA_CACHE_MS);
+  const codexObservedAtMs = parseObservedAtMs(snapshot?.observedAt);
+  const agyObservedAtMs = parseObservedAtMs(agySnapshot?.observedAt);
   const codexMessage =
     failure ?? (snapshot ? CODEX_QUOTA_STATUS_LABELS[snapshot.status] : null);
   const agyMessage =
@@ -290,11 +392,17 @@ export function CodexQuotaProvider({
         {agySnapshot && agySnapshot.groups.length > 0 ? (
           <div className="space-y-3">
             {agySnapshot.groups.map((group) => (
-              <AgyQuotaGroupCard key={group.id} group={group} />
+              <AgyQuotaGroupCard
+                key={group.id}
+                group={group}
+                nowMs={nowMs}
+                observedAtMs={agyObservedAtMs}
+                stale={agyStale}
+              />
             ))}
           </div>
         ) : (
-          <QuotaWindow title="每周剩余" value={null} provider="agy" />
+          <QuotaWindow title="每周剩余" value={null} provider="agy" nowMs={nowMs} />
         )}
         {agyMessage ? (
           <p role="status" className="text-sm text-amber-600">
@@ -317,9 +425,23 @@ export function CodexQuotaProvider({
             </span>
           ) : null}
         </div>
-        <QuotaWindow title="每周剩余" value={snapshot?.weekly ?? null} provider="codex" />
+        <QuotaWindow
+          title="每周剩余"
+          value={snapshot?.weekly ?? null}
+          provider="codex"
+          nowMs={nowMs}
+          observedAtMs={codexObservedAtMs}
+          stale={codexStale}
+        />
         {snapshot?.shortWindow ? (
-          <QuotaWindow title="短周期剩余" value={snapshot.shortWindow} provider="codex" />
+          <QuotaWindow
+            title="短周期剩余"
+            value={snapshot.shortWindow}
+            provider="codex"
+            nowMs={nowMs}
+            observedAtMs={codexObservedAtMs}
+            stale={codexStale}
+          />
         ) : null}
         {codexMessage ? (
           <p role="status" className="text-sm text-amber-600">

@@ -15,6 +15,7 @@ import type {
   AttentionNotificationTarget,
   CompanionPresentationState,
   CompanionWindowDragRequest,
+  DesktopNotificationPreferences,
 } from "../attention";
 import type {
   PackagedBackendConnectionState,
@@ -121,6 +122,7 @@ export interface RunweaveElectronBridge {
   getPathForFile: (file: File) => string;
   showAttentionNotification: (target: AttentionNotificationTarget) => Promise<boolean>;
   onAttentionNotificationOpen: (listener: (target: AttentionNotificationTarget) => void) => () => void;
+  setDesktopNotificationPreferences: (preferences: DesktopNotificationPreferences) => Promise<void>;
   showResourceNotification: (target: import("../monitoring/resource-monitor").ResourceNotificationTarget) => Promise<"submitted" | "skipped" | "unavailable" | "failed">;
   onResourceNotificationOpen: (listener: (target: import("../monitoring/resource-monitor").ResourceNotificationTarget) => void) => () => void;
   showScheduledRunNotification: (target: { connectionId: string; runId: string; title: string; body: string }) => Promise<boolean>;
