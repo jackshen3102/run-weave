@@ -1,3 +1,9 @@
+import type { AttentionSlot, AttentionSnapshot } from "@runweave/shared/attention";
+import type { TerminalPanelWorkspace } from "@runweave/shared/terminal/panel";
+import {
+  aggregateProgramStatus,
+  type TerminalProgramStatus,
+} from "@runweave/shared/terminal/program-status";
 import type {
   TerminalProjectContextListItem,
   WorktreeGovernanceItem,
@@ -31,56 +37,153 @@ export const SAFE_CLEANABLE_BUCKETS = new Set([
   "idle_hot_slot",
 ]);
 
+export interface SessionActionState {
+  kind: "blocked" | "error";
+  badgeLabel: string;
+  detailLabel: string;
+}
+
+export function indexAttentionSlotsBySessionId(
+  snapshot: AttentionSnapshot | null | undefined,
+): Record<string, AttentionSlot> {
+  if (!snapshot?.slots.length) return {};
+  const bySessionId: Record<string, AttentionSlot> = {};
+  for (const slot of snapshot.slots) {
+    if (!bySessionId[slot.terminalSessionId]) {
+      bySessionId[slot.terminalSessionId] = slot;
+    }
+  }
+  return bySessionId;
+}
+
+export function resolveLiveSessionProgramStatus(
+  session: TerminalSessionListItem,
+  panelWorkspaceBySessionId?: Readonly<Record<string, TerminalPanelWorkspace>>,
+): TerminalProgramStatus | undefined {
+  if (session.status !== "running") return undefined;
+  const workspace = panelWorkspaceBySessionId?.[session.terminalSessionId];
+  return workspace
+    ? aggregateProgramStatus(workspace.panels)
+    : session.programStatus;
+}
+
+export function resolveSessionActionState(
+  session: TerminalSessionListItem,
+  panelWorkspaceBySessionId?: Readonly<Record<string, TerminalPanelWorkspace>>,
+  attentionSlotsBySessionId?: Readonly<Record<string, AttentionSlot>>,
+): SessionActionState | null {
+  const programStatus = resolveLiveSessionProgramStatus(
+    session,
+    panelWorkspaceBySessionId,
+  );
+  if (programStatus?.state === "blocked") {
+    if (programStatus.kind === "permission") {
+      return { kind: "blocked", badgeLabel: "待确认", detailLabel: "待确认权限" };
+    }
+    if (programStatus.kind === "question") {
+      return { kind: "blocked", badgeLabel: "待回答", detailLabel: "待回答提问" };
+    }
+    if (programStatus.kind === "auth") {
+      return { kind: "blocked", badgeLabel: "需认证", detailLabel: "需认证授权" };
+    }
+    return { kind: "blocked", badgeLabel: "待确认", detailLabel: "等待人工接管" };
+  }
+  if (programStatus?.state === "error") {
+    return { kind: "error", badgeLabel: "出错", detailLabel: "执行异常" };
+  }
+
+  if (session.status !== "running") return null;
+  const slot = attentionSlotsBySessionId?.[session.terminalSessionId];
+  if (!slot) return null;
+  // Live panel workspaces update immediately over WS; do not let a lagged OSC
+  // attention poll override a freshly cleared OSC program status.
+  if (
+    slot.source.evidence.startsWith("osc7501:") &&
+    panelWorkspaceBySessionId?.[session.terminalSessionId]
+  ) {
+    return null;
+  }
+  if (slot.state === "needs_action" || slot.state === "blocked") {
+    if (slot.actionKind === "permission") {
+      return { kind: "blocked", badgeLabel: "待确认", detailLabel: "待确认权限" };
+    }
+    if (slot.actionKind === "question") {
+      return { kind: "blocked", badgeLabel: "待回答", detailLabel: "待回答提问" };
+    }
+    if (slot.actionKind === "auth") {
+      return { kind: "blocked", badgeLabel: "需认证", detailLabel: "需认证授权" };
+    }
+    if (slot.actionKind === "pr_attention") {
+      return {
+        kind: "blocked",
+        badgeLabel: "PR 待处理",
+        detailLabel: "PR 值守待处理",
+      };
+    }
+    return { kind: "blocked", badgeLabel: "待确认", detailLabel: "等待人工接管" };
+  }
+  if (slot.state === "failed") {
+    return { kind: "error", badgeLabel: "出错", detailLabel: "执行异常" };
+  }
+  return null;
+}
+
 export function isSessionNeedsAction(
   session: TerminalSessionListItem,
-  bellMarkers: Readonly<Record<string, boolean>>,
+  panelWorkspaceBySessionId?: Readonly<Record<string, TerminalPanelWorkspace>>,
+  attentionSlotsBySessionId?: Readonly<Record<string, AttentionSlot>>,
 ): boolean {
   return (
-    Boolean(bellMarkers[session.terminalSessionId]) ||
-    session.programStatus?.state === "blocked" ||
-    session.programStatus?.state === "error"
+    resolveSessionActionState(
+      session,
+      panelWorkspaceBySessionId,
+      attentionSlotsBySessionId,
+    ) !== null
   );
 }
 
 export function isSessionRunning(
   session: TerminalSessionListItem,
   terminalStateBySessionId: Readonly<Record<string, TerminalState>>,
+  panelWorkspaceBySessionId?: Readonly<Record<string, TerminalPanelWorkspace>>,
 ): boolean {
+  const programStatus = resolveLiveSessionProgramStatus(
+    session,
+    panelWorkspaceBySessionId,
+  );
+  if (programStatus?.source === "osc") {
+    return (
+      programStatus.state === "working" || programStatus.state === "starting"
+    );
+  }
   const terminalState =
     terminalStateBySessionId[session.terminalSessionId] ?? session.terminalState;
   return (
     terminalState?.state === "agent_running" ||
-    terminalState?.state === "agent_starting" ||
-    session.programStatus?.state === "working" ||
-    session.programStatus?.state === "starting"
+    terminalState?.state === "agent_starting"
   );
 }
 
 export function getNeedsActionLabel(
   session: TerminalSessionListItem,
-  bellMarkers: Readonly<Record<string, boolean>>,
+  panelWorkspaceBySessionId?: Readonly<Record<string, TerminalPanelWorkspace>>,
+  attentionSlotsBySessionId?: Readonly<Record<string, AttentionSlot>>,
 ): string {
-  const programStatus = session.programStatus;
-  if (programStatus?.state === "blocked") {
-    if (programStatus.kind === "permission") return "待确认权限";
-    if (programStatus.kind === "question") return "待回答提问";
-    if (programStatus.kind === "auth") return "需认证授权";
-    return "等待人工接管";
-  }
-  if (programStatus?.state === "error") {
-    return "执行异常";
-  }
-  if (bellMarkers[session.terminalSessionId]) {
-    return "待处理提醒";
-  }
-  return "待处理";
+  return (
+    resolveSessionActionState(
+      session,
+      panelWorkspaceBySessionId,
+      attentionSlotsBySessionId,
+    )?.detailLabel ?? "待处理"
+  );
 }
 
 export function evaluateWorktreeCleanupSafety(input: {
   context: TerminalProjectContextListItem;
   governance?: WorktreeGovernanceItem;
   sessions: readonly TerminalSessionListItem[];
-  bellMarkers: Readonly<Record<string, boolean>>;
+  panelWorkspaceBySessionId?: Readonly<Record<string, TerminalPanelWorkspace>>;
+  attentionSlotsBySessionId?: Readonly<Record<string, AttentionSlot>>;
   terminalStateBySessionId: Readonly<Record<string, TerminalState>>;
   projectName?: string;
 }): SidebarCleanupCandidate {
@@ -88,7 +191,8 @@ export function evaluateWorktreeCleanupSafety(input: {
     context,
     governance,
     sessions,
-    bellMarkers,
+    panelWorkspaceBySessionId,
+    attentionSlotsBySessionId,
     terminalStateBySessionId,
     projectName,
   } = input;
@@ -97,10 +201,18 @@ export function evaluateWorktreeCleanupSafety(input: {
     (session) => session.projectId === context.projectId,
   );
   const hasRunningLiveSession = contextSessions.some((session) =>
-    isSessionRunning(session, terminalStateBySessionId),
+    isSessionRunning(
+      session,
+      terminalStateBySessionId,
+      panelWorkspaceBySessionId,
+    ),
   );
   const hasBlockedLiveSession = contextSessions.some((session) =>
-    isSessionNeedsAction(session, bellMarkers),
+    isSessionNeedsAction(
+      session,
+      panelWorkspaceBySessionId,
+      attentionSlotsBySessionId,
+    ),
   );
 
   const base = {
@@ -206,7 +318,8 @@ export function evaluateTerminalCleanupSafety(input: {
   parentProjectId: string;
   label: string;
   projectName?: string;
-  bellMarkers: Readonly<Record<string, boolean>>;
+  panelWorkspaceBySessionId?: Readonly<Record<string, TerminalPanelWorkspace>>;
+  attentionSlotsBySessionId?: Readonly<Record<string, AttentionSlot>>;
   terminalStateBySessionId: Readonly<Record<string, TerminalState>>;
 }): SidebarCleanupCandidate {
   const {
@@ -214,7 +327,8 @@ export function evaluateTerminalCleanupSafety(input: {
     parentProjectId,
     label,
     projectName,
-    bellMarkers,
+    panelWorkspaceBySessionId,
+    attentionSlotsBySessionId,
     terminalStateBySessionId,
   } = input;
   const base = {
@@ -225,15 +339,31 @@ export function evaluateTerminalCleanupSafety(input: {
     label,
     projectName,
   };
-  if (isSessionNeedsAction(session, bellMarkers)) {
+  if (
+    isSessionNeedsAction(
+      session,
+      panelWorkspaceBySessionId,
+      attentionSlotsBySessionId,
+    )
+  ) {
     return {
       ...base,
       safe: false,
       canForceConfirm: true,
-      unsafeReason: `终端正在等待处理（${getNeedsActionLabel(session, bellMarkers)}）`,
+      unsafeReason: `终端正在等待处理（${getNeedsActionLabel(
+        session,
+        panelWorkspaceBySessionId,
+        attentionSlotsBySessionId,
+      )}）`,
     };
   }
-  if (isSessionRunning(session, terminalStateBySessionId)) {
+  if (
+    isSessionRunning(
+      session,
+      terminalStateBySessionId,
+      panelWorkspaceBySessionId,
+    )
+  ) {
     return {
       ...base,
       safe: false,
@@ -269,14 +399,16 @@ export function resolveStatusItemCleanupCandidate(input: {
     Record<string, ReadonlyMap<string, WorktreeGovernanceItem>>
   >;
   sessions: readonly TerminalSessionListItem[];
-  bellMarkers: Readonly<Record<string, boolean>>;
+  panelWorkspaceBySessionId?: Readonly<Record<string, TerminalPanelWorkspace>>;
+  attentionSlotsBySessionId?: Readonly<Record<string, AttentionSlot>>;
   terminalStateBySessionId: Readonly<Record<string, TerminalState>>;
 }): SidebarCleanupCandidate {
   const {
     item,
     governanceByParentProjectId,
     sessions,
-    bellMarkers,
+    panelWorkspaceBySessionId,
+    attentionSlotsBySessionId,
     terminalStateBySessionId,
   } = input;
   if (item.kind === "worktree" && item.context) {
@@ -286,7 +418,8 @@ export function resolveStatusItemCleanupCandidate(input: {
         item.governance ??
         governanceByParentProjectId[item.parentProjectId]?.get(item.id),
       sessions,
-      bellMarkers,
+      panelWorkspaceBySessionId,
+      attentionSlotsBySessionId,
       terminalStateBySessionId,
       projectName: item.projectName,
     });
@@ -297,7 +430,8 @@ export function resolveStatusItemCleanupCandidate(input: {
       parentProjectId: item.parentProjectId,
       label: item.title,
       projectName: item.projectName,
-      bellMarkers,
+      panelWorkspaceBySessionId,
+      attentionSlotsBySessionId,
       terminalStateBySessionId,
     });
   }

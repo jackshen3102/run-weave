@@ -11,6 +11,7 @@ import {
   readScrollbackBufferTailLines,
 } from "../scrollback/scrollback-buffer";
 import type { RuntimeTerminalSessionRecord } from "./records";
+import { TerminalBellScanner } from "../runtime/bell-scanner";
 import { TerminalManagerBase } from "./base";
 
 const SCROLLBACK_FLUSH_DELAY_MS = 250;
@@ -101,12 +102,12 @@ export class TerminalManagerBufferRuntime extends TerminalManagerBase {
       return;
     }
 
-    let bellCount = 0;
-    let bellIndex = chunk.indexOf("\u0007");
-    while (bellIndex >= 0) {
-      bellCount += 1;
-      bellIndex = chunk.indexOf("\u0007", bellIndex + 1);
+    let scanner = this.bellScanners.get(terminalSessionId);
+    if (!scanner) {
+      scanner = new TerminalBellScanner();
+      this.bellScanners.set(terminalSessionId, scanner);
     }
+    const bellCount = scanner.countBells(chunk);
     if (bellCount !== 0) {
       this.observer.onBell?.({
         terminalSessionId,
@@ -127,6 +128,7 @@ export class TerminalManagerBufferRuntime extends TerminalManagerBase {
   }
 
   async dispose(): Promise<void> {
+    this.bellScanners.clear();
     await this.flushAllPendingScrollback();
     await this.flushAllPendingActivity();
     await this.sessionStore.dispose();

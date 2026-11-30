@@ -90,6 +90,7 @@ export interface AppServerConversationQuery {
   provider?: AppServerAgentKind;
   handoffCwd?: string;
   includeActions?: boolean;
+  metricsOnly?: boolean;
 }
 
 export interface ConversationTarget {

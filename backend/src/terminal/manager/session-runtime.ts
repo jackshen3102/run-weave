@@ -552,6 +552,7 @@ export class TerminalManagerSessionRuntime extends TerminalManagerAgentActivityR
 
     this.clearPendingScrollbackFlush(terminalSessionId);
     this.pendingScrollbackChunks.delete(terminalSessionId);
+    this.bellScanners.delete(terminalSessionId);
     this.clearPendingActivityFlush(terminalSessionId);
     this.pendingActivityUpdates.delete(terminalSessionId);
     this.clearRecentAgentActivitiesForSession(terminalSessionId);

@@ -22,6 +22,7 @@ export class AppServerClient {
     const url = new URL(`${this.connection.baseUrl}/threads/${encodeURIComponent(threadId)}/conversation`);
     if (query.provider) url.searchParams.set("provider", query.provider);
     if (query.handoffCwd) url.searchParams.set("handoffCwd", query.handoffCwd);
+    if (query.metricsOnly) url.searchParams.set("metricsOnly", "1");
     if (query.includeActions) url.searchParams.set("includeActions", "1");
     const response = await fetch(url, {
       headers: this.headers(), signal, cache: "no-store",

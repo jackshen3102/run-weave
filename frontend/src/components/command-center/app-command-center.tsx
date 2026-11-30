@@ -31,6 +31,7 @@ import {
 } from "../../features/terminal/queries/workspace";
 import { setTerminalNavigation } from "../../features/terminal/state/navigation";
 import { useTerminalWorkspaceStore } from "../../features/terminal/state/workspace-store";
+import { useConnectionAttentionSlots } from "../../features/terminal/status/use-attention-slots";
 import {
   listTerminalProjects,
   listTerminalSessions,
@@ -119,11 +120,14 @@ export function AppCommandCenter({
   const projects = projectsQuery.data ?? EMPTY_TERMINAL_PROJECTS;
   const sessions = sessionsQuery.data ?? EMPTY_TERMINAL_SESSIONS;
 
+  const attentionSlotsBySessionId =
+    useConnectionAttentionSlots(activeConnectionId);
+
   const {
     activeParentProjectId,
     activeProjectId,
     activeSessionId,
-    bellMarkers,
+    panelWorkspaceBySessionId,
     completionMarkers,
     terminalStateBySessionId,
     projectNavigationHistory,
@@ -132,7 +136,7 @@ export function AppCommandCenter({
       activeParentProjectId: state.activeParentProjectId,
       activeProjectId: state.activeProjectId,
       activeSessionId: state.activeSessionId,
-      bellMarkers: state.bellMarkers,
+      panelWorkspaceBySessionId: state.panelWorkspaceBySessionId,
       completionMarkers: state.completionMarkers,
       terminalStateBySessionId: state.terminalStateBySessionId,
       projectNavigationHistory: state.projectNavigationHistory,
@@ -186,7 +190,8 @@ export function AppCommandCenter({
       activeParentProjectId,
       activeProjectId,
       activeSessionId,
-      bellMarkers,
+      panelWorkspaceBySessionId,
+      attentionSlotsBySessionId,
       completionMarkers,
       terminalStateBySessionId,
       projectNavigationHistory,
@@ -195,10 +200,11 @@ export function AppCommandCenter({
     activeParentProjectId,
     activeProjectId,
     activeSessionId,
-    bellMarkers,
+    attentionSlotsBySessionId,
     completionMarkers,
     contextsByParentProjectId,
     open,
+    panelWorkspaceBySessionId,
     projectNavigationHistory,
     projects,
     query,

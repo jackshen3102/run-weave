@@ -1,6 +1,8 @@
 import { useMemo } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import type { AttentionSlot } from "@runweave/shared/attention";
+import type { TerminalPanelWorkspace } from "@runweave/shared/terminal/panel";
 import type { TerminalProjectListItem } from "@runweave/shared/terminal/project";
 import type {
   TerminalProjectContextListItem,
@@ -47,7 +49,8 @@ export function useCrossProjectStatusGroups(input: {
   currentContexts: readonly TerminalProjectContextListItem[];
   currentGovernanceItems?: readonly WorktreeGovernanceItem[];
   sessions: readonly TerminalSessionListItem[];
-  bellMarkers: Readonly<Record<string, boolean>>;
+  panelWorkspaceBySessionId: Readonly<Record<string, TerminalPanelWorkspace>>;
+  attentionSlotsBySessionId: Readonly<Record<string, AttentionSlot>>;
   completionMarkers: Readonly<Record<string, number>>;
   terminalStateBySessionId: Readonly<Record<string, TerminalState>>;
   pendingRemovalKeys: ReadonlySet<string>;
@@ -59,7 +62,8 @@ export function useCrossProjectStatusGroups(input: {
     currentContexts,
     currentGovernanceItems,
     sessions,
-    bellMarkers,
+    panelWorkspaceBySessionId,
+    attentionSlotsBySessionId,
     completionMarkers,
     terminalStateBySessionId,
     pendingRemovalKeys,
@@ -135,7 +139,8 @@ export function useCrossProjectStatusGroups(input: {
         contextsByParentProjectId,
         governanceByParentProjectId,
         sessions,
-        bellMarkers,
+        panelWorkspaceBySessionId,
+        attentionSlotsBySessionId,
         completionMarkers,
         terminalStateBySessionId,
         pendingRemovalKeys,
@@ -145,7 +150,8 @@ export function useCrossProjectStatusGroups(input: {
       contextsByParentProjectId,
       governanceByParentProjectId,
       sessions,
-      bellMarkers,
+      panelWorkspaceBySessionId,
+      attentionSlotsBySessionId,
       completionMarkers,
       terminalStateBySessionId,
       pendingRemovalKeys,

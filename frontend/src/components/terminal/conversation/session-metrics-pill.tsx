@@ -20,14 +20,17 @@ export function formatTurnElapsed(elapsedMs: number): string {
 
 export function ConversationSessionMetricsPill({
   metrics,
+  provider,
   onHandoff,
   compact = false,
 }: {
   metrics?: ConversationSessionMetrics | null;
+  provider?: string;
   onHandoff?: () => void;
   compact?: boolean;
 }) {
   if (!metrics) return null;
+  const providerLabel = provider === "codex" ? "Codex" : "AGY";
   const hasAnyValue =
     metrics.latestContextTokens != null ||
     metrics.cacheHitRatio != null ||
@@ -70,7 +73,7 @@ export function ConversationSessionMetricsPill({
   return (
     <div
       data-testid={
-        compact ? "header-agy-session-metrics" : "conversation-session-metrics"
+        compact ? `header-${provider}-session-metrics` : "conversation-session-metrics"
       }
       data-near-limit={nearLimit ? "true" : "false"}
       className="flex shrink-0 items-center gap-1.5"
@@ -80,7 +83,7 @@ export function ConversationSessionMetricsPill({
           <button
             type="button"
             data-testid="session-metrics-pill-trigger"
-            title="点击查看 AGY 会话上下文与缓存明细"
+            title={`点击查看 ${providerLabel} 会话上下文与缓存明细`}
             className={[
               "inline-flex items-center gap-1.5 rounded-full border px-2 text-[11px] font-medium tabular-nums transition-colors",
               compact ? "h-6" : "h-6.5 py-0.5",
@@ -101,7 +104,7 @@ export function ConversationSessionMetricsPill({
         >
           <div className="space-y-2">
             <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
-              <span className="font-semibold text-slate-100">AGY 会话指标</span>
+              <span className="font-semibold text-slate-100">{providerLabel} 会话指标</span>
               {metrics.model ? (
                 <code className="max-w-[150px] truncate text-[10px] text-slate-400">
                   {metrics.model}
