@@ -46,6 +46,10 @@ iPhone 图标与 Mac Dock 使用 Backend 的未读终端绝对计数，不统计
 
 这两类通知都挂在“任务完成”这个语义上，不针对普通命令结束。
 
+## Electron 注意力与资源提醒
+
+Electron 设置中的桌面提醒分别控制需要输入、轮次完成和资源异常。默认开启需要输入，关闭轮次完成和资源异常。主窗口可见且有焦点时抑制注意力系统通知，同一连接和注意力事件去重。这组开关作用于 Electron 通知桥，Hook 通道按各自的资格规则发送。[注意力通知入口](../../electron/src/monitoring/attention-notifications.ts)
+
 ## 飞书通知过滤
 
 普通完成通知要求本轮从 `UserPromptSubmit` 到主 Agent `Stop` 至少 **60 秒**；

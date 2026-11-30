@@ -188,6 +188,7 @@ Backend 结构化日志中的 `task-supervision.*` 事件记录回复接收、�
 
 桌面与原生 iOS 可在终端显式绑定当前 Git 工作目录的 GitHub origin 或 upstream PR。Backend 的
 `/api/terminal/session/:id/pr-watch` 提供查询、开启、按 revision 暂停与恢复、草稿确认及删除。
+当前绑定可通过 `GET …/pr-watch/checks` 读取 Check 列表，并用 `POST …/pr-watch/check-log` 按 Check ID 获取失败日志。
 首次绑定保存快照，日常状态查询仅读取 SQLite；显式探测当前分支才运行 gh。
 每 120 秒最多并行巡检四个终端，每次 gh 调用限时 8 秒。新增失败或取消的 Check、新冲突、
 退出合并队列与他人实质评论可唤醒原面板。已见评论 ID 最多保留 200 个。

@@ -120,6 +120,8 @@ rw agent-profile list --refresh --instance stable --profile local --json
 
 `GET /api/agent-profiles` 与 `rw agent-profile list` 对照 `AgentModelCatalogService` 实时返回每条预设的 `availability`（`available`、`provider_unavailable`、`model_unavailable`）及 `notes` 说明；当所选模型在当前登录账号目录不可用时明确标记 `model_unavailable` 并在受控任务/独立 Review 启动时拒绝执行（`409 model_unavailable`），绝不静默篡改或回退用户保存的模型字段。对应行为验收见 [AGY 预设与受控任务及独立 Review 验收](../testing/terminal/agy-profiles-and-task-review.testplan.yaml)。
 
+桌面/Web 的所选电脑设置可编辑 Agent 预设、调整排序并选择独立 Review 默认项。Worktree 启动配置可把当前模型与推理设置存为预设。额度面板在数据满足预测条件时显示预计耗尽时间或重置时的估计余量，结果随消耗速率变化。[额度预测合同](../../packages/shared/src/app-server/agy-quota.ts)
+
 ## 默认终端 Shell
 
 `terminal.defaultShell.command` 和 `terminal.defaultShell.args` 都可不设置，缺失或 `null`
