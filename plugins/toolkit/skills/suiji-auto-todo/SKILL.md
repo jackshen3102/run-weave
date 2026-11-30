@@ -1,6 +1,6 @@
 ---
 name: suiji-auto-todo
-description: 凌晨派发随记「自动执行」待办到独立终端并自治调研或经只读Review提待合并PR。
+description: 凌晨派发随记自动待办，独立调研或评审后提 PR。
 ---
 
 # 随记「自动执行」待办派发与自治执行
@@ -72,6 +72,7 @@ Worker 在独立 Runweave `tmux` 终端启动后按以下步骤自治完成单�
   1. **目标仓库确认**：若 `projectMatch == "unspecified"`，仅当正文明确指向某已登记仓库（或清晰涉及 Runweave / 随记本身代码）时才改对应仓库；无法确定时**不得猜测写入**，直接按第 4 步向随记追加简短说明（缺少目标仓库）。
   2. **独立 Worktree 实施**：在目标仓库执行 `git fetch origin` 并刷新远端默认分支指针（`git remote set-head origin -a` 或 `git ls-remote --symref origin HEAD`），基于远端最新默认主分支在 `<repo>/.worktree/suiji-auto-<shortId>-<YYYYMMDD-HHMMSS>` 新建独立 worktree（绝不修改主工作区或其他已有 worktree）。读取目标仓库根 `AGENTS.md` 与受影响目录就近 `AGENTS.md`，实施最小且完整的改动，运行受影响包的真实静态检查与验证命令，并将需求原文写入 `/tmp/suiji-auto-todo/<recordId>/requirement.txt`、实际验证命令与结果写入 `/tmp/suiji-auto-todo/<recordId>/verification.txt`。
   3. **强制独立只读 Review 门禁**：调用内置零上下文只读审查脚本（省略 `--base` 自动实时查询 `git ls-remote --symref origin HEAD` 识别远端默认分支，或显式传入 `--base <默认远程主分支>`）：
+
      ```bash
      python3 ~/.agents/skills/suiji-auto-todo/scripts/run-review.py \
        --worktree <worktree绝对路径> \

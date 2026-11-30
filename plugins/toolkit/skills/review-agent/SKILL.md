@@ -1,6 +1,6 @@
 ---
 name: review-agent
-description: 在原生 CLI 中通过 @review、@review-agent 或明确的独立代码审查请求，异步代发给 Runweave 独立 Review Agent，接收本轮结果；当前 Agent 已是 Reviewer 时不触发。
+description: CLI 的 @review、@review-agent 或独立代码审查请求，代发给独立 Reviewer 并收取结果。
 ---
 
 # 代发独立 Review
