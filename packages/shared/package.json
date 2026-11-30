@@ -104,7 +104,6 @@
     "./browser-local-tunnel": "./src/browser/local-tunnel.ts",
     "./terminal/file-link": "./src/terminal/file-link.ts",
     "./configuration": "./src/configuration/index.ts",
-    "./task-handoff": "./src/task-handoff.ts",
     "./resource-monitor": "./src/monitoring/resource-monitor.ts",
     "./service-management": "./src/monitoring/service-management.ts",
     "./feishu/bridge": "./src/feishu/bridge.ts",

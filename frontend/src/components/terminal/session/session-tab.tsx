@@ -13,7 +13,7 @@ import {
 import { createPortal } from "react-dom";
 import type { TerminalSessionListItem } from "@runweave/shared/terminal/session";
 import { aggregateProgramStatus } from "@runweave/shared/terminal/program-status";
-import { CheckCircle2, Copy, FolderInput, GitFork, Link2, MessageCircle, PanelsTopLeft, Pencil, X } from "lucide-react";
+import { CheckCircle2, Copy, FolderInput, GitFork, MessageCircle, PanelsTopLeft, Pencil, X } from "lucide-react";
 import { useTerminalProjectsQuery, EMPTY_TERMINAL_PROJECTS } from "../../../features/terminal/queries/workspace";
 import { useForkTerminalAgent } from "../../../features/terminal/use-fork-agent";
 import { formatTerminalSessionName } from "../../../features/terminal/state/session-name";
@@ -47,7 +47,6 @@ import { TerminalTabStateCard } from "./session-tab-state-card";
 
 export function TerminalSessionTab({
   session,
-  hasContextLink = false,
   isDragging,
   isMobileMonitor,
   panelCount,
@@ -59,7 +58,6 @@ export function TerminalSessionTab({
   onToggleDone,
 }: {
   session: TerminalSessionListItem;
-  hasContextLink?: boolean;
   isDragging: boolean;
   isMobileMonitor: boolean;
   panelCount: number;
@@ -249,7 +247,6 @@ export function TerminalSessionTab({
                 : "bg-transparent",
           ].join(" ")}
         />
-        {hasContextLink ? <Link2 aria-label="已关联随记" className="size-3 shrink-0 text-slate-500" /> : null}
         {sideChat.state.unread ? <span aria-label="旁聊有新回复" className="size-1.5 shrink-0 rounded-full bg-primary" /> : null}
       </button>
       <Dialog open={confirmClose} onOpenChange={setConfirmClose}><DialogContent><DialogHeader><DialogTitle>关闭终端和旁聊？</DialogTitle><DialogDescription>关闭整个终端会同时结束关联的活跃旁聊。旁聊记录保留。</DialogDescription></DialogHeader><DialogFooter><Button variant="ghost" onClick={() => setConfirmClose(false)}>取消</Button><Button variant="destructive" onClick={() => { setConfirmClose(false); onRequestCloseSession(session.terminalSessionId); }}>关闭终端</Button></DialogFooter></DialogContent></Dialog>

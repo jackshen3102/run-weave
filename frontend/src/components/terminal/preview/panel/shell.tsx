@@ -86,7 +86,6 @@ interface TerminalPreviewPanelShellProps {
   activeTerminalSessionId: string | null;
   automationBody?: ReactNode;
   raceBody?: ReactNode;
-  handoffBody?: ReactNode;
   supervisionBody?: ReactNode;
   conversationBody?: ReactNode;
   codeReviewBody?: ReactNode;
@@ -124,7 +123,6 @@ export function TerminalPreviewPanelShell({
   activeTerminalSessionId,
   automationBody,
   raceBody,
-  handoffBody,
   supervisionBody,
   conversationBody,
   codeReviewBody,
@@ -439,7 +437,6 @@ export function TerminalPreviewPanelShell({
           </div>
           {activeTool === "code-review" ? <div className="absolute inset-0 min-h-0">{codeReviewBody}</div> : null}
           {activeTool === "conversation" ? <div className="absolute inset-0 min-h-0">{conversationBody}</div> : null}
-          {activeTool === "handoff" ? <div className="absolute inset-0 min-h-0">{handoffBody}</div> : null}
           {activeTool === "task-supervision" ? <div className="absolute inset-0 min-h-0">{supervisionBody}</div> : null}
         </div>
       </div>

@@ -1,6 +1,5 @@
 import { CodeReviewReportView } from "../../code-review/report";
 import { TerminalConversationSidecar, useConversationTool } from "../../conversation/sidecar";
-import { TerminalHandoffPanel } from "../../handoff/panel";
 import { TerminalTaskSupervisionPanel } from "../../task-supervision/panel";
 import { TerminalPreviewFileLink, type TerminalPreviewFileLinkIntent } from "./file-link";
 import { useMemoizedFn } from "ahooks";
@@ -533,7 +532,6 @@ export function TerminalPreviewPanel({
         automationBody={automationBody}
         body={previewBody}
         raceBody={raceBody}
-        handoffBody={<TerminalHandoffPanel sessionId={activeSession?.terminalSessionId ?? null} />}
         supervisionBody={
           activeTool === "task-supervision" ? (
             <TerminalTaskSupervisionPanel sessionId={activeSession?.terminalSessionId ?? null} />

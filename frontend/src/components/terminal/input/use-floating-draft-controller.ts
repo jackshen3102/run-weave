@@ -9,9 +9,7 @@ import {
 import { terminalTextAttachmentRequest } from "../../../services/terminal/sessions";
 import type { TerminalTextAttachmentOperation } from "@runweave/shared/terminal/text-attachments";
 import {
-  HANDOFF_INPUT_EVENT,
   SIDE_CHAT_DRAFT_INSERT_EVENT,
-  type HandoffInputGuard,
   type SideChatDraftInsertDetail,
 } from "../../../features/terminal/input/handoff-guard";
 import { useMemoizedFn } from "ahooks";
@@ -475,38 +473,6 @@ export function useTerminalFloatingDraftController({
     setFloatingComposerOpen(false);
   }, [eligible]);
 
-  const guardHandoffInput = useMemoizedFn((event: Event) => {
-    const detail = (event as CustomEvent<HandoffInputGuard>).detail;
-    if (
-      detail.apiBase !== apiBase ||
-      detail.terminalSessionId !== terminalSessionId ||
-      detail.panelId !== (paneWorkspace?.activePanelId ?? null)
-    )
-      return;
-    if (
-      richPaste.blocked ||
-      !eligible ||
-      !draftMirrorSupported ||
-      error ||
-      floatingDraftSyncPendingRef.current
-    ) {
-      detail.message = "终端输入未就绪或正在发送，请稍后再试。";
-      return;
-    }
-    if (
-      floatingDraftRef.current.trim() ||
-      lastSyncedTuiDraftRef.current.trim()
-    ) {
-      detail.message = "终端中有未发送的草稿，请先处理草稿，再继续验收。";
-      return;
-    }
-    floatingDraftSyncPendingRef.current = true;
-    setSending(true);
-    detail.release = () => {
-      floatingDraftSyncPendingRef.current = false;
-      setSending(false);
-    };
-  });
   const handleSideChatDraftInsert = useMemoizedFn((event: Event) => {
     const detail = (event as CustomEvent<SideChatDraftInsertDetail>).detail;
     const currentPanelId = paneWorkspace?.activePanelId ?? null;
@@ -521,19 +487,17 @@ export function useTerminalFloatingDraftController({
     detail.handled = insertDraft(detail.text);
   });
   useEffect(() => {
-    window.addEventListener(HANDOFF_INPUT_EVENT, guardHandoffInput);
     window.addEventListener(
       SIDE_CHAT_DRAFT_INSERT_EVENT,
       handleSideChatDraftInsert,
     );
     return () => {
-      window.removeEventListener(HANDOFF_INPUT_EVENT, guardHandoffInput);
       window.removeEventListener(
         SIDE_CHAT_DRAFT_INSERT_EVENT,
         handleSideChatDraftInsert,
       );
     };
-  }, [guardHandoffInput, handleSideChatDraftInsert]);
+  }, [handleSideChatDraftInsert]);
 
   const handleClose = useMemoizedFn(() => {
     richPaste.markInput();

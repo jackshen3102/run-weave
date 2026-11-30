@@ -53,7 +53,7 @@ rw terminal task send issue-123 --revision REVISION --dispatch-id round-2 \
 
 观察返回固定身份、终端状态、原生 turns、读取时间、partial、可用性及派发和验收记录。
 只匹配目标 thread 内实际发送的 user message，不靠终端回显或 assistant 回显标记猜测。
-读取复用 App Server reader，不 resume 第二个执行器，不触发 task-handoff 模型分析。
+读取复用 App Server reader，不 resume 第二个执行器。
 
 | 派发状态           | 含义                                               |
 | ------------------ | -------------------------------------------------- |

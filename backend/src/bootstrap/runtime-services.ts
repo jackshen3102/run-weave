@@ -178,14 +178,13 @@ async function assembleRuntimeServices(
   resources.defer("terminal-submitted-input-observer", () =>
     stopObservingSubmittedInput(),
   );
-  const { appServerHistoryGateway, taskHandoffService, taskSupervisionService } = await createTerminalTaskMonitoring(
-    storagePaths.browserProfileDir, terminalSessionManager, activityStore, resources,
+  const { appServerHistoryGateway, taskSupervisionService } = await createTerminalTaskMonitoring(
+    storagePaths.browserProfileDir, terminalSessionManager, resources,
   );
   const terminalCompletionEventService = createTerminalCompletionEvents(
     terminalEventService,
     terminalSessionManager,
     experienceLearning,
-    taskHandoffService,
   );
   const terminalRuntimeRegistry = new TerminalRuntimeRegistry();
   const tmuxLifecycleCoordinator = new TmuxLifecycleCoordinator();
@@ -507,7 +506,6 @@ async function assembleRuntimeServices(
     raceService,
     appServerHistoryGateway,
     workHistoryService,
-    taskHandoffService,
     ...terminalTaskServices,
     taskSupervisionService,
     textAttachmentDelivery,
