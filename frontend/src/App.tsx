@@ -53,6 +53,7 @@ import { scheduledTasksApi } from "./services/scheduled-tasks";
 import { HttpError } from "./services/http";
 import { ClarityNavigationObserver } from "./features/analytics/clarity-navigation-observer";
 import { ClarityDrawerObserver } from "./features/analytics/clarity-drawer-observer";
+import { AppCommandCenter } from "./components/command-center/app-command-center";
 
 const WEB_API_BASE = import.meta.env.VITE_API_BASE_URL || window.location.origin;
 const AUTH_TOKEN_STORAGE_KEY = "viewer.auth.token";
@@ -532,6 +533,7 @@ function RunweaveApp() {
         <ConnectionQueryProvider scope={queryScope} onUnauthorized={clearToken}>
         <ResourceMonitorProvider key={`${queryScope}:${sessionId ?? ""}`} apiBase={apiBase} token={token} connectionId={activeConnectionId ?? queryScope}>
         <ResourceNotice onOpen={(appKey) => navigate(`/system-monitor?app=${encodeURIComponent(appKey)}`)} />
+        <AppCommandCenter apiBase={apiBase} token={token} scope={queryScope} enabled={Boolean(!needsConnection && !isAuthChecking && token)} connections={connections} activeConnectionId={activeConnectionId} onSelectConnection={isElectron ? handleSelectConnection : undefined} />
         <div inert={settingsOpen && !!background ? true : undefined} aria-hidden={settingsOpen && !!background ? true : undefined}>
         {(!settingsOpen || (background && token && !needsConnection)) && renderRoutes(background ?? location)}
         </div>

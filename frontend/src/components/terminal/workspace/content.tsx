@@ -26,6 +26,7 @@ import {
   usePersistRecentSelection,
   useSessionMarkerCleanup,
   useSessionSelectionShortcuts,
+  useWorkspaceCommandCenterRegistration,
 } from "./effects";
 import { useTerminalWorkspaceActions } from "./actions";
 import { useTerminalWorkspaceEvents } from "./events";
@@ -556,6 +557,12 @@ export function TerminalWorkspaceContent({
     removeProjectPreview,
     loadSessions,
     onAuthExpired,
+  });
+  useWorkspaceCommandCenterRegistration({
+    scope, activeParentProjectId, activeProjectId,
+    activeSessionId: activeSession?.terminalSessionId ?? null,
+    sessions, selectProjectContext, acknowledgeCompletion,
+    onCreateSession: () => void createSession(),
   });
   return (
     <TerminalWorkspaceShell

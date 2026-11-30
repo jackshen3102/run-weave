@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useMemoizedFn } from "ahooks";
 import { useShallow } from "zustand/react/shallow";
@@ -6,43 +6,61 @@ import type {
   TerminalProjectContextListItem,
   WorktreeGovernanceItem,
 } from "@runweave/shared/terminal/project-context";
-import {
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  SlidersHorizontal,
-} from "lucide-react";
-import { removeRecentTerminalProjectContext } from "../../../features/terminal/input/recent-selection";
-import { useTerminalPreviewStore } from "../../../features/terminal/preview/store";
+import { useTerminalProjectContextBranchStatuses } from "../../../features/terminal/queries/branch-status";
 import { terminalQueryKeys } from "../../../features/terminal/queries/keys";
+import { useTerminalRuntime } from "../../../features/terminal/queries/provider";
 import {
+  EMPTY_TERMINAL_PROJECTS,
   EMPTY_TERMINAL_PROJECT_CONTEXTS,
   EMPTY_TERMINAL_SESSIONS,
   useTerminalProjectContextsQuery,
+  useTerminalProjectsQuery,
   useTerminalSessionsQuery,
-  useTerminalWorkspaceQueryClient,
 } from "../../../features/terminal/queries/workspace";
-import { useTerminalRuntime } from "../../../features/terminal/queries/provider";
-import { useTerminalProjectContextBranchStatuses } from "../../../features/terminal/queries/branch-status";
-import { useTerminalAggregateStatus } from "../../../features/terminal/status/use-aggregate-status";
+import {
+  EMPTY_COMMITTING_KEYS,
+  EMPTY_PENDING_BATCHES,
+  collectPendingRemovalKeys,
+  makeSidebarSelectionKey,
+  parseSidebarSelectionKey,
+  useSidebarViewStore,
+} from "../../../features/terminal/state/sidebar-view-store";
 import { useTerminalWorkspaceStore } from "../../../features/terminal/state/workspace-store";
 import {
-  deleteTerminalWorktree,
-  getWorktreeGovernance,
-  updateTerminalProjectContext,
-} from "../../../services/terminal/index";
-import { HttpError } from "../../../services/http";
+  evaluateWorktreeCleanupSafety,
+  resolveStatusItemCleanupCandidate,
+  type CrossProjectStatusGroupId,
+  type CrossProjectStatusItem,
+  type SidebarCleanupCandidate,
+} from "../../../features/terminal/status/cross-project-groups";
+import { useTerminalAggregateStatus } from "../../../features/terminal/status/use-aggregate-status";
+import { getWorktreeGovernance } from "../../../services/terminal/index";
+import { resolvePreferredSessionId } from "./effects";
+import { SidebarBatchRiskDialog } from "./sidebar-batch-risk-dialog";
+import { SidebarSelectionBar } from "./sidebar-selection-bar";
+import {
+  SidebarStatusView,
+  useCrossProjectStatusGroups,
+} from "./sidebar-status-view";
+import { useSidebarBatchCleanup } from "./use-sidebar-batch-cleanup";
 import {
   MAX_RAIL_WIDTH_PX,
   MIN_RAIL_WIDTH_PX,
+  useWorktreeProfilePreferences,
   useWorktreeRailLayout,
+  useWorktreeRailShortcuts,
 } from "./use-worktree-rail-layout";
-import { WorktreeCreateDialog } from "./worktree-create-dialog";
-import { WorktreeDeleteDialog } from "./worktree-delete-dialog";
-import { WorktreeGovernanceDialog } from "./worktree-governance-dialog";
 import { WorktreeCleanupNotice } from "./worktree-cleanup-notice";
-import { WorktreeRailRow } from "./worktree-rail-row";
-import type { TerminalBrowserProfilePreferences } from "@runweave/shared/terminal-browser-profile";
+import {
+  WorktreeRailDialogs,
+  useWorktreeSingleActions,
+  type WorktreeCreateTarget,
+} from "./worktree-rail-dialogs";
+import { WorktreeRailHeader } from "./worktree-rail-header";
+import {
+  WorktreeRailProjectList,
+  partitionProjectRailContexts,
+} from "./worktree-rail-project-list";
 
 interface TerminalWorktreeRailProps {
   parentProjectId: string | null;
@@ -53,21 +71,57 @@ export function TerminalWorktreeRail({
   parentProjectId,
   onSelectContext,
 }: TerminalWorktreeRailProps) {
-  const { apiBase, onAuthExpired, scope, token } = useTerminalRuntime();
-  const { queryClient } = useTerminalWorkspaceQueryClient();
-  const contextsQuery = useTerminalProjectContextsQuery(parentProjectId);
-  const contexts = contextsQuery.data ?? EMPTY_TERMINAL_PROJECT_CONTEXTS;
+  const { apiBase, scope, token } = useTerminalRuntime();
+  const projects = useTerminalProjectsQuery().data ?? EMPTY_TERMINAL_PROJECTS;
+  const contexts =
+    useTerminalProjectContextsQuery(parentProjectId).data ??
+    EMPTY_TERMINAL_PROJECT_CONTEXTS;
   const sessions = useTerminalSessionsQuery().data ?? EMPTY_TERMINAL_SESSIONS;
-  const { activeProjectId, selectProjectContext, setRequestError } =
-    useTerminalWorkspaceStore(
-      useShallow((state) => ({
-        activeProjectId: state.activeProjectId,
-        selectProjectContext: state.selectProjectContext,
-        setRequestError: state.setRequestError,
-      })),
-    );
-  const removeProjectPreview = useTerminalPreviewStore(
-    (state) => state.removeProjectPreview,
+  const {
+    activeProjectId,
+    activeSessionId,
+    bellMarkers,
+    completionMarkers,
+    terminalStateBySessionId,
+    selectProjectContext,
+  } = useTerminalWorkspaceStore(
+    useShallow((state) => ({
+      activeProjectId: state.activeProjectId,
+      activeSessionId: state.activeSessionId,
+      bellMarkers: state.bellMarkers,
+      completionMarkers: state.completionMarkers,
+      terminalStateBySessionId: state.terminalStateBySessionId,
+      selectProjectContext: state.selectProjectContext,
+    })),
+  );
+  const {
+    groupMode,
+    selectedIds,
+    pendingBatches,
+    committingKeys,
+    setGroupMode,
+    syncScope,
+    setLastFocusedId,
+    enterMultiSelect,
+    toggleSelection,
+    selectRange,
+    clearSelection,
+    pruneSelection,
+  } = useSidebarViewStore(
+    useShallow((state) => ({
+      groupMode: state.groupMode,
+      selectedIds: state.selectedIds,
+      pendingBatches: state.pendingBatchesByScope[scope] ?? EMPTY_PENDING_BATCHES,
+      committingKeys: state.committingKeysByScope[scope] ?? EMPTY_COMMITTING_KEYS,
+      setGroupMode: state.setGroupMode,
+      syncScope: state.syncScope,
+      setLastFocusedId: state.setLastFocusedId,
+      enterMultiSelect: state.enterMultiSelect,
+      toggleSelection: state.toggleSelection,
+      selectRange: state.selectRange,
+      clearSelection: state.clearSelection,
+      pruneSelection: state.pruneSelection,
+    })),
   );
   const { byContextProjectId } = useTerminalAggregateStatus();
   const {
@@ -80,196 +134,271 @@ export function TerminalWorktreeRail({
     toggleCollapsed,
   } = useWorktreeRailLayout(scope);
   const branchStatuses = useTerminalProjectContextBranchStatuses(
-    parentProjectId, contexts, !collapsed && contexts.length > 0,
+    parentProjectId,
+    contexts,
+    !collapsed && groupMode === "project" && contexts.length > 0,
   );
-  const [pendingProjectId, setPendingProjectId] = useState<string | null>(null);
-  const [profilePreferences, setProfilePreferences] =
-    useState<TerminalBrowserProfilePreferences | null>(null);
-  const [pendingDeletion, setPendingDeletion] =
-    useState<TerminalProjectContextListItem | null>(null);
-  const [createTarget, setCreateTarget] = useState<{
-    key: string;
-    recycleSlotId?: string;
-  } | null>(null);
+  const profilePreferences = useWorktreeProfilePreferences();
+  const [createTarget, setCreateTarget] = useState<WorktreeCreateTarget | null>(
+    null,
+  );
   const [governanceOpen, setGovernanceOpen] = useState(false);
   const [cleanableExpanded, setCleanableExpanded] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [cleanupNotice, setCleanupNotice] = useState<string | null>(null);
+  const [collapsedStatusGroups, setCollapsedStatusGroups] = useState<
+    Record<CrossProjectStatusGroupId, boolean>
+  >({ needs_action: false, running: false, done_cleanable: false });
+
+  const singleActions = useWorktreeSingleActions({
+    parentProjectId,
+    activeProjectId,
+    sessions,
+    setCollapsed,
+  });
+
   const governanceQuery = useQuery({
     queryKey: parentProjectId
       ? terminalQueryKeys.worktreeGovernance(scope, parentProjectId)
       : ["disabled-worktree-governance"],
     queryFn: () =>
       getWorktreeGovernance(apiBase, token, parentProjectId!, false),
-    enabled: Boolean(parentProjectId && !collapsed && contexts.length > 1),
+    enabled: Boolean(
+      parentProjectId &&
+        !collapsed &&
+        groupMode === "project" &&
+        contexts.length > 1,
+    ),
     staleTime: 15_000,
     refetchOnWindowFocus: true,
     retry: false,
   });
-  const governanceById = new Map<string, WorktreeGovernanceItem>(
-    (governanceQuery.data?.items ?? []).map((item) => [item.projectId, item]),
+
+  const governanceById = useMemo(
+    () =>
+      new Map<string, WorktreeGovernanceItem>(
+        (governanceQuery.data?.items ?? []).map((item) => [
+          item.projectId,
+          item,
+        ]),
+      ),
+    [governanceQuery.data],
   );
+  const pendingRemovalKeys = useMemo(
+    () => collectPendingRemovalKeys(pendingBatches, committingKeys),
+    [pendingBatches, committingKeys],
+  );
+  const selectedKeySet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const multiSelectMode = selectedIds.length > 0;
+
+  const { statusGroups, governanceByParentProjectId } =
+    useCrossProjectStatusGroups({
+      enabled: !collapsed && groupMode === "status",
+      projects,
+      parentProjectId,
+      currentContexts: contexts,
+      currentGovernanceItems: governanceQuery.data?.items,
+      sessions,
+      bellMarkers,
+      completionMarkers,
+      terminalStateBySessionId,
+      pendingRemovalKeys,
+    });
+
+  const batchCleanup = useSidebarBatchCleanup({
+    parentProjectId,
+    activeProjectId,
+    sessions,
+    multiSelectMode,
+  });
+
+  useEffect(() => {
+    syncScope(scope);
+  }, [scope, syncScope]);
+
+  const { setCleanupNotice } = singleActions;
   useEffect(() => {
     setCleanupNotice(null);
     setGovernanceOpen(false);
     setCleanableExpanded(false);
-  }, [scope, parentProjectId]);
+  }, [scope, parentProjectId, setCleanupNotice]);
+
+  const currentProjectName = useMemo(
+    () =>
+      projects.find((project) => project.projectId === parentProjectId)?.name,
+    [projects, parentProjectId],
+  );
+
+  const { visibleContexts, foldedCleanableContexts } = useMemo(
+    () =>
+      partitionProjectRailContexts(
+        contexts,
+        governanceById,
+        activeProjectId,
+        pendingRemovalKeys,
+      ),
+    [contexts, governanceById, activeProjectId, pendingRemovalKeys],
+  );
+
+  const statusItemByKey = useMemo(() => {
+    const map = new Map<string, CrossProjectStatusItem>();
+    for (const group of statusGroups) {
+      for (const item of group.items) map.set(item.selectionKey, item);
+    }
+    return map;
+  }, [statusGroups]);
+
+  const needsActionCount = useMemo(
+    () =>
+      sessions.filter((session) => {
+        if (
+          pendingRemovalKeys.has(
+            makeSidebarSelectionKey("terminal", session.terminalSessionId),
+          )
+        ) {
+          return false;
+        }
+        return (
+          Boolean(bellMarkers[session.terminalSessionId]) ||
+          session.programStatus?.state === "blocked" ||
+          session.programStatus?.state === "error"
+        );
+      }).length,
+    [sessions, bellMarkers, pendingRemovalKeys],
+  );
+
+  const visibleSelectableKeys = useMemo(() => {
+    if (groupMode === "project") {
+      const list = cleanableExpanded
+        ? [...visibleContexts, ...foldedCleanableContexts]
+        : visibleContexts;
+      return list
+        .filter((context) => !context.isPrimary)
+        .map((context) => makeSidebarSelectionKey("worktree", context.projectId));
+    }
+    return statusGroups.flatMap((group) =>
+      collapsedStatusGroups[group.id]
+        ? []
+        : group.items.map((item) => item.selectionKey),
+    );
+  }, [
+    groupMode,
+    visibleContexts,
+    foldedCleanableContexts,
+    cleanableExpanded,
+    statusGroups,
+    collapsedStatusGroups,
+  ]);
+
+  const validSelectableKeySet = useMemo(() => {
+    if (groupMode === "project") {
+      return new Set(
+        [...visibleContexts, ...foldedCleanableContexts]
+          .filter((context) => !context.isPrimary)
+          .map((context) =>
+            makeSidebarSelectionKey("worktree", context.projectId),
+          ),
+      );
+    }
+    return new Set<string>(statusItemByKey.keys());
+  }, [groupMode, visibleContexts, foldedCleanableContexts, statusItemByKey]);
 
   useEffect(() => {
-    let cancelled = false;
-    void window.electronAPI
-      ?.terminalBrowserGetProfilePreferences?.()
-      .then((preferences) => {
-        if (!cancelled && preferences) setProfilePreferences(preferences);
-      });
-    const unsubscribe = window.electronAPI?.onTerminalBrowserProfileChanged?.(
-      (event) => {
-        if (event.kind === "preferences") {
-          setProfilePreferences(event.preferences);
-        }
-      },
-    );
-    return () => {
-      cancelled = true;
-      unsubscribe?.();
-    };
-  }, []);
-
-  const togglePinned = useMemoizedFn(
-    async (projectId: string, pinned: boolean): Promise<void> => {
-      if (!parentProjectId || pendingProjectId) {
-        return;
-      }
-      setPendingProjectId(projectId);
-      try {
-        await updateTerminalProjectContext(
-          apiBase,
-          token,
-          parentProjectId,
-          projectId,
-          pinned,
-        );
-        await Promise.all([
-          queryClient.invalidateQueries({
-            queryKey: terminalQueryKeys.projectContexts(scope, parentProjectId),
-          }),
-          queryClient.invalidateQueries({
-            queryKey: terminalQueryKeys.worktreeGovernance(
-              scope,
-              parentProjectId,
-            ),
-          }),
-        ]);
-        setRequestError(null);
-      } catch (error) {
-        setRequestError(String(error));
-      } finally {
-        setPendingProjectId(null);
-      }
-    },
-  );
+    pruneSelection(validSelectableKeySet);
+  }, [validSelectableKeySet, pruneSelection]);
 
   const requestDeletion = useMemoizedFn(
     (context: TerminalProjectContextListItem): void => {
-      setDeleteError(null);
-      setPendingDeletion(context);
+      const candidate = evaluateWorktreeCleanupSafety({
+        context,
+        governance: governanceById.get(context.projectId),
+        sessions,
+        bellMarkers,
+        terminalStateBySessionId,
+        projectName: currentProjectName,
+      });
+      if (candidate.safe) {
+        batchCleanup.dispatchCleanupCandidates([candidate]);
+        return;
+      }
+      singleActions.openSingleDeleteDialog(context);
     },
   );
 
-  const confirmDeletion = useMemoizedFn(async (): Promise<void> => {
-    const target = pendingDeletion;
-    if (!target || deleting) {
-      return;
-    }
-    setDeleting(true);
-    setDeleteError(null);
-    try {
-      const result = await deleteTerminalWorktree(
-        apiBase,
-        token,
-        target.parentProjectId,
-        target.projectId,
-      );
-      removeProjectPreview(target.projectId);
-      removeRecentTerminalProjectContext(
-        scope,
-        target.parentProjectId,
-        target.projectId,
-      );
-      queryClient.removeQueries({
-        queryKey: terminalQueryKeys.preview(scope, target.projectId),
-      });
-      if (activeProjectId === target.projectId) {
-        const parentSession = sessions.find(
-          (session) => session.projectId === target.parentProjectId,
+  const buildCandidateForStatusItem = useMemoizedFn(
+    (item: CrossProjectStatusItem): SidebarCleanupCandidate =>
+      resolveStatusItemCleanupCandidate({
+        item,
+        governanceByParentProjectId,
+        sessions,
+        bellMarkers,
+        terminalStateBySessionId,
+      }),
+  );
+
+  const handleBatchCleanupClick = useMemoizedFn(() => {
+    const candidates: SidebarCleanupCandidate[] = [];
+    for (const key of selectedIds) {
+      if (groupMode === "project") {
+        const parsed = parseSidebarSelectionKey(key);
+        if (!parsed || parsed.kind !== "worktree") continue;
+        const context = contexts.find((entry) => entry.projectId === parsed.id);
+        if (!context) continue;
+        candidates.push(
+          evaluateWorktreeCleanupSafety({
+            context,
+            governance: governanceById.get(context.projectId),
+            sessions,
+            bellMarkers,
+            terminalStateBySessionId,
+            projectName: currentProjectName,
+          }),
         );
-        selectProjectContext(
-          target.parentProjectId,
-          target.parentProjectId,
-          parentSession?.terminalSessionId ?? null,
-        );
-      }
-      void Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: terminalQueryKeys.projectContexts(
-            scope,
-            target.parentProjectId,
-          ),
-        }),
-        queryClient.invalidateQueries({
-          queryKey: terminalQueryKeys.sessions(scope),
-        }),
-      ]).catch((error: unknown) => {
-        setRequestError(String(error));
-      });
-      setRequestError(null);
-      setPendingDeletion(null);
-      if (result.cleanupWarnings.length > 0) {
-        setCleanupNotice(
-          `Worktree 已删除，部分服务未清理：${result.cleanupWarnings
-            .map(
-              (warning) =>
-                `${warning.devSessionId ?? "Dev Session"}（${warning.message}）`,
-            )
-            .join("；")}`,
-        );
-        setCollapsed(false);
       } else {
-        setCleanupNotice(null);
+        const item = statusItemByKey.get(key);
+        if (item) candidates.push(buildCandidateForStatusItem(item));
       }
-    } catch (error) {
-      if (error instanceof HttpError && error.status === 401) {
-        onAuthExpired?.();
-        return;
-      }
-      setDeleteError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setDeleting(false);
     }
+    batchCleanup.dispatchCleanupCandidates(candidates);
   });
 
-  const foldableBuckets = new Set([
-    "idle_hot_slot",
-    "cleanable_merged",
-    "cleanable_stale",
-  ]);
-  const visibleContexts: TerminalProjectContextListItem[] = [];
-  const foldedCleanableContexts: TerminalProjectContextListItem[] = [];
-  for (const context of contexts) {
-    const gov = governanceById.get(context.projectId);
-    const shouldFold =
-      !context.isPrimary &&
-      !context.pinned &&
-      context.projectId !== activeProjectId &&
-      gov !== undefined &&
-      foldableBuckets.has(gov.bucket);
-    if (shouldFold) {
-      foldedCleanableContexts.push(context);
-    } else {
-      visibleContexts.push(context);
+  const handleSelectProjectRow = useMemoizedFn((projectId: string) => {
+    const context = contexts.find((entry) => entry.projectId === projectId);
+    if (context && !context.isPrimary) {
+      setLastFocusedId(makeSidebarSelectionKey("worktree", projectId));
     }
-  }
+    onSelectContext(projectId);
+  });
+
+  const handleSelectStatusRow = useMemoizedFn((item: CrossProjectStatusItem) => {
+    setLastFocusedId(item.selectionKey);
+    if (item.kind === "terminal" && item.terminalSessionId) {
+      selectProjectContext(
+        item.parentProjectId,
+        item.contextProjectId,
+        item.terminalSessionId,
+      );
+      return;
+    }
+    const contextSessions = sessions.filter(
+      (session) => session.projectId === item.contextProjectId,
+    );
+    const preferredSessionId = resolvePreferredSessionId(
+      scope,
+      item.contextProjectId,
+      contextSessions,
+    );
+    selectProjectContext(
+      item.parentProjectId,
+      item.contextProjectId,
+      preferredSessionId,
+    );
+  });
+
+  const handleStatusItemCleanup = useMemoizedFn(
+    (item: CrossProjectStatusItem) => {
+      batchCleanup.dispatchCleanupCandidates([buildCandidateForStatusItem(item)]);
+    },
+  );
+
   const governanceBadgeCount =
     (governanceQuery.data?.items.filter((item) => item.canSafeDelete).length ??
       0) + (governanceQuery.data?.prunable.length ?? 0);
@@ -281,267 +410,179 @@ export function TerminalWorktreeRail({
       recycleSlotId: projectId,
     });
   });
+  const openCreateWorktreeDialog = useMemoizedFn(() => {
+    if (!parentProjectId) return;
+    setCreateTarget({ key: JSON.stringify([scope, parentProjectId]) });
+  });
+  useWorktreeRailShortcuts({
+    parentProjectId,
+    collapsed,
+    onCreateWorktree: openCreateWorktreeDialog,
+    onToggleCollapsed: toggleCollapsed,
+  });
 
-  const renderContextRow = (context: TerminalProjectContextListItem) => (
-    <WorktreeRailRow
-      key={context.projectId}
-      context={context}
-      active={context.projectId === activeProjectId}
-      status={byContextProjectId[context.projectId] ?? 0}
-      governance={governanceById.get(context.projectId)}
-      branchStatus={branchStatuses.data?.find(
-        (entry) =>
-          entry.projectId === context.projectId &&
-          entry.path === context.path &&
-          entry.head === context.head,
-      )}
-      branchStatusFailed={branchStatuses.isError}
-      profilePreferences={profilePreferences}
-      pinPending={pendingProjectId === context.projectId}
-      onSelect={onSelectContext}
-      onTogglePinned={(projectId, pinned) => {
-        void togglePinned(projectId, pinned);
-      }}
-      onRecycle={openRecycleDialog}
-      onDelete={requestDeletion}
-    />
-  );
+  const selectionActionLabel =
+    selectedIds.length > 0 &&
+    selectedIds.every((key) => key.startsWith("terminal:"))
+      ? "批量关闭"
+      : "批量清理";
 
   return (
     <>
-      {(
-        <aside
-          data-testid="terminal-worktree-rail"
-          data-collapsed={collapsed ? "true" : "false"}
-          data-resizing={resizing ? "true" : "false"}
-          className={[
-            "relative flex min-h-0 shrink-0 flex-col border-r border-slate-800 bg-slate-950",
-            resizing ? "" : "transition-[width] duration-150",
-          ].join(" ")}
-          style={{ width: collapsed ? 36 : width }}
-        >
-          <div
-            className={[
-              "flex h-7 shrink-0 items-center border-b border-slate-800",
-              collapsed ? "justify-center" : "justify-between px-2",
-            ].join(" ")}
-          >
-            {!collapsed ? (
-              <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-                Worktrees&nbsp; {contexts.length}
-              </span>
-            ) : null}
-            <div className="flex items-center gap-0.5">
-              {!collapsed && parentProjectId && contexts.length > 1 ? (
-                <button
-                  type="button"
-                  data-testid="terminal-worktree-governance-trigger"
-                  aria-label="整理 Worktree"
-                  title="整理 Worktree（批量清理与复用）"
-                  className="flex h-6 items-center gap-1 rounded px-1.5 text-[10px] text-slate-400 hover:bg-slate-900 hover:text-slate-100"
-                  onClick={() => setGovernanceOpen(true)}
-                >
-                  <SlidersHorizontal className="h-3 w-3" />
-                  整理
-                  {governanceBadgeCount > 0 ? (
-                    <span className="rounded-full bg-emerald-500/20 px-1 text-[9px] text-emerald-300">
-                      {governanceBadgeCount}
-                    </span>
-                  ) : null}
-                </button>
-              ) : null}
-              <button
-                type="button"
-                aria-label={collapsed ? "Expand Worktrees" : "Collapse Worktrees"}
-                title={collapsed ? "Expand Worktrees" : "Collapse Worktrees"}
-                className="flex h-6 w-6 items-center justify-center rounded text-slate-500 hover:bg-slate-900 hover:text-slate-200"
-                onClick={toggleCollapsed}
-              >
-                {collapsed ? (
-                  <ChevronRight className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                )}
-              </button>
-            </div>
-          </div>
-          {cleanupNotice && !collapsed ? (
-            <WorktreeCleanupNotice
-              message={cleanupNotice}
-              onDismiss={() => setCleanupNotice(null)}
-            />
-          ) : null}
-          {!collapsed ? (
-            <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 py-3">
-              {visibleContexts.map(renderContextRow)}
-              {foldedCleanableContexts.length > 0 ? (
-                <div className="pt-2">
-                  <button
-                    type="button"
-                    data-testid="terminal-worktree-cleanable-fold"
-                    className="flex w-full items-center justify-between rounded-md border border-slate-800 bg-slate-900/50 px-2 py-1 text-[11px] text-slate-400 hover:bg-slate-900 hover:text-slate-200"
-                    onClick={() => setCleanableExpanded((prev) => !prev)}
-                  >
-                    <span>可清理 / 空闲槽位 ({foldedCleanableContexts.length})</span>
-                    {cleanableExpanded ? (
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    ) : (
-                      <ChevronRight className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                  {cleanableExpanded ? (
-                    <div className="mt-1 space-y-1">
-                      {foldedCleanableContexts.map(renderContextRow)}
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-          {parentProjectId && (
-            <button
-              type="button"
-              aria-label="新建 Worktree"
-              title="新建或复用 Worktree"
-              className="border-t border-slate-800 p-2 text-xs text-sky-400 hover:bg-slate-900"
-              onClick={() =>
-                setCreateTarget({
-                  key: JSON.stringify([scope, parentProjectId]),
-                })
-              }
-            >
-              {collapsed ? "＋" : "＋ 新建 Worktree"}
-            </button>
-          )}
-          {!collapsed ? (
-            <div
-              role="separator"
-              tabIndex={0}
-              aria-label="Resize Worktrees panel"
-              aria-orientation="vertical"
-              aria-valuemin={MIN_RAIL_WIDTH_PX}
-              aria-valuemax={MAX_RAIL_WIDTH_PX}
-              aria-valuenow={width}
-              className="absolute right-0 top-0 z-20 h-full w-2 translate-x-1/2 touch-none cursor-col-resize before:absolute before:inset-y-0 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-transparent before:transition-colors hover:before:bg-sky-400/60 focus-visible:before:bg-sky-400/60 data-[resizing=true]:before:w-0.5 data-[resizing=true]:before:bg-sky-400"
-              data-resizing={resizing ? "true" : "false"}
-              onPointerDown={startResize}
-              onKeyDown={resizeWithKeyboard}
-            />
-          ) : null}
-        </aside>
-      )}
-      {parentProjectId &&
-        createTarget &&
-        createTarget.key === JSON.stringify([scope, parentProjectId]) && (
-          <WorktreeCreateDialog
-            key={`${createTarget.key}:${createTarget.recycleSlotId ?? ""}`}
-            apiBase={apiBase}
-            token={token}
-            parent={parentProjectId}
-            initialRecycleSlotId={createTarget.recycleSlotId}
-            close={() => setCreateTarget(null)}
-            created={(result) => {
-              void Promise.all([
-                queryClient.invalidateQueries({
-                  queryKey: terminalQueryKeys.projectContexts(
-                    scope,
-                    parentProjectId,
-                  ),
-                }),
-                queryClient.invalidateQueries({
-                  queryKey: terminalQueryKeys.worktreeGovernance(
-                    scope,
-                    parentProjectId,
-                  ),
-                }),
-                queryClient.invalidateQueries({
-                  queryKey: terminalQueryKeys.sessions(scope),
-                }),
-              ])
-                .then(() => {
-                  selectProjectContext(
-                    parentProjectId,
-                    result.projectId,
-                    result.terminalSessionId,
-                  );
-                  setCollapsed(false);
-                  setRequestError(
-                    result.setupStatus === "revision_mismatch_skipped"
-                      ? "检出的初始化命令与批准版本不符，已跳过。"
-                      : null,
-                  );
-                })
-                .catch((error) => setRequestError(String(error)));
-              setCreateTarget(null);
-            }}
-          />
-        )}
-      {parentProjectId && governanceOpen ? (
-        <WorktreeGovernanceDialog
-          apiBase={apiBase}
-          token={token}
-          parentProjectId={parentProjectId}
-          onClose={() => setGovernanceOpen(false)}
-          onRecycleItem={(childProjectId) => {
-            setGovernanceOpen(false);
-            setCreateTarget({
-              key: JSON.stringify([scope, parentProjectId]),
-              recycleSlotId: childProjectId,
-            });
-          }}
-          onCompleted={(response) => {
-            const deletedIds = new Set(
-              response.results
-                .filter((entry) => entry.status === "deleted")
-                .map((entry) => entry.childProjectId),
-            );
-            for (const id of deletedIds) {
-              removeProjectPreview(id);
-              removeRecentTerminalProjectContext(scope, parentProjectId, id);
-              queryClient.removeQueries({
-                queryKey: terminalQueryKeys.preview(scope, id),
-              });
-            }
-            if (activeProjectId && deletedIds.has(activeProjectId)) {
-              const parentSession = sessions.find(
-                (session) => session.projectId === parentProjectId,
-              );
-              selectProjectContext(
-                parentProjectId,
-                parentProjectId,
-                parentSession?.terminalSessionId ?? null,
-              );
-            }
-            void Promise.all([
-              queryClient.invalidateQueries({
-                queryKey: terminalQueryKeys.projectContexts(
-                  scope,
-                  parentProjectId,
-                ),
-              }),
-              queryClient.invalidateQueries({
-                queryKey: terminalQueryKeys.worktreeGovernance(
-                  scope,
-                  parentProjectId,
-                ),
-              }),
-              queryClient.invalidateQueries({
-                queryKey: terminalQueryKeys.sessions(scope),
-              }),
-            ]);
-          }}
+      <aside
+        data-testid="terminal-worktree-rail"
+        data-collapsed={collapsed ? "true" : "false"}
+        data-resizing={resizing ? "true" : "false"}
+        data-group-mode={groupMode}
+        data-multi-select={multiSelectMode ? "true" : "false"}
+        className={[
+          "relative flex min-h-0 shrink-0 flex-col border-r border-slate-800 bg-slate-950",
+          resizing ? "" : "transition-[width] duration-150",
+        ].join(" ")}
+        style={{ width: collapsed ? 36 : width }}
+      >
+        <WorktreeRailHeader
+          collapsed={collapsed}
+          groupMode={groupMode}
+          needsActionCount={needsActionCount}
+          showGovernanceTrigger={
+            groupMode === "project" &&
+            Boolean(parentProjectId) &&
+            contexts.length > 1
+          }
+          governanceBadgeCount={governanceBadgeCount}
+          onChangeGroupMode={setGroupMode}
+          onOpenGovernance={() => setGovernanceOpen(true)}
+          onToggleCollapsed={toggleCollapsed}
         />
-      ) : null}
-      <WorktreeDeleteDialog
-        pendingDeletion={pendingDeletion}
-        sessionCount={sessions.filter((session) => session.projectId === pendingDeletion?.projectId).length}
-        deleting={deleting}
-        deleteError={deleteError}
-        onDismiss={() => {
-          setDeleteError(null);
-          setPendingDeletion(null);
-        }}
-        onConfirm={confirmDeletion}
+        {singleActions.cleanupNotice && !collapsed ? (
+          <WorktreeCleanupNotice
+            message={singleActions.cleanupNotice}
+            onDismiss={() => singleActions.setCleanupNotice(null)}
+          />
+        ) : null}
+        {!collapsed ? (
+          groupMode === "project" ? (
+            <WorktreeRailProjectList
+              visibleContexts={visibleContexts}
+              foldedCleanableContexts={foldedCleanableContexts}
+              cleanableExpanded={cleanableExpanded}
+              activeProjectId={activeProjectId}
+              statusByContextProjectId={byContextProjectId}
+              governanceById={governanceById}
+              branchStatuses={branchStatuses.data}
+              branchStatusFailed={branchStatuses.isError}
+              profilePreferences={profilePreferences}
+              pendingProjectId={singleActions.pendingProjectId}
+              multiSelectMode={multiSelectMode}
+              selectedKeySet={selectedKeySet}
+              onToggleCleanableExpanded={() =>
+                setCleanableExpanded((prev) => !prev)
+              }
+              onSelect={handleSelectProjectRow}
+              onToggleSelect={(projectId) =>
+                toggleSelection(makeSidebarSelectionKey("worktree", projectId))
+              }
+              onRangeSelect={(projectId) =>
+                selectRange(
+                  visibleSelectableKeys,
+                  makeSidebarSelectionKey("worktree", projectId),
+                )
+              }
+              onEnterMultiSelect={(projectId) =>
+                enterMultiSelect(makeSidebarSelectionKey("worktree", projectId))
+              }
+              onTogglePinned={(projectId, pinned) => {
+                void singleActions.togglePinned(projectId, pinned);
+              }}
+              onRecycle={openRecycleDialog}
+              onDelete={requestDeletion}
+            />
+          ) : (
+            <SidebarStatusView
+              statusGroups={statusGroups}
+              collapsedGroups={collapsedStatusGroups}
+              activeProjectId={activeProjectId}
+              activeSessionId={activeSessionId}
+              multiSelectMode={multiSelectMode}
+              selectedKeySet={selectedKeySet}
+              onToggleGroup={(groupId) =>
+                setCollapsedStatusGroups((prev) => ({
+                  ...prev,
+                  [groupId]: !prev[groupId],
+                }))
+              }
+              onSelectItem={handleSelectStatusRow}
+              onToggleSelect={toggleSelection}
+              onRangeSelect={(selectionKey) =>
+                selectRange(visibleSelectableKeys, selectionKey)
+              }
+              onEnterMultiSelect={enterMultiSelect}
+              onCleanupItem={handleStatusItemCleanup}
+            />
+          )
+        ) : null}
+        {!collapsed && multiSelectMode ? (
+          <SidebarSelectionBar
+            selectedCount={selectedIds.length}
+            actionLabel={selectionActionLabel}
+            disabled={batchCleanup.riskDialogSubmitting}
+            onCleanup={handleBatchCleanupClick}
+            onExit={clearSelection}
+          />
+        ) : parentProjectId ? (
+          <button
+            type="button"
+            aria-label="新建 Worktree"
+            title="新建或复用 Worktree"
+            className="border-t border-slate-800 p-2 text-xs text-sky-400 hover:bg-slate-900"
+            onClick={() =>
+              setCreateTarget({
+                key: JSON.stringify([scope, parentProjectId]),
+              })
+            }
+          >
+            {collapsed ? "＋" : "＋ 新建 Worktree"}
+          </button>
+        ) : null}
+        {!collapsed ? (
+          <div
+            role="separator"
+            tabIndex={0}
+            aria-label="Resize Worktrees panel"
+            aria-orientation="vertical"
+            aria-valuemin={MIN_RAIL_WIDTH_PX}
+            aria-valuemax={MAX_RAIL_WIDTH_PX}
+            aria-valuenow={width}
+            className="absolute right-0 top-0 z-20 h-full w-2 translate-x-1/2 touch-none cursor-col-resize before:absolute before:inset-y-0 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-transparent before:transition-colors hover:before:bg-sky-400/60 focus-visible:before:bg-sky-400/60 data-[resizing=true]:before:w-0.5 data-[resizing=true]:before:bg-sky-400"
+            data-resizing={resizing ? "true" : "false"}
+            onPointerDown={startResize}
+            onKeyDown={resizeWithKeyboard}
+          />
+        ) : null}
+      </aside>
+      <WorktreeRailDialogs
+        parentProjectId={parentProjectId}
+        activeProjectId={activeProjectId}
+        sessions={sessions}
+        createTarget={createTarget}
+        governanceOpen={governanceOpen}
+        pendingDeletion={singleActions.pendingDeletion}
+        deleting={singleActions.deleting}
+        deleteError={singleActions.deleteError}
+        setCollapsed={setCollapsed}
+        setCreateTarget={setCreateTarget}
+        setGovernanceOpen={setGovernanceOpen}
+        onDismissDelete={singleActions.dismissSingleDeleteDialog}
+        onConfirmDelete={singleActions.confirmSingleDeletion}
+      />
+      <SidebarBatchRiskDialog
+        open={batchCleanup.riskDialogCandidates !== null}
+        candidates={batchCleanup.riskDialogCandidates ?? []}
+        submitting={batchCleanup.riskDialogSubmitting}
+        error={batchCleanup.riskDialogError}
+        onCancel={batchCleanup.dismissRiskDialog}
+        onConfirm={batchCleanup.confirmRiskDialog}
       />
     </>
   );

@@ -1,11 +1,16 @@
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { useLocation } from "react-router-dom";
 import { useMemoizedFn } from "ahooks";
+import type { TerminalBrowserProfilePreferences } from "@runweave/shared/terminal-browser-profile";
+import { useRegisterCommandCenterCapabilities } from "../../../features/command-center/contributions";
+import { useGlobalShortcuts } from "../../../features/keyboard/use-global-shortcuts";
 import { deviceStorage } from "../../../features/device-storage";
 
 export const DEFAULT_RAIL_WIDTH_PX = 236;
@@ -142,4 +147,73 @@ export function useWorktreeRailLayout(scope: string) {
     resizeWithKeyboard,
     toggleCollapsed,
   };
+}
+
+export function useWorktreeProfilePreferences(): TerminalBrowserProfilePreferences | null {
+  const [profilePreferences, setProfilePreferences] =
+    useState<TerminalBrowserProfilePreferences | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void window.electronAPI
+      ?.terminalBrowserGetProfilePreferences?.()
+      .then((preferences) => {
+        if (!cancelled && preferences) setProfilePreferences(preferences);
+      });
+    const unsubscribe = window.electronAPI?.onTerminalBrowserProfileChanged?.(
+      (event) => {
+        if (event.kind === "preferences") {
+          setProfilePreferences(event.preferences);
+        }
+      },
+    );
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, []);
+
+  return profilePreferences;
+}
+
+export function useWorktreeRailShortcuts(input: {
+  parentProjectId: string | null;
+  collapsed: boolean;
+  onCreateWorktree: () => void;
+  onToggleCollapsed: () => void;
+}) {
+  const { parentProjectId, collapsed, onCreateWorktree, onToggleCollapsed } =
+    input;
+  const location = useLocation();
+  const isWorkspaceRoute = /^\/terminal(?:\/|$)/u.test(location.pathname);
+  const railCapabilities = useMemo(
+    () =>
+      isWorkspaceRoute
+        ? {
+            canCreateWorktree: Boolean(parentProjectId),
+            worktreeRailCollapsed: collapsed,
+            onCreateWorktree,
+            onToggleWorktreeRail: onToggleCollapsed,
+          }
+        : null,
+    [collapsed, isWorkspaceRoute, onCreateWorktree, parentProjectId, onToggleCollapsed],
+  );
+  useRegisterCommandCenterCapabilities(
+    "workspace-worktree-rail",
+    railCapabilities,
+  );
+  useGlobalShortcuts(
+    {
+      "workspace.new-worktree": () => {
+        if (!parentProjectId) return false;
+        onCreateWorktree();
+        return true;
+      },
+      "workspace.toggle-worktree-rail": () => {
+        onToggleCollapsed();
+        return true;
+      },
+    },
+    isWorkspaceRoute,
+  );
 }

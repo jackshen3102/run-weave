@@ -10,7 +10,7 @@ const localKeys = new Set([
   "runweave.terminal.conversation.positions.v1", "runweave.branch-updates.positions.v1",
   "runweave.terminal.preview.drafts.v1", "viewer.desktop-companion.failure-seen.v1",
   "viewer.terminal.perfLogs", "suiji.accounts.v1", "suiji.endpoint.v1",
-  "viewer.remote-project-bindings.v1", "theme",
+  "viewer.remote-project-bindings.v1", "viewer.terminal.worktree-rail-group-mode.v1", "theme",
 ]);
 const localPrefixes = [
   "terminal.browser.headerRules.", "viewer.terminal.worktree-rail-width.",

@@ -108,6 +108,7 @@ export async function deleteTerminalWorktree(
   token: string,
   parentProjectId: string,
   childProjectId: string,
+  options?: { keepalive?: boolean },
 ): Promise<TerminalWorktreeDeletionResult> {
   const body = await requestText(
     apiBase,
@@ -115,6 +116,7 @@ export async function deleteTerminalWorktree(
     {
       method: "DELETE",
       headers: { Authorization: `Bearer ${token}` },
+      keepalive: options?.keepalive,
     },
   );
   // Older Backends and successful cleanup return 204 with no body.
