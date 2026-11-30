@@ -1,6 +1,12 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
+import { useLocation } from "react-router-dom";
+import { useMemoizedFn } from "ahooks";
 import { useTerminalWorkspaceStore } from "../../../features/terminal/state/workspace-store";
+import { useTerminalPreviewStore } from "../../../features/terminal/preview/store";
 import { takeTerminalNavigation } from "../../../features/terminal/state/navigation";
+import { useGlobalShortcuts } from "../../../features/keyboard/use-global-shortcuts";
+import { useRegisterCommandCenterCapabilities } from "../../../features/command-center/contributions";
+import type { WorkspaceCommandTarget } from "../../../features/command-center/types";
 import type { TerminalProjectListItem } from "@runweave/shared/terminal/project";
 import type { TerminalSessionListItem } from "@runweave/shared/terminal/session";
 import { resolveTerminalParentProjectId } from "@runweave/shared/terminal/project-context";
@@ -191,83 +197,213 @@ export function useSessionSelectionShortcuts({
   onSelectProject,
   onSelectSession,
 }: SessionSelectionShortcutOptions): void {
-  useEffect(() => {
-    if (!enabled) {
-      return;
+  const location = useLocation();
+  const isWorkspaceRoute = /^\/terminal(?:\/|$)/u.test(location.pathname);
+
+  const stepProject = useMemoizedFn((delta: -1 | 1): boolean => {
+    if (visibleProjects.length <= 1) {
+      return false;
     }
+    const currentProjectIndex = visibleProjects.findIndex(
+      (project) => project.projectId === activeProjectId,
+    );
+    const nextProject = visibleProjects[
+      cycleIndex(currentProjectIndex, visibleProjects.length, delta)
+    ];
+    if (nextProject) {
+      onSelectProject(nextProject.projectId);
+      return true;
+    }
+    return false;
+  });
 
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || !event.altKey || event.ctrlKey || event.metaKey) {
-        return;
-      }
+  const stepSession = useMemoizedFn((delta: -1 | 1): boolean => {
+    if (visibleSessions.length <= 1) {
+      return false;
+    }
+    const currentSessionIndex = visibleSessions.findIndex(
+      (session) => session.terminalSessionId === activeSessionId,
+    );
+    const nextSession = visibleSessions[
+      cycleIndex(currentSessionIndex, visibleSessions.length, delta)
+    ];
+    if (nextSession) {
+      onSelectSession(nextSession.terminalSessionId);
+      return true;
+    }
+    return false;
+  });
 
-      const matchesPrevious = event.code === "BracketLeft" || event.key === "[";
-      const matchesNext = event.code === "BracketRight" || event.key === "]";
-      const isPreviousProject = !event.shiftKey && matchesPrevious;
-      const isNextProject = !event.shiftKey && matchesNext;
-      const isPreviousSession = event.shiftKey && matchesPrevious;
-      const isNextSession = event.shiftKey && matchesNext;
+  useGlobalShortcuts(
+    {
+      "workspace.previous-project": () => stepProject(-1),
+      "workspace.next-project": () => stepProject(1),
+      "workspace.previous-session": () => stepSession(-1),
+      "workspace.next-session": () => stepSession(1),
+    },
+    enabled && isWorkspaceRoute,
+  );
+}
 
-      if (!isPreviousProject && !isNextProject && !isPreviousSession && !isNextSession) {
-        return;
-      }
+interface WorkspaceCommandCenterRegistrationOptions {
+  scope: string;
+  activeParentProjectId: string | null;
+  activeProjectId: string | null;
+  activeSessionId: string | null;
+  sessions: TerminalSessionListItem[];
+  selectProjectContext: (
+    parentProjectId: string | null,
+    projectId: string | null,
+    terminalSessionId: string | null,
+  ) => void;
+  acknowledgeCompletion: (terminalSessionId: string, revision: number) => void;
+  onCreateSession: () => void;
+}
 
-      event.preventDefault();
-      event.stopPropagation();
-
-      if (isPreviousProject || isNextProject) {
-        if (visibleProjects.length <= 1) {
-          return;
-        }
-
-        const currentProjectIndex = visibleProjects.findIndex(
-          (project) => project.projectId === activeProjectId,
+export function useWorkspaceCommandCenterRegistration({
+  scope,
+  activeParentProjectId,
+  activeProjectId,
+  activeSessionId,
+  sessions,
+  selectProjectContext,
+  acknowledgeCompletion,
+  onCreateSession,
+}: WorkspaceCommandCenterRegistrationOptions): void {
+  const handleSelectWorkspaceTarget = useMemoizedFn(
+    (target: WorkspaceCommandTarget) => {
+      if (target.terminalSessionId) {
+        const completionRevision =
+          useTerminalWorkspaceStore.getState().completionMarkers[
+            target.terminalSessionId
+          ];
+        selectProjectContext(
+          target.parentProjectId,
+          target.projectId,
+          target.terminalSessionId,
         );
-        const nextProject = visibleProjects[
-          cycleIndex(
-            currentProjectIndex,
-            visibleProjects.length,
-            isPreviousProject ? -1 : 1,
-          )
-        ];
-        if (nextProject) {
-          onSelectProject(nextProject.projectId);
-        }
+        acknowledgeCompletion(
+          target.terminalSessionId,
+          completionRevision ?? 0,
+        );
         return;
       }
+      selectTerminalProjectContext({
+        activeParentProjectId: target.parentProjectId,
+        projectId: target.projectId,
+        sessions,
+        scope,
+        selectProjectContext,
+      });
+    },
+  );
+  const handleCreateSession = useMemoizedFn(onCreateSession);
+  const handleOpenDiff = useMemoizedFn(() => {
+    if (!activeProjectId) return;
+    useTerminalPreviewStore.getState().openPreview(activeProjectId, "changes");
+  });
+  const handleOpenFile = useMemoizedFn((filePath: string) => {
+    if (!activeProjectId) return;
+    useTerminalPreviewStore.getState().openFile(activeProjectId, filePath, "file");
+  });
 
-      if (visibleSessions.length <= 1) {
-        return;
-      }
+  const capabilities = useMemo(
+    () => ({
+      scope,
+      activeParentProjectId,
+      activeProjectId,
+      activeSessionId,
+      onSelectWorkspaceTarget: handleSelectWorkspaceTarget,
+      onCreateSession: handleCreateSession,
+      onOpenDiff: handleOpenDiff,
+      onOpenFile: handleOpenFile,
+    }),
+    [
+      activeParentProjectId,
+      activeProjectId,
+      activeSessionId,
+      handleCreateSession,
+      handleOpenDiff,
+      handleOpenFile,
+      handleSelectWorkspaceTarget,
+      scope,
+    ],
+  );
+  useRegisterCommandCenterCapabilities("workspace-content", capabilities);
+}
 
-      const currentSessionIndex = visibleSessions.findIndex(
-        (session) => session.terminalSessionId === activeSessionId,
-      );
-      const nextSession = visibleSessions[
-        cycleIndex(
-          currentSessionIndex,
-          visibleSessions.length,
-          isPreviousSession ? -1 : 1,
-        )
-      ];
-      if (nextSession) {
-        onSelectSession(nextSession.terminalSessionId);
-      }
-    };
+interface HeaderCommandCenterRegistrationOptions {
+  isMobileMonitor: boolean;
+  loading: boolean;
+  activeProjectName: string | null;
+  activeProjectPath: string | null;
+  activeBranchName: string | null;
+  activeSessionId: string | null;
+  canStartCodeReview: boolean;
+  reviewAgain: boolean;
+  onStartCodeReview: () => void;
+  onOpenContextHandoff: () => void;
+}
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [
-    activeProjectId,
+export function useHeaderCommandCenterRegistration(
+  options: HeaderCommandCenterRegistrationOptions,
+): void {
+  const location = useLocation();
+  const isWorkspaceRoute = /^\/terminal(?:\/|$)/u.test(location.pathname);
+  const {
+    isMobileMonitor,
+    loading,
+    activeProjectName,
+    activeProjectPath,
+    activeBranchName,
     activeSessionId,
-    enabled,
-    onSelectProject,
-    onSelectSession,
-    visibleProjects,
-    visibleSessions,
-  ]);
+    canStartCodeReview,
+    reviewAgain,
+    onStartCodeReview,
+    onOpenContextHandoff,
+  } = options;
+  const capabilities = useMemo(
+    () =>
+      isWorkspaceRoute
+        ? {
+            activeProjectName,
+            activeProjectPath,
+            activeBranchName,
+            hasActiveSession: Boolean(activeSessionId),
+            canStartCodeReview,
+            reviewAgain,
+            onStartCodeReview,
+            onOpenContextHandoff,
+          }
+        : null,
+    [
+      activeBranchName,
+      activeProjectName,
+      activeProjectPath,
+      activeSessionId,
+      canStartCodeReview,
+      isWorkspaceRoute,
+      onOpenContextHandoff,
+      onStartCodeReview,
+      reviewAgain,
+    ],
+  );
+  useRegisterCommandCenterCapabilities("workspace-header", capabilities);
+  useGlobalShortcuts(
+    {
+      "workspace.start-code-review": () => {
+        if (!canStartCodeReview) return false;
+        onStartCodeReview();
+        return true;
+      },
+      "workspace.context-handoff": () => {
+        if (loading || !activeSessionId) return false;
+        onOpenContextHandoff();
+        return true;
+      },
+    },
+    isWorkspaceRoute && !isMobileMonitor,
+  );
 }
 
 interface SessionMarkerCleanupOptions {

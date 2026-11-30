@@ -184,6 +184,7 @@ export async function deleteTerminalSession(
   apiBase: string,
   token: string,
   terminalSessionId: string,
+  options?: { keepalive?: boolean },
 ): Promise<void> {
   return requestVoid(
     apiBase,
@@ -191,6 +192,7 @@ export async function deleteTerminalSession(
     {
       method: "DELETE",
       headers: { Authorization: `Bearer ${token}` },
+      keepalive: options?.keepalive,
     },
   );
 }

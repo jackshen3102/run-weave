@@ -26,10 +26,14 @@ import {
   MoreHorizontal,
   NotebookPen,
   RefreshCw,
+  Search,
   Share2,
 } from "lucide-react";
 import { useMemoizedFn } from "ahooks";
 import { useState } from "react";
+import { formatShortcutForAction } from "../../../features/keyboard/bindings";
+import { useCommandCenterStore } from "../../../features/command-center/contributions";
+import { useHeaderCommandCenterRegistration } from "./effects";
 import { useSnapshotShareStore } from "../../../features/terminal/state/snapshot-share-store";
 import type { ConnectionConfig } from "../../../features/connection/types";
 import { useTerminalPreviewStore } from "../../../features/terminal/preview/store";
@@ -213,6 +217,22 @@ export function TerminalWorkspaceHeader({
     }
     void startCodeReview();
   });
+  const canStartCodeReview = Boolean(
+    !loading && activeSession && !codeReviewAction?.pending && !reviewBusy,
+  );
+  const openContextHandoff = useMemoizedFn(() => {
+    if (activeSessionId) setHandoff(activeSessionId);
+  });
+  const commandCenterShortcut = formatShortcutForAction("command-center.toggle") ?? "⌘K";
+  useHeaderCommandCenterRegistration({
+    isMobileMonitor, loading,
+    activeProjectName: activeProject?.name ?? null,
+    activeProjectPath: activeProject?.path ?? null,
+    activeBranchName: activeContext?.branch ?? null,
+    activeSessionId, canStartCodeReview, reviewAgain,
+    onStartCodeReview: handleSelectCodeReview,
+    onOpenContextHandoff: openContextHandoff,
+  });
   const previousProject = projectNavigationHistory[projectNavigationIndex - 1];
   const nextProject = projectNavigationHistory[projectNavigationIndex + 1];
   const projectHistoryLabel = (entry: ProjectNavigationEntry): string => {
@@ -328,6 +348,24 @@ export function TerminalWorkspaceHeader({
         <TerminalSourceLink source={activeSession.source} />
       ) : null}
       <div className="ml-auto flex shrink-0 items-center gap-1">
+        {!isMobileMonitor ? (
+          <Tooltip content={`全局命令中心 (${commandCenterShortcut})`}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="全局命令中心"
+              data-testid="terminal-header-command-center-button"
+              className="h-6 shrink-0 gap-1.5 rounded-md border border-slate-800 bg-slate-900/80 px-2 text-[11px] text-slate-300 hover:border-slate-700 hover:bg-slate-800 hover:text-slate-100"
+              onClick={() => useCommandCenterStore.getState().openCommandCenter()}
+            >
+              <Search className="h-3 w-3 text-slate-400" />
+              <kbd className="font-mono text-[10px] text-slate-400">
+                {commandCenterShortcut}
+              </kbd>
+            </Button>
+          </Tooltip>
+        ) : null}
         {!isMobileMonitor ? (
           <TerminalQuickInputPopover
             key={scope}

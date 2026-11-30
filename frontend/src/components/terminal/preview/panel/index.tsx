@@ -4,7 +4,10 @@ import { TerminalHandoffPanel } from "../../handoff/panel";
 import { TerminalTaskSupervisionPanel } from "../../task-supervision/panel";
 import { TerminalPreviewFileLink, type TerminalPreviewFileLinkIntent } from "./file-link";
 import { useMemoizedFn } from "ahooks";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useLocation } from "react-router-dom";
+import { useGlobalShortcuts } from "../../../../features/keyboard/use-global-shortcuts";
+import { useRegisterCommandCenterCapabilities } from "../../../../features/command-center/contributions";
 import type { TerminalProjectListItem } from "@runweave/shared/terminal/project";
 import type { TerminalSessionListItem } from "@runweave/shared/terminal/session";
 import {
@@ -230,6 +233,31 @@ export function TerminalPreviewPanel({
     void fileTree.revealDirectory(directoryPath);
   });
 
+  const location = useLocation();
+  const isWorkspaceRoute = /^\/terminal(?:\/|$)/u.test(location.pathname);
+  const openQuickFileSearch = useMemoizedFn(() => {
+    if (!projectId || !hasProjectPath) return;
+    setActiveTool("preview");
+    quickSearch.openSearch("files");
+  });
+  const previewCapabilities = useMemo(
+    () => (isWorkspaceRoute ? { onOpenPreviewFileSearch: openQuickFileSearch } : null),
+    [isWorkspaceRoute, openQuickFileSearch],
+  );
+  useRegisterCommandCenterCapabilities("workspace-preview", previewCapabilities);
+  useGlobalShortcuts(
+    {
+      "preview.open-file": () => {
+        if (quickSearch.open || activeTool !== "preview" || !projectId || !hasProjectPath) {
+          return false;
+        }
+        quickSearch.openSearch("files");
+        return true;
+      },
+    },
+    isWorkspaceRoute,
+  );
+
   const handleQuickSearchShortcut = useMemoizedFn((event: KeyboardEvent): void => {
     if (
       event.defaultPrevented ||
@@ -244,11 +272,6 @@ export function TerminalPreviewPanel({
       return;
     }
     const key = event.key.toLowerCase();
-    if (key === "p" && !event.shiftKey) {
-      event.preventDefault();
-      quickSearch.openSearch("files");
-      return;
-    }
     if (key === "f" && event.shiftKey) {
       event.preventDefault();
       quickSearch.openSearch("content");

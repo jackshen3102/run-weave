@@ -33,6 +33,9 @@ function present(element: HTMLElement): boolean {
 export function hasPresentOverlay(): boolean {
   return [...layers].some(({ element }) => present(element));
 }
+export function hasPresentModalOverlay(): boolean {
+  return [...layers].some(({ element, policy }) => policy === "window" && present(element));
+}
 function applyReadiness(): void {
   for (const { element } of layers) {
     element.toggleAttribute("data-native-overlay-pending", suppressed && !ready);

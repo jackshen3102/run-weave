@@ -1,5 +1,5 @@
 import { useEffect, type MutableRefObject } from "react";
-import { hasPresentOverlay } from "../../../../features/overlay/registry";
+import { useGlobalShortcuts } from "../../../../features/keyboard/use-global-shortcuts";
 import type { TerminalPreviewChangeKind, TerminalPreviewGitChangesResponse } from "@runweave/shared/terminal/preview";
 
 export function resolveSelectedPreviewChange(params: {
@@ -51,21 +51,15 @@ export function useTerminalPreviewPanelKeyboardEffects({
   isDirty: boolean;
   pathCopiedTimeoutRef: MutableRefObject<number | null>;
 }) {
-  useEffect(() => {
-    if (!expanded) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape" && !event.defaultPrevented && !hasPresentOverlay()) {
-        event.preventDefault();
+  useGlobalShortcuts(
+    {
+      "preview.close-expanded": () => {
         setExpanded(false);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [expanded, setExpanded]);
+        return true;
+      },
+    },
+    expanded,
+  );
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {

@@ -1,4 +1,5 @@
 import { TerminalRuntimeProvider } from "../../../features/terminal/queries/provider";
+import { CleanupUndoToast } from "./cleanup-undo-toast";
 import { TerminalWorkspaceContent } from "./content";
 import type { TerminalWorkspaceProps } from "./types";
 import { useLayoutEffect } from "react";
@@ -20,6 +21,7 @@ export function TerminalWorkspace(props: TerminalWorkspaceProps) {
       remote={props.connection?.remote}
     >
       <TerminalWorkspaceContent {...props} />
+      <CleanupUndoToast />
     </TerminalRuntimeProvider>
   );
 }
