@@ -34,8 +34,7 @@ import { useState } from "react";
 import { formatShortcutForAction } from "../../../features/keyboard/bindings";
 import { useCommandCenterStore } from "../../../features/command-center/contributions";
 import { useHeaderCommandCenterRegistration } from "./effects";
-import { useQuery } from "@tanstack/react-query";
-import { getTerminalConversation } from "../../../services/terminal/conversation";
+import { useHeaderAgySessionMetrics } from "./use-header-agy-session-metrics";
 import { ConversationSessionMetricsPill } from "../conversation/session-metrics-pill";
 import { useSnapshotShareStore } from "../../../features/terminal/state/snapshot-share-store";
 import type { ConnectionConfig } from "../../../features/connection/types";
@@ -183,38 +182,7 @@ export function TerminalWorkspaceHeader({
     ? (activePanelIdBySessionId[activeSession.terminalSessionId] ??
       activeSession.activePanelId)
     : null;
-  const activeAgyThreadId =
-    !isMobileMonitor &&
-    activeSession &&
-    (activeSession.threadProvider === "agy" ||
-      activeSession.lastThreadProvider === "agy" ||
-      activeSession.terminalState?.agent === "agy")
-      ? (activeSession.threadId ?? activeSession.lastThreadId ?? null)
-      : null;
-  const agySessionMetricsQuery = useQuery({
-    queryKey: [
-      "connection",
-      scope,
-      "terminal",
-      "agy-session-metrics",
-      activeSession?.terminalSessionId ?? "",
-      activePanelId ?? "",
-      activeAgyThreadId ?? "",
-    ],
-    queryFn: ({ signal }) =>
-      getTerminalConversation(
-        apiBase,
-        token,
-        activeSession!.terminalSessionId,
-        { panelId: activePanelId, expectedThreadId: activeAgyThreadId ?? undefined },
-        signal,
-      ),
-    enabled: Boolean(activeSession?.terminalSessionId && activeAgyThreadId && token),
-    staleTime: 15_000,
-    refetchOnWindowFocus: true,
-    retry: false,
-  });
-  const agySessionMetrics = agySessionMetricsQuery.data?.sessionMetrics ?? null;
+  const agySessionMetrics = useHeaderAgySessionMetrics(activeSession, activePanelId, isMobileMonitor);
   const sideChat = useSideChat(
     activeSession?.terminalSessionId ?? null,
     activePanelId ?? null,
