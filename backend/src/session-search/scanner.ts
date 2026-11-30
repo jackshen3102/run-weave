@@ -151,15 +151,19 @@ export class NativeSearchScanner {
       if (item.isSymbolicLink() || !item.isDirectory()) continue;
       const sysDir = path.join(root, item.name, ".system_generated");
       const logsDir = path.join(sysDir, "logs");
-      const transcript = path.join(logsDir, "transcript.jsonl");
       try {
-        const [sysStat, logsStat, fileStat] = await Promise.all([lstat(sysDir), lstat(logsDir), lstat(transcript)]);
+        const [sysStat, logsStat] = await Promise.all([lstat(sysDir), lstat(logsDir)]);
         if (!sysStat.isDirectory() || sysStat.isSymbolicLink()) continue;
         if (!logsStat.isDirectory() || logsStat.isSymbolicLink()) continue;
-        if (!fileStat.isFile() || fileStat.isSymbolicLink()) continue;
-        files.push(transcript);
+        for (const filename of ["transcript_full.jsonl", "transcript.jsonl"]) {
+          const transcript = path.join(logsDir, filename);
+          const fileStat = await lstat(transcript).catch(() => null);
+          if (!fileStat || !fileStat.isFile() || fileStat.isSymbolicLink()) continue;
+          files.push(transcript);
+          break;
+        }
       } catch {
-        // Conversation directory without a transcript.jsonl; ignore.
+        // Conversation directory without an accessible logs directory; ignore.
       }
     }
     return files.sort();

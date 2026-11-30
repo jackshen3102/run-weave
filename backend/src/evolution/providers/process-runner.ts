@@ -26,6 +26,16 @@ const ENV_ALLOWLIST = [
   "SSL_CERT_DIR",
 ] as const;
 
+const AGY_ENV_ALLOWLIST = [
+  "SSH_CONNECTION",
+  "SSH_CLIENT",
+  "SSH_TTY",
+  "RUNWEAVE_AGY_BIN",
+  "AGY_BIN",
+  "RUNWEAVE_AGY_CONFIG_DIR",
+  "AGY_CONFIG_DIR",
+] as const;
+
 export async function runProviderProcess(params: {
   provider: EvolutionProviderName;
   binary: string;
@@ -47,7 +57,7 @@ export async function runProviderProcess(params: {
     isAgy ? params.args : [...params.args, "--output-last-message", outputFile, "-"],
     {
       cwd: params.request.workingDirectory,
-      env: providerEnvironment(params.env ?? process.env, params.request),
+      env: providerEnvironment(params.env ?? process.env, params.request, params.provider),
       stdio: [isAgy ? "ignore" : "pipe", "pipe", "pipe"],
       detached: process.platform !== "win32",
       windowsHide: true,
@@ -94,14 +104,31 @@ export async function runProviderProcess(params: {
   }
 }
 
-function parseAgyStdoutJson(stdout: string): unknown {
+function unwrapAgyEnvelope(value: Record<string, unknown>): unknown {
+  if ("structured_output" in value && value.structured_output !== undefined) {
+    const structured = value.structured_output;
+    if (typeof structured === "string") return JSON.parse(structured) as unknown;
+    if (structured !== null) return structured;
+  }
+  if ("result" in value) {
+    const result = value.result;
+    if (typeof result === "string") return JSON.parse(result) as unknown;
+    if (result && typeof result === "object" && !Array.isArray(result)) {
+      return unwrapAgyEnvelope(result as Record<string, unknown>);
+    }
+  }
+  if (typeof value.response === "string" && value.response.trim()) {
+    return JSON.parse(value.response.trim()) as unknown;
+  }
+  return value;
+}
+
+export function parseAgyStdoutJson(stdout: string): unknown {
   const trimmed = stdout.trim();
   if (!trimmed) throw new Error("provider_output_invalid_json");
   const parsed = JSON.parse(trimmed) as unknown;
-  if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && "result" in parsed) {
-    const result = (parsed as { result?: unknown }).result;
-    if (typeof result === "string") return JSON.parse(result) as unknown;
-    if (result && typeof result === "object") return result;
+  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+    return unwrapAgyEnvelope(parsed as Record<string, unknown>);
   }
   return parsed;
 }
@@ -109,10 +136,16 @@ function parseAgyStdoutJson(stdout: string): unknown {
 function providerEnvironment(
   source: NodeJS.ProcessEnv,
   request: EvolutionProviderRequest,
+  provider?: EvolutionProviderName,
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const key of ENV_ALLOWLIST) {
     if (source[key] !== undefined) env[key] = source[key];
+  }
+  if (provider === "agy") {
+    for (const key of AGY_ENV_ALLOWLIST) {
+      if (source[key] !== undefined) env[key] = source[key];
+    }
   }
   if (request.mcp) {
     env.RUNWEAVE_EVOLUTION_MCP_TOKEN = request.mcp.bearerToken;

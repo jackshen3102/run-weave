@@ -6,6 +6,7 @@ import type { AgentCatalogModel } from "@runweave/shared/agent-model-catalog";
 import { runCatalogCommand, type AgentCatalogProbe } from "./types";
 
 const AGY_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+const AGY_MODELS_TIMEOUT_MS = 30_000;
 
 export async function probeAgyCatalog(
   env: NodeJS.ProcessEnv,
@@ -15,7 +16,12 @@ export async function probeAgyCatalog(
   const agyEnv = buildAgyProcessEnvironment(env);
   const versionOutput = await runCatalogCommand(binary, ["--version"], agyEnv);
   const version = normalizeVersion(versionOutput);
-  const modelsOutput = await runCatalogCommand(binary, ["models"], agyEnv);
+  const modelsOutput = await runCatalogCommand(
+    binary,
+    ["models"],
+    agyEnv,
+    AGY_MODELS_TIMEOUT_MS,
+  );
   return {
     ...parseAgyModelsOutput(modelsOutput, version),
     authMode,

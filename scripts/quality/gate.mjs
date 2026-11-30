@@ -47,6 +47,12 @@ const ALL_STEPS = [
     critical: true,
   },
   {
+    id: "toolkit-hooks",
+    command: ["pnpm", "toolkit:verify-hooks"],
+    layers: ["static"],
+    critical: true,
+  },
+  {
     id: "e2e",
     command: ["pnpm", "test:e2e"],
     layers: ["e2e"],
@@ -111,6 +117,21 @@ function isContextBudgetFile(filePath) {
     filePath.startsWith("packages/runweave-mcp/") ||
     filePath.startsWith("scripts/quality/context-budget.") ||
     filePath === "package.json"
+  );
+}
+
+function isToolkitHookFile(filePath) {
+  return (
+    filePath.startsWith("packages/agent-bridge/hooks/") ||
+    filePath.startsWith("plugins/toolkit/hooks/") ||
+    filePath.startsWith("electron/resources/hooks/") ||
+    filePath.startsWith("electron/src/hooks/") ||
+    filePath.startsWith("scripts/toolkit/verify/") ||
+    filePath.includes("agy-hook") ||
+    filePath.includes("agy-conversation-hierarchy") ||
+    filePath.includes("agent-hook-processor") ||
+    filePath === "backend/src/app-server/handlers/agent-hook.ts" ||
+    filePath === "packages/shared/src/terminal/agy-agent.ts"
   );
 }
 
@@ -227,8 +248,15 @@ export function selectStepsForChangedFiles(changedFiles) {
     changedFiles.length === 0 ||
     changedFiles.some(isContextBudgetFile) ||
     changedFiles.some(isQualityGateFile);
+  const touchesToolkitHooks =
+    changedFiles.length === 0 ||
+    changedFiles.some(isToolkitHookFile) ||
+    changedFiles.some(isQualityGateFile);
   const contextBudgetStep = ALL_STEPS.find(
     (step) => step.id === "context-budget",
+  );
+  const toolkitHooksStep = ALL_STEPS.find(
+    (step) => step.id === "toolkit-hooks",
   );
 
   if (changedFiles.length === 0) {
@@ -238,6 +266,13 @@ export function selectStepsForChangedFiles(changedFiles) {
       !selectedSteps.some((step) => step.id === contextBudgetStep.id)
     ) {
       selectedSteps.splice(1, 0, contextBudgetStep);
+    }
+    if (
+      toolkitHooksStep &&
+      !selectedSteps.some((step) => step.id === toolkitHooksStep.id)
+    ) {
+      const lintIndex = selectedSteps.findIndex((step) => step.id === "lint");
+      selectedSteps.splice(lintIndex >= 0 ? lintIndex + 1 : selectedSteps.length, 0, toolkitHooksStep);
     }
     return {
       selectedLayers,
@@ -259,6 +294,18 @@ export function selectStepsForChangedFiles(changedFiles) {
       selectedSteps.splice(docsIndex + 1, 0, contextBudgetStep);
     } else {
       selectedSteps.unshift(contextBudgetStep);
+    }
+  }
+  if (
+    touchesToolkitHooks &&
+    toolkitHooksStep &&
+    !selectedSteps.some((step) => step.id === toolkitHooksStep.id)
+  ) {
+    const lintIndex = selectedSteps.findIndex((step) => step.id === "lint");
+    if (lintIndex >= 0) {
+      selectedSteps.splice(lintIndex + 1, 0, toolkitHooksStep);
+    } else {
+      selectedSteps.push(toolkitHooksStep);
     }
   }
 

@@ -1,5 +1,5 @@
 import { lstatSync, readFileSync } from "node:fs";
-import { readdir, realpath } from "node:fs/promises";
+import { lstat, readdir, realpath } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type {
@@ -59,12 +59,68 @@ function injected(value: string) {
   );
 }
 
+function stripAgyPromptTags(raw: string): string {
+  let trimmed = raw.trim();
+  for (;;) {
+    const next = trimmed
+      .replace(
+        /\s*<(ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>(?:(?!<\/?\1>)[\s\S])*?<\/\1>\s*$/,
+        "",
+      )
+      .trim();
+    if (next === trimmed) break;
+    trimmed = next;
+  }
+  const wrapped = /^<USER_REQUEST>\s*([\s\S]*)\s*<\/USER_REQUEST>$/.exec(trimmed);
+  if (wrapped) return wrapped[1]!.trim();
+  return trimmed
+    .replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/g, "")
+    .replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/g, "")
+    .trim();
+}
+
 async function filesIn(
   root: string,
   receipt: DailySourceReceipt,
   provider?: DailyProvider,
 ): Promise<string[]> {
   const files: string[] = [];
+  if (provider === "agy") {
+    for (const entry of (
+      await readdir(root, { withFileTypes: true })
+    ).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.isSymbolicLink()) {
+        receipt.excluded.symlink = (receipt.excluded.symlink ?? 0) + 1;
+        continue;
+      }
+      if (!entry.isDirectory()) continue;
+      const sysDir = path.join(root, entry.name, ".system_generated");
+      const logsDir = path.join(sysDir, "logs");
+      const [sysStat, logsStat] = await Promise.all([
+        lstat(sysDir).catch(() => null),
+        lstat(logsDir).catch(() => null),
+      ]);
+      if (!sysStat || !logsStat) continue;
+      if (sysStat.isSymbolicLink() || logsStat.isSymbolicLink()) {
+        receipt.excluded.symlink = (receipt.excluded.symlink ?? 0) + 1;
+        continue;
+      }
+      if (!sysStat.isDirectory() || !logsStat.isDirectory()) continue;
+      for (const filename of ["transcript_full.jsonl", "transcript.jsonl"]) {
+        const transcript = path.join(logsDir, filename);
+        const stat = await lstat(transcript).catch(() => null);
+        if (!stat) continue;
+        if (stat.isSymbolicLink()) {
+          receipt.excluded.symlink = (receipt.excluded.symlink ?? 0) + 1;
+          continue;
+        }
+        if (!stat.isFile()) continue;
+        files.push(transcript);
+        break;
+      }
+    }
+    return files;
+  }
   async function visit(directory: string) {
     for (const entry of (
       await readdir(directory, { withFileTypes: true })
@@ -76,16 +132,7 @@ async function filesIn(
       }
       if (entry.isDirectory()) await visit(file);
       else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
-        if (provider === "agy") {
-          if (
-            entry.name === "transcript.jsonl" &&
-            file.endsWith(`${path.sep}.system_generated${path.sep}logs${path.sep}transcript.jsonl`)
-          ) {
-            files.push(file);
-          }
-        } else {
-          files.push(file);
-        }
+        files.push(file);
       }
     }
   }
@@ -395,7 +442,7 @@ export async function collectNative(options: {
             }
             if (provider === "agy") {
               if (!threadId) {
-                const match = /[\\/]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})[\\/]\.system_generated[\\/]logs[\\/]transcript\.jsonl$/i.exec(file);
+                const match = /[\\/]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})[\\/]\.system_generated[\\/]logs[\\/]transcript(?:_full)?\.jsonl$/i.exec(file);
                 if (match?.[1]) threadId = match[1];
               }
               if (!cwd) {
@@ -415,12 +462,7 @@ export async function collectNative(options: {
                 string(row.id) ||
                 (typeof row.step_index === "number" ? String(row.step_index) : undefined);
               if (row.source === "USER_EXPLICIT" && row.type === "USER_INPUT") {
-                const raw = string(row.content);
-                const userMatch = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/.exec(raw);
-                const clean = (userMatch ? userMatch[1]! : raw)
-                  .replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/g, "")
-                  .replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/g, "")
-                  .trim();
+                const clean = stripAgyPromptTags(string(row.content));
                 add(row, "user", clean, agyTimestamp, locator, agyId);
               } else if (row.source === "MODEL" && row.type === "PLANNER_RESPONSE") {
                 const content = string(row.content).trim();

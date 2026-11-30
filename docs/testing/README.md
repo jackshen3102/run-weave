@@ -71,6 +71,18 @@ reader fixture 不能替代真实压缩、浏览器或 iOS 阅读验收。版本
 证据分别记录源码/fixture、真实 Claude 请求、浏览器、iOS、安装态与操作系统平台；
 保留版本及目标身份，脱敏凭据和原生记录。某一平台通过不能扩写为全部平台通过。
 
+## Antigravity CLI (`agy`) 集成验收
+
+Antigravity CLI 的两份核心验收计划为：
+
+- [基础与全链路接入](./terminal/runtime/agy-cli.testplan.yaml)：受管 Hook 安装、真实 `runweave-hook-bridge --source agy` 与 App Server 转发链、同进程子 Agent 隔离与 `/clear` / `/resume` 切换、精确恢复、真实 `transcript_full.jsonl` 阅读/搜索/日报、跨端贴图与模型切换，以及后台任务/Evolution 真实输出解析。
+- [配置预设、受控任务与独立 Review](./terminal/agy-profiles-and-task-review.testplan.yaml)：`agents.profiles` 校验、`agents.agy.authMode`（Keychain 与 SSH Token 隔离）、`rw terminal task` 与异构交叉独立 Review 闭环。
+
+执行 AGY 相关改动后，除静态门禁外必须运行两项自动化行为验证：
+`pnpm toolkit:verify-hooks`（覆盖真实 `runweave-hook-bridge --source agy` 子进程、App Server 转发与生命周期回归）和
+`pnpm agy:verify-contract`（调用本机真实 `agy` 二进制验证 `models`、`--output-format json/stream-json --json-schema` 的 `structured_output` 解包，并将真实生成的 `transcript_full.jsonl` 喂给 `AgyConversationReader`、Session Search、Daily Record 与 `resolveAgyResumeTarget`）。
+禁止用手造 `transcript.jsonl` 假字段样本替代真实 `agy` 产物验证。
+
 ## 桌面全局设置与管理导航合同
 
 桌面全局设置已接入现有领域组件，当前导航与作用域见
@@ -151,9 +163,9 @@ YouTube 阅读稿的[验收计划](./skills/youtube-reading.testplan.yaml)要求
 压力计划是可执行的验收要求，不是性能通过记录。Windows ConPTY 与 macOS、Linux tmux
 分别执行、分别出 verdict；Backend 健康、协议回执或短时通过均不能替代真实页面、原进程保活或长时间稳定性。
 
-| 链路 | 传输与输入 | 生命周期与资源 | 真实页面 |
-| --- | --- | --- | --- |
-| tmux | [传输与后台采集](./terminal/runtime/tmux-transport-stress.testplan.yaml) | [生命周期](./terminal/runtime/tmux-lifecycle-stress.testplan.yaml) | [终端交互](./terminal/runtime/tmux-ui-stress.testplan.yaml) |
+| 链路           | 传输与输入                                                               | 生命周期与资源                                                         | 真实页面                                                        |
+| -------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------- | --------------------------------------------------------------- |
+| tmux           | [传输与后台采集](./terminal/runtime/tmux-transport-stress.testplan.yaml) | [生命周期](./terminal/runtime/tmux-lifecycle-stress.testplan.yaml)     | [终端交互](./terminal/runtime/tmux-ui-stress.testplan.yaml)     |
 | Windows ConPTY | [传输与恢复](./platform/windows-terminal-transport-stress.testplan.yaml) | [生命周期](./platform/windows-terminal-lifecycle-stress.testplan.yaml) | [桌面交互](./platform/windows-terminal-ui-stress.testplan.yaml) |
 
 每例独占配置、认证、端口、终端、驱动与合成数据；tmux 显式指定独立 socket，保活用例使用 preserve

@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { codexScheduledEnvironment } from "./codex";
 import {
   parseScheduledResult,
   scheduledPrompt,
@@ -16,6 +17,108 @@ import type {
 } from "./types";
 
 const TERMINATION_GRACE_MS = 3_000;
+
+export function agyScheduledEnvironment(
+  source: NodeJS.ProcessEnv,
+  runId: string,
+  projectId: string | undefined,
+): NodeJS.ProcessEnv {
+  return buildAgyProcessEnvironment(
+    codexScheduledEnvironment(source, runId, projectId),
+  );
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function readConversationId(event: Record<string, unknown>): string {
+  const result = asRecord(event.result);
+  const stepUpdate = asRecord(event.step_update);
+  for (const candidate of [
+    event.conversationId,
+    event.conversation_id,
+    event.session_id,
+    result?.conversation_id,
+    result?.conversationId,
+    stepUpdate?.conversation_id,
+    stepUpdate?.conversationId,
+  ]) {
+    if (typeof candidate === "string" && candidate.trim()) {
+      return candidate.trim();
+    }
+  }
+  return "";
+}
+
+export function extractAgyStreamEvent(event: Record<string, unknown>): {
+  conversationId: string;
+  resultPayload?: unknown;
+  text?: string;
+  textDelta?: string;
+} {
+  const conversationId = readConversationId(event);
+  if (typeof event.result === "string") {
+    try {
+      return {
+        conversationId,
+        resultPayload: JSON.parse(event.result) as unknown,
+        text: event.result,
+      };
+    } catch {
+      return { conversationId, text: event.result };
+    }
+  }
+  const result = asRecord(event.result);
+  if (result) {
+    if (result.structured_output && typeof result.structured_output === "object") {
+      return {
+        conversationId,
+        resultPayload: result.structured_output,
+        ...(typeof result.response === "string" ? { text: result.response } : {}),
+      };
+    }
+    if (typeof result.structured_output === "string") {
+      try {
+        return {
+          conversationId,
+          resultPayload: JSON.parse(result.structured_output) as unknown,
+          text: result.structured_output,
+        };
+      } catch {
+        return { conversationId, text: result.structured_output };
+      }
+    }
+    if (typeof result.response === "string" && result.response.trim()) {
+      try {
+        return {
+          conversationId,
+          resultPayload: JSON.parse(result.response.trim()) as unknown,
+          text: result.response,
+        };
+      } catch {
+        return { conversationId, text: result.response };
+      }
+    }
+    if ("outcome" in result) {
+      return { conversationId, resultPayload: result };
+    }
+    return { conversationId };
+  }
+  const stepUpdate = asRecord(event.step_update);
+  if (
+    stepUpdate?.step_type === "agent_response" &&
+    typeof stepUpdate.text_delta === "string"
+  ) {
+    return { conversationId, textDelta: stepUpdate.text_delta };
+  }
+  if (typeof event.content === "string" && event.content.trim()) {
+    return { conversationId, text: event.content };
+  }
+  return { conversationId };
+}
 
 export class AgyScheduledTaskProvider implements ScheduledProviderAdapter {
   readonly provider = "agy" as const;
@@ -75,7 +178,7 @@ export class AgyScheduledTaskProvider implements ScheduledProviderAdapter {
     ];
     const child = spawn(this.binary, args, {
       cwd: request.workingDirectory,
-      env: buildAgyProcessEnvironment(process.env),
+      env: agyScheduledEnvironment(process.env, request.runId, request.projectId),
       stdio: ["ignore", "pipe", "pipe"],
       detached: process.platform !== "win32",
       windowsHide: true,
@@ -109,6 +212,7 @@ export class AgyScheduledTaskProvider implements ScheduledProviderAdapter {
 
     let threadId = request.resumeThreadId ?? "";
     let lastText = "";
+    let streamedText = "";
     let resultPayload: unknown = null;
     let outputBytes = 0;
     let truncated = false;
@@ -123,27 +227,21 @@ export class AgyScheduledTaskProvider implements ScheduledProviderAdapter {
         truncated = true;
       }
       try {
-        const event = JSON.parse(trimmed) as Record<string, unknown>;
-        const cid =
-          (typeof event.conversationId === "string" && event.conversationId) ||
-          (typeof event.conversation_id === "string" && event.conversation_id) ||
-          (typeof event.session_id === "string" && event.session_id) ||
-          "";
-        if (cid && cid !== threadId) {
-          threadId = cid;
+        const parsedLine = asRecord(JSON.parse(trimmed));
+        if (!parsedLine) return;
+        const extracted = extractAgyStreamEvent(parsedLine);
+        if (extracted.conversationId && extracted.conversationId !== threadId) {
+          threadId = extracted.conversationId;
           await request.onThread(threadId);
         }
-        if (typeof event.result === "string") {
-          lastText = event.result;
-          try {
-            resultPayload = JSON.parse(event.result);
-          } catch {
-            // Non-JSON text result; handled below.
-          }
-        } else if (event.result && typeof event.result === "object") {
-          resultPayload = event.result;
-        } else if (typeof event.content === "string" && event.content.trim()) {
-          lastText = event.content;
+        if (extracted.resultPayload !== undefined) {
+          resultPayload = extracted.resultPayload;
+        }
+        if (extracted.text !== undefined) {
+          lastText = extracted.text;
+        }
+        if (extracted.textDelta !== undefined) {
+          streamedText += extracted.textDelta;
         }
       } catch {
         // Ignore non-JSON diagnostic lines.
@@ -179,13 +277,15 @@ export class AgyScheduledTaskProvider implements ScheduledProviderAdapter {
         return {
           provider: this.provider,
           threadId,
-          summary: lastText || `agy exited with code ${exitCode}`,
+          summary: lastText || streamedText || `agy exited with code ${exitCode}`,
           outcome: "failed",
           reason: `agy_exit_${exitCode}`,
         };
       }
       const parsed = parseScheduledResult(
-        resultPayload ? JSON.stringify(resultPayload) : lastText,
+        resultPayload !== null
+          ? JSON.stringify(resultPayload)
+          : lastText || streamedText,
       );
       return {
         provider: this.provider,
@@ -193,6 +293,7 @@ export class AgyScheduledTaskProvider implements ScheduledProviderAdapter {
         summary: parsed.summary,
         outcome: parsed.outcome,
         reason: parsed.reason,
+        ...(parsed.recovery !== undefined ? { recovery: parsed.recovery } : {}),
       };
     } finally {
       clearTimeout(timeout);
