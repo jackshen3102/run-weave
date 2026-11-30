@@ -9,6 +9,7 @@ import {
   type TerminalContextHandoffPreview,
 } from "@runweave/shared/terminal/context-handoff";
 import { resolveTerminalParentProjectId } from "@runweave/shared/terminal/project-context";
+import { useAgentProfiles } from "../../../features/terminal/queries/agent-profiles";
 import { useTerminalRuntime } from "../../../features/terminal/queries/provider";
 import { useTerminalSessionsQuery } from "../../../features/terminal/queries/workspace";
 import { useTerminalWorkspaceStore } from "../../../features/terminal/state/workspace-store";
@@ -25,6 +26,7 @@ import {
   DialogFooter,
 } from "../../ui/dialog";
 import { Button } from "../../ui/button";
+import { HandoffPostReviewField } from "./handoff-post-review-field";
 
 const EXECUTE_PLAN_PROMPT =
   "请先完整阅读上述计划文件，按计划在当前项目目录开始实施并完成验证。";
@@ -58,6 +60,7 @@ export function ContextHandoffDialog({
 }) {
   const { apiBase, token, scope, onAuthExpired } = useTerminalRuntime();
   const sessions = useTerminalSessionsQuery();
+  const profilesQuery = useAgentProfiles();
   const [preview, setPreview] = useState<TerminalContextHandoffPreview>();
   const [agent, setAgent] = useState<HandoffTargetAgent>("codex");
   const [placement, setPlacement] = useState<HandoffPlacement>("in_place");
@@ -67,6 +70,8 @@ export function ContextHandoffDialog({
   const [selectedPlanPaths, setSelectedPlanPaths] = useState<string[]>([]);
   const [prompt, setPrompt] = useState("");
   const [submit, setSubmit] = useState(true);
+  const [postReviewEnabled, setPostReviewEnabled] = useState(false);
+  const [postReviewProfileId, setPostReviewProfileId] = useState("");
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -77,6 +82,7 @@ export function ContextHandoffDialog({
   const agentTouched = useRef(false);
   const promptTouched = useRef(false);
   const placementTouched = useRef(false);
+  const postReviewTouched = useRef(false);
   const projectRef = useRef("");
 
   useEffect(() => {
@@ -122,6 +128,9 @@ export function ContextHandoffDialog({
         );
         if (!promptTouched.current && detected.length > 0) {
           setPrompt(EXECUTE_PLAN_PROMPT);
+        }
+        if (!postReviewTouched.current) {
+          setPostReviewEnabled(detected.length > 0);
         }
         operation.current = crypto.randomUUID();
         setError("");
@@ -207,6 +216,16 @@ export function ContextHandoffDialog({
         planFilePaths: effectivePlanPaths,
         prompt,
         submitPrompt: submit,
+        ...(postReviewEnabled
+          ? {
+              postReview: {
+                enabled: true,
+                ...(postReviewProfileId
+                  ? { profileId: postReviewProfileId }
+                  : {}),
+              },
+            }
+          : {}),
       });
       created = result.terminalSessionId;
       completedPlacement = result.placement;
@@ -264,6 +283,7 @@ export function ContextHandoffDialog({
 
   const bytes = new TextEncoder().encode(prompt).length;
   const detectedPlanFiles = preview?.detectedPlanFiles ?? [];
+  const reviewProfiles = profilesQuery.data?.profiles ?? [];
   const inPlaceReason =
     preview && !sameWorkspace
       ? "跨工作区交接仅支持交接到新终端"
@@ -276,7 +296,10 @@ export function ContextHandoffDialog({
         if (!open && !busy) close();
       }}
     >
-      <DialogContent className="max-w-lg" aria-describedby={undefined}>
+      <DialogContent
+        className="max-h-[85vh] max-w-lg overflow-y-auto"
+        aria-describedby={undefined}
+      >
         <DialogHeader>
           <DialogTitle>换 Agent / 交接执行</DialogTitle>
         </DialogHeader>
@@ -479,6 +502,20 @@ export function ContextHandoffDialog({
                 />
                 <span>自动提交首轮</span>
               </label>
+
+              <HandoffPostReviewField
+                enabled={postReviewEnabled}
+                profileId={postReviewProfileId}
+                profiles={reviewProfiles}
+                defaultProfileId={
+                  profilesQuery.data?.defaultCodeReviewProfileId ?? null
+                }
+                onEnabledChange={(next) => {
+                  postReviewTouched.current = true;
+                  setPostReviewEnabled(next);
+                }}
+                onProfileChange={setPostReviewProfileId}
+              />
             </fieldset>
 
             {effectivePlacement === "in_place" ? (

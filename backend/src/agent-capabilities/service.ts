@@ -22,7 +22,7 @@ const ADAPTERS: Record<AgentCapabilityProvider, readonly AgentCapabilityName[]> 
   trae: ["prepare", "conversation", "resume", "queue", "attachments", "liveSettings"],
   pi: ["prepare", "conversation", "resume", "queue", "attachments"],
   claude: [],
-  agy: ["prepare", "conversation", "resume", "attachments", "liveSettings", "background"],
+  agy: ["prepare", "conversation", "resume", "queue", "attachments", "liveSettings", "background"],
 };
 
 export class AgentCapabilitiesService {

@@ -25,12 +25,12 @@ Agent 自己代替审查，也不要启动通用子 Agent 来绕过该流程。�
 
 ```sh
 "${RUNWEAVE_CLI_BIN:-rw}" terminal review start --request-id <本次UUID> --json
-# 外部终端显式传入 terminalSessionId，多面板来源另加 --panel-id <id>。
+# 可按要求附带 --agent-profile <id>；外部终端显式传入 terminalSessionId，多面板来源另加 --panel-id <id>。
 ```
 
-保存 `reviewId`。响应包含 `resultDelivery: "source_conversation"` 时，告知用户请求已受理、结果将回到原会话，
-然后结束当前轮或继续独立工作。无需定期查询或查看 Reviewer 终端。缺少该字段时，说明此版本无法承诺后台交卷，
-提供原编号供手动查阅。相同请求结果未知时先按来源查询，再用原 requestId 恢复。
+若本轮是实现计划后的后置 Review，只在整个计划已实施并完成必要验证且工作区有实际改动时发起；中途需要用户确认、遇到阻塞或计划未完成而暂停时不要提前发起。
+
+保存 `reviewId`。响应包含 `resultDelivery: "source_conversation"` 时，立即告知用户请求已受理与 `reviewId`、结果将回到原会话，然后**直接结束当前轮**；**禁止调用 `rw terminal review wait`、禁止轮询 `show` 或等待 Reviewer 完成**（占住会话会阻塞 Backend 自动回传）。缺少该字段时，说明此版本无法承诺后台交卷，提供原编号供手动查阅。相同请求结果未知时先按来源查询，再用原 requestId 恢复。
 
 ## 收到结果
 

@@ -57,6 +57,11 @@ export interface TerminalContextHandoffPreview extends HandoffCoverage {
   detectedPlanFiles: HandoffPlanFileCandidate[];
 }
 
+export interface HandoffPostReviewOptions {
+  enabled: boolean;
+  profileId?: string;
+}
+
 export interface CreateTerminalContextHandoffRequest {
   operationId: string;
   panelId: string;
@@ -70,6 +75,7 @@ export interface CreateTerminalContextHandoffRequest {
   planFilePaths?: string[];
   prompt: string;
   submitPrompt: boolean;
+  postReview?: HandoffPostReviewOptions;
 }
 
 export interface CreateTerminalContextHandoffResponse {

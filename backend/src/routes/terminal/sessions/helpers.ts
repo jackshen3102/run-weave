@@ -50,7 +50,7 @@ export const sendTerminalInputSchema = z
       ])
       .optional(),
     submit: z.boolean().optional(),
-    submitKey: z.enum(["Enter", "Tab", "M-Enter"]).optional(),
+    submitKey: z.enum(["Enter", "Tab", "M-Enter", "M-m"]).optional(),
     recordQuickInput: z.boolean().optional(),
     operationId: z.string().trim().min(1).optional(),
     quickInputSource: z

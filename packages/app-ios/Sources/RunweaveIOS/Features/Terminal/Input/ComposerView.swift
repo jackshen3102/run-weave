@@ -300,7 +300,11 @@ struct ComposerView: View {
           Label("排队", systemImage: "text.badge.plus")
         }
         .accessibilityIdentifier("terminal-composer-queue")
-        .accessibilityHint(key == .tab ? "使用 Tab 加入 Agent 原生队列" : "使用 Alt+Enter 加入 Agent 原生队列")
+        .accessibilityHint(
+          key == .tab
+            ? "使用 Tab 加入 Agent 原生队列"
+            : key == .altM ? "加入 AGY 原生消息队列" : "使用 Alt+Enter 加入 Agent 原生队列"
+        )
         .disabled(sendDisabled || !hasContent || state.snapshot.inputBusy)
       }
       Button {

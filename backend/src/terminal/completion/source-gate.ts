@@ -100,7 +100,7 @@ export function getExecutableCommandName(command: string | null): string | null 
   if (tokens[index] === "env") {
     index += 1;
     while (tokens[index]?.startsWith("-")) {
-      index += 1;
+      index += tokens[index] === "-u" ? 2 : 1;
     }
   }
   while (tokens[index] && isEnvironmentAssignment(tokens[index]!)) {

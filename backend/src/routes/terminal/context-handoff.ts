@@ -1,5 +1,6 @@
 import type { Router, Response } from "express";
 import { z } from "zod";
+import { AGENT_PROFILE_ID_PATTERN } from "@runweave/shared/agent-profiles";
 import {
   HANDOFF_CONTEXT_SCOPES,
   HANDOFF_MAX_PLAN_FILES,
@@ -30,6 +31,13 @@ const schema = z
       .max(HANDOFF_MAX_PLAN_FILES)
       .default([]),
     submitPrompt: z.boolean(),
+    postReview: z
+      .object({
+        enabled: z.boolean(),
+        profileId: z.string().trim().regex(AGENT_PROFILE_ID_PATTERN).optional(),
+      })
+      .strict()
+      .optional(),
     prompt: z
       .string()
       .refine(
