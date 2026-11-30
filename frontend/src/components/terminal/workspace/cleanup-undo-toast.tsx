@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMemoizedFn } from "ahooks";
 import { Undo2 } from "lucide-react";
 import { createPortal } from "react-dom";
@@ -80,12 +80,21 @@ export function CleanupUndoToast() {
     Boolean(activeBatch),
   );
 
+  const runtime = { apiBase, token, scope, onAuthExpired };
+  const runtimeRef = useRef(runtime);
+  useEffect(() => {
+    runtimeRef.current = runtime;
+  });
+
+  const mountedScope = useRef<string | null>(null);
   const commitBatch = useMemoizedFn(
     async (
       batch: PendingCleanupBatch,
-      options?: { keepalive?: boolean },
+      options?: { keepalive?: boolean; runtime?: typeof runtime },
     ): Promise<void> => {
+      const target = options?.runtime ?? runtimeRef.current;
       const batchScope = batch.scope;
+      if (target.scope !== batchScope) return;
       const batchKeys = batch.items.map((item) =>
         makeSidebarSelectionKey(item.kind, item.id),
       );
@@ -105,8 +114,8 @@ export function CleanupUndoToast() {
             affectedParents.add(parentProjectId);
             try {
               const result = await deleteTerminalWorktree(
-                apiBase,
-                token,
+                target.apiBase,
+                target.token,
                 parentProjectId,
                 item.id,
                 { keepalive: options?.keepalive },
@@ -122,7 +131,7 @@ export function CleanupUndoToast() {
                   queryKey: terminalQueryKeys.preview(batchScope, item.id),
                 });
                 const workspaceState = useTerminalWorkspaceStore.getState();
-                if (workspaceState.activeProjectId === item.id) {
+                if (runtimeRef.current.scope === batchScope && workspaceState.activeProjectId === item.id) {
                   const parentSession = sessions.find(
                     (session) => session.projectId === parentProjectId,
                   );
@@ -154,7 +163,7 @@ export function CleanupUndoToast() {
             }
           } else {
             try {
-              await deleteTerminalSession(apiBase, token, item.id, {
+              await deleteTerminalSession(target.apiBase, target.token, item.id, {
                 keepalive: options?.keepalive,
               });
             } catch (error) {
@@ -170,8 +179,8 @@ export function CleanupUndoToast() {
         }
       } finally {
         if (!options?.keepalive) {
-          if (authExpired) {
-            onAuthExpired?.();
+          if (authExpired && runtimeRef.current.scope === batchScope) {
+            target.onAuthExpired?.();
           }
           const invalidations: Array<Promise<unknown>> = [
             queryClient.invalidateQueries({
@@ -262,12 +271,33 @@ export function CleanupUndoToast() {
     };
   }, [activeBatch, scope, commitBatch]);
 
+  useEffect(() => {
+    mountedScope.current = scope;
+    return () => {
+      const outgoing = runtimeRef.current;
+      mountedScope.current = null;
+      window.setTimeout(() => {
+        if (mountedScope.current === scope) return;
+        const store = useSidebarViewStore.getState();
+        const pending = [
+          ...store.takeFlushQueue(scope),
+          ...store.takeAllPendingBatchesForCommit(scope),
+        ];
+        for (const batch of pending) {
+          void commitBatch(batch, { runtime: outgoing });
+        }
+      }, 0);
+    };
+  }, [scope, commitBatch]);
+
   // Flush any still-pending batches on page unload so cleanups are never dropped silently.
   useEffect(() => {
     const handleBeforeUnload = () => {
-      const pending = useSidebarViewStore
-        .getState()
-        .takeAllPendingBatchesForCommit(scope);
+      const store = useSidebarViewStore.getState();
+      const pending = [
+        ...store.takeFlushQueue(scope),
+        ...store.takeAllPendingBatchesForCommit(scope),
+      ];
       for (const batch of pending) {
         void commitBatch(batch, { keepalive: true });
       }
