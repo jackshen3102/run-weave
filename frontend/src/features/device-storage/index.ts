@@ -11,6 +11,8 @@ const localKeys = new Set([
   "runweave.terminal.preview.drafts.v1", "viewer.desktop-companion.failure-seen.v1",
   "viewer.terminal.perfLogs", "suiji.accounts.v1", "suiji.endpoint.v1",
   "viewer.remote-project-bindings.v1", "viewer.terminal.worktree-rail-group-mode.v1", "theme",
+  "runweave:resource-mac-notifications",
+  "runweave:desktop-notification-preferences",
 ]);
 const localPrefixes = [
   "terminal.browser.headerRules.", "viewer.terminal.worktree-rail-width.",

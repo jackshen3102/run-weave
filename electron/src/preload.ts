@@ -60,6 +60,7 @@ import type {
   AttentionOpenDispatch,
   AttentionOpenResult,
   AttentionNotificationTarget,
+  DesktopNotificationPreferences,
 } from "@runweave/shared/attention";
 
 const electronApi = {
@@ -81,6 +82,8 @@ const electronApi = {
     ipcRenderer.on("attention:notification-open", wrapped);
     return () => ipcRenderer.off("attention:notification-open", wrapped);
   },
+  setDesktopNotificationPreferences: (preferences: DesktopNotificationPreferences) =>
+    ipcRenderer.invoke("notifications:set-preferences", preferences) as Promise<void>,
   showResourceNotification: (target: import("@runweave/shared/resource-monitor").ResourceNotificationTarget) => ipcRenderer.invoke("resource:notify", target),
   onResourceNotificationOpen: (listener: (target: import("@runweave/shared/resource-monitor").ResourceNotificationTarget) => void) => {
     const wrapped = (_event: Electron.IpcRendererEvent, target: import("@runweave/shared/resource-monitor").ResourceNotificationTarget) => listener(target);

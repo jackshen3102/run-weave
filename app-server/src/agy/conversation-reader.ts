@@ -3,7 +3,11 @@ import {
   type AppServerThreadDetail,
   type AppServerThreadRef,
 } from "@runweave/shared/app-server-events";
-import type { ConversationTurn } from "@runweave/shared/terminal/conversation";
+import type {
+  ConversationSessionMetrics,
+  ConversationTurn,
+  ConversationTurnMetrics,
+} from "@runweave/shared/terminal/conversation";
 import {
   decodeAgyArgValue,
   TurnActionsCollector,
@@ -38,6 +42,49 @@ type Thread = Pick<AppServerThreadRef, "agent" | "threadId"> &
 interface AgyTurnSettlementState {
   settled: boolean;
   completedAt?: string;
+}
+
+interface AgyTurnMetricsAccumulator {
+  model?: string;
+  inputTokens?: number;
+  cacheReadTokens?: number;
+  outputTokens: number;
+  hasOutputTokens: boolean;
+  lastResponseAt?: string;
+}
+
+function readNonNegativeInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.round(value)
+    : undefined;
+}
+
+function readPositiveInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? Math.round(value)
+    : undefined;
+}
+
+function resolveAgyContextWindowLimit(model: string | undefined): number | null {
+  if (!model) return null;
+  const normalized = model.trim().toLowerCase();
+  if (!normalized) return null;
+  if (normalized.startsWith("claude-")) {
+    return normalized.includes("1m") ? 1_000_000 : 200_000;
+  }
+  if (normalized.startsWith("gemini-")) {
+    return 1_000_000;
+  }
+  if (normalized.startsWith("gpt-oss-")) {
+    return 128_000;
+  }
+  return null;
+}
+
+function parseTimestampMs(value: string | undefined): number | null {
+  if (!value) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 export function extractAgyUserText(raw: string): string {
@@ -85,12 +132,29 @@ export class AgyConversationReader {
     const turns: ConversationTurn[] = [];
     const collectors = new Map<ConversationTurn, TurnActionsCollector>();
     const settlement = new Map<ConversationTurn, AgyTurnSettlementState>();
+    const turnMetrics = new Map<ConversationTurn, AgyTurnMetricsAccumulator>();
     let current: ConversationTurn | undefined;
     const pendingToolSlots: Array<
       { collector: TurnActionsCollector; commandIndex: number } | null
     > = [];
     let index = 0;
     let contentTruncated = false;
+    let latestModel: string | undefined;
+    let latestContextTokens: number | undefined;
+    let latestCacheReadTokens: number | undefined;
+    let latestContextWindowLimit: number | undefined;
+    let totalOutputTokens = 0;
+    let hasAnyOutputTokens = false;
+    let hasAnyMetrics = false;
+
+    const metricsFor = (turn: ConversationTurn): AgyTurnMetricsAccumulator => {
+      let acc = turnMetrics.get(turn);
+      if (!acc) {
+        acc = { outputTokens: 0, hasOutputTokens: false };
+        turnMetrics.set(turn, acc);
+      }
+      return acc;
+    };
 
     const collectorFor = (turn: ConversationTurn): TurnActionsCollector => {
       let collector = collectors.get(turn);
@@ -146,7 +210,19 @@ export class AgyConversationReader {
           const toolCalls = Array.isArray(record.tool_calls)
             ? record.tool_calls
             : [];
-          if (!text && toolCalls.length === 0) return;
+          const model = readString(record.model);
+          const uncachedInputTokens = readNonNegativeInt(record.input_tokens);
+          const cacheReadTokens = readNonNegativeInt(record.cache_read_tokens);
+          const outputTokens = readNonNegativeInt(record.output_tokens);
+          const recordContextLimit = readPositiveInt(
+            record.context_window ?? record.context_window_limit,
+          );
+          const hasRecordMetrics =
+            model !== undefined ||
+            uncachedInputTokens !== undefined ||
+            cacheReadTokens !== undefined ||
+            outputTokens !== undefined;
+          if (!text && toolCalls.length === 0 && !hasRecordMetrics) return;
           if (!current) {
             current = {
               id,
@@ -156,6 +232,36 @@ export class AgyConversationReader {
             turns.push(current);
             settlement.set(current, { settled: false });
           }
+          if (hasRecordMetrics) {
+            hasAnyMetrics = true;
+            const acc = metricsFor(current);
+            if (model) {
+              acc.model = model;
+              latestModel = model;
+            }
+            if (recordContextLimit !== undefined) {
+              latestContextWindowLimit = recordContextLimit;
+            }
+            if (uncachedInputTokens !== undefined || cacheReadTokens !== undefined) {
+              const stepContextTokens =
+                (uncachedInputTokens ?? 0) + (cacheReadTokens ?? 0);
+              const stepCacheRead = cacheReadTokens ?? 0;
+              acc.inputTokens = stepContextTokens;
+              acc.cacheReadTokens = stepCacheRead;
+              latestContextTokens = stepContextTokens;
+              latestCacheReadTokens = stepCacheRead;
+            }
+            if (outputTokens !== undefined) {
+              acc.outputTokens += outputTokens;
+              acc.hasOutputTokens = true;
+              totalOutputTokens += outputTokens;
+              hasAnyOutputTokens = true;
+            }
+            if (createdAt) {
+              acc.lastResponseAt = createdAt;
+            }
+          }
+          if (!text && toolCalls.length === 0) return;
           const turnState = settlement.get(current)!;
           if (toolCalls.length > 0) {
             turnState.settled = false;
@@ -261,8 +367,54 @@ export class AgyConversationReader {
           turn.inProgress = false;
         }
       }
+      const acc = turnMetrics.get(turn);
+      const startMs = parseTimestampMs(turn.startedAt);
+      const endMs = parseTimestampMs(turn.completedAt ?? acc?.lastResponseAt);
+      const elapsedMs =
+        startMs !== null && endMs !== null && endMs >= startMs
+          ? endMs - startMs
+          : undefined;
+      if (acc || elapsedMs !== undefined) {
+        const metrics: ConversationTurnMetrics = {
+          ...(acc?.model ? { model: acc.model } : {}),
+          ...(elapsedMs !== undefined ? { elapsedMs } : {}),
+          ...(acc?.inputTokens !== undefined ? { inputTokens: acc.inputTokens } : {}),
+          ...(acc?.cacheReadTokens !== undefined
+            ? { cacheReadTokens: acc.cacheReadTokens }
+            : {}),
+          ...(acc?.hasOutputTokens ? { outputTokens: acc.outputTokens } : {}),
+        };
+        if (Object.keys(metrics).length > 0) {
+          turn.metrics = metrics;
+        }
+      }
     }
-    return { ...result, partial: result.partial || contentTruncated, turns };
+    const lastTurnElapsedMs = lastTurn?.metrics?.elapsedMs;
+    const sessionMetrics: ConversationSessionMetrics | undefined = hasAnyMetrics
+      ? {
+          ...(latestModel ? { model: latestModel } : {}),
+          ...(latestContextTokens !== undefined
+            ? { latestContextTokens }
+            : {}),
+          contextWindowLimit:
+            latestContextWindowLimit ??
+            resolveAgyContextWindowLimit(latestModel),
+          cacheHitRatio:
+            latestContextTokens !== undefined &&
+            latestContextTokens > 0 &&
+            latestCacheReadTokens !== undefined
+              ? Number((latestCacheReadTokens / latestContextTokens).toFixed(4))
+              : null,
+          ...(hasAnyOutputTokens ? { totalOutputTokens } : {}),
+          ...(lastTurnElapsedMs !== undefined ? { lastTurnElapsedMs } : {}),
+        }
+      : undefined;
+    return {
+      ...result,
+      partial: result.partial || contentTruncated,
+      turns,
+      ...(sessionMetrics ? { sessionMetrics } : {}),
+    };
   }
 
   async summary(thread: Thread): Promise<AppServerThreadDetail | null> {

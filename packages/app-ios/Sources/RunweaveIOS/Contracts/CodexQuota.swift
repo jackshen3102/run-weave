@@ -14,10 +14,19 @@ enum QuotaPaceState: String {
   }
 }
 
+enum QuotaForecastTone: String {
+  case ok
+  case warn
+  case danger
+}
+
 struct QuotaWindowPaceInfo {
   let remainingPercent: Double
   let evenPaceRemainingPercent: Double?
   let pace: QuotaPaceState?
+  let projectedExhaustedAtSec: Double?
+  let projectedRemainingAtResetPercent: Int?
+  let forecastTone: QuotaForecastTone?
 }
 
 /// Mirrors shared/app-server/codex-quota. Reset timestamps are Unix seconds.
@@ -35,26 +44,106 @@ struct CodexQuotaSnapshot: Decodable {
     let resetsAt: Double?
     var remaining: Double { max(0, min(100, 100 - usedPercent)) }
 
-    func paceInfo(at date: Date = .now) -> QuotaWindowPaceInfo {
+    func paceInfo(
+      at date: Date = .now,
+      observedAt: Date? = nil,
+      stale: Bool = false
+    ) -> QuotaWindowPaceInfo {
       let rem = remaining
       guard let resetsAt, resetsAt.isFinite, resetsAt > 0,
         windowDurationMins > 0, windowDurationMins.isFinite
       else {
-        return QuotaWindowPaceInfo(remainingPercent: rem, evenPaceRemainingPercent: nil, pace: nil)
+        return QuotaWindowPaceInfo(
+          remainingPercent: rem,
+          evenPaceRemainingPercent: nil,
+          pace: nil,
+          projectedExhaustedAtSec: nil,
+          projectedRemainingAtResetPercent: nil,
+          forecastTone: nil
+        )
       }
       let durationSec = windowDurationMins * 60
-      let remainingTimeSec = resetsAt - date.timeIntervalSince1970
+      let nowSec = date.timeIntervalSince1970
+      let remainingTimeSec = resetsAt - nowSec
       guard remainingTimeSec > 0, remainingTimeSec <= durationSec else {
-        return QuotaWindowPaceInfo(remainingPercent: rem, evenPaceRemainingPercent: nil, pace: nil)
+        return QuotaWindowPaceInfo(
+          remainingPercent: rem,
+          evenPaceRemainingPercent: nil,
+          pace: nil,
+          projectedExhaustedAtSec: nil,
+          projectedRemainingAtResetPercent: nil,
+          forecastTone: nil
+        )
       }
       let elapsedFraction = max(0, min(1, (durationSec - remainingTimeSec) / durationSec))
       let evenPaceRemaining = max(0, min(100, (1 - elapsedFraction) * 100))
       let delta = usedPercent - elapsedFraction * 100
       let pace: QuotaPaceState = delta > 5 ? .ahead : (delta < -5 ? .under : .on)
+
+      if stale {
+        return QuotaWindowPaceInfo(
+          remainingPercent: rem,
+          evenPaceRemainingPercent: evenPaceRemaining,
+          pace: pace,
+          projectedExhaustedAtSec: nil,
+          projectedRemainingAtResetPercent: nil,
+          forecastTone: nil
+        )
+      }
+
+      if usedPercent >= 100 {
+        return QuotaWindowPaceInfo(
+          remainingPercent: rem,
+          evenPaceRemainingPercent: evenPaceRemaining,
+          pace: pace,
+          projectedExhaustedAtSec: nil,
+          projectedRemainingAtResetPercent: 0,
+          forecastTone: .danger
+        )
+      }
+
+      let windowStartSec = resetsAt - durationSec
+      let observedSec = observedAt?.timeIntervalSince1970 ?? nowSec
+      let rateSampleSec = (observedSec > windowStartSec && observedSec < resetsAt) ? observedSec : nowSec
+      let elapsedForRateSec = rateSampleSec - windowStartSec
+
+      guard elapsedForRateSec >= 300, usedPercent >= 1 else {
+        return QuotaWindowPaceInfo(
+          remainingPercent: rem,
+          evenPaceRemainingPercent: evenPaceRemaining,
+          pace: pace,
+          projectedExhaustedAtSec: nil,
+          projectedRemainingAtResetPercent: nil,
+          forecastTone: nil
+        )
+      }
+
+      let ratePerSec = usedPercent / elapsedForRateSec
+      let remainingFromSampleSec = resetsAt - rateSampleSec
+      let timeToExhaustFromSampleSec = rem / ratePerSec
+
+      if timeToExhaustFromSampleSec < remainingFromSampleSec {
+        let projectedExhaustedAtSec = (rateSampleSec + timeToExhaustFromSampleSec).rounded()
+        return QuotaWindowPaceInfo(
+          remainingPercent: rem,
+          evenPaceRemainingPercent: evenPaceRemaining,
+          pace: pace,
+          projectedExhaustedAtSec: projectedExhaustedAtSec,
+          projectedRemainingAtResetPercent: nil,
+          forecastTone: .danger
+        )
+      }
+
+      let projectedUsedAtReset = min(100, ratePerSec * durationSec)
+      let projectedRemaining = max(0, min(100, Int((100 - projectedUsedAtReset).rounded())))
+      let tone: QuotaForecastTone = projectedRemaining <= 10 ? .warn : .ok
       return QuotaWindowPaceInfo(
         remainingPercent: rem,
         evenPaceRemainingPercent: evenPaceRemaining,
-        pace: pace
+        pace: pace,
+        projectedExhaustedAtSec: nil,
+        projectedRemainingAtResetPercent: projectedRemaining,
+        forecastTone: tone
       )
     }
   }

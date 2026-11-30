@@ -3,6 +3,10 @@ import { resolveTmuxTarget } from "../terminal/runtime/launcher";
 import type { WebSocket } from "ws";
 import type { PtyRuntime } from "../terminal/runtime/pty-service";
 import type { TerminalSessionManager } from "../terminal/manager/manager";
+import {
+  applyUserInterruptTerminalStateFallback,
+  type TerminalStateService,
+} from "../terminal/state/terminal-state-service";
 import { beginTerminalInput, queueBehindTextAttachment } from "../terminal/runtime/input-admission";
 import { rawTerminalInputIntent } from "../terminal/runtime/input-intent";
 import { createTerminalScrollController } from "../terminal/runtime/scroll-service";
@@ -21,6 +25,15 @@ import {
 } from "./terminal-server-connection-helpers";
 
 const terminalWsLogger = logger.child({ component: "terminal-ws" });
+const BRACKETED_PASTE_START = "\x1b[200~";
+const BRACKETED_PASTE_END = "\x1b[201~";
+
+function updateBracketedPasteState(current: boolean, chunk: string): boolean {
+  const lastStart = chunk.lastIndexOf(BRACKETED_PASTE_START);
+  const lastEnd = chunk.lastIndexOf(BRACKETED_PASTE_END);
+  if (lastStart === -1 && lastEnd === -1) return current;
+  return lastStart > lastEnd;
+}
 
 export interface TerminalClientInputState {
   lastInputAt: number | null;
@@ -37,6 +50,7 @@ interface TerminalInputHandlerOptions {
   socket: WebSocket;
   terminalSessionId: string;
   terminalSessionManager: TerminalSessionManager;
+  terminalStateService?: TerminalStateService;
 }
 
 export function createTerminalInputHandler({
@@ -49,7 +63,9 @@ export function createTerminalInputHandler({
   socket,
   terminalSessionId,
   terminalSessionManager,
+  terminalStateService,
 }: TerminalInputHandlerOptions): (data: string, isBinary: boolean) => void {
+  let inBracketedPaste = false;
   const scroll = tmuxService ? createTerminalScrollController({
     manager: terminalSessionManager, terminalId: terminalSessionId, tmux: tmuxService, runtime,
     alive: () => socket.readyState === 1, publish: (state) => { sendEvent(socket, state); },
@@ -79,6 +95,14 @@ export function createTerminalInputHandler({
     }
     if (parsed.type === "input") {
       try {
+        const isBracketedPaste =
+          inBracketedPaste ||
+          parsed.data.includes(BRACKETED_PASTE_START) ||
+          parsed.data.includes(BRACKETED_PASTE_END);
+        inBracketedPaste = updateBracketedPasteState(
+          inBracketedPaste,
+          parsed.data,
+        );
         const intent = rawTerminalInputIntent(parsed.data);
         inputState.sequence += 1;
         inputState.lastInputAt = Date.now();
@@ -95,18 +119,36 @@ export function createTerminalInputHandler({
         const panelId = terminalSessionManager.getPanelWorkspace(session.id)?.activePanelId;
         const panel = panelId ? terminalSessionManager.getPanel(panelId) : undefined;
         const pane = panel && tmuxService ? { ...resolveTmuxTarget(session, tmuxService), paneId: panel.tmuxPaneId } : null;
+        const triggerInterruptFallback = () => {
+          if (intent.kind !== "interrupt" || isBracketedPaste) return;
+          void applyUserInterruptTerminalStateFallback({
+            terminalSessionManager,
+            terminalStateService,
+            session,
+            panel,
+          }).catch((error) => {
+            terminalWsLogger.warn("terminal-ws.interrupt-fallback.failed", {
+              message: "Failed to fallback running state on user interrupt",
+              terminalSessionId,
+              panelId: panel?.id ?? null,
+              error,
+            });
+          });
+        };
         const queued = queueBehindTextAttachment(session, async () => {
           if (terminalSessionManager.getSession(session.id) !== session || session.status !== "running") throw new Error("Terminal target exited; queued input was not written");
           if (pane && tmuxService) {
             if (terminalSessionManager.getPanel(panel!.id) !== panel || panel!.status !== "running") throw new Error("Terminal panel exited; queued input was not written");
             await tmuxService.sendKeySequence(pane, [{ type: "literal", value: parsed.data }]);
           } else runtime.write(parsed.data);
+          triggerInterruptFallback();
         }, panel?.tmuxPaneId ?? null, intent);
         if (queued) {
           void queued.catch((error) => handleRuntimeActionError(socket, terminalSessionId, "input", error));
         } else {
           const release = beginTerminalInput(session, panel?.tmuxPaneId ?? null, intent);
           try { runtime.write(parsed.data); } finally { release(); }
+          triggerInterruptFallback();
         }
         if (/[\r\n]/.test(parsed.data)) {
           scheduleMetadataSync();

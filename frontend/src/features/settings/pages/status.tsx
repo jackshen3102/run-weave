@@ -4,6 +4,7 @@ import { DiagnosticLogEntry } from "../../../components/diagnostic-log-entry";
 import { SystemMonitorPage } from "../../../pages/system-monitor-page";
 import { DevResourcesPage } from "../../../pages/dev-resources-page";
 import { CodexQuotaProvider } from "../../codex-quota/provider";
+import { AgentCliHealthCard } from "../../runtime-status/agent-cli-health";
 import { useSettingsTarget } from "../target-context";
 import { SettingsTabs } from "../tabs";
 export default function Status() {
@@ -53,7 +54,10 @@ export default function Status() {
           onOpenChange={() => {}}
         />
       ) : (
-        <RuntimeStatusPanel embedded apiBase={t.apiBase} token={t.auth.token} />
+        <div className="space-y-4">
+          <AgentCliHealthCard apiBase={t.apiBase} token={t.auth.token} />
+          <RuntimeStatusPanel embedded apiBase={t.apiBase} token={t.auth.token} />
+        </div>
       )}
     </>
   );

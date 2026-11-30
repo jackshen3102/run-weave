@@ -1,10 +1,19 @@
 import { resolveAgyAuthEnvironment } from "@runweave/config-node/agy";
 import type {
+  AgentCliHealthEntry,
+  AgentCliHealthResponse,
+  AgentCliId,
   AgentModelProvider,
   AgentModelCatalogsResponse,
   AgentProviderCatalog,
 } from "@runweave/shared/agent-model-catalog";
 import { logger } from "../logging/index";
+import {
+  AGENT_CLI_SPECS,
+  detectCliPackageManager,
+  probeCliVersion,
+  resolveExecutablePath,
+} from "./cli-health";
 import {
   AgentModelCatalogStore,
   type PersistedAgentProviderCatalog,
@@ -17,6 +26,8 @@ import type { AgentCatalogProbe } from "./types";
 const catalogLogger = logger.child({ component: "agent-model-catalog" });
 const PROVIDERS: readonly AgentModelProvider[] = ["codex", "traex", "agy"];
 const CATALOG_FRESH_TTL_MS = 30_000;
+const BACKGROUND_REFRESH_INTERVAL_MS = 30 * 60 * 1000;
+const CLI_VERSION_CACHE_TTL_MS = 60_000;
 
 export class AgentModelCatalogService {
   private readonly inFlight = new Map<
@@ -24,6 +35,13 @@ export class AgentModelCatalogService {
     Promise<AgentProviderCatalog>
   >();
   private readonly freshUntil = new Map<AgentModelProvider, number>();
+  private readonly missingProviders = new Set<AgentModelProvider>();
+  private readonly cliVersionCache = new Map<
+    AgentCliId,
+    { version: string | null; binaryPath: string | null; expiresAt: number }
+  >();
+  private backgroundTimer: NodeJS.Timeout | null = null;
+  private backgroundRun: Promise<void> | null = null;
   private disposed = false;
 
   constructor(
@@ -31,9 +49,146 @@ export class AgentModelCatalogService {
     private readonly env: NodeJS.ProcessEnv = process.env,
   ) {}
 
+  startBackgroundRefresh(): void {
+    if (this.disposed || this.backgroundTimer) return;
+    this.backgroundTimer = setInterval(() => {
+      void this.runBackgroundSilentRefresh();
+    }, BACKGROUND_REFRESH_INTERVAL_MS);
+    this.backgroundTimer.unref();
+  }
+
   async dispose(): Promise<void> {
     this.disposed = true;
-    await Promise.allSettled(this.inFlight.values());
+    if (this.backgroundTimer) {
+      clearInterval(this.backgroundTimer);
+      this.backgroundTimer = null;
+    }
+    await Promise.allSettled([
+      ...this.inFlight.values(),
+      ...(this.backgroundRun ? [this.backgroundRun] : []),
+    ]);
+  }
+
+  private runBackgroundSilentRefresh(): Promise<void> {
+    if (this.disposed) return Promise.resolve();
+    if (this.backgroundRun) return this.backgroundRun;
+    const task = (async () => {
+      for (const provider of PROVIDERS) {
+        if (this.disposed) break;
+        if (this.missingProviders.has(provider)) continue;
+        const spec = AGENT_CLI_SPECS.find((item) => item.id === provider);
+        const binary = spec ? spec.resolveBinary(this.env) : provider;
+        const binaryPath = await resolveExecutablePath(binary, this.env);
+        if (!binaryPath) {
+          this.missingProviders.add(provider);
+          continue;
+        }
+        if (this.disposed) break;
+        try {
+          await this.probeProvider(provider);
+        } catch (error) {
+          catalogLogger.debug("agent.model-catalog.background-refresh-failed", {
+            message: `${provider} silent background catalog refresh failed`,
+            provider,
+            failure: summarizeCatalogFailure(error),
+          });
+        }
+      }
+    })().finally(() => {
+      if (this.backgroundRun === task) {
+        this.backgroundRun = null;
+      }
+    });
+    this.backgroundRun = task;
+    return task;
+  }
+
+  async getCliHealth(options?: {
+    forceRefresh?: boolean;
+  }): Promise<AgentCliHealthResponse> {
+    const forceRefresh = options?.forceRefresh === true;
+    if (forceRefresh) {
+      this.missingProviders.clear();
+      this.cliVersionCache.clear();
+      await this.getCatalogs({ forceProbe: true });
+    }
+    const now = Date.now();
+    const clis = await Promise.all(
+      AGENT_CLI_SPECS.map(async (spec): Promise<AgentCliHealthEntry> => {
+        const command = spec.resolveBinary(this.env);
+        const binaryPath = await resolveExecutablePath(command, this.env);
+        const installed = binaryPath !== null;
+        const isCatalogProvider = PROVIDERS.includes(
+          spec.id as AgentModelProvider,
+        );
+        const providerId = isCatalogProvider
+          ? (spec.id as AgentModelProvider)
+          : null;
+        const authMeta = providerId
+          ? this.readProviderAuthMeta(providerId)
+          : null;
+        const cachedCatalog = providerId
+          ? this.getCompatibleCachedCatalog(providerId, authMeta)
+          : null;
+
+        let version: string | null = cachedCatalog?.version ?? null;
+        if (installed && (!version || forceRefresh || !isCatalogProvider)) {
+          const cachedVersion = this.cliVersionCache.get(spec.id);
+          if (
+            !forceRefresh &&
+            cachedVersion &&
+            cachedVersion.binaryPath === binaryPath &&
+            cachedVersion.expiresAt > now
+          ) {
+            version = cachedVersion.version;
+          } else {
+            const probed = await probeCliVersion(binaryPath, this.env);
+            version = probed ?? version;
+            this.cliVersionCache.set(spec.id, {
+              version,
+              binaryPath,
+              expiresAt: Date.now() + CLI_VERSION_CACHE_TTL_MS,
+            });
+          }
+        }
+        if (!installed) {
+          version = null;
+        }
+
+        const { packageManager, upgradeCommand } =
+          await detectCliPackageManager(binaryPath, spec.knownNpmPackages);
+        const isFresh =
+          providerId !== null && (this.freshUntil.get(providerId) ?? 0) > now;
+        const catalogSource = providerId
+          ? cachedCatalog
+            ? isFresh
+              ? "fresh"
+              : "cache"
+            : "none"
+          : null;
+
+        return {
+          id: spec.id,
+          label: spec.label,
+          command,
+          installed,
+          binaryPath,
+          version,
+          packageManager,
+          upgradeCommand,
+          docsUrl: spec.docsUrl,
+          catalogRefreshedAt: cachedCatalog?.capturedAt ?? null,
+          catalogSource,
+          modelCount: providerId ? (cachedCatalog?.models.length ?? 0) : null,
+        };
+      }),
+    );
+
+    return {
+      checkedAt: new Date().toISOString(),
+      backgroundRefreshIntervalMs: BACKGROUND_REFRESH_INTERVAL_MS,
+      clis,
+    };
   }
 
   async invalidateProvider(provider: AgentModelProvider): Promise<void> {
@@ -188,6 +343,7 @@ export class AgentModelCatalogService {
         await this.store.saveCatalog(persisted);
       }
       this.freshUntil.set(provider, Date.now() + CATALOG_FRESH_TTL_MS);
+      this.missingProviders.delete(provider);
       this.logWarnings(provider, result);
       return {
         provider,
@@ -218,6 +374,7 @@ export class AgentModelCatalogService {
         failure: summarizeCatalogFailure(error),
       });
       if (cliMissing) {
+        this.missingProviders.add(provider);
         return this.catalogFromCache(
           provider,
           cached,

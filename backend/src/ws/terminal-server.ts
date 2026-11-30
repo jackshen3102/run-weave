@@ -588,6 +588,7 @@ export function attachTerminalWebSocketServer(
       socket,
       terminalSessionId,
       terminalSessionManager,
+      terminalStateService: options?.terminalStateService,
     });
     for (const pendingMessage of pendingClientMessages.splice(0)) {
       handleClientMessage(pendingMessage.data, pendingMessage.isBinary);

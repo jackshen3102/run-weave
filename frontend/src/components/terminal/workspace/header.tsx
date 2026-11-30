@@ -34,6 +34,8 @@ import { useState } from "react";
 import { formatShortcutForAction } from "../../../features/keyboard/bindings";
 import { useCommandCenterStore } from "../../../features/command-center/contributions";
 import { useHeaderCommandCenterRegistration } from "./effects";
+import { useHeaderAgySessionMetrics } from "./use-header-agy-session-metrics";
+import { ConversationSessionMetricsPill } from "../conversation/session-metrics-pill";
 import { useSnapshotShareStore } from "../../../features/terminal/state/snapshot-share-store";
 import type { ConnectionConfig } from "../../../features/connection/types";
 import { useTerminalPreviewStore } from "../../../features/terminal/preview/store";
@@ -180,6 +182,7 @@ export function TerminalWorkspaceHeader({
     ? (activePanelIdBySessionId[activeSession.terminalSessionId] ??
       activeSession.activePanelId)
     : null;
+  const agySessionMetrics = useHeaderAgySessionMetrics(activeSession, activePanelId, isMobileMonitor);
   const sideChat = useSideChat(
     activeSession?.terminalSessionId ?? null,
     activePanelId ?? null,
@@ -348,6 +351,13 @@ export function TerminalWorkspaceHeader({
         <TerminalSourceLink source={activeSession.source} />
       ) : null}
       <div className="ml-auto flex shrink-0 items-center gap-1">
+        {!isMobileMonitor && activeSession ? (
+          <ConversationSessionMetricsPill
+            compact
+            metrics={agySessionMetrics}
+            onHandoff={() => setHandoff(activeSession.terminalSessionId)}
+          />
+        ) : null}
         {!isMobileMonitor ? (
           <Tooltip content={`全局命令中心 (${commandCenterShortcut})`}>
             <Button

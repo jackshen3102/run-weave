@@ -33,6 +33,7 @@ const pages = {
   notifications: lazy(() => import("../features/settings/pages/notifications")),
   shortcuts: lazy(() => import("../features/settings/pages/shortcuts")),
   suiji: lazy(() => import("../features/settings/pages/suiji")),
+  "agent-profiles": lazy(() => import("../features/settings/pages/agent-profiles")),
   access: lazy(() => import("../features/settings/pages/access")),
   monitoring: lazy(() => import("../features/settings/pages/monitoring")),
   advanced: lazy(() => import("../features/settings/pages/advanced")),

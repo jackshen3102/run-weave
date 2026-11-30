@@ -1,7 +1,7 @@
 import type { AgentHookStateEvent } from "@runweave/shared/terminal/events";
 import type { TerminalAgentKind, TerminalState, TerminalStateChangeReason } from "@runweave/shared/terminal/state";
 import { getExecutableCommandName } from "../completion/source-gate";
-import type { TerminalSessionRecord } from "../manager/records";
+import type { TerminalPanelRecord, TerminalSessionRecord } from "../manager/records";
 import type { TerminalEventService } from "./terminal-event-service";
 import type { TerminalStateStore } from "./terminal-state-store";
 
@@ -149,6 +149,33 @@ export class TerminalStateService {
       projectId,
       reason: "agent_hook",
     });
+  }
+
+  setAggregatedPanelState(
+    terminalSessionId: string,
+    terminalState: TerminalState,
+    context: TerminalStatePublishContext,
+  ): TerminalState {
+    return this.setAndPublish(terminalSessionId, terminalState, context);
+  }
+
+  fallbackRunningToIdleOnUserInterrupt(
+    terminalSessionId: string,
+    sessionSnapshot: TerminalStateSessionSnapshot,
+    context: { projectId: string | null },
+  ): TerminalState | null {
+    const current = this.getCurrent(terminalSessionId, sessionSnapshot);
+    if (current.state !== "agent_running" || !current.agent) {
+      return null;
+    }
+    return this.setAndPublish(
+      terminalSessionId,
+      createAgentState(current.agent, "agent_idle"),
+      {
+        projectId: context.projectId,
+        reason: "user_interrupt",
+      },
+    );
   }
 
   peekStored(terminalSessionId: string): TerminalState | null {
@@ -302,4 +329,66 @@ function createAgentState(
   state: "agent_starting" | "agent_idle" | "agent_running",
 ): TerminalState {
   return { state, agent };
+}
+
+export interface UserInterruptPanelManager {
+  listPanels(terminalSessionId: string): TerminalPanelRecord[];
+  updatePanelTerminalState(
+    panelId: string,
+    terminalState: TerminalState,
+    operationId?: string | null,
+  ): Promise<TerminalPanelRecord | undefined>;
+}
+
+/**
+ * Drops a currently `agent_running` panel or session back to `agent_idle` when
+ * a real user sends an unambiguous standalone interrupt key (`\x03` / `\x1b`).
+ * Intentionally does NOT touch `completionRevision` or fire completion notices;
+ * any subsequent authoritative CLI hook continues to take precedence.
+ */
+export async function applyUserInterruptTerminalStateFallback(params: {
+  terminalSessionManager: UserInterruptPanelManager;
+  terminalStateService?: TerminalStateService;
+  session: Pick<
+    TerminalSessionRecord,
+    "id" | "projectId" | "activeCommand" | "status" | "terminalState"
+  >;
+  panel?: TerminalPanelRecord;
+}): Promise<boolean> {
+  const { terminalSessionManager, terminalStateService, session, panel } = params;
+  if (!terminalStateService || session.status !== "running") {
+    return false;
+  }
+  if (panel) {
+    if (
+      panel.status !== "running" ||
+      panel.terminalState?.state !== "agent_running" ||
+      !panel.terminalState.agent
+    ) {
+      return false;
+    }
+    const nextPanelState = createAgentState(
+      panel.terminalState.agent,
+      "agent_idle",
+    );
+    await terminalSessionManager.updatePanelTerminalState(
+      panel.id,
+      nextPanelState,
+    );
+    const aggregated = aggregatePanelTerminalState(
+      terminalSessionManager.listPanels(session.id),
+    );
+    terminalStateService.setAggregatedPanelState(session.id, aggregated, {
+      projectId: session.projectId,
+      reason: "user_interrupt",
+    });
+    return true;
+  }
+  return (
+    terminalStateService.fallbackRunningToIdleOnUserInterrupt(
+      session.id,
+      session,
+      { projectId: session.projectId },
+    ) !== null
+  );
 }

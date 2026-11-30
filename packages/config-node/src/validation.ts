@@ -31,6 +31,18 @@ export function isConfigurationContainer(key: string, array = false): boolean {
   });
 }
 
+// A container may be patched remotely only when every declared descendant field is remote and non-sensitive.
+export function isRemoteConfigurationContainer(key: string, array = false): boolean {
+  const segments = configurationPathSegments(key);
+  const descendants = CONFIGURATION_FIELDS.filter((field) => {
+    const parts = field.path.replace(/\[\]/g, ".#").split(".");
+    return parts.length > segments.length && segments.every((segment, i) =>
+      segmentMatches(parts[i]!, segment)) &&
+      (array ? parts[segments.length] === "#" : parts[segments.length] !== "#");
+  });
+  return descendants.length > 0 && descendants.every((field) => field.remote && !field.sensitive);
+}
+
 export function domainForPath(key: string): string {
   const declared = Object.keys(CONFIGURATION_DOMAIN_VERSIONS).find((domain) => key === domain || key.startsWith(`${domain}.`));
   if (declared) return declared;
