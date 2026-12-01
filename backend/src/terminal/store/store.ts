@@ -341,6 +341,9 @@ export interface TerminalSessionStore {
   updateSessionActivity(
     params: UpdateTerminalSessionActivityParams,
   ): Promise<void>;
+  updateSessionsActivity?(
+    updates: UpdateTerminalSessionActivityParams[],
+  ): Promise<void>;
   updateSessionLaunch(params: UpdateTerminalSessionLaunchParams): Promise<void>;
   updateSessionAlias(params: UpdateTerminalSessionAliasParams): Promise<void>;
   setSessionPinned(terminalSessionId: string, pinned: boolean): Promise<string | null>;

@@ -55,12 +55,24 @@ function redactEndpoint(endpoint) {
   }
 }
 
+const HOOK_DEBUG_LOG_MAX_BYTES = 5 * 1024 * 1024;
+
 function appendDebugLog(message, details) {
   const logPath = process.env.RUNWEAVE_HOOK_DEBUG_LOG;
   if (!logPath) return;
   try {
+    const line = `${JSON.stringify({ at: new Date().toISOString(), source: "hook-bridge", message, details })}\n`;
     fs.mkdirSync(path.dirname(logPath), { recursive: true });
-    fs.appendFileSync(logPath, `${JSON.stringify({ at: new Date().toISOString(), source: "hook-bridge", message, details })}\n`, "utf8");
+    let currentSize = 0;
+    try {
+      currentSize = fs.statSync(logPath).size;
+    } catch { /* File does not exist yet. */ }
+    if (currentSize + Buffer.byteLength(line, "utf8") > HOOK_DEBUG_LOG_MAX_BYTES) {
+      try {
+        fs.renameSync(logPath, `${logPath}.1`);
+      } catch { /* Ignore concurrent rotation race. */ }
+    }
+    fs.appendFileSync(logPath, line, "utf8");
   } catch { /* Ignore diagnostic logging failures. */ }
 }
 

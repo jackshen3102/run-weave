@@ -383,6 +383,11 @@ export class TmuxOutputWatcher {
       Array.from(this.watchedPanes.values()).map((watched) => watched.polling),
     );
     await this.operations.stopAll(this.watchedPanes.values(), false);
+    await Promise.all(
+      Array.from(this.watchedPanes.values()).map((watched) =>
+        this.outputPoller.truncateDrainedOnDispose(watched),
+      ),
+    );
     this.watchedPanes.clear();
   }
 
