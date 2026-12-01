@@ -86,6 +86,26 @@ export async function waitForInstalledAppStart(appPath) {
   throw new Error(`${appName} did not start from ${appPath}`);
 }
 
+async function waitForStableBackend(appPath, statusPath, launchedAt) {
+  // The desktop publishes backend.available only after its own health check,
+  // including authentication for installations that require it on loopback.
+  const deadline = Date.now() + 10 * 60_000;
+  do {
+    const status = readJsonFile(statusPath);
+    if (
+      status?.app?.path === appPath &&
+      Date.parse(status.app.startedAt) >= launchedAt &&
+      !status.stoppedAt &&
+      status.backend?.available === true
+    ) {
+      const running = await getRunningAppLines(appPath);
+      if (running.some(line => getProcessId(line) === status.app.pid)) return;
+    }
+    await wait(1_000);
+  } while (Date.now() < deadline);
+  throw new Error(`Stable Backend did not become ready after relaunch. See ${statusPath}`);
+}
+
 async function isLoopbackPortAvailable(port) {
   return await new Promise((resolve) => {
     const server = net.createServer();
@@ -314,27 +334,49 @@ export async function openApp(appPath, options = {}) {
       statusPath,
     });
   }
+  const explicitAppServer =
+    configurationLibrary.settingText("appServer.discovery") === "explicit";
+  const externalBackend = process.env.RUNWEAVE_MANAGES_PACKAGED_BACKEND === "false";
+  const launchEnv = createDesktopLaunchEnv();
+  const launchedAt = Date.now();
+  const statusPath = !isBetaTarget && !externalBackend
+    ? path.resolve(launchEnv.RUNWEAVE_DESKTOP_STATUS_PATH ||
+        path.join(configurationLibrary.configuration().context.configRoot, "desktop-update-status.json"))
+    : null;
+  if (statusPath) launchEnv.RUNWEAVE_DESKTOP_STATUS_PATH = statusPath;
+  // A hosted terminal can retain a previous App Server's port and token.
+  const discoverLocalOwner = !isBetaTarget && !explicitAppServer;
+  if (discoverLocalOwner) {
+    delete launchEnv.RUNWEAVE_APP_SERVER_URL;
+    delete launchEnv.RUNWEAVE_APP_SERVER_TOKEN;
+  }
   if (
     process.env.RUNWEAVE_DEV_SESSION_ID ||
-    process.env.RUNWEAVE_MANAGES_PACKAGED_BACKEND === "false" ||
-    configurationLibrary.settingText("appServer.discovery") === "explicit"
+    externalBackend ||
+    explicitAppServer
   ) {
     const executable = path.join(appPath, "Contents", "MacOS", appName);
     await fs.access(executable);
     const child = spawn(executable, [], {
       cwd: appPath,
       detached: true,
-      env: createDesktopLaunchEnv(),
+      env: launchEnv,
       stdio: "ignore",
     });
     child.unref();
   } else {
-    await runChecked("open", ["-n", appPath], {
+    const args = ["-n", "-a", appPath];
+    if (statusPath) args.push("--env", `RUNWEAVE_DESKTOP_STATUS_PATH=${statusPath}`);
+    if (discoverLocalOwner) {
+      args.push("--env", "RUNWEAVE_APP_SERVER_URL=", "--env", "RUNWEAVE_APP_SERVER_TOKEN=");
+    }
+    await runChecked("/usr/bin/open", args, {
       cwd: appPath,
-      env: createDesktopLaunchEnv(),
+      env: launchEnv,
     });
   }
   await waitForInstalledAppStart(appPath);
+  if (statusPath) await waitForStableBackend(appPath, statusPath, launchedAt);
   return null;
 }
 
