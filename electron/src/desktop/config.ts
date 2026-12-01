@@ -1,4 +1,4 @@
-import { initializeConfiguration, configurationArguments, acquireConfigurationOwner, assertOwnedPath } from "@runweave/config-node";
+import { initializeConfiguration, configurationArguments, assertOwnedPath } from "@runweave/config-node";
 import { app, protocol } from "electron";
 import { runtimeBuildInfo } from "@runweave/shared/runtime-version";
 import path from "node:path";
@@ -18,8 +18,6 @@ declare const __RUNWEAVE_APP_SERVER_HOME__: string | null;
 // relaunches resolve exactly the same file without GUI environment inheritance.
 const configRuntime = initializeConfiguration(resolveDesktopConfigurationContext());
 if (__RUNWEAVE_DESKTOP_CHANNEL__ === "beta" && configRuntime.context.kind !== "dev") throw new Error("Installed tests require a Dev Session identity");
-const configurationOwner = acquireConfigurationOwner(configRuntime.context, "desktop");
-app.once("will-quit", () => configurationOwner.release());
 export const desktopConfigurationArguments = configurationArguments(configRuntime.context);
 
 if (!process.env.RUNWEAVE_WHISTLE_PORTS && __RUNWEAVE_WHISTLE_PORTS__)

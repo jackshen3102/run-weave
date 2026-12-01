@@ -111,30 +111,6 @@ async function resolveDesktopVerificationPort() {
   );
 }
 
-function createDesktopVerificationLaunchEnv({
-  appServerHome,
-  port,
-  runtimeHome,
-  statusPath,
-}) {
-  const env = createDesktopLaunchEnv();
-  for (const name of Object.keys(env)) {
-    if (
-      name.startsWith("RUNWEAVE_") ||
-      name.startsWith("BROWSER_VIEWER_") ||
-      name === "ELECTRON_RUN_AS_NODE" ||
-      name === "FRONTEND_DIST_DIR"
-    ) {
-      delete env[name];
-    }
-  }
-  env.RUNWEAVE_APP_SERVER_HOME = appServerHome;
-  env.RUNWEAVE_DESKTOP_CDP_PORT = String(port);
-  env.RUNWEAVE_DESKTOP_STATUS_PATH = statusPath;
-  env.RUNWEAVE_RUNTIME_HOME = runtimeHome;
-  return env;
-}
-
 export class AppBuildError extends Error {
   constructor(cause) {
     super(
@@ -242,15 +218,11 @@ async function waitForDesktopVerification({
   endpoint,
   expectedAppVersion,
   statusPath,
-  child,
 }) {
   let lastStatus = null;
   let lastTargets = null;
   let lastCdpError = null;
   for (let attempt = 1; attempt <= 60; attempt += 1) {
-    if (child.exitCode !== null || child.signalCode !== null) {
-      throw new Error(`Verification process ${child.pid} exited before its desktop was ready (exit=${child.exitCode}, signal=${child.signalCode})`);
-    }
     lastStatus = readJsonFile(statusPath);
     if (lastStatus) {
       try {
@@ -270,8 +242,13 @@ async function waitForDesktopVerification({
           statusPath,
           targets: lastTargets,
         });
-        if (result?.pid === child.pid) {
-          return result;
+        if (result) {
+          const port = new URL(endpoint).port;
+          const listener = await runCapture("/usr/sbin/lsof", [
+            "-nP", "-a", "-p", String(result.pid), `-iTCP:${port}`, "-sTCP:LISTEN", "-t",
+          ]);
+          if (listener.ok && listener.stdout.trim() === String(result.pid)) return result;
+          lastCdpError = `Desktop PID ${result.pid} does not own the CDP listener on port ${port}`;
         }
       } catch (error) {
         lastCdpError =
@@ -321,24 +298,16 @@ export async function openApp(appPath, options = {}) {
     await fs.access(executable);
     await fs.mkdir(path.dirname(statusPath), { recursive: true });
     await fs.rm(statusPath, { force: true });
-    const child = spawn(executable, [], {
-      cwd: appPath,
-      detached: true,
-      env: createDesktopVerificationLaunchEnv({
-        appServerHome: desktopVerification.appServerHome,
-        port,
-        runtimeHome: desktopVerification.runtimeHome,
-        statusPath,
-      }),
-      stdio: "ignore",
-    });
-    await new Promise((resolve, reject) => {
-      child.once("error", reject);
-      child.once("spawn", resolve);
-    });
-    child.unref();
+    // LaunchServices puts the renderer in the logged-in user's input-method session,
+    // including when the updater itself runs in a background audit session.
+    await runChecked("/usr/bin/open", [
+      "-n", "-a", appPath,
+      "--env", `RUNWEAVE_APP_SERVER_HOME=${desktopVerification.appServerHome}`,
+      "--env", `RUNWEAVE_DESKTOP_CDP_PORT=${port}`,
+      "--env", `RUNWEAVE_DESKTOP_STATUS_PATH=${statusPath}`,
+      "--env", `RUNWEAVE_RUNTIME_HOME=${desktopVerification.runtimeHome}`,
+    ], { env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" } });
     return await waitForDesktopVerification({
-      child,
       appPath,
       endpoint,
       expectedAppVersion: desktopVerification.expectedAppVersion,
