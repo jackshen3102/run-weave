@@ -23,7 +23,7 @@ import type {
 } from "@runweave/shared/app-server/types";
 import { CliError } from "../errors.js";
 
-const START_TIMEOUT_MS = 3_000;
+const START_TIMEOUT_MS = 30_000;
 const START_POLL_MS = 100;
 const STOP_TIMEOUT_MS = 3_000;
 
@@ -112,7 +112,7 @@ async function startAppServer(
       started: false,
       ...redactStatus(status),
     });
-    throw new CliError("Runweave app-server failed to start", 1);
+    throw new CliError(`App Server readiness timed out after ${START_TIMEOUT_MS} ms (release ${runtime.releaseId}, log ${resolveAppServerStatePaths({ env }).logPath})`, 1);
   }
   writeJson(stdout, {
     started: true,
