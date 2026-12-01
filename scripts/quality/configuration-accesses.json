@@ -9142,6 +9142,38 @@
     "reason": "只读 Git 远端查询继承现有系统环境，仅为子进程关闭交互式凭证提示。"
   },
   {
+    "file": "scripts/agents/agy-guard-storage.mjs",
+    "kind": "file-io",
+    "expression": "readFileSync(guardPaths.fingerprint)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取守门器自有指纹缓存以跳过重复修补，不作为业务配置来源。"
+  },
+  {
+    "file": "scripts/agents/agy-guard-storage.mjs",
+    "kind": "file-io",
+    "expression": "readFileSync(guardPaths.patchedSha)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取上次保存的文件摘要，只在摘要变化时更新本地备份状态。"
+  },
+  {
+    "file": "scripts/agents/agy-guard-storage.mjs",
+    "kind": "file-io",
+    "expression": "readFileSync(target)",
+    "count": 1,
+    "category": "tooling",
+    "reason": "读取守门器自有 JSON 安装状态，不作为 Runweave 实例配置来源。"
+  },
+  {
+    "file": "scripts/agents/agy-guard-storage.mjs",
+    "kind": "file-io",
+    "expression": "writeFileSync(temporary)",
+    "count": 1,
+    "category": "tooling",
+    "reason": "通过同目录临时文件原子写入守门器托管状态和脚本，避免升级中间态。"
+  },
+  {
     "file": "scripts/agents/agy-guard.mjs",
     "kind": "environment",
     "expression": "process.env.AGY_CLI_BIN",
@@ -9160,42 +9192,10 @@
   {
     "file": "scripts/agents/agy-guard.mjs",
     "kind": "file-io",
-    "expression": "readFileSync(guardPaths.fingerprint)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "读取守门器自有指纹缓存以跳过重复修补，不作为业务配置来源。"
-  },
-  {
-    "file": "scripts/agents/agy-guard.mjs",
-    "kind": "file-io",
-    "expression": "readFileSync(guardPaths.patchedSha)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "读取上次保存的文件摘要，只在摘要变化时更新本地备份状态。"
-  },
-  {
-    "file": "scripts/agents/agy-guard.mjs",
-    "kind": "file-io",
     "expression": "readFileSync(guardPaths.shell)",
     "count": 2,
     "category": "migration",
     "reason": "读取用户 shell 文件以幂等迁移或移除带边界标记的守门器 PATH 块。"
-  },
-  {
-    "file": "scripts/agents/agy-guard.mjs",
-    "kind": "file-io",
-    "expression": "readFileSync(target)",
-    "count": 1,
-    "category": "tooling",
-    "reason": "读取守门器自有 JSON 安装状态，不作为 Runweave 实例配置来源。"
-  },
-  {
-    "file": "scripts/agents/agy-guard.mjs",
-    "kind": "file-io",
-    "expression": "writeFileSync(temporary)",
-    "count": 1,
-    "category": "tooling",
-    "reason": "通过同目录临时文件原子写入守门器托管状态和脚本，避免升级中间态。"
   },
   {
     "file": "scripts/agents/build.mjs",
