@@ -90,7 +90,7 @@ export function TerminalSessionTab({
   );
   const terminalState = useTerminalWorkspaceStore(
     (state) => state.terminalStateBySessionId[session.terminalSessionId],
-  );
+  ) ?? session.terminalState;
   const forkState = panelCount <= 1
     ? terminalState ?? activePanel?.terminalState ?? session.terminalState
     : activePanel?.terminalState;
@@ -133,7 +133,10 @@ export function TerminalSessionTab({
   });
   const displayName = sideChat.visible ? `旁聊 · ${originalDisplayName}` : originalDisplayName;
   const [confirmClose, setConfirmClose] = useState(false);
-  const isWorking = programStatus ? programStatus.state === "working" : terminalState?.state === "agent_running";
+  const isWorking =
+    programStatus?.source === "osc"
+      ? programStatus.state === "working"
+      : terminalState?.state === "agent_running";
   const reportStatus = programStatus?.source === "osc" ? programStatus : undefined;
   const outcome = reportStatus && (reportStatus.state === "blocked" || reportStatus.state === "done" || reportStatus.state === "error")
     ? reportStatus.state : undefined;
@@ -287,7 +290,11 @@ export function TerminalSessionTab({
           >
             <TerminalTabStateCard
               session={session}
-              terminalState={activePanel && activePanel.panelId !== "default" ? activePanel.terminalState : terminalState}
+              terminalState={
+                panelCount > 1 && activePanel && activePanel.panelId !== "default"
+                  ? activePanel.terminalState ?? terminalState
+                  : terminalState ?? activePanel?.terminalState
+              }
               programStatus={activePanel ? activePanel.programStatus : programStatus}
             />
           </div>,

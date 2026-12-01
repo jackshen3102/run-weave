@@ -139,12 +139,18 @@ export function TerminalTabStateCard({
   terminalState?: TerminalState;
   programStatus?: TerminalProgramStatus;
 }) {
-  const stateLabel = programStatus ? programStatusLabels[programStatus.state] : getTerminalStateLabel(session, terminalState);
-  const detail = programStatus?.source === "osc" ? programStatus.kind : getTerminalStateDetail(session, terminalState);
+  const oscProgramStatus =
+    programStatus?.source === "osc" ? programStatus : undefined;
+  const stateLabel = oscProgramStatus
+    ? programStatusLabels[oscProgramStatus.state]
+    : getTerminalStateLabel(session, terminalState);
+  const detail = oscProgramStatus
+    ? oscProgramStatus.kind
+    : getTerminalStateDetail(session, terminalState);
   return (
     <div className="space-y-2 text-xs text-slate-300">
       <div className="flex items-center gap-2">
-        {programStatus?.source !== "osc" ? <TerminalTabStateDot session={session} terminalState={terminalState} /> : null}
+        {!oscProgramStatus ? <TerminalTabStateDot session={session} terminalState={terminalState} /> : null}
         <div className="min-w-0">
           <div className="font-medium text-slate-100">{stateLabel}</div>
           {detail ? <div className="truncate text-slate-400">{detail}</div> : null}

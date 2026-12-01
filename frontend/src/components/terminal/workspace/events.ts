@@ -2,7 +2,9 @@ import { useDebounceFn, useMemoizedFn } from "ahooks";
 import { useEffect, useMemo, useRef } from "react";
 import type { RuntimeStatusItem } from "@runweave/shared/runtime-status";
 import type { TerminalEventEnvelope } from "@runweave/shared/terminal/events";
+import type { TerminalProgramStatus } from "@runweave/shared/terminal/program-status";
 import type { TerminalSessionListItem } from "@runweave/shared/terminal/session";
+import type { TerminalState } from "@runweave/shared/terminal/state";
 import { resolveTerminalParentProjectId } from "@runweave/shared/terminal/project-context";
 import { createTerminalBellPlayer } from "../../../features/terminal/feedback/bell";
 import { useShallow } from "zustand/react/shallow";
@@ -19,6 +21,21 @@ import {
 
 const BELL_MARKER_DURATION_MS = 2_000;
 const TERMINAL_LIST_REFRESH_DEBOUNCE_MS = 50;
+
+function hookProgramStatusFromTerminalState(
+  terminalState: TerminalState,
+): TerminalProgramStatus | undefined {
+  if (terminalState.state === "shell_idle") {
+    return undefined;
+  }
+  const state =
+    terminalState.state === "agent_running"
+      ? "working"
+      : terminalState.state === "agent_starting"
+        ? "starting"
+        : "idle";
+  return { state, source: "hook" };
+}
 
 interface UseTerminalWorkspaceEventsArgs {
   apiBase: string;
@@ -144,25 +161,71 @@ export function useTerminalWorkspaceEvents({
         (event) => event.kind === "terminal_state_changed",
       );
       if (stateEvents.length > 0) {
+        const latestStateBySessionId = new Map<string, TerminalState>();
+        for (const event of stateEvents) {
+          if (event.kind === "terminal_state_changed") {
+            latestStateBySessionId.set(
+              event.terminalSessionId,
+              event.payload.next,
+            );
+          }
+        }
         setTerminalStateBySessionId((current) => {
           let changed = false;
           const next = { ...current };
-          for (const event of stateEvents) {
-            if (event.kind !== "terminal_state_changed") {
-              continue;
-            }
-            const terminalState = event.payload.next;
-            const currentState = next[event.terminalSessionId];
+          for (const [
+            terminalSessionId,
+            terminalState,
+          ] of latestStateBySessionId) {
+            const currentState = next[terminalSessionId];
             if (
               currentState?.state === terminalState.state &&
               currentState.agent === terminalState.agent
             ) {
               continue;
             }
-            next[event.terminalSessionId] = terminalState;
+            next[terminalSessionId] = terminalState;
             changed = true;
           }
           return changed ? next : current;
+        });
+        updateTerminalSessions(queryClient, scope, (currentSessions) => {
+          let changed = false;
+          const nextSessions = currentSessions.map((session) => {
+            const nextState = latestStateBySessionId.get(
+              session.terminalSessionId,
+            );
+            if (!nextState) {
+              return session;
+            }
+            const nextProgramStatus =
+              session.programStatus?.source === "osc"
+                ? session.programStatus
+                : session.status === "running"
+                  ? hookProgramStatusFromTerminalState(nextState)
+                  : undefined;
+            const stateSame =
+              session.terminalState?.state === nextState.state &&
+              session.terminalState?.agent === nextState.agent;
+            const programStatusSame =
+              session.programStatus?.state === nextProgramStatus?.state &&
+              session.programStatus?.source === nextProgramStatus?.source;
+            if (stateSame && programStatusSame) {
+              return session;
+            }
+            changed = true;
+            const updated: TerminalSessionListItem = {
+              ...session,
+              terminalState: nextState,
+            };
+            if (nextProgramStatus) {
+              updated.programStatus = nextProgramStatus;
+            } else {
+              delete updated.programStatus;
+            }
+            return updated;
+          });
+          return changed ? nextSessions : currentSessions;
         });
         // A session going back to agent_running means the user re-engaged that
         // terminal (e.g. submitted a new prompt), so retire its pending

@@ -350,14 +350,13 @@ export class TerminalManagerPanelOperations extends TerminalManagerSessionRuntim
 
     const inputSession = this.getSession(panel.terminalSessionId);
     if (inputSession) invalidateTerminalInput(inputSession);
-    const previousAgent = panel.terminalState?.agent;
     panel.terminalState = terminalState;
     await this.sessionStore.updatePanelTerminalState({
       panelId,
       terminalState,
     });
     this.notifyPanelMutation(panel, { operationId });
-    if (inputSession && (previousAgent === "codex" || terminalState.agent === "codex")) {
+    if (inputSession) {
       this.observer.onPanelProgramStatusChanged?.(inputSession, panel);
     }
     return panel;
@@ -403,7 +402,7 @@ export class TerminalManagerPanelOperations extends TerminalManagerSessionRuntim
     await this.clearRecentAgentActivity(terminalSessionId, panelId);
     await this.upsertPanel(panel);
     this.notifyPanelMutation(panel, { operationId });
-    if (previousAgent === "codex") {
+    if (previousAgent) {
       this.observer.onPanelProgramStatusChanged?.(session, panel);
     }
 
