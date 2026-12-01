@@ -72,6 +72,9 @@ final class HostModel: ObservableObject {
     private var maintenanceTask: Task<Void, Never>?
     private let workspaceCenter = NSWorkspace.shared.notificationCenter
     private var workspaceObservers: [NSObjectProtocol] = []
+    private let distributedCenter = DistributedNotificationCenter.default()
+    private var distributedObservers: [NSObjectProtocol] = []
+    private var sessionResigned = false
 
     init() {
         HostRuntimeStatus.initialize()
@@ -82,6 +85,7 @@ final class HostModel: ObservableObject {
         monitor = NWPathMonitor()
         #endif
         refreshPermissions()
+        syncConsoleAvailability()
         do { devices = try HostPeerStore.load() } catch { status = error.localizedDescription }
         monitor.pathUpdateHandler = { [weak self] path in
             var names = Set<String>()
@@ -98,18 +102,36 @@ final class HostModel: ObservableObject {
         monitor.start(queue: DispatchQueue(label: "runweave.remote.lan"))
         workspaceObservers.append(workspaceCenter.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
-                guard let self else { return }; self.consoleAvailable = false; self.closePairing()
+                guard let self else { return }
+                self.sessionResigned = true
+                self.syncConsoleAvailability()
+                self.closePairing()
                 await self.stopSession(reason: HostError.consoleInactive.localizedDescription, terminal: true, errorCode: .hostStopped)
             }
         })
         workspaceObservers.append(workspaceCenter.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.consoleAvailable = true }
+            Task { @MainActor in
+                guard let self else { return }
+                self.sessionResigned = false
+                self.syncConsoleAvailability()
+            }
         })
         workspaceObservers.append(workspaceCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }; self.closePairing()
                 await self.stopSession(reason: "Mac 即将睡眠，已停止共享；唤醒后请重新打开桌面。", terminal: true, errorCode: .hostStopped)
             }
+        })
+        distributedObservers.append(distributedCenter.addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.consoleAvailable = false
+                self.closePairing()
+                await self.stopSession(reason: HostError.screenLocked.localizedDescription, terminal: true, errorCode: .hostStopped)
+            }
+        })
+        distributedObservers.append(distributedCenter.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.syncConsoleAvailability() }
         })
         maintenanceTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -118,7 +140,20 @@ final class HostModel: ObservableObject {
             }
         }
     }
-    deinit { for observer in workspaceObservers { workspaceCenter.removeObserver(observer) } }
+    deinit {
+        for observer in workspaceObservers { workspaceCenter.removeObserver(observer) }
+        for observer in distributedObservers { distributedCenter.removeObserver(observer) }
+    }
+
+    private func consoleUnavailableError() -> HostError? {
+        if DesktopCapture.screenLocked() { return .screenLocked }
+        if sessionResigned || !DesktopCapture.sessionOnConsole() { return .consoleInactive }
+        return nil
+    }
+
+    private func syncConsoleAvailability() {
+        consoleAvailable = consoleUnavailableError() == nil
+    }
 
     func start() {
         guard !sharingEnabled, listener == nil, !stoppingSession, !isNetworkRecovering else { return }
@@ -299,10 +334,11 @@ final class HostModel: ObservableObject {
             guard let identity else { throw HostError.identityFailure }
             if hello.kind == .pair { try await pair(hello, channel: channel); return }
             guard hello.hostID == identity.hostID else { throw HostError.rejected("Host 身份不匹配。") }
-            guard consoleAvailable else { throw HostError.consoleInactive }
             guard hello.kind == .authenticate, let id = hello.deviceID, let token = hello.token, token.count == 32,
                   let device = devices.first(where: { $0.id == id }), Self.equalToken(device.token, token),
                   let sessionID = hello.sessionID else { throw HostError.rejected("设备未配对或授权已撤销。") }
+            syncConsoleAvailability()
+            if let consoleError = consoleUnavailableError() { throw consoleError }
             if hello.channel == "control" {
                 guard session == nil else { throw HostError.rejected("Mac 已有一个当前桌面会话。") }
                 if stoppingSession {
@@ -473,6 +509,7 @@ final class HostModel: ObservableObject {
     }
     private func maintain() async {
         refreshPermissions()
+        syncConsoleAvailability()
         HostRuntimeStatus.publish(self)
         await recoverNetworkIfNeeded()
         if pairingUntil > 0 { pairingSeconds = max(0, Int(ceil(pairingUntil - ProcessInfo.processInfo.systemUptime))) }
@@ -480,6 +517,9 @@ final class HostModel: ObservableObject {
             closePairing(reason: "二维码已过期，请在 Mac 重新生成并扫码。")
         }
         guard let active = session else { return }
+        if let consoleError = consoleUnavailableError() {
+            await stopSession(reason: consoleError.localizedDescription, terminal: true, errorCode: consoleError.wireCode); return
+        }
         if ProcessInfo.processInfo.systemUptime - active.lastHeartbeat > 3 { await stopSession(reason: "控制心跳超时，已释放全部输入。"); return }
         if active.wantsViewing && !screenAllowed { await stopSession(reason: "屏幕录制权限已撤销。", errorCode: .permissionScreenRecording); return }
         if input.pressedCount > 0 && !accessibilityAllowed { input.releaseAll(); pressedInputs = 0 }
@@ -496,7 +536,16 @@ final class HostModel: ObservableObject {
         let currentBounds = CGDisplayBounds(active.display.displayID)
         let expected = active.display.logicalBounds
         if CGDisplayIsActive(active.display.displayID) == 0 {
-            await stopSession(reason: "所选显示器已不可用。请在 Mac 本机核对显示器后重新启动。", errorCode: .displayUnavailable); return
+            let error = DesktopCapture.unavailableDisplayError(displayID: active.display.displayID)
+            switch error {
+            case .screenLocked, .consoleInactive:
+                await stopSession(reason: error.localizedDescription, terminal: true, errorCode: error.wireCode)
+            case .displayAsleep:
+                await stopSession(reason: error.localizedDescription, errorCode: error.wireCode)
+            default:
+                await stopSession(reason: "所选显示器已不可用。请在 Mac 本机核对显示器后重新启动。", errorCode: .displayUnavailable)
+            }
+            return
         }
         if currentBounds.minX != expected.x || currentBounds.minY != expected.y || currentBounds.width != expected.width || currentBounds.height != expected.height {
             await stopSession(reason: "所选显示器的几何已变化，正在重新建立桌面会话。", errorCode: .sessionExpired); return

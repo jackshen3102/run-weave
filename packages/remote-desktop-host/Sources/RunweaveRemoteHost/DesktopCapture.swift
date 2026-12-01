@@ -14,8 +14,25 @@ final class DesktopCapture {
     private var encoder: H264Encoder?
     private(set) var hardwareAccelerated = false
 
+    static func screenLocked() -> Bool {
+        let info = CGSessionCopyCurrentDictionary() as? [String: Any]
+        return (info?["CGSSessionScreenIsLocked"] as? Bool) ?? ((info?["CGSSessionScreenIsLocked"] as? NSNumber)?.boolValue ?? false)
+    }
+
+    static func sessionOnConsole() -> Bool {
+        let info = CGSessionCopyCurrentDictionary() as? [String: Any]
+        return (info?["kCGSSessionOnConsoleKey"] as? Bool) ?? ((info?["kCGSSessionOnConsoleKey"] as? NSNumber)?.boolValue ?? true)
+    }
+
+    static func unavailableDisplayError(displayID: UInt32) -> HostError {
+        if screenLocked() { return .screenLocked }
+        if !sessionOnConsole() { return .consoleInactive }
+        if CGDisplayIsOnline(displayID) != 0, CGDisplayIsAsleep(displayID) != 0 { return .displayAsleep }
+        return .noDisplay
+    }
+
     static func geometry(displayID: UInt32, revision: UInt64) throws -> RemoteDisplay {
-        guard CGDisplayIsActive(displayID) != 0 else { throw HostError.noDisplay }
+        guard CGDisplayIsActive(displayID) != 0 else { throw unavailableDisplayError(displayID: displayID) }
         let bounds = CGDisplayBounds(displayID)
         let scale = min(1, min(1920 / bounds.width, 1080 / bounds.height))
         let width = max(2, Int(bounds.width * scale) / 2 * 2)
@@ -30,7 +47,9 @@ final class DesktopCapture {
         guard stream == nil else { return }
         guard CGPreflightScreenCaptureAccess() else { throw HostError.screenPermission }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let display = content.displays.first(where: { $0.displayID == geometry.displayID }) else { throw HostError.noDisplay }
+        guard let display = content.displays.first(where: { $0.displayID == geometry.displayID }) else {
+            throw Self.unavailableDisplayError(displayID: geometry.displayID)
+        }
         guard let encoder = H264Encoder(configuration: .init(width: geometry.pixelWidth, height: geometry.pixelHeight, fps: geometry.fps, bitrate: VideoSender.initialBitrate(maximum: geometry.bitrate, feedbackEnabled: videoFeedback), maximumInFlight: videoFeedback ? RemoteVideoPacket.maximumInFlight : 1), onAccessUnit: onFrame, onFailure: { _ in onFailure(HostError.encoderUnavailable) }),
               encoder.hardwareAccelerated else { throw HostError.encoderUnavailable }
         let configuration = SCStreamConfiguration()
