@@ -320,7 +320,8 @@ registerScreenConversationLinks(() => desktopRuntime.mainWindow);
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 
 if (!hasSingleInstanceLock) {
-  app.quit();
+  // Only the primary instance owns resources that require asynchronous shutdown.
+  app.exit(0);
 } else {
   app.on("second-instance", () => {
     if (!desktopRuntime.mainWindow || desktopRuntime.mainWindow.isDestroyed()) {

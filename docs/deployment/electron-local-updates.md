@@ -127,7 +127,7 @@ pnpm runweave:update --dry-run
 2. `mode=app` 时构建并替换 `/Applications/Runweave.app`，然后重新打开桌面端。
 3. `app-server action=update` 时构建当前源码中的 app-server bundle，安装到
    `app-server home/runtime/releases/<releaseId>`，再通过 `rw app-server restart`
-   切换运行中的全局 owner。
+   切换运行中的全局 owner。CLI 最多等待 30 秒，服务通过健康检查后即可继续。超时错误包含 release ID 和服务日志路径。
 4. Stable 同步全局 `rw`，核验 npm prefix 下命令指向的文件与本次 CLI 构建 SHA-256 一致，并执行
    `--version`。`cli verification` 和更新 state 的 `cli` 保存动作、全局路径、版本、哈希和当前 shell 入口 `shellCommand`。
    不递增源码版本号，因此同版本号也会按内容更新。CLI 失败则整个命令失败，不报告全部完成。

@@ -124,7 +124,7 @@ async function main() {
     !args.dryRun &&
     process.platform === "darwin" &&
     (plan.mode === "app" || !args.noRestart) &&
-    (await getRunningAppLines()).length > 0
+    (await getRunningAppLines(appPath)).length > 0
   ) {
     await assertNoActiveScheduledRuns(
       scheduledTaskDatabasePath({ beta: isBetaTarget }),
@@ -297,7 +297,7 @@ async function main() {
       if (appServerUpdateError) {
         throw new AggregateError(
           [appServerUpdateError, error],
-          "App Server update failed and Desktop could not restart",
+          `App Server update failed: ${appServerUpdateError.message}. Desktop restart failed: ${error.message}`,
         );
       }
       throw error;

@@ -22,18 +22,18 @@ import {
 const DESKTOP_VERIFICATION_PORT_START = 9223;
 const DESKTOP_VERIFICATION_PORT_ATTEMPTS = 50;
 
-export async function getRunningAppLines() {
+export async function getRunningAppLines(appPath) {
   const result = await runCapture("ps", ["-axo", "pid=,comm="]);
 
   if (!result.ok) {
     throw new Error(`ps failed with exit code ${result.code}`);
   }
 
+  const executable = path.join(appPath, "Contents", "MacOS", appName);
   return result.stdout
     .split("\n")
     .map((line) => line.trim())
-    .filter(Boolean)
-    .filter((line) => line.includes(`${appName}.app/Contents/`));
+    .filter((line) => line.replace(/^\d+\s+/, "") === executable);
 }
 
 function getProcessId(line) {
@@ -41,16 +41,16 @@ function getProcessId(line) {
   return Number.isInteger(pid) && pid > 0 ? pid : null;
 }
 
-export async function waitForAppExit() {
+export async function waitForAppExit(appPath) {
   for (let attempt = 1; attempt <= 20; attempt += 1) {
-    if ((await getRunningAppLines()).length === 0) {
+    if ((await getRunningAppLines(appPath)).length === 0) {
       return;
     }
 
     await wait(1_000);
   }
 
-  const remaining = await getRunningAppLines();
+  const remaining = await getRunningAppLines(appPath);
   if (remaining.length > 0) {
     console.warn(
       "[runweave-update] force stopping remaining Runweave processes",
@@ -62,22 +62,21 @@ export async function waitForAppExit() {
   }
 
   for (let attempt = 1; attempt <= 10; attempt += 1) {
-    if ((await getRunningAppLines()).length === 0) {
+    if ((await getRunningAppLines(appPath)).length === 0) {
       return;
     }
 
     await wait(1_000);
   }
 
-  throw new Error(`${appName} did not exit cleanly`);
+  const survivors = await getRunningAppLines(appPath);
+  if (survivors.length) throw new Error(`Desktop processes still running: ${survivors.join(", ")}`);
 }
 
 export async function waitForInstalledAppStart(appPath) {
-  const expectedMarker = `${appPath}/Contents/`;
-
   for (let attempt = 1; attempt <= 30; attempt += 1) {
-    const runningLines = await getRunningAppLines();
-    if (runningLines.some((line) => line.includes(expectedMarker))) {
+    const runningLines = await getRunningAppLines(appPath);
+    if (runningLines.length > 0) {
       return;
     }
 
@@ -243,15 +242,19 @@ async function waitForDesktopVerification({
   endpoint,
   expectedAppVersion,
   statusPath,
+  child,
 }) {
   let lastStatus = null;
   let lastTargets = null;
   let lastCdpError = null;
   for (let attempt = 1; attempt <= 60; attempt += 1) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(`Verification process ${child.pid} exited before its desktop was ready (exit=${child.exitCode}, signal=${child.signalCode})`);
+    }
     lastStatus = readJsonFile(statusPath);
     if (lastStatus) {
       try {
-        const response = await fetch(`${endpoint}/json/list`);
+        const response = await fetch(`${endpoint}/json/list`, { signal: AbortSignal.timeout(2000) });
         if (!response.ok) {
           lastCdpError = `HTTP ${response.status}`;
           lastTargets = null;
@@ -267,7 +270,7 @@ async function waitForDesktopVerification({
           statusPath,
           targets: lastTargets,
         });
-        if (result) {
+        if (result?.pid === child.pid) {
           return result;
         }
       } catch (error) {
@@ -284,7 +287,7 @@ async function waitForDesktopVerification({
       cdpError: lastCdpError,
       endpoint,
       expectedAppVersion,
-      runningAppLines: await getRunningAppLines(),
+      runningAppLines: await getRunningAppLines(appPath),
       status: lastStatus,
       statusPath,
       targets: lastTargets,
@@ -292,18 +295,15 @@ async function waitForDesktopVerification({
   );
 }
 
-export async function quitApp() {
+export async function quitApp(appPath) {
   if (process.platform !== "darwin") {
     return;
   }
 
-  if ((await getRunningAppLines()).length > 0) {
-    await assertNoActiveScheduledRuns(
-      scheduledTaskDatabasePath({ beta: isBetaTarget }),
-    );
-  }
-  await run("osascript", ["-e", `tell application "${appName}" to quit`]);
-  await waitForAppExit();
+  if (!(await getRunningAppLines(appPath)).length) return;
+  await assertNoActiveScheduledRuns(scheduledTaskDatabasePath({ beta: isBetaTarget }));
+  await run("osascript", ["-e", `tell application ${JSON.stringify(appPath)} to quit`]);
+  await waitForAppExit(appPath);
 }
 
 export async function openApp(appPath, options = {}) {
@@ -332,9 +332,13 @@ export async function openApp(appPath, options = {}) {
       }),
       stdio: "ignore",
     });
+    await new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("spawn", resolve);
+    });
     child.unref();
-    await waitForInstalledAppStart(appPath);
     return await waitForDesktopVerification({
+      child,
       appPath,
       endpoint,
       expectedAppVersion: desktopVerification.expectedAppVersion,
@@ -370,7 +374,7 @@ export async function restartApp(appPath, options = {}) {
     return;
   }
 
-  await quitApp();
+  await quitApp(appPath);
   return await openApp(appPath, options);
 }
 
@@ -485,7 +489,7 @@ export async function runAppUpdate({
     desktopVerification.expectedAppVersion = info.version;
   const capability = readJsonFile(path.join(releaseAppPath, "Contents", "Resources", "configuration-compatibility.json"));
   if (!configurationLibrary.supportsConfiguration(capability, configurationLibrary.configuration().store.read().value)) throw new Error("CONFIG_RELEASE_INCOMPATIBLE");
-  await quitApp();
+  await quitApp(appPath);
   await installBuiltApp({ appBackupPath, appPath, releaseAppPath });
   if (launchAfterInstall) {
     return await openApp(appPath, { desktopVerification });
