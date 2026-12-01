@@ -53,6 +53,7 @@ function paths() {
     fallback: path.join(state, "fallback-runtime", "agy"),
     fingerprint: path.join(state, "patched.fingerprint"),
     patchedSha: path.join(state, "patched.sha256"),
+    backupIdentity: path.join(state, "backup-identity.json"),
     lock: path.join(state, "repair.lock"),
     log: path.join(home, "Library", "Logs", "runweave-agy-guard.log"),
     launchAgent: path.join(
@@ -303,10 +304,49 @@ function cachedFingerprint(guardPaths) {
 }
 
 async function refreshLastGood(guardPaths, binary) {
-  copyAtomic(binary, guardPaths.lastGood);
+  const sourceFingerprint = fingerprint(binary);
   const digest = await sha256(binary);
-  writeAtomic(guardPaths.patchedSha, `${digest}\n`);
-  writeAtomic(guardPaths.fingerprint, `${fingerprint(binary)}\n`);
+  const backup = guardPaths.lastGood;
+  const identity = readJson(guardPaths.backupIdentity);
+  const backupStat = statSync(backup, { throwIfNoEntry: false });
+  const backupFingerprint = (stat) =>
+    `${stat.dev}:${stat.ino}:${stat.size}:${stat.ctimeMs}`;
+  const current = backupStat ? backupFingerprint(backupStat) : null;
+  if (!current || identity?.fingerprint !== current || identity.sha256 !== digest) {
+    // Existing installations have a backup but no identity yet.
+    if (!current || (await sha256(backup)) !== digest) {
+      const temporary = `${backup}.${randomUUID()}.tmp`;
+      mkdirSync(path.dirname(backup), { recursive: true });
+      try {
+        copyFileSync(binary, temporary);
+        if ((await sha256(temporary)) !== digest) {
+          throw new Error("agy changed during backup; retry after the update finishes");
+        }
+        chmodSync(temporary, 0o755);
+        renameSync(temporary, backup);
+      } finally {
+        rmSync(temporary, { force: true });
+      }
+    } else if ((backupStat.mode & 0o777) !== 0o755) {
+      chmodSync(backup, 0o755);
+    }
+    writeAtomic(
+      guardPaths.backupIdentity,
+      JSON.stringify({ fingerprint: backupFingerprint(statSync(backup)), sha256: digest }),
+    );
+  }
+  if (fingerprint(binary) !== sourceFingerprint) {
+    throw new Error("agy changed during backup; retry after the update finishes");
+  }
+  if (
+    !existsSync(guardPaths.patchedSha) ||
+    readFileSync(guardPaths.patchedSha, "utf8").trim() !== digest
+  ) {
+    writeAtomic(guardPaths.patchedSha, `${digest}\n`);
+  }
+  if (cachedFingerprint(guardPaths) !== sourceFingerprint) {
+    writeAtomic(guardPaths.fingerprint, `${sourceFingerprint}\n`);
+  }
   return digest;
 }
 
