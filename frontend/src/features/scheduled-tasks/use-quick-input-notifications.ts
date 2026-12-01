@@ -11,8 +11,11 @@ export interface QuickInputNotice {
 }
 
 function noticeFor(run: ScheduledRun): QuickInputNotice {
-  const origin = run.snapshot.origin!;
-  const project = `${origin.projectName}${origin.worktreeName ? ` / ${origin.worktreeName}` : ""}`;
+  const origin = run.snapshot.origin;
+  const project =
+    origin?.kind === "quick-input"
+      ? `${origin.projectName}${origin.worktreeName ? ` / ${origin.worktreeName}` : ""}`
+      : "后台运行";
   const success = run.status === "completed" && run.outcome === "succeeded";
   const retained = run.terminalBinding?.attachmentState === "ready";
   const takenOver = retained && run.error?.code === "provider_terminal_taken_over";

@@ -461,8 +461,9 @@ export function TerminalQuickInputPopover({
                   (candidate) =>
                     !candidate.archivedAt &&
                     isQuickInputRunActive(candidate) &&
-                    candidate.snapshot.origin?.projectId === activeProject?.projectId &&
-                    candidate.snapshot.origin?.quickInputId === item.id,
+                    candidate.snapshot.origin?.kind === "quick-input" &&
+                    candidate.snapshot.origin.projectId === activeProject?.projectId &&
+                    candidate.snapshot.origin.quickInputId === item.id,
                 );
                 return (
                   <TerminalQuickInputRow

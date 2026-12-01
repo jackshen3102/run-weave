@@ -23,16 +23,19 @@ import { migrateScheduledTasks } from "./migrations";
 import { appendScheduledOutput, readScheduledOutput } from "./output";
 import { archiveQuickInputRun } from "./run-archive";
 import { listQuickInputRuns } from "./quick-input-runs";
+import { createRuntimeStatusTriageRunInDb } from "./triage-runs";
 import type { ScheduledOutputChunk } from "./worker-protocol";
 
 const UNFINISHED = ["queued", "running", "stopping", "waiting"] as const;
 
 export class ScheduledTaskDatabase {
   private readonly database: Database.Database;
+  private readonly databasePath: string;
   private readonly executions: ScheduledExecutions;
   private readonly invalidRecords = new Set<string>();
 
   constructor(databasePath: string) {
+    this.databasePath = databasePath;
     mkdirSync(path.dirname(databasePath), { recursive: true, mode: 0o700 });
     this.database = new Database(databasePath);
     this.executions = new ScheduledExecutions(
@@ -234,15 +237,11 @@ export class ScheduledTaskDatabase {
     requestHash: string,
   ): ScheduledRun {
     return this.database.transaction(() => {
-      const quickInputId = candidate.origin?.quickInputId;
-      if (!quickInputId || candidate.origin?.kind !== "quick-input")
+      const origin = candidate.origin;
+      if (origin?.kind !== "quick-input" || !origin.quickInputId)
         throw new Error("invalid_quick_input_task");
-      const prior = this.findQuickInputRun(
-        quickInputId,
-        candidate.origin!.projectId,
-        idempotencyKey,
-        requestHash,
-      );
+      const { quickInputId, projectId } = origin;
+      const prior = this.findQuickInputRun(quickInputId, projectId, idempotencyKey, requestHash);
       if (prior) return prior;
       const row = this.database
         .prepare(
@@ -251,33 +250,34 @@ export class ScheduledTaskDatabase {
            AND json_extract(payload_json, '$.origin.kind') = 'quick-input'
            AND json_extract(payload_json, '$.origin.quickInputId') = ? LIMIT 1`,
         )
-        .get(candidate.origin!.projectId, quickInputId) as StoredRow | undefined;
+        .get(projectId, quickInputId) as StoredRow | undefined;
       const previous = row ? parseTask(row) : null;
       if (previous) {
         const busy = this.findUnfinished(previous.id);
         if (busy) throw new Error(`run_busy:${busy.id}`);
       }
       const task: ScheduledTask = previous
-        ? {
-            ...candidate,
-            id: previous.id,
-            revision: previous.revision + 1,
-            createdAt: previous.createdAt,
-          }
+        ? { ...candidate, id: previous.id, revision: previous.revision + 1, createdAt: previous.createdAt }
         : candidate;
       if (previous) this.updateTaskRow(task);
       else this.insertTask(task);
-      const run = createScheduledRunRecord(task, "manual", task.updatedAt, () => ({ kind: "project", projectId: task.origin!.projectId, cwd }));
+      const run = createScheduledRunRecord(task, "manual", task.updatedAt, () => ({ kind: "project", projectId, cwd }));
       this.insertRun(run, `manual:${run.id}`);
-      this.insertIdempotency(
-        `quick-input-run:${quickInputId}:${task.origin!.projectId}`,
-        idempotencyKey,
-        requestHash,
-        run.id,
-        task.updatedAt,
-      );
+      this.insertIdempotency(`quick-input-run:${quickInputId}:${projectId}`, idempotencyKey, requestHash, run.id, task.updatedAt);
       return run;
     })();
+  }
+
+  createRuntimeStatusTriageRun(candidate: ScheduledTask, idempotencyKey: string, requestHash: string): ScheduledRun {
+    return createRuntimeStatusTriageRunInDb({
+      database: this.database, databasePath: this.databasePath, candidate, idempotencyKey, requestHash,
+      parseTask, requireRun: (id) => this.requireRun(id),
+      readIdempotency: (scope, key) => this.readIdempotency(scope, key),
+      insertIdempotency: (scope, key, hash, resourceId, createdAt) => this.insertIdempotency(scope, key, hash, resourceId, createdAt),
+      findUnfinished: (taskId) => this.findUnfinished(taskId),
+      insertTask: (task) => this.insertTask(task), updateTaskRow: (task) => this.updateTaskRow(task),
+      insertRun: (run, key) => this.insertRun(run, key),
+    });
   }
 
   getRun(runId: string): ScheduledRun | null {

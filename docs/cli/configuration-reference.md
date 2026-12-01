@@ -1507,6 +1507,150 @@ tmux 可执行文件
 | 约束              | 按字段类型校验             |
 | 显式迁移来源      | new-field:no-legacy-source |
 
+## 运行异常 AI 自动排查
+
+配置域：`runtimeStatusTriage`。
+
+### runtimeStatusTriage.enabled
+
+启用运行状态异常 AI 自动排查，默认关闭
+
+| 属性              | 合同                          |
+| ----------------- | ----------------------------- |
+| 类型              | boolean；允许 null 恢复默认   |
+| 默认              | false                         |
+| 所属模块          | backend/runtime-status-triage |
+| 生效              | 所属消费者重载                |
+| 敏感 / 远端可修改 | 否 / 是                       |
+| 约束              | 按字段类型校验                |
+| 显式迁移来源      | new-field:no-legacy-source    |
+
+### runtimeStatusTriage.mode
+
+异常自动排查权限模式：read-only 仅诊断，safe-remediate 允许可逆运维恢复并复验
+
+| 属性              | 合同                            |
+| ----------------- | ------------------------------- |
+| 类型              | string；允许 null 恢复默认      |
+| 默认              | "safe-remediate"                |
+| 所属模块          | backend/runtime-status-triage   |
+| 生效              | 所属消费者重载                  |
+| 敏感 / 远端可修改 | 否 / 否                         |
+| 约束              | 枚举：read-only、safe-remediate |
+| 显式迁移来源      | new-field:no-legacy-source      |
+
+### runtimeStatusTriage.includeWarnings
+
+是否将 Warning 级别运行状态项纳入 AI 自动排查
+
+| 属性              | 合同                          |
+| ----------------- | ----------------------------- |
+| 类型              | boolean；允许 null 恢复默认   |
+| 默认              | false                         |
+| 所属模块          | backend/runtime-status-triage |
+| 生效              | 所属消费者重载                |
+| 敏感 / 远端可修改 | 否 / 是                       |
+| 约束              | 按字段类型校验                |
+| 显式迁移来源      | new-field:no-legacy-source    |
+
+### runtimeStatusTriage.gracePeriodSeconds
+
+异常持续超过该秒数仍未恢复时触发 AI 排查（60 至 3600 秒）
+
+| 属性              | 合同                          |
+| ----------------- | ----------------------------- |
+| 类型              | integer；允许 null 恢复默认   |
+| 默认              | 600                           |
+| 所属模块          | backend/runtime-status-triage |
+| 生效              | 所属消费者重载                |
+| 敏感 / 远端可修改 | 否 / 是                       |
+| 约束              | ≥ 60；≤ 3600                  |
+| 显式迁移来源      | new-field:no-legacy-source    |
+
+### runtimeStatusTriage.cooldownMinutes
+
+排查后仍未恢复时的首次冷却分钟数（5 至 1440 分钟）
+
+| 属性              | 合同                          |
+| ----------------- | ----------------------------- |
+| 类型              | integer；允许 null 恢复默认   |
+| 默认              | 30                            |
+| 所属模块          | backend/runtime-status-triage |
+| 生效              | 所属消费者重载                |
+| 敏感 / 远端可修改 | 否 / 是                       |
+| 约束              | ≥ 5；≤ 1440                   |
+| 显式迁移来源      | new-field:no-legacy-source    |
+
+### runtimeStatusTriage.maxAttemptsPerEpisode
+
+单次连续异常周期内最多自动介入次数（1 至 5 次）
+
+| 属性              | 合同                          |
+| ----------------- | ----------------------------- |
+| 类型              | integer；允许 null 恢复默认   |
+| 默认              | 2                             |
+| 所属模块          | backend/runtime-status-triage |
+| 生效              | 所属消费者重载                |
+| 敏感 / 远端可修改 | 否 / 是                       |
+| 约束              | ≥ 1；≤ 5                      |
+| 显式迁移来源      | new-field:no-legacy-source    |
+
+### runtimeStatusTriage.maxRunsPer24Hours
+
+滚动 24 小时内全局自动排查次数上限（1 至 24 次）
+
+| 属性              | 合同                          |
+| ----------------- | ----------------------------- |
+| 类型              | integer；允许 null 恢复默认   |
+| 默认              | 6                             |
+| 所属模块          | backend/runtime-status-triage |
+| 生效              | 所属消费者重载                |
+| 敏感 / 远端可修改 | 否 / 是                       |
+| 约束              | ≥ 1；≤ 24                     |
+| 显式迁移来源      | new-field:no-legacy-source    |
+
+### runtimeStatusTriage.model
+
+运行异常自动排查使用的 Codex 模型；开启前须显式选择
+
+| 属性              | 合同                          |
+| ----------------- | ----------------------------- |
+| 类型              | string；允许 null 恢复默认    |
+| 默认              | null                          |
+| 所属模块          | backend/runtime-status-triage |
+| 生效              | 所属消费者重载                |
+| 敏感 / 远端可修改 | 否 / 是                       |
+| 约束              | 按字段类型校验                |
+| 显式迁移来源      | new-field:no-legacy-source    |
+
+### runtimeStatusTriage.effort
+
+异常自动排查模型的推理强度
+
+| 属性              | 合同                          |
+| ----------------- | ----------------------------- |
+| 类型              | string；允许 null 恢复默认    |
+| 默认              | null                          |
+| 所属模块          | backend/runtime-status-triage |
+| 生效              | 所属消费者重载                |
+| 敏感 / 远端可修改 | 否 / 是                       |
+| 约束              | 按字段类型校验                |
+| 显式迁移来源      | new-field:no-legacy-source    |
+
+### runtimeStatusTriage.ignoredItemIds
+
+永久跳过 AI 自动排查的 RuntimeStatusItem ID 列表
+
+| 属性              | 合同                              |
+| ----------------- | --------------------------------- |
+| 类型              | array<string>；允许 null 恢复默认 |
+| 默认              | []                                |
+| 所属模块          | backend/runtime-status-triage     |
+| 生效              | 所属消费者重载                    |
+| 敏感 / 远端可修改 | 否 / 是                           |
+| 约束              | 按字段类型校验                    |
+| 显式迁移来源      | new-field:no-legacy-source        |
+
 ## 语音
 
 配置域：`voice`。

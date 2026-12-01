@@ -1,4 +1,5 @@
-import { Copy } from "lucide-react";
+import { useState } from "react";
+import { Check, Copy } from "lucide-react";
 import { useMemoizedFn } from "ahooks";
 import {
   RUNTIME_VERSION_FACT_PREFIX,
@@ -8,8 +9,10 @@ import {
 import type {
   RuntimeStatusFact,
   RuntimeStatusItem,
+  RuntimeStatusReport,
 } from "@runweave/shared/runtime-status";
 import { copyRuntimeStatusText } from "./copy";
+import { buildRuntimeServiceMap } from "./services";
 
 const COMPONENTS = [
   ["backend.process", "Backend"],
@@ -24,71 +27,89 @@ const COMPONENTS = [
   ["remote-desktop-host.process", "RemoteDesk Host"],
 ] as const;
 
-function VersionRow({
+const frontendFacts = runtimeVersionFacts(runtimeBuildInfo());
+
+function CompactVersionRow({
   label,
   facts,
   historical = false,
+  installation = "unknown",
+  serviceId,
 }: {
   label: string;
   facts: RuntimeStatusFact[];
   historical?: boolean;
+  installation?: "current" | "restart-required" | "unknown";
+  serviceId?: string;
 }) {
+  const [copied, setCopied] = useState(false);
   const copy = useMemoizedFn(async () => {
     await copyRuntimeStatusText(
       `${label}\n${facts.map((fact) => `${fact.label}: ${fact.value}`).join("\n")}`,
     );
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1400);
   });
   const version = facts.find(
     (fact) => fact.id === `${RUNTIME_VERSION_FACT_PREFIX}number`,
   );
-  const build = facts.find(
-    (fact) => fact.id === `${RUNTIME_VERSION_FACT_PREFIX}build`,
-  );
+  const extraFacts = facts.filter((fact) => fact !== version);
+
   return (
     <div
-      className="min-w-0 border-t border-border/50 py-3 first:border-0"
+      className="min-w-0 border-t border-border/50 py-2.5 first:border-0"
       data-runtime-version={label}
+      data-runtime-service={serviceId}
+      data-runtime-installation={serviceId ? installation : undefined}
     >
-      <div className="flex items-start justify-between gap-2">
-        <span className="text-sm font-medium">{label}</span>
-        <div className="flex min-w-0 items-center gap-1">
-          <span className="break-all text-right font-mono text-xs">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <span className="text-xs font-medium text-foreground">{label}</span>
+          {installation === "restart-required" ? (
+            <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+              需重启生效
+            </span>
+          ) : null}
+          {historical ? (
+            <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">
+              历史
+            </span>
+          ) : null}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <span className="font-mono text-xs text-muted-foreground">
             {version?.value ?? "未上报"}
           </span>
           {facts.length > 0 ? (
             <button
               type="button"
               aria-label={`复制 ${label} 版本`}
-              className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted"
+              className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
               onClick={() => void copy()}
             >
-              <Copy className="h-3 w-3" />
+              {copied ? (
+                <Check className="h-3 w-3 text-emerald-600" />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
             </button>
           ) : null}
         </div>
       </div>
-      {build ? (
-        <p className="mt-1 break-all font-mono text-xs text-muted-foreground">
-          {build.value}
-        </p>
-      ) : null}
-      {historical ? (
-        <p className="mt-1 text-xs text-amber-600">
-          最近上报，当前状态无法确认
-        </p>
-      ) : null}
-      {facts.length > 1 ? (
-        <details className="mt-1 text-xs text-muted-foreground">
-          <summary className="cursor-pointer">构建详情</summary>
-          <dl className="mt-2 space-y-1">
-            {facts
-              .filter((fact) => fact !== version && fact !== build)
-              .map((fact) => (
-                <div key={fact.id}>
-                  <dt className="inline">{fact.label}：</dt>
-                  <dd className="inline break-all font-mono">{fact.value}</dd>
-                </div>
-              ))}
+      {extraFacts.length > 0 ? (
+        <details className="mt-1 text-[11px] text-muted-foreground">
+          <summary className="cursor-pointer select-none hover:text-foreground">
+            构建详情
+          </summary>
+          <dl className="mt-1.5 space-y-0.5 rounded-md bg-muted/40 px-2.5 py-2">
+            {extraFacts.map((fact) => (
+              <div key={fact.id} className="flex flex-wrap gap-x-1">
+                <dt className="text-muted-foreground">{fact.label}：</dt>
+                <dd className="break-all font-mono text-foreground/90">
+                  {fact.value}
+                </dd>
+              </div>
+            ))}
           </dl>
         </details>
       ) : null}
@@ -96,51 +117,98 @@ function VersionRow({
   );
 }
 
-export function RuntimeVersions({ items }: { items: RuntimeStatusItem[] }) {
+export function RuntimeVersions({
+  items,
+  reports = [],
+  includeFrontend = false,
+}: {
+  items: RuntimeStatusItem[];
+  reports?: RuntimeStatusReport[];
+  includeFrontend?: boolean;
+}) {
+  const [showUnreported, setShowUnreported] = useState(false);
+  const serviceMap = buildRuntimeServiceMap(reports);
+
+  const entries = COMPONENTS.filter(
+    ([id]) => id !== "electron.process" || items.some((item) => item.id === id),
+  ).map(([id, label]) => {
+    const item = items.find((entry) => entry.id === id);
+    const service = serviceMap.get(id);
+    const facts =
+      item?.facts.filter((fact) =>
+        fact.id.startsWith(RUNTIME_VERSION_FACT_PREFIX),
+      ) ?? [];
+    const historical =
+      !!item && ["blocked", "unhealthy", "disabled"].includes(item.state);
+    const reported =
+      facts.length > 0 || service?.installation === "restart-required";
+    return {
+      id,
+      label,
+      facts,
+      historical,
+      installation: service?.installation ?? "unknown",
+      reported,
+    };
+  });
+
+  const reportedEntries = entries.filter((entry) => entry.reported);
+  const unreportedEntries = entries.filter((entry) => !entry.reported);
+  const visibleEntries = showUnreported ? entries : reportedEntries;
+
   return (
     <section
-      className="rounded-xl border border-border/70 px-4 py-3"
+      className="rounded-xl border border-border/70 bg-card/50 px-3.5 py-3"
       aria-label="组件版本"
     >
-      <h3 className="text-sm font-medium">组件版本</h3>
-      <p className="mt-1 text-xs text-muted-foreground">
-        服务上报的运行版本；CLI 为此节点可调用的 rw。
-      </p>
-      <div className="mt-2">
-        {COMPONENTS.filter(
-          ([id]) =>
-            id !== "electron.process" || items.some((item) => item.id === id),
-        ).map(([id, label]) => {
-          const item = items.find((entry) => entry.id === id);
-          return (
-            <VersionRow
-              key={id}
-              label={label}
-              facts={
-                item?.facts.filter((fact) =>
-                  fact.id.startsWith(RUNTIME_VERSION_FACT_PREFIX),
-                ) ?? []
-              }
-              historical={
-                !!item &&
-                ["blocked", "unhealthy", "disabled"].includes(item.state)
-              }
-            />
-          );
-        })}
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-xs font-semibold text-foreground">组件版本</h3>
+        <span className="text-[11px] text-muted-foreground">
+          CLI 为此节点可调用的 rw
+        </span>
       </div>
+      <div className="mt-1.5">
+        {includeFrontend ? (
+          <CompactVersionRow label="Web（当前页面）" facts={frontendFacts} />
+        ) : null}
+        {visibleEntries.map((entry) => (
+          <CompactVersionRow
+            key={entry.id}
+            label={entry.label}
+            facts={entry.facts}
+            historical={entry.historical}
+            installation={entry.installation}
+            serviceId={entry.id}
+          />
+        ))}
+        {!includeFrontend && visibleEntries.length === 0 ? (
+          <p className="py-2 text-xs text-muted-foreground">暂无已上报版本。</p>
+        ) : null}
+      </div>
+      {unreportedEntries.length > 0 ? (
+        <div className="mt-2 border-t border-border/50 pt-2">
+          <button
+            type="button"
+            className="text-[11px] text-muted-foreground hover:text-foreground"
+            onClick={() => setShowUnreported((current) => !current)}
+          >
+            {showUnreported
+              ? "收起未上报组件"
+              : `展开其余 ${unreportedEntries.length} 个未上报/未启用组件`}
+          </button>
+        </div>
+      ) : null}
     </section>
   );
 }
 
-const frontendFacts = runtimeVersionFacts(runtimeBuildInfo());
 export function FrontendVersion() {
   return (
     <section
-      className="rounded-xl border border-border/70 px-4"
+      className="rounded-xl border border-border/70 px-3.5"
       aria-label="当前页面版本"
     >
-      <VersionRow label="Web（当前页面）" facts={frontendFacts} />
+      <CompactVersionRow label="Web（当前页面）" facts={frontendFacts} />
     </section>
   );
 }

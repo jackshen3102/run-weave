@@ -319,29 +319,33 @@ export function QuickInputRunDetail({
         <div className="space-y-2">
           {!canOpen ? (
             <p className="text-xs text-muted-foreground">
-              本次运行没有可恢复的对话。可在相同项目和工作区新建终端查看问题，运行输出仍保留在此处。
+              {run.executionContext.kind === "project"
+                ? "本次运行没有可恢复的对话。可在相同项目和工作区新建终端查看问题，运行输出仍保留在此处。"
+                : "本次运行没有可恢复的对话，排查结论与运行输出仍保留在此处。"}
             </p>
           ) : null}
-          <Button
-            className="w-full"
-            disabled={opening || archive.isPending || (managementExit?.active && (open.prepared || create.isSuccess))}
-            onClick={() => {
-              if (canOpen) open.mutate(run.id, { onSuccess: onOpened });
-              else create.mutate();
-            }}
-          >
-            {opening
-              ? "正在打开…"
-              : managementExit?.active && (open.prepared || create.isSuccess) ? "已准备，请从左上角返回终端"
-              : managementExit?.active ? canOpen ? "准备运行会话" : "准备项目终端"
-              : canOpen
-                ? waitingContinuation
-                  ? "停止自动继续并接管到终端"
-                  : hasRetainedTerminal
-                    ? "进入已保留的执行终端"
-                    : "打开对话并继续追问"
-                : "新建项目终端"}
-          </Button>
+          {canOpen || run.executionContext.kind === "project" ? (
+            <Button
+              className="w-full"
+              disabled={opening || archive.isPending || (managementExit?.active && (open.prepared || create.isSuccess))}
+              onClick={() => {
+                if (canOpen) open.mutate(run.id, { onSuccess: onOpened });
+                else create.mutate();
+              }}
+            >
+              {opening
+                ? "正在打开…"
+                : managementExit?.active && (open.prepared || create.isSuccess) ? "已准备，请从左上角返回终端"
+                : managementExit?.active ? canOpen ? "准备运行会话" : "准备项目终端"
+                : canOpen
+                  ? waitingContinuation
+                    ? "停止自动继续并接管到终端"
+                    : hasRetainedTerminal
+                      ? "进入已保留的执行终端"
+                      : "打开对话并继续追问"
+                  : "新建项目终端"}
+            </Button>
+          ) : null}
         </div>
       )}
       <RequestError error={open.error ?? create.error} />

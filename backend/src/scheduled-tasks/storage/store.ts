@@ -170,6 +170,18 @@ export class ScheduledTaskStore {
       requestHash,
     });
   }
+  createRuntimeStatusTriageRun(
+    task: ScheduledTask,
+    idempotencyKey: string,
+    requestHash: string,
+  ) {
+    return this.request<ScheduledRun>({
+      op: "create-triage-run",
+      task,
+      idempotencyKey,
+      requestHash,
+    });
+  }
   getRun(runId: string) {
     return this.request<ScheduledRun | null>({ op: "get-run", runId });
   }

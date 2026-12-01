@@ -154,6 +154,16 @@ iOS 沿用独立更新入口的产品版本和构建号递增规则。
 - CPU/内存由 System Monitor 展示，不参与运行状态异常计数。地址可复制不等于对另一台设备可达；
   无可用 LAN 地址时不能把 loopback 宣称为手机连接入口。
 
+## 异常自动排查与分级自愈
+
+[RuntimeStatusTriageService](../../backend/src/runtime-status-triage/service.ts) 作为 `RuntimeStatusRegistry` 的独立只读消费者运行，不修改任何 owner 健康判定或状态协议枚举。
+
+- 默认关闭（`runtimeStatusTriage.enabled = false`），开启前必须显式配置有效 Codex 模型（`runtimeStatusTriage.model`）；`runtimeStatusTriage.mode`（`safe-remediate` / `read-only`）仅允许本机修改（`remote: false`），不静默降级执行权限。
+- 仅追踪根因异常（默认 `error`，可选通过 `includeWarnings` 扩展至 `warning`），自动跳过上游已异常导致的下游 `blocked` 项，并在派发时将同一 `sourceId` 的并发异常合并为单次后台运行。
+- 采用单阶段延迟触发（默认 10 分钟，可配 60–3600 秒），含启动 60 秒预热、短暂恢复不足 60 秒不重置计时的防抖、全局单并发、指数退避冷却、单周期上限（默认 2 次后升级为 `escalated`）与滚动 24 小时全局配额（默认 6 次）；状态持久化于 `<browserProfileDir>/runtime-status-triage/state.json`（`0700`/`0600`），重启后重置 `observing` 计时但保留冷却、静默与配额账本。
+- 后台排查任务通过 `scheduled-tasks` 的 `origin.kind = "runtime-status-triage"` 运行在隔离 `task-workspace` 目录中，不污染普通定时任务列表；详情与人工确认续接复用 `/background-runs/:runId`，自动修复成功默认低打扰记录，需人工确认或升级时推送通知。
+- 隔离验证驱动为 `pnpm --dir backend exec tsx ../scripts/verify/runtime-status-triage/run.mts`，验收合同见 [runtime-status-ai-triage.testplan.yaml](../testing/platform/runtime-status-ai-triage.testplan.yaml)。
+
 设计取舍保留在 [ADR-0001](../adr/0001-owner-reported-runtime-status.md) 和
 [ADR-0002](../adr/0002-runtime-status-registry.md)。验收合同为
 [Providers](../testing/platform/runtime-status-providers.testplan.yaml) 与

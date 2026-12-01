@@ -96,6 +96,12 @@ function execute(command: ScheduledTaskWorkerCommand) {
         command.idempotencyKey,
         command.requestHash,
       );
+    case "create-triage-run":
+      return database.createRuntimeStatusTriageRun(
+        command.task,
+        command.idempotencyKey,
+        command.requestHash,
+      );
     case "previous-finished-run":
       return database.previousFinishedRun(command.runId);
     case "get-run":

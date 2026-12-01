@@ -1,0 +1,1439 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="runweave-visual-plan" content="1">
+  <title>Runweave 运行状态面板重构与 AI 自动排查 — 可视化方案评审</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --surface-muted: #f1f3f6;
+      --border: #e2e6ec;
+      --border-strong: #cdd4de;
+      --text: #111827;
+      --text-secondary: #4b5563;
+      --text-muted: #6b7280;
+      --primary: #111827;
+      --primary-fg: #ffffff;
+      --accent: #2563eb;
+      --accent-soft: #eff6ff;
+      --accent-border: #bfdbfe;
+      --red: #dc2626;
+      --red-soft: #fef2f2;
+      --red-border: #fecaca;
+      --amber: #d97706;
+      --amber-soft: #fffbeb;
+      --amber-border: #fde68a;
+      --green: #059669;
+      --green-soft: #ecfdf5;
+      --green-border: #a7f3d0;
+      --radius: 14px;
+      --radius-sm: 10px;
+      --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.06);
+      --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; font-size: 16px; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 1rem;
+      line-height: 1.6;
+      overflow-x: hidden;
+    }
+
+    /* Top doc nav */
+    .doc-nav {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .doc-nav-inner {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 12px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 16px;
+    }
+    .doc-brand {
+      font-weight: 700;
+      font-size: 0.95rem;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .doc-badge {
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--accent-border);
+    }
+    .doc-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .doc-links a {
+      text-decoration: none;
+      color: var(--text-secondary);
+      font-size: 0.875rem;
+      padding: 6px 10px;
+      border-radius: 8px;
+      transition: background 0.15s, color 0.15s;
+    }
+    .doc-links a:hover {
+      background: var(--surface-muted);
+      color: var(--text);
+    }
+
+    main {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 28px 20px 72px;
+      display: flex;
+      flex-direction: column;
+      gap: 32px;
+    }
+
+    section.doc-section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+    }
+    h1 { margin: 0 0 8px; font-size: 1.55rem; line-height: 1.3; }
+    h2 { margin: 0 0 12px; font-size: 1.25rem; line-height: 1.35; }
+    h3 { margin: 0 0 8px; font-size: 1.05rem; line-height: 1.4; }
+    p { margin: 0 0 12px; }
+    p:last-child { margin-bottom: 0; }
+    .muted { color: var(--text-secondary); }
+    .small { font-size: 0.875rem; }
+    .xs { font-size: 0.8rem; }
+    .mono { font-family: var(--mono); }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 16px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+    }
+
+    .card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 16px;
+      background: var(--surface);
+    }
+    .card-muted { background: var(--surface-muted); }
+    .card-red { background: var(--red-soft); border-color: var(--red-border); }
+    .card-green { background: var(--green-soft); border-color: var(--green-border); }
+
+    .tag-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .tag {
+      font-size: 0.8rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-muted);
+      color: var(--text-secondary);
+    }
+
+    /* Comparison visual */
+    .compare-list {
+      margin: 10px 0 0;
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 0.92rem;
+    }
+    .stack-diagram {
+      margin-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .stack-block {
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.82rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      border: 1px dashed var(--border-strong);
+      background: #fff;
+    }
+    .stack-block.noise { background: #fafafa; color: var(--text-muted); }
+    .stack-block.dup { background: var(--amber-soft); border-color: var(--amber-border); color: #92400e; }
+    .stack-block.focus { background: var(--green-soft); border-color: var(--green-border); border-style: solid; color: #065f46; font-weight: 600; }
+
+    /* Interactive Demo Area (Mock controls clearly outside product UI) */
+    .demo-toolbar {
+      background: #f8fafc;
+      border: 1px dashed var(--accent-border);
+      border-radius: var(--radius-sm);
+      padding: 14px 16px;
+      margin-bottom: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .demo-toolbar-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.85rem;
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .scenario-buttons {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .scenario-btn {
+      font: inherit;
+      font-size: 0.85rem;
+      padding: 7px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: #fff;
+      color: var(--text);
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .scenario-btn:hover { background: var(--surface-muted); }
+    .scenario-btn.active {
+      background: var(--primary);
+      color: var(--primary-fg);
+      border-color: var(--primary);
+    }
+
+    /* Product Drawer Frame */
+    .drawer-stage {
+      display: flex;
+      justify-content: center;
+      background: #eef1f5;
+      border-radius: var(--radius);
+      padding: 20px 12px;
+      border: 1px solid var(--border);
+    }
+    .product-drawer {
+      width: 100%;
+      max-width: 560px;
+      background: #ffffff;
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Drawer Header */
+    .pw-header {
+      padding: 16px 18px 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .pw-header-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .pw-title-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .pw-title {
+      font-size: 1.05rem;
+      font-weight: 700;
+      margin: 0;
+    }
+    .pw-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+    }
+    .pw-pill.ok { background: var(--green-soft); color: var(--green); border: 1px solid var(--green-border); }
+    .pw-pill.err { background: var(--red-soft); color: var(--red); border: 1px solid var(--red-border); }
+    .pw-pill.warn { background: var(--amber-soft); color: var(--amber); border: 1px solid var(--amber-border); }
+    .pw-pill.neutral { background: var(--surface-muted); color: var(--text-secondary); border: 1px solid var(--border); }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+    .dot-green { background: var(--green); }
+    .dot-red { background: var(--red); }
+    .dot-amber { background: var(--amber); }
+    .dot-gray { background: #9ca3af; }
+    .dot-blue { background: var(--accent); animation: pulse 1.4s infinite; }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+
+    .pw-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .pw-btn {
+      font: inherit;
+      font-size: 0.8rem;
+      font-weight: 500;
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: #fff;
+      color: var(--text);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background 0.15s;
+    }
+    .pw-btn:hover { background: var(--surface-muted); }
+    .pw-btn.primary {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+    .pw-btn.primary:hover { background: #1f2937; }
+    .pw-btn.ghost {
+      border-color: transparent;
+      background: transparent;
+      color: var(--text-secondary);
+    }
+    .pw-btn.ghost:hover { background: var(--surface-muted); color: var(--text); }
+    .pw-btn.warn-btn {
+      background: #b45309;
+      color: #fff;
+      border-color: #b45309;
+    }
+
+    /* Node switcher & Address bar */
+    .pw-node-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--surface-muted);
+      padding: 6px 10px;
+      border-radius: 10px;
+    }
+    .pw-node-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .pw-node-tab {
+      font: inherit;
+      font-size: 0.8rem;
+      padding: 4px 10px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .pw-node-tab.active {
+      background: #fff;
+      color: var(--text);
+      border-color: var(--border);
+      font-weight: 600;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+    }
+    .pw-addr-btn {
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      color: var(--text-secondary);
+      background: transparent;
+      border: 0;
+      cursor: pointer;
+      padding: 3px 6px;
+      border-radius: 6px;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .pw-addr-btn:hover { background: rgba(0,0,0,0.05); color: var(--text); }
+
+    /* Drawer Main Tabs */
+    .pw-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      background: var(--surface-muted);
+      padding: 4px;
+      border-radius: 10px;
+    }
+    .pw-tab {
+      font: inherit;
+      font-size: 0.84rem;
+      font-weight: 500;
+      padding: 7px 8px;
+      border-radius: 7px;
+      border: 0;
+      background: transparent;
+      color: var(--text-secondary);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .pw-tab.active {
+      background: #fff;
+      color: var(--text);
+      font-weight: 600;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+    }
+    .pw-tab-count {
+      font-size: 0.72rem;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--red);
+      color: #fff;
+      font-weight: 700;
+    }
+    .pw-tab-count.warn { background: var(--amber); }
+
+    /* Drawer Body */
+    .pw-body {
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-height: 410px;
+    }
+
+    /* Incident card */
+    .pw-incident {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      background: #fff;
+    }
+    .pw-incident.is-err { border-color: var(--red-border); background: #fffafa; }
+    .pw-incident.is-warn { border-color: var(--amber-border); background: #fffdf5; }
+    .pw-incident.is-confirm { border-color: #f59e0b; background: #fffbeb; box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.14); }
+    .pw-incident-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .pw-incident-title { font-weight: 650; font-size: 0.94rem; }
+    .pw-incident-sub { font-size: 0.82rem; color: var(--text-secondary); margin-top: 2px; }
+    .pw-triage-box {
+      background: rgba(255,255,255,0.85);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .pw-triage-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 0.82rem;
+    }
+    .pw-progress {
+      height: 5px;
+      border-radius: 999px;
+      background: #e5e7eb;
+      overflow: hidden;
+    }
+    .pw-progress > span {
+      display: block;
+      height: 100%;
+      border-radius: 999px;
+      background: var(--accent);
+    }
+    .pw-confirm-quote {
+      font-size: 0.82rem;
+      background: #fff;
+      border-left: 3px solid var(--amber);
+      padding: 8px 10px;
+      border-radius: 4px;
+      color: var(--text);
+    }
+
+    /* Filter chips */
+    .pw-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .pw-chip {
+      font: inherit;
+      font-size: 0.8rem;
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+    .pw-chip.active {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+
+    /* Compact capability accordion */
+    .pw-cap {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .pw-cap summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: #fafbfc;
+      font-size: 0.88rem;
+      font-weight: 600;
+    }
+    .pw-cap summary::-webkit-details-marker { display: none; }
+    .pw-cap-items {
+      border-top: 1px solid var(--border);
+      padding: 8px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .pw-item {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--surface-muted);
+    }
+    .pw-item:last-child { border-bottom: 0; padding-bottom: 0; }
+    .pw-item-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.85rem;
+    }
+
+    /* Compact version table */
+    .table-wrap {
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    table.clean-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.85rem;
+    }
+    table.clean-table th, table.clean-table td {
+      text-align: left;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    table.clean-table th {
+      color: var(--text-muted);
+      font-weight: 600;
+      font-size: 0.78rem;
+      background: #fafbfc;
+    }
+
+    /* Drawer footer */
+    .pw-footer {
+      border-top: 1px solid var(--border);
+      padding: 11px 18px;
+      background: #fafbfc;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.8rem;
+      color: var(--text-secondary);
+    }
+
+    .toast {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      background: #111827;
+      color: #fff;
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 0.85rem;
+      box-shadow: var(--shadow);
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(8px);
+      transition: all 0.2s;
+      z-index: 50;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    .back-top {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.875rem;
+      color: var(--text-secondary);
+      text-decoration: none;
+      margin-top: 8px;
+    }
+  </style>
+</head>
+<body id="top">
+  <nav class="doc-nav" aria-label="方案章节导航">
+    <div class="doc-nav-inner">
+      <div class="doc-brand">
+        <span>运行状态面板重构 &amp; AI 自动排查</span>
+        <span class="doc-badge">可视化方案评审</span>
+      </div>
+      <div class="doc-links">
+        <a href="#problem">现状痛点</a>
+        <a href="#ia-diff">结构对比</a>
+        <a href="#interactive-ui">可交互新面板</a>
+        <a href="#settings-entry">自动排查设置</a>
+        <a href="#code-map">源码落点与边界</a>
+      </div>
+    </div>
+  </nav>
+
+  <main>
+    <!-- 1. Overview & Problem Diagnosis -->
+    <section id="problem" class="doc-section">
+      <h1>把「又长又杂的诊断清单」重构为「聚焦异常与自愈闭环」的运行状态抽屉</h1>
+      <p class="muted">
+        基于当前源码 <code>frontend/src/components/runtime-status-panel.tsx</code>、<code>services.tsx</code>、<code>versions.tsx</code> 梳理：
+        原抽屉把配置表单、构建版本、10+ 服务清单、9 个能力域全部纵向平铺在同一屏，且未接入 AI 自动排查状态。本次重构在不破坏既有运行状态协议与验收合同的前提下，压缩视觉噪音、消除 3 倍信息重复，并把 AI 自动排查/分级自愈无缝融进异常卡片。
+      </p>
+      <div class="grid-3" style="margin-top: 16px;">
+        <div class="card card-red">
+          <h3>痛点 1：三份重复清单</h3>
+          <p class="small muted">同一节点的 Backend、App Server、飞书、调查 MCP 等组件，先在 <code>RuntimeServices</code> 列一遍，再在 <code>RuntimeVersions</code> 列一遍，最后在 <code>CapabilitySection</code> 再列一遍。</p>
+        </div>
+        <div class="card card-red">
+          <h3>痛点 2：低频表单占首屏</h3>
+          <p class="small muted"><code>ConfigurationPanel</code> 与 <code>DesktopConfigurationStatus</code> 已存在于「设置 → 高级/桌面」，却仍堆在抽屉最顶部，加上 Web 构建号，打开抽屉第一眼看不到故障。</p>
+        </div>
+        <div class="card card-red">
+          <h3>痛点 3：噪音淹没重点</h3>
+          <p class="small muted">已停用（<code>disabled</code>）与正常项和红色异常平权展示；连远程节点时整套长列表重复两遍，且缺少异常倒计时、AI 进展与一键处置入口。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Before vs After IA -->
+    <section id="ia-diff" class="doc-section">
+      <h2>信息架构对比：重构前 vs 重构后</h2>
+      <div class="grid-2">
+        <div class="card card-muted">
+          <h3>重构前（单列瀑布流 · 约 2500px+）</h3>
+          <div class="stack-diagram">
+            <div class="stack-block noise"><span>1. 当前连接电脑的配置（大表单）</span><span>与设置重复</span></div>
+            <div class="stack-block noise"><span>2. 本台桌面的配置状态</span><span>与设置重复</span></div>
+            <div class="stack-block noise"><span>3. Web（当前页面）版本号 + 构建详情</span><span>低频占首屏</span></div>
+            <div class="stack-block dup"><span>4. 服务清单 · 10–15 项（含已停用）</span><span>第 1 遍列表</span></div>
+            <div class="stack-block dup"><span>5. 组件版本 · 10 项 + Build Hash</span><span>第 2 遍列表</span></div>
+            <div class="stack-block dup"><span>6. 9 个能力域折叠卡</span><span>第 3 遍列表</span></div>
+            <div class="stack-block noise"><span>7. 多节点时把 4–6 再重复一整套</span><span>长度 ×2</span></div>
+          </div>
+        </div>
+        <div class="card card-green">
+          <h3>重构后（顶部节点切换 + 3-Tab 聚焦视图 · 首屏即重点）</h3>
+          <div class="stack-diagram">
+            <div class="stack-block focus"><span>顶部固定：状态总览 + 重新检查 + 自动排查设置</span><span>1 行搞定</span></div>
+            <div class="stack-block focus"><span>节点切换条（多节点切换 / 单节点合并地址胶囊）</span><span>不再纵向 ×2</span></div>
+            <div class="stack-block focus"><span>Tab 1 概览（默认）：只展根因异常 + AI 倒计时/待确认 + 自动修复动态</span><span>3 秒抓重点</span></div>
+            <div class="stack-block focus"><span>Tab 2 能力与服务：合并服务清单进能力域，默认隐藏已停用项</span><span>3 遍 → 1 遍</span></div>
+            <div class="stack-block focus"><span>Tab 3 版本与环境：紧凑版本表 + 重启提示 + 配置页快捷跳转</span><span>低频归位</span></div>
+            <div class="stack-block focus"><span>固定底栏：本机 CPU/RAM 迷你条 → System Monitor</span><span>不干扰异常</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Interactive Prototype -->
+    <section id="interactive-ui" class="doc-section">
+      <h2>拟议右侧抽屉交互原型（可直接操作）</h2>
+      <p class="small muted">下方框内为拟落地的产品抽屉界面文案与交互；上方虚线栏仅为本方案评审用的场景切换器，不属于产品 UI。</p>
+
+      <!-- Mock Scenario Controls (Explicitly outside product UI) -->
+      <div class="demo-toolbar" aria-label="方案演示场景控制（非产品界面）">
+        <div class="demo-toolbar-head">
+          <span>方案评审演示控制器（Mock 状态切换 · 非产品控件）</span>
+          <span class="xs">可体验 3 个 Tab、节点切换、静默、立即排查与过滤</span>
+        </div>
+        <div class="scenario-buttons" id="scenario-controls">
+          <button type="button" class="scenario-btn active" data-scenario="triage">异常倒计时 + AI 待确认（典型场景）</button>
+          <button type="button" class="scenario-btn" data-scenario="healthy">全部正常 + 最近自动修复记录</button>
+          <button type="button" class="scenario-btn" data-scenario="multinode">多节点（远程异常 + 本机正常）</button>
+        </div>
+      </div>
+
+      <!-- Product UI View -->
+      <div class="drawer-stage">
+        <div class="product-drawer" id="runtime-drawer-preview" role="region" aria-label="运行状态右侧抽屉预览">
+          <div class="pw-header">
+            <div class="pw-header-top">
+              <div class="pw-title-group">
+                <h3 class="pw-title">运行状态</h3>
+                <span class="pw-pill err" id="pw-overall-pill"><span class="dot dot-red"></span>1 项异常 · 1 项需关注</span>
+              </div>
+              <div class="pw-actions">
+                <button type="button" class="pw-btn" id="pw-refresh-btn">重新检查</button>
+                <button type="button" class="pw-btn ghost" id="pw-open-settings-btn">自动排查设置</button>
+              </div>
+            </div>
+
+            <div class="pw-node-bar" id="pw-node-bar">
+              <!-- Rendered by JS -->
+            </div>
+
+            <div class="pw-tabs" role="tablist" aria-label="运行状态视图切换">
+              <button type="button" class="pw-tab active" role="tab" aria-selected="true" data-tab="overview">
+                <span>概览</span>
+                <span class="pw-tab-count" id="pw-tab-overview-badge">2</span>
+              </button>
+              <button type="button" class="pw-tab" role="tab" aria-selected="false" data-tab="capabilities">
+                <span>能力与服务</span>
+              </button>
+              <button type="button" class="pw-tab" role="tab" aria-selected="false" data-tab="versions">
+                <span>版本与环境</span>
+                <span class="pw-tab-count warn" id="pw-tab-version-badge" style="display:none">1</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="pw-body" id="pw-drawer-body">
+            <!-- Rendered by JS -->
+          </div>
+
+          <div class="pw-footer" id="pw-drawer-footer">
+            <span>本机资源：CPU 14.2% · RAM 842 MB</span>
+            <div style="display:flex; gap:10px; align-items:center;">
+              <button type="button" class="pw-btn ghost" id="pw-sysmon-btn" style="padding:3px 6px;">System Monitor →</button>
+              <button type="button" class="pw-btn ghost" id="pw-config-jump-btn" style="padding:3px 6px;">节点配置 →</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Settings Entry Design -->
+    <section id="settings-entry" class="doc-section">
+      <h2>AI 自动排查设置入口（位于「设置 → 状态 → 运行状态」）</h2>
+      <p class="small muted">不把大表单塞进右侧抽屉，而是统一放在「设置 → 状态 → 运行状态」顶部（抽屉右上角“自动排查设置”按钮直达）。核心参数收敛为一张清晰的配置卡片：</p>
+      <div class="grid-2" style="margin-top: 14px;">
+        <div class="card">
+          <h3>基础策略（热重载生效）</h3>
+          <ul class="compare-list">
+            <li><strong>启用开关</strong>：默认关闭（<code>runtimeStatusTriage.enabled</code>），首次开启前校验已选 Codex 模型。</li>
+            <li><strong>延迟宽限</strong>：默认 <strong>10 分钟</strong>（支持 1–60 分钟，快速选项 5m / 10m / 15m / 30m）。</li>
+            <li><strong>监控范围</strong>：默认仅 <code>error</code> 关键异常；提供可选勾选「同时包含 Warning（如飞书 Bridge、配置缺失）」。</li>
+            <li><strong>排查模型</strong>：复用现有级联组件 <code>ConfigurationModelSetting</code>（模型 + 推理强度）。</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>权限边界与防风暴</h3>
+          <ul class="compare-list">
+            <li><strong>权限档位（仅本机可改）</strong>：<code>分级自动修复（推荐）</code> vs <code>仅只读排查</code>；远端会话只读展示并提示“需在本机修改”。</li>
+            <li><strong>冷却与上限</strong>：单周期默认最多介入 <strong>2 次</strong>、首次冷却 <strong>30 分钟</strong>（指数退避），滚动 24 小时总上限 <strong>6 次</strong>。</li>
+            <li><strong>忽略项管理</strong>：展示被永久忽略的状态项标签，可一键移除恢复监控。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Source Mapping & Contract Preservation -->
+    <section id="code-map" class="doc-section">
+      <h2>源码改动落点与既有合同核对</h2>
+      <div class="table-wrap" style="margin-top: 10px;">
+        <table class="clean-table">
+          <thead>
+            <tr>
+              <th>模块 / 文件</th>
+              <th>当前状态</th>
+              <th>重构后变更</th>
+              <th>保留的既有合同</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="mono xs">frontend/src/components/runtime-status-panel.tsx</td>
+              <td>单列瀑布流，顶部内联 <code>ConfigurationPanel</code> + <code>DesktopConfigurationStatus</code> + <code>FrontendVersion</code>，下方每节点平铺 3 遍清单</td>
+              <td>改为顶部节点切换 + 3-Tab（概览 / 能力与服务 / 版本与环境）+ 紧凑底栏；移除抽屉内重复的内联配置大表单，改为直达「设置 → 高级/桌面」入口</td>
+              <td>保留 Sheet 焦点返回、<code>RUI-002</code> 同节点合并、<code>RUI-010</code> 只读刷新、<code>RUI-011</code> 资源不计异常、<code>RUI-012</code> 窄屏与非 Electron 降级</td>
+            </tr>
+            <tr>
+              <td class="mono xs">frontend/src/features/runtime-status/services.tsx</td>
+              <td>独立 10–15 项服务长列表，与能力域重复</td>
+              <td>安装一致性（<code>restart-required</code>）与运行版本融入能力域和版本表，不再作为首屏独立长区块重复占用高度</td>
+              <td>保留 <code>data-runtime-service</code> / <code>data-runtime-installation</code> 观测属性与“未上报不等于正常”语义</td>
+            </tr>
+            <tr>
+              <td class="mono xs">frontend/src/features/runtime-status/versions.tsx</td>
+              <td>在首屏每项展开多行版本 + Build Hash</td>
+              <td>移入「版本与环境」Tab，采用单行紧凑表格（含 <code>Web 当前页面</code>），详情按需点击展开并保留一键复制</td>
+              <td>保留历史过期版本提示与脱敏 <code>runtime-version.*</code> 展示</td>
+            </tr>
+            <tr>
+              <td class="mono xs">frontend/src/features/runtime-status/triage-*.tsx（新增）</td>
+              <td>无</td>
+              <td>新增 <code>triage-incident-badge.tsx</code>（概览异常卡内倒计时/状态/操作）、<code>triage-settings.tsx</code>（设置页配置卡）、<code>use-runtime-status-triage.ts</code>（轮询与 404 兼容降级）</td>
+              <td>旧 Backend 返回 404 时平滑隐藏 AI 排查模块，不影响原运行状态面板</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="tag-row">
+        <span class="tag">源码基线：docs/plans/2026-11-30-runtime-status-ai-auto-triage.md</span>
+        <span class="tag">验收基准：docs/testing/runbooks/runtime-status-panel.testplan.yaml</span>
+        <span class="tag">新增验收：docs/testing/platform/runtime-status-ai-triage.testplan.yaml</span>
+      </div>
+      <a class="back-top" href="#top">↑ 返回顶部</a>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      const state = {
+        scenario: "triage",
+        activeNodeId: "local",
+        activeTab: "overview",
+        capFilter: "enabled", // enabled | issues | all
+        snoozedIds: new Set(),
+        triggeredIds: new Set(),
+      };
+
+      const SCENARIOS = {
+        triage: {
+          nodes: [
+            {
+              id: "local",
+              name: "本机 · 当前连接",
+              roles: ["本机", "当前连接"],
+              address: "http://192.168.1.24:5001",
+              isLocal: true,
+              errorCount: 1,
+              warnCount: 1,
+              restartCount: 1,
+              cpu: "14.2%",
+              ram: "842 MB",
+              triageSummary: "AI 自动排查已开启 · 10 分钟宽限 · 今日 2/6 次",
+              incidents: [
+                {
+                  id: "inc-appserver",
+                  itemId: "app-server.source",
+                  label: "App Server 事件中心断连",
+                  capability: "App Server",
+                  attention: "error",
+                  summary: "状态来源已过期（最近上报 7 分钟前），同时阻断 2 个下游项（Thread reconciler、Event consumer）",
+                  triageState: "observing",
+                  elapsedMin: 6,
+                  graceMin: 10,
+                },
+                {
+                  id: "inc-feishu",
+                  itemId: "feishu.bridge-lease",
+                  label: "飞书 Bridge 鉴权失败",
+                  capability: "飞书接入",
+                  attention: "warning",
+                  summary: "Lark WebSocket 连续重连超时，AI 排查认为需要轮换应用密钥，已按安全红线暂停操作。",
+                  triageState: "awaiting_confirmation",
+                  confirmation: "检测到 services.feishu.appSecret 返回 401。涉及凭据修改与 Bridge 重启，请确认是否在设置中更新密钥并重启飞书 Bridge。",
+                  runId: "run-9f3a2c",
+                },
+              ],
+              recentAutoResolved: [
+                { time: "22:14", label: "调查 MCP 隧道断线", result: "已自动重启 launchd 服务并复验 healthy", runId: "run-8b10e4" },
+              ],
+              capabilities: [
+                { id: "app-server", label: "App Server", state: "unhealthy", attention: "error", items: [
+                  { id: "app-server.source", label: "App Server 进程", state: "unhealthy", version: "0.42.0", install: "restart-required", summary: "状态来源已过期", observed: "23:11:04" },
+                  { id: "backend.app-server-event-consumer", label: "Event Consumer", state: "blocked", version: null, install: "unknown", summary: "受上游 app-server.source 异常阻断", observed: "23:18:01", dependsOn: ["app-server.source"] },
+                ]},
+                { id: "feishu", label: "飞书接入", state: "unhealthy", attention: "warning", items: [
+                  { id: "feishu.bridge-lease", label: "飞书 Bridge", state: "unhealthy", version: "0.42.0", install: "current", summary: "Lark 认证返回 401，等待人工确认", observed: "23:17:55" },
+                ]},
+                { id: "node", label: "节点连接", state: "healthy", attention: "none", items: [
+                  { id: "backend.process", label: "Backend", state: "healthy", version: "0.42.1", install: "current", summary: "正在监听 5001", observed: "23:18:02" },
+                  { id: "backend.cli-version", label: "CLI（节点 rw）", state: "healthy", version: "0.42.1", install: "current", summary: "PATH 中的 rw 与当前实例一致", observed: "23:17:40" },
+                ]},
+                { id: "research-mcp", label: "调查 MCP", state: "healthy", attention: "none", items: [
+                  { id: "research-mcp.process", label: "调查 MCP", state: "healthy", version: "0.18.0", install: "current", summary: "进程与隧道就绪（22:14 由 AI 自动恢复）", observed: "23:18:01" },
+                ]},
+                { id: "agent-toolchain", label: "Agent 工具链", state: "healthy", attention: "none", items: [
+                  { id: "agent-toolchain.codex", label: "Codex Toolkit & Hooks", state: "healthy", version: "1.9.2", install: "current", summary: "缓存与归属一致", observed: "23:17:30" },
+                ]},
+                { id: "desktop", label: "Desktop", state: "healthy", attention: "none", items: [
+                  { id: "electron.process", label: "Electron Desktop", state: "healthy", version: "0.298.0", install: "current", summary: "主进程、CDP Proxy 正常", observed: "23:18:02" },
+                  { id: "remote-desktop-host.process", label: "RemoteDesk Host", state: "disabled", version: null, install: "unknown", summary: "共享未开启，不检查健康状态", observed: "23:18:02" },
+                ]},
+                { id: "background-tasks", label: "后台任务", state: "healthy", attention: "none", items: [
+                  { id: "backend.activity-store", label: "Activity Store", state: "healthy", version: null, install: "unknown", summary: "worker 可用", observed: "23:18:02" },
+                ]},
+                { id: "standalone-disabled", label: "未启用的独立服务（3 项）", state: "disabled", attention: "none", items: [
+                  { id: "snapshot-host.process", label: "快照分享 Host", state: "disabled", version: null, install: "unknown", summary: "未配置，不检查健康状态", observed: "23:18:02" },
+                  { id: "push-gateway.process", label: "推送网关", state: "disabled", version: null, install: "unknown", summary: "未配置，不检查健康状态", observed: "23:18:02" },
+                  { id: "suiji-server.process", label: "随记服务", state: "disabled", version: null, install: "unknown", summary: "未配置，不检查健康状态", observed: "23:18:02" },
+                ]},
+              ],
+              versions: [
+                { name: "Web（当前页面）", version: "0.42.1", build: "build-20261130-a19c", install: "current" },
+                { name: "Backend", version: "0.42.1", build: "build-20261130-a19c", install: "current" },
+                { name: "App Server", version: "0.42.0", build: "build-20261128-9f02", install: "restart-required" },
+                { name: "Desktop", version: "0.298.0", build: "build-20261129-7c11", install: "current" },
+                { name: "CLI（节点 rw）", version: "0.42.1", build: "build-20261130-a19c", install: "current" },
+                { name: "飞书 Bridge", version: "0.42.0", build: "build-20261128-9f02", install: "current" },
+                { name: "调查 MCP", version: "0.18.0", build: "build-20261125-3d44", install: "current" },
+              ],
+            },
+          ],
+        },
+        healthy: {
+          nodes: [
+            {
+              id: "local",
+              name: "本机 · 当前连接",
+              roles: ["本机", "当前连接"],
+              address: "http://192.168.1.24:5001",
+              isLocal: true,
+              errorCount: 0,
+              warnCount: 0,
+              restartCount: 0,
+              cpu: "9.4%",
+              ram: "760 MB",
+              triageSummary: "AI 自动排查已开启 · 10 分钟宽限 · 今日 1/6 次",
+              incidents: [],
+              recentAutoResolved: [
+                { time: "22:14", label: "调查 MCP 隧道断线", result: "已自动重启 launchd 服务并复验 healthy", runId: "run-8b10e4" },
+                { time: "18:02", label: "App Server Event Consumer 超时", result: "已自动重载连接并确认事件流恢复", runId: "run-7a03c1" },
+              ],
+              capabilities: [
+                { id: "node", label: "节点连接", state: "healthy", attention: "none", items: [
+                  { id: "backend.process", label: "Backend", state: "healthy", version: "0.42.1", install: "current", summary: "正在监听 5001", observed: "23:18:02" },
+                  { id: "backend.cli-version", label: "CLI（节点 rw）", state: "healthy", version: "0.42.1", install: "current", summary: "与当前实例一致", observed: "23:17:40" },
+                ]},
+                { id: "app-server", label: "App Server", state: "healthy", attention: "none", items: [
+                  { id: "app-server.source", label: "App Server", state: "healthy", version: "0.42.1", install: "current", summary: "Event Center 与 Reconciler 正常", observed: "23:18:02" },
+                ]},
+                { id: "desktop", label: "Desktop", state: "healthy", attention: "none", items: [
+                  { id: "electron.process", label: "Electron Desktop", state: "healthy", version: "0.298.0", install: "current", summary: "主进程、CDP Proxy 正常", observed: "23:18:02" },
+                ]},
+                { id: "standalone-disabled", label: "未启用的独立服务（4 项）", state: "disabled", attention: "none", items: [
+                  { id: "feishu.bridge-lease", label: "飞书 Bridge", state: "disabled", version: null, install: "unknown", summary: "未启用", observed: "23:18:02" },
+                  { id: "snapshot-host.process", label: "快照分享 Host", state: "disabled", version: null, install: "unknown", summary: "未启用", observed: "23:18:02" },
+                ]},
+              ],
+              versions: [
+                { name: "Web（当前页面）", version: "0.42.1", build: "build-20261130-a19c", install: "current" },
+                { name: "Backend", version: "0.42.1", build: "build-20261130-a19c", install: "current" },
+                { name: "App Server", version: "0.42.1", build: "build-20261130-a19c", install: "current" },
+                { name: "Desktop", version: "0.298.0", build: "build-20261129-7c11", install: "current" },
+              ],
+            },
+          ],
+        },
+        multinode: {
+          nodes: [
+            {
+              id: "remote",
+              name: "devbox-prod · 当前连接",
+              roles: ["当前连接"],
+              address: "https://devbox.internal.example",
+              isLocal: false,
+              errorCount: 1,
+              warnCount: 0,
+              restartCount: 0,
+              cpu: null,
+              ram: null,
+              triageSummary: "AI 自动排查已开启（远端节点）· 10 分钟宽限 · 今日 3/6 次",
+              incidents: [
+                {
+                  id: "inc-activity",
+                  itemId: "backend.activity-store",
+                  label: "Activity Store Worker 不可用",
+                  capability: "后台任务",
+                  attention: "error",
+                  summary: "Worker 连续重建失败，AI 正在后台读取诊断日志与检查锁文件。",
+                  triageState: "triaging",
+                  runId: "run-5d22e9",
+                },
+              ],
+              recentAutoResolved: [],
+              capabilities: [
+                { id: "background-tasks", label: "后台任务", state: "unhealthy", attention: "error", items: [
+                  { id: "backend.activity-store", label: "Activity Store", state: "unhealthy", version: null, install: "unknown", summary: "Worker 连续重建失败", observed: "23:17:58" },
+                ]},
+                { id: "node", label: "节点连接", state: "healthy", attention: "none", items: [
+                  { id: "backend.process", label: "Backend", state: "healthy", version: "0.42.1", install: "current", summary: "远端节点在线", observed: "23:18:01" },
+                ]},
+              ],
+              versions: [
+                { name: "Web（当前页面）", version: "0.42.1", build: "build-20261130-a19c", install: "current" },
+                { name: "Backend (远端)", version: "0.42.1", build: "build-20261130-a19c", install: "current" },
+              ],
+            },
+            {
+              id: "local",
+              name: "MacBook Pro · 本机",
+              roles: ["本机"],
+              address: "http://192.168.1.24:5001",
+              isLocal: true,
+              errorCount: 0,
+              warnCount: 0,
+              restartCount: 0,
+              cpu: "11.0%",
+              ram: "798 MB",
+              triageSummary: "AI 自动排查已开启 · 本机全部正常",
+              incidents: [],
+              recentAutoResolved: [],
+              capabilities: [
+                { id: "desktop", label: "Desktop", state: "healthy", attention: "none", items: [
+                  { id: "electron.process", label: "Electron Desktop", state: "healthy", version: "0.298.0", install: "current", summary: "正常", observed: "23:18:02" },
+                ]},
+              ],
+              versions: [
+                { name: "Desktop (本机)", version: "0.298.0", build: "build-20261129-7c11", install: "current" },
+                { name: "Backend (本机)", version: "0.42.1", build: "build-20261130-a19c", install: "current" },
+              ],
+            },
+          ],
+        },
+      };
+
+      const toastEl = document.getElementById("toast");
+      let toastTimer = null;
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2200);
+      }
+
+      function currentNodes() {
+        return SCENARIOS[state.scenario].nodes;
+      }
+
+      function activeNode() {
+        const nodes = currentNodes();
+        return nodes.find((n) => n.id === state.activeNodeId) || nodes[0];
+      }
+
+      function render() {
+        const nodes = currentNodes();
+        const node = activeNode();
+        state.activeNodeId = node.id;
+
+        // Overall pill
+        const totalErr = nodes.reduce((acc, n) => acc + n.errorCount, 0);
+        const totalWarn = nodes.reduce((acc, n) => acc + n.warnCount, 0);
+        const pill = document.getElementById("pw-overall-pill");
+        if (totalErr > 0) {
+          pill.className = "pw-pill err";
+          pill.innerHTML = `<span class="dot dot-red"></span>${totalErr} 项异常${totalWarn ? ` · ${totalWarn} 项需关注` : ""}`;
+        } else if (totalWarn > 0) {
+          pill.className = "pw-pill warn";
+          pill.innerHTML = `<span class="dot dot-amber"></span>${totalWarn} 项需关注`;
+        } else {
+          pill.className = "pw-pill ok";
+          pill.innerHTML = `<span class="dot dot-green"></span>全部正常`;
+        }
+
+        // Node switcher bar
+        const nodeBar = document.getElementById("pw-node-bar");
+        if (nodes.length > 1) {
+          nodeBar.innerHTML = `
+            <div class="pw-node-tabs">
+              ${nodes.map((n) => `
+                <button type="button" class="pw-node-tab ${n.id === node.id ? "active" : ""}" data-node="${n.id}">
+                  <span class="dot ${n.errorCount > 0 ? "dot-red" : n.warnCount > 0 ? "dot-amber" : "dot-green"}"></span>
+                  <span>${n.name}</span>
+                </button>
+              `).join("")}
+            </div>
+            <button type="button" class="pw-addr-btn" data-copy="${node.address}" title="点击复制节点地址">${node.address} ⧉</button>
+          `;
+        } else {
+          nodeBar.innerHTML = `
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:0.8rem;">
+              <span style="font-weight:600;">${node.name}</span>
+              ${node.roles.map((r) => `<span style="background:#fff;border:1px solid var(--border);border-radius:999px;padding:1px 7px;font-size:0.72rem;color:var(--text-secondary);">${r}</span>`).join("")}
+            </div>
+            <button type="button" class="pw-addr-btn" data-copy="${node.address}" title="点击复制节点地址">${node.address} ⧉</button>
+          `;
+        }
+
+        // Tab badges
+        const ovBadge = document.getElementById("pw-tab-overview-badge");
+        const issueCount = node.incidents.length;
+        if (issueCount > 0) {
+          ovBadge.style.display = "inline-block";
+          ovBadge.textContent = String(issueCount);
+          ovBadge.className = "pw-tab-count" + (node.errorCount === 0 ? " warn" : "");
+        } else {
+          ovBadge.style.display = "none";
+        }
+        const verBadge = document.getElementById("pw-tab-version-badge");
+        if (node.restartCount > 0) {
+          verBadge.style.display = "inline-block";
+          verBadge.textContent = String(node.restartCount);
+        } else {
+          verBadge.style.display = "none";
+        }
+
+        document.querySelectorAll(".pw-tab").forEach((btn) => {
+          const isActive = btn.dataset.tab === state.activeTab;
+          btn.classList.toggle("active", isActive);
+          btn.setAttribute("aria-selected", String(isActive));
+        });
+
+        // Body
+        const body = document.getElementById("pw-drawer-body");
+        if (state.activeTab === "overview") {
+          body.innerHTML = renderOverview(node);
+        } else if (state.activeTab === "capabilities") {
+          body.innerHTML = renderCapabilities(node);
+        } else {
+          body.innerHTML = renderVersions(node);
+        }
+
+        // Footer
+        const footer = document.getElementById("pw-drawer-footer");
+        footer.firstElementChild.textContent = node.isLocal
+          ? `本机资源：CPU ${node.cpu} · RAM ${node.ram}`
+          : "远端节点 · 资源监控请查看系统资源页";
+      }
+
+      function renderOverview(node) {
+        let html = `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px 12px;border-radius:10px;background:var(--accent-soft);border:1px solid var(--accent-border);font-size:0.82rem;color:#1e40af;">
+            <span><strong>AI 自愈监控：</strong>${node.triageSummary}</span>
+          </div>
+        `;
+
+        if (node.incidents.length === 0) {
+          html += `
+            <div style="border:1px solid var(--green-border);background:var(--green-soft);border-radius:12px;padding:18px;text-align:center;">
+              <div style="font-weight:700;color:#065f46;font-size:0.98rem;">所有已启用能力运行正常</div>
+              <p class="xs" style="color:#047857;margin:6px 0 0;">无需人工介入。已停用的可选服务已默认收纳在「能力与服务」中。</p>
+            </div>
+          `;
+        } else {
+          html += node.incidents.map((inc) => {
+            const isSnoozed = state.snoozedIds.has(inc.id);
+            const isTriggered = state.triggeredIds.has(inc.id);
+            const effState = isTriggered ? "triaging" : isSnoozed ? "snoozed" : inc.triageState;
+            const cls = effState === "awaiting_confirmation" ? "is-confirm" : inc.attention === "error" ? "is-err" : "is-warn";
+            let triageHtml = "";
+            if (effState === "observing") {
+              const pct = Math.round((inc.elapsedMin / inc.graceMin) * 100);
+              triageHtml = `
+                <div class="pw-triage-box">
+                  <div class="pw-triage-row">
+                    <span>持续异常 <strong>${inc.elapsedMin}m</strong> · <strong>${inc.graceMin - inc.elapsedMin}m</strong> 后 AI 自动排查</span>
+                    <div style="display:flex;gap:6px;">
+                      <button type="button" class="pw-btn primary" data-action="trigger" data-id="${inc.id}">立即排查</button>
+                      <button type="button" class="pw-btn" data-action="snooze" data-id="${inc.id}">暂停 1h</button>
+                    </div>
+                  </div>
+                  <div class="pw-progress"><span style="width:${pct}%"></span></div>
+                </div>
+              `;
+            } else if (effState === "snoozed") {
+              triageHtml = `
+                <div class="pw-triage-box">
+                  <div class="pw-triage-row">
+                    <span class="muted">已暂停该项自动排查（剩余 59 分钟）</span>
+                    <button type="button" class="pw-btn" data-action="unsnooze" data-id="${inc.id}">恢复自动排查</button>
+                  </div>
+                </div>
+              `;
+            } else if (effState === "triaging") {
+              triageHtml = `
+                <div class="pw-triage-box">
+                  <div class="pw-triage-row">
+                    <span style="display:inline-flex;align-items:center;gap:6px;"><span class="dot dot-blue"></span><strong>AI 正在后台排查并尝试安全恢复…</strong></span>
+                    <button type="button" class="pw-btn" data-action="open-run" data-run="${inc.runId || "run-new"}">查看实时进展 →</button>
+                  </div>
+                </div>
+              `;
+            } else if (effState === "awaiting_confirmation") {
+              triageHtml = `
+                <div class="pw-triage-box" style="border-color:#f59e0b;">
+                  <div class="pw-triage-row">
+                    <span style="color:#b45309;font-weight:700;">AI 触发安全红线 · 等待人工确认</span>
+                    <button type="button" class="pw-btn warn-btn" data-action="open-run" data-run="${inc.runId}">查看并允许继续 →</button>
+                  </div>
+                  <div class="pw-confirm-quote">${inc.confirmation}</div>
+                </div>
+              `;
+            }
+
+            return `
+              <div class="pw-incident ${cls}">
+                <div class="pw-incident-head">
+                  <div>
+                    <div class="pw-incident-title">${inc.label}</div>
+                    <div class="pw-incident-sub">${inc.capability} · ${inc.summary}</div>
+                  </div>
+                  <span class="pw-pill ${inc.attention === "error" ? "err" : "warn"}">${inc.attention === "error" ? "异常" : "Warning"}</span>
+                </div>
+                ${triageHtml}
+              </div>
+            `;
+          }).join("");
+        }
+
+        if (node.recentAutoResolved.length > 0) {
+          html += `
+            <div style="border:1px solid var(--border);border-radius:12px;padding:12px;">
+              <div style="font-size:0.82rem;font-weight:650;color:var(--text-secondary);margin-bottom:8px;">最近 AI 自动修复记录</div>
+              ${node.recentAutoResolved.map((r) => `
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;border-top:1px solid var(--surface-muted);font-size:0.82rem;">
+                  <div>
+                    <span class="mono xs muted">${r.time}</span>
+                    <strong style="margin-left:6px;">${r.label}</strong>
+                    <div class="xs muted">${r.result}</div>
+                  </div>
+                  <button type="button" class="pw-btn ghost" data-action="open-run" data-run="${r.runId}">报告 →</button>
+                </div>
+              `).join("")}
+            </div>
+          `;
+        }
+        return html;
+      }
+
+      function renderCapabilities(node) {
+        const allItems = node.capabilities.flatMap((c) => c.items);
+        const enabledCount = allItems.filter((i) => i.state !== "disabled").length;
+        const issueCount = allItems.filter((i) => i.state === "unhealthy" || i.state === "blocked").length;
+
+        const filteredCaps = node.capabilities
+          .map((cap) => {
+            const items = cap.items.filter((item) => {
+              if (state.capFilter === "issues") return item.state === "unhealthy" || item.state === "blocked";
+              if (state.capFilter === "enabled") return item.state !== "disabled";
+              return true;
+            });
+            return { ...cap, items };
+          })
+          .filter((cap) => cap.items.length > 0);
+
+        return `
+          <div class="pw-chips">
+            <button type="button" class="pw-chip ${state.capFilter === "enabled" ? "active" : ""}" data-filter="enabled">已启用 (${enabledCount})</button>
+            <button type="button" class="pw-chip ${state.capFilter === "issues" ? "active" : ""}" data-filter="issues">仅异常/受阻 (${issueCount})</button>
+            <button type="button" class="pw-chip ${state.capFilter === "all" ? "active" : ""}" data-filter="all">全部含停用 (${allItems.length})</button>
+          </div>
+          ${filteredCaps.length === 0 ? `<p class="small muted" style="text-align:center;padding:24px 0;">当前筛选条件下无匹配项。</p>` : filteredCaps.map((cap) => {
+            const open = cap.attention !== "none" || state.capFilter === "issues";
+            const dotCls = cap.attention === "error" ? "dot-red" : cap.attention === "warning" ? "dot-amber" : cap.state === "disabled" ? "dot-gray" : "dot-green";
+            const labelText = cap.attention === "error" ? "异常" : cap.attention === "warning" ? "Warning" : cap.state === "disabled" ? "已停用" : `正常 · ${cap.items.length} 项`;
+            return `
+              <details class="pw-cap" ${open ? "open" : ""}>
+                <summary>
+                  <span>${cap.label}</span>
+                  <span style="display:inline-flex;align-items:center;gap:6px;font-size:0.78rem;font-weight:500;color:var(--text-secondary);">
+                    <span class="dot ${dotCls}"></span>${labelText}
+                  </span>
+                </summary>
+                <div class="pw-cap-items">
+                  ${cap.items.map((item) => `
+                    <div class="pw-item">
+                      <div class="pw-item-top">
+                        <span style="font-weight:600;">${item.label}${item.version ? ` <span class="mono xs muted">v${item.version}</span>` : ""}</span>
+                        <span style="font-size:0.76rem;color:${item.state === "unhealthy" ? "var(--red)" : item.install === "restart-required" ? "var(--amber)" : "var(--text-secondary)"};">
+                          ${item.state === "unhealthy" ? "异常" : item.state === "blocked" ? "受阻" : item.state === "disabled" ? "已停用" : "正常"}${item.install === "restart-required" ? " · 需重启生效" : ""}
+                        </span>
+                      </div>
+                      <div class="xs muted">${item.summary} · 更新于 ${item.observed}</div>
+                    </div>
+                  `).join("")}
+                </div>
+              </details>
+            `;
+          }).join("")}
+        `;
+      }
+
+      function renderVersions(node) {
+        const needsRestart = node.versions.filter((v) => v.install === "restart-required");
+        return `
+          ${needsRestart.length > 0 ? `
+            <div style="border:1px solid var(--amber-border);background:var(--amber-soft);border-radius:10px;padding:10px 12px;font-size:0.82rem;color:#92400e;">
+              <strong>${needsRestart.length} 个组件已安装新产物待重启：</strong>${needsRestart.map((v) => v.name).join("、")}
+            </div>
+          ` : ""}
+          <div class="table-wrap" style="border:1px solid var(--border);border-radius:10px;">
+            <table class="clean-table">
+              <thead>
+                <tr><th>组件</th><th>运行版本</th><th>安装对照</th><th>操作</th></tr>
+              </thead>
+              <tbody>
+                ${node.versions.map((v) => `
+                  <tr>
+                    <td>
+                      <div style="font-weight:600;">${v.name}</div>
+                      <div class="mono xs muted">${v.build}</div>
+                    </td>
+                    <td class="mono">${v.version}</td>
+                    <td class="xs" style="color:${v.install === "restart-required" ? "var(--amber)" : "var(--green)"};">
+                      ${v.install === "restart-required" ? "需重启生效" : "与安装一致"}
+                    </td>
+                    <td><button type="button" class="pw-btn ghost" data-copy="${v.name} ${v.version} (${v.build})" style="padding:3px 6px;">复制</button></td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+          <div class="grid-2">
+            <div class="card card-muted" style="padding:12px;">
+              <div style="font-weight:600;font-size:0.85rem;">节点配置管理</div>
+              <p class="xs muted" style="margin:4px 0 8px;">不再在抽屉内展开大表单，统一在设置页编辑与重载。</p>
+              <button type="button" class="pw-btn" id="pw-ver-go-config">前往 设置 → 高级</button>
+            </div>
+            <div class="card card-muted" style="padding:12px;">
+              <div style="font-weight:600;font-size:0.85rem;">桌面配置状态</div>
+              <p class="xs muted" style="margin:4px 0 8px;">浏览器、隧道与伴随窗口配置状态集中管理。</p>
+              <button type="button" class="pw-btn" id="pw-ver-go-desktop">前往 设置 → 桌面</button>
+            </div>
+          </div>
+        `;
+      }
+
+      // Event delegation
+      document.getElementById("scenario-controls").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-scenario]");
+        if (!btn) return;
+        state.scenario = btn.dataset.scenario;
+        state.activeTab = "overview";
+        state.snoozedIds.clear();
+        state.triggeredIds.clear();
+        state.activeNodeId = SCENARIOS[state.scenario].nodes[0].id;
+        document.querySelectorAll(".scenario-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        render();
+      });
+
+      document.getElementById("runtime-drawer-preview").addEventListener("click", (e) => {
+        const tab = e.target.closest("[data-tab]");
+        if (tab) {
+          state.activeTab = tab.dataset.tab;
+          render();
+          return;
+        }
+        const nodeTab = e.target.closest("[data-node]");
+        if (nodeTab) {
+          state.activeNodeId = nodeTab.dataset.node;
+          render();
+          return;
+        }
+        const filterBtn = e.target.closest("[data-filter]");
+        if (filterBtn) {
+          state.capFilter = filterBtn.dataset.filter;
+          render();
+          return;
+        }
+        const copyBtn = e.target.closest("[data-copy]");
+        if (copyBtn) {
+          showToast(`已复制：${copyBtn.dataset.copy}`);
+          return;
+        }
+        const actBtn = e.target.closest("[data-action]");
+        if (actBtn) {
+          const { action, id, run } = actBtn.dataset;
+          if (action === "snooze") {
+            state.snoozedIds.add(id);
+            showToast("已暂停该异常项自动排查 1 小时");
+            render();
+          } else if (action === "unsnooze") {
+            state.snoozedIds.delete(id);
+            showToast("已恢复自动排查计时");
+            render();
+          } else if (action === "trigger") {
+            state.triggeredIds.add(id);
+            showToast("已跳过等待，立即启动 AI 后台排查任务");
+            render();
+          } else if (action === "open-run") {
+            showToast(`将跳转至 /background-runs/${run} 查看完整报告与确认操作`);
+          }
+          return;
+        }
+        if (e.target.id === "pw-refresh-btn") showToast("已只读刷新运行状态快照（无业务副作用）");
+        if (e.target.id === "pw-open-settings-btn") showToast("将跳转至 设置 → 状态 → 运行状态（AI 自动排查设置）");
+        if (e.target.id === "pw-sysmon-btn") showToast("将跳转至 /system-monitor");
+        if (e.target.id === "pw-config-jump-btn" || e.target.id === "pw-ver-go-config") showToast("将跳转至 设置 → 高级配置");
+        if (e.target.id === "pw-ver-go-desktop") showToast("将跳转至 设置 → 桌面配置");
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

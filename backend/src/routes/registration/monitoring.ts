@@ -6,8 +6,16 @@ import { registerDevResourcesRoutes } from "./dev-resources";
 export function registerMonitoringRoutes(
   app: Express,
   requireAuth: RequestHandler,
-  services: Pick<RuntimeServices, "runtimeStatus" | "devResources">,
+  services: Pick<
+    RuntimeServices,
+    "runtimeStatus" | "runtimeStatusTriage" | "devResources"
+  >,
 ): void {
-  registerRuntimeStatusRoutes(app, requireAuth, services.runtimeStatus);
+  registerRuntimeStatusRoutes(
+    app,
+    requireAuth,
+    services.runtimeStatus,
+    services.runtimeStatusTriage,
+  );
   registerDevResourcesRoutes(app, requireAuth, services.devResources);
 }

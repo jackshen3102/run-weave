@@ -27,6 +27,10 @@ import type { TerminalQuickInputService } from "../terminal/quick-input/service"
 import type { TerminalSessionManager } from "../terminal/manager/manager";
 import { ScheduledTaskError, scheduledTaskErrorFromStorage } from "./errors";
 import { startQuickInputRun } from "./quick-input-run";
+import {
+  startRuntimeStatusTriageRun,
+  type StartRuntimeStatusTriageRunInput,
+} from "./triage-run";
 import type { ScheduledTaskRuntime } from "./runtime";
 import type { ScheduledTerminalAttachment } from "./terminal-attachment";
 import type { OpenScheduledRunResponse } from "@runweave/shared/scheduled-tasks";
@@ -158,7 +162,11 @@ export class ScheduledTaskService {
     const all = await this.requireStore().listTasks();
     const query = filter.q?.trim().toLocaleLowerCase();
     const filtered = all.filter((task) => {
-      if (task.origin?.kind === "quick-input") return false;
+      if (
+        task.origin?.kind === "quick-input" ||
+        task.origin?.kind === "runtime-status-triage"
+      )
+        return false;
       if (Boolean(task.deletedAt) !== Boolean(filter.archived)) return false;
       if (
         query &&
@@ -488,12 +496,19 @@ export class ScheduledTaskService {
   }
 
   private requirePublicTask(task: ScheduledTask): void {
-    if (task.origin?.kind === "quick-input")
-      throw new ScheduledTaskError(
-        "invalid_input",
-        400,
-        "Quick input runs cannot be edited or started as schedules",
-      );
+    if (task.origin?.kind === "quick-input" || task.origin?.kind === "runtime-status-triage") {
+      throw new ScheduledTaskError("invalid_input", 400, "Internal background runs cannot be edited or started as schedules");
+    }
+  }
+
+  async startRuntimeStatusTriageRun(input: StartRuntimeStatusTriageRunInput): Promise<ScheduledRun> {
+    this.requireEnabled();
+    return startRuntimeStatusTriageRun({
+      input, store: this.requireStore(),
+      requireProvider: (provider) => this.requireProvider(provider),
+      requireExecutionPolicy: (provider, policy) => this.requireExecutionPolicy(provider, policy),
+      wake: () => this.runtime?.wake(),
+    });
   }
 
   private requireEnabled(): void {

@@ -11,6 +11,7 @@ export const CONFIGURATION_ENUMS: Readonly<Record<string, readonly string[]>> = 
   "services.suiji.ai.provider": ["disabled", "codex-cli"],
   "services.feishu.role": ["standalone", "hub", "node"],
   "services.feishu.legacyWebhook.transport": ["app", "webhook"],
+  "runtimeStatusTriage.mode": ["read-only", "safe-remediate"],
 };
 export const CONFIGURATION_CREDENTIAL_GROUPS: Readonly<Record<string, readonly string[]>> = {
   "backend.auth": ["username", "password", "jwtSecret"],
@@ -20,6 +21,10 @@ export const CONFIGURATION_CREDENTIAL_GROUPS: Readonly<Record<string, readonly s
 };
 export function configurationNumberRange(key: string): { min?: number; max?: number; exclusiveMin?: number } {
   if (key === "backend.taskSupervision.classificationTimeoutMs") return { min: 1000, max: 90000 };
+  if (key === "runtimeStatusTriage.gracePeriodSeconds") return { min: 60, max: 3600 };
+  if (key === "runtimeStatusTriage.cooldownMinutes") return { min: 5, max: 1440 };
+  if (key === "runtimeStatusTriage.maxAttemptsPerEpisode") return { min: 1, max: 5 };
+  if (key === "runtimeStatusTriage.maxRunsPer24Hours") return { min: 1, max: 24 };
   if (/port$/i.test(key)) return { min: 1, max: 65535 };
   if (/(?:TtlSeconds|timeoutMs|maxOutputBytes|maxConcurrentRuns|Seconds|IntervalMs)$/.test(key)) return { exclusiveMin: 0 };
   if (/DelayMs$/.test(key)) return { min: 0 };

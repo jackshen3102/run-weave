@@ -3,6 +3,11 @@ import type {
   ScheduledContinuation,
   ScheduledRunAttempt,
 } from "./continuation";
+import type {
+  RuntimeStatusAttention,
+  RuntimeStatusCapabilityId,
+} from "../monitoring/runtime-status";
+import type { RuntimeStatusTriageMode } from "../monitoring/runtime-status-triage";
 
 export type ScheduledTaskProvider = "codex" | "trae" | "pi" | "agy";
 export type ScheduledExecutionPolicy =
@@ -33,6 +38,20 @@ export interface ScheduledQuickInputOrigin {
   backgroundRuntime?: ScheduledQuickInputBackgroundRuntime;
 }
 
+export interface ScheduledRuntimeStatusTriageOrigin {
+  kind: "runtime-status-triage";
+  incidentId: string;
+  itemId: string;
+  sourceId: string;
+  capabilityId: RuntimeStatusCapabilityId;
+  attention: Exclude<RuntimeStatusAttention, "none">;
+  mode: RuntimeStatusTriageMode;
+}
+
+export type ScheduledTaskOrigin =
+  | ScheduledQuickInputOrigin
+  | ScheduledRuntimeStatusTriageOrigin;
+
 export interface ScheduledTaskConfig {
   name: string;
   provider: ScheduledTaskProvider;
@@ -45,8 +64,8 @@ export interface ScheduledTaskConfig {
   continuationPolicy?: ScheduledContinuationPolicy;
   schedule: TaskSchedule;
   misfirePolicy: ScheduledMisfirePolicy;
-  /** Present only for an internal task created from a saved quick input. */
-  origin?: ScheduledQuickInputOrigin;
+  /** Present only for internal tasks created from quick inputs or runtime status triage. */
+  origin?: ScheduledTaskOrigin;
 }
 
 export interface ScheduledTask extends ScheduledTaskConfig {
