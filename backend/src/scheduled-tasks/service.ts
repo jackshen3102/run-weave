@@ -69,6 +69,11 @@ export class ScheduledTaskService {
     return { ...this.capabilitiesValue, taskContextVersion: 2, ...(this.unavailableReason ? { enabled: false, reason: this.unavailableReason } : {}) };
   }
 
+  async dailyOverviewRuns(windowSince: string, baselineSince: string) {
+    if (!this.store || this.unavailableReason) return { totalEnabledTaskCount: 0, succeededTaskCount: 0, abnormalTasks: [], baselineRuns: [] };
+    return this.store.dailyOverviewRuns(windowSince, baselineSince).catch((error) => { throw scheduledTaskErrorFromStorage(error); });
+  }
+
   preview(schedule: TaskSchedule, now = new Date()): SchedulePreviewResponse {
     try {
       const occurrences = nextOccurrences(schedule, now, 3);

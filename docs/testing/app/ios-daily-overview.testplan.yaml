@@ -1,0 +1,39 @@
+version: 1
+name: 原生 iOS 每日异常大盘与 AI 分析交互验收
+description: >
+  验证 Runweave iOS 每日大盘（DailyOverviewView）遵循全模块仅展示异常原则，不展示服务额度面板，
+  支持查看 AI 自动识别的数据异常、触发重算、跳转处理失败或受阻定时任务，并在切换电脑连接时隔离状态。
+
+cases:
+  - id: IOSDAILYOVW-001
+    name: 首页进入每日大盘仅呈现异常卡片并隐藏成功任务与空分组
+    required: true
+    description: >
+      验证已登录的 Runweave iOS 进入每日大盘后，隐藏已成功定时任务与无异常分组，准确展示已过滤正常基数与实际异常卡片。
+    preconditions:
+      - 已从共享模拟器池取得可用 iOS 模拟器并安装最新构建的 Runweave iOS 应用。
+      - 目标测试 Backend 同时存在成功运行与受阻运行的普通定时任务，客户端已登录该电脑。
+    steps:
+      - 使用 $toolkit:agent-device 在首页点击右上角更多菜单中的每日大盘（daily-overview-entry）；确认进入页面后展示异常总数及已隐藏成功定时任务说明，列表中仅渲染受阻任务而不渲染成功任务，且页面不包含服务能力域或额度面板。
+      - 点击受阻任务卡片上的打开定时任务处理按钮；确认导航至原生定时任务页面并定位该任务记录。
+
+  - id: IOSDAILYOVW-002
+    name: 移动端支持查看 AI 数据异常快照并手动触发重算
+    required: true
+    description: >
+      验证 iOS 每日大盘正确渲染 Backend 持久化的 AI 数据异常卡片，并支持点击重算按钮刷新研判状态。
+    preconditions:
+      - 目标测试 Backend 已有包含软异常项的 DailyAiAnalysisSnapshot 快照，Runweave iOS 处于每日大盘页面。
+    steps:
+      - 使用 $toolkit:agent-device 检查 AI 识别数据异常卡片；确认完整显示异常标题与近 7 日基线对比说明，无整页横向溢出。
+      - 点击顶部重算 AI 按钮；确认按钮进入加载保护态并发起 POST /api/daily-overview/analyze，完成后刷新巡检时间与结果。
+
+  - id: IOSDAILYOVW-003
+    name: 零异常电脑在 iOS 端收敛为极简无异常状态且跨电脑切换不串数据
+    required: true
+    description: >
+      验证切换到无异常电脑时所有异常分组自动收起，且两台电脑切换时严格按 generation 隔离状态。
+    preconditions:
+      - Runweave iOS 已保存电脑 A（含异常任务）与电脑 B（全部任务正常、无 AI 软异常及质量问题）两台连接。
+    steps:
+      - 使用 $toolkit:agent-device 在连接电脑 A 时打开每日大盘确认显示电脑 A 的异常卡片；随后通过顶部连接切换器切换到电脑 B；确认旧异常卡片立即清空，页面收敛为今日无异常极简提示并显示电脑 B 的已静默过滤基数。

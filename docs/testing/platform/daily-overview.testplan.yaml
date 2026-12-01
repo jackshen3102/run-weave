@@ -1,0 +1,64 @@
+version: 1
+name: 每日异常大盘与 AI 自动分析（Backend + Web）验收
+description: >
+  验证 Runweave 每日大盘（/api/daily-overview、/api/daily-overview/analyze 与 /daily-overview 页面）
+  严格过滤所有正常项、仅展示失败或受阻定时任务、未闭环质量问题、随记缺报异常及 AI 自动识别的数据基线异常，
+  且不包含服务健康与额度面板。
+
+cases:
+  - id: DAILYOVW-001
+    name: 接口强制鉴权脱敏且严格过滤成功定时任务与已关闭质量问题
+    required: true
+    description: >
+      验证 GET /api/daily-overview 未认证拒绝访问，已认证响应只返回异常任务与未闭环质量问题，成功任务仅计入静默过滤计数，且不含服务额度或敏感凭据。
+    preconditions:
+      - 隔离验证环境的 Backend 已启动，同时存在状态为 completed(succeeded) 与 failed 或 blocked 的普通定时任务运行记录，以及 closed 与 open 状态的质量台账记录。
+    steps:
+      - 不携带 Authorization 请求 GET /api/daily-overview；确认返回 HTTP 401。
+      - 携带有效 Bearer 请求 GET /api/daily-overview?windowHours=24；确认返回 HTTP 200，abnormalTasks 中仅包含失败或受阻任务（不含 succeeded 任务），filteredNormalCounts.succeededTaskCount 准确反映被隐藏的成功任务数，openIssues 不含 closed 记录，且响应不含令牌或私有路径。
+
+  - id: DAILYOVW-002
+    name: Web 页面仅渲染异常项并隐藏服务额度与空异常分组
+    required: true
+    description: >
+      验证 /daily-overview 页面不展示服务健康与额度模块，仅列出实际存在的异常项，无异常的子板块自动隐藏，点击异常操作可直达处置入口。
+    preconditions:
+      - 隔离验证环境存在 1 条受阻或失败的普通定时任务及至少 1 条已成功定时任务，无未闭环质量问题。
+      - 已通过 $toolkit:playwright-cli 附着到已登录的 Runweave 桌面或 Web 页面。
+    steps:
+      - 进入 /daily-overview；确认页面不存在服务健康能力域矩阵或订阅额度进度条，失败与受阻定时任务板块仅展示该条异常任务并注明已过滤成功任务数，且因无未闭环质量问题而自动隐藏质量异常列表。
+      - 点击该异常定时任务的处置按钮；确认正确跳转至对应定时任务运行详情或恢复入口。
+
+  - id: DAILYOVW-003
+    name: 全部正常时整页收敛为极简安心态并显示已巡检过滤基数
+    required: true
+    description: >
+      验证当无失败或受阻定时任务、无 AI 软异常、无未闭环质量问题且无随记缺报时，页面隐藏所有子列表并展示包含已过滤正常基数的绿色状态。
+    preconditions:
+      - 隔离验证环境中仅有成功的定时任务运行，无未闭环质量问题且 AI 分析快照 verdict 为 healthy。
+      - 已通过 $toolkit:playwright-cli 附着到已登录的 /daily-overview 页面。
+    steps:
+      - 打开 /daily-overview；确认页面展示今日无异常需要处理的绿色状态与已静默过滤的正常计数，下方不渲染任何空异常列表框，浏览器控制台无报错。
+
+  - id: DAILYOVW-004
+    name: AI 自动分析支持对比近 7 日基线识别软异常并遵守单飞重算约束
+    required: true
+    description: >
+      验证 POST /api/daily-overview/analyze 单飞触发只读模型分析并持久化快照，GET /api/daily-overview 秒读展示 AI 识别的数据异常卡片。
+    preconditions:
+      - 隔离验证环境的 Backend 已配置可用只读模型执行环境，并构造近 7 日统计基线中当日指标显著偏离（如延迟抬升或采集计数骤降）的测试数据。
+      - 已通过 $toolkit:playwright-cli 附着到已登录的 /daily-overview 页面。
+    steps:
+      - 在 /daily-overview 点击重新 AI 分析按钮（连续快速点击两次）；确认后端仅启动单个分析任务（第二次请求返回同一 running 状态），完成后页面展示 AI 自动识别的数据异常卡片及近 7 日基线对比证据。
+      - 刷新页面再次观察 GET /api/daily-overview 耗时与内容；确认直接返回已持久化的最新 AI 分析快照，无需重新等待模型执行。
+
+  - id: DAILYOVW-005
+    name: 随记只读接入仅展示缺报或断连异常并过滤完整覆盖日期
+    required: true
+    description: >
+      验证 Web 端连接随记账户后，仅将 coverage 为 partial 的缺报日期或报错采集连接渲染为异常项，完整日期与正常连接全部过滤隐藏。
+    preconditions:
+      - 测试随记服务同时存在 coverage 为 complete 的日期与至少 1 个 partial 缺报日期（或报错浏览连接）。
+      - 已通过 $toolkit:playwright-cli 附着到已登录 Runweave 与该随记账户的 /daily-overview 页面。
+    steps:
+      - 打开 /daily-overview 并检查随记相关展示与网络请求；确认仅发起 GET 只读请求，页面只列出该 partial 缺报日期或报错连接，不渲染其余 complete 正常日期卡片。

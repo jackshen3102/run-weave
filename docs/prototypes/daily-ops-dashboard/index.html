@@ -4,25 +4,23 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="runweave-visual-plan" content="1">
-  <title>Runweave 每日大盘（桌面/Web + 原生 iOS）方案评审</title>
+  <title>Runweave 每日异常大盘（全模块仅看异常 + AI 自动分析）方案评审</title>
   <style>
     :root {
       --bg: #0b101b;
       --panel: #111827;
       --panel-2: #172033;
-      --panel-3: #1e293b;
       --border: #283548;
       --text: #e5edf7;
       --muted: #94a3b8;
       --accent: #38bdf8;
       --accent-soft: rgba(56, 189, 248, 0.14);
-      --danger: #f87171;
+      --ai-bg: rgba(139, 92, 246, 0.12);
+      --ai-border: rgba(167, 139, 250, 0.38);
       --danger-bg: rgba(239, 68, 68, 0.12);
       --danger-border: rgba(248, 113, 113, 0.38);
-      --warn: #fbbf24;
       --warn-bg: rgba(245, 158, 11, 0.12);
       --warn-border: rgba(251, 191, 36, 0.36);
-      --ok: #34d399;
       --ok-bg: rgba(16, 185, 129, 0.12);
       --ok-border: rgba(52, 211, 153, 0.35);
       --doc-bg: #f4f6fa;
@@ -51,7 +49,6 @@
     a:hover { text-decoration: underline; }
     h1 { font-size: clamp(24px, 4vw, 32px); line-height: 1.3; margin: 8px 0 12px; }
     h2 { font-size: clamp(20px, 3vw, 24px); line-height: 1.35; margin: 0 0 12px; }
-    h3 { font-size: 18px; line-height: 1.4; margin: 16px 0 8px; }
     p { margin: 0 0 12px; }
     .doc-eyebrow {
       display: inline-flex;
@@ -110,9 +107,8 @@
     }
     .tag-existing { background: #dcfce7; color: #166534; }
     .tag-new { background: #dbeafe; color: #1e40af; }
-    .tag-mock { background: #fef3c7; color: #92400e; }
 
-    /* Prototype external control bar (explicitly outside UI view) */
+    /* Prototype external control bar */
     .sim-toolbar {
       display: flex;
       flex-wrap: wrap;
@@ -149,7 +145,7 @@
       color: #ffffff;
     }
 
-    /* Product UI shell (Desktop / Web) */
+    /* Product UI shell */
     .rw-desktop-shell {
       background: var(--bg);
       color: var(--text);
@@ -161,7 +157,7 @@
     .rw-layout {
       display: grid;
       grid-template-columns: 210px minmax(0, 1fr);
-      min-height: 680px;
+      min-height: 600px;
     }
     .rw-sidebar {
       background: #0d1424;
@@ -222,9 +218,9 @@
       gap: 12px;
       align-items: center;
       justify-content: space-between;
-      padding-bottom: 16px;
+      padding-bottom: 14px;
       border-bottom: 1px solid var(--border);
-      margin-bottom: 18px;
+      margin-bottom: 16px;
     }
     .rw-title-block h3 {
       margin: 0;
@@ -264,39 +260,52 @@
       color: #ffffff;
       font-weight: 600;
     }
-
-    /* KPI Summary Strip */
-    .kpi-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-      gap: 12px;
-      margin-bottom: 18px;
+    .rw-action-btn.ai-btn {
+      background: rgba(139, 92, 246, 0.2);
+      border-color: var(--ai-border);
+      color: #ddd6fe;
+      font-weight: 600;
     }
-    .kpi-card {
-      background: var(--panel);
-      border: 1px solid var(--border);
+
+    /* Top quiet baseline bar (replaces noisy normal KPI cards) */
+    .status-hero {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px 20px;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 16px;
       border-radius: 12px;
-      padding: 14px;
+      margin-bottom: 16px;
+      border: 1px solid var(--danger-border);
+      background: linear-gradient(90deg, rgba(239, 68, 68, 0.14), var(--panel));
     }
-    .kpi-card.alert {
-      border-color: var(--danger-border);
-      background: linear-gradient(180deg, rgba(239, 68, 68, 0.12), var(--panel));
-    }
-    .kpi-card.healthy {
+    .status-hero.clean {
       border-color: var(--ok-border);
-      background: linear-gradient(180deg, rgba(16, 185, 129, 0.11), var(--panel));
+      background: linear-gradient(90deg, rgba(16, 185, 129, 0.14), var(--panel));
     }
-    .kpi-label { font-size: 14px; color: var(--muted); }
-    .kpi-value { font-size: 22px; font-weight: 700; margin: 4px 0; color: #f8fafc; }
-    .kpi-foot { font-size: 13px; color: var(--muted); }
+    .hero-main {
+      font-size: 18px;
+      font-weight: 700;
+      color: #f8fafc;
+    }
+    .hero-muted-proof {
+      font-size: 13px;
+      color: var(--muted);
+      margin-top: 3px;
+    }
 
-    /* Attention Section */
+    /* Exception blocks (hidden automatically when 0 items!) */
     .ui-block {
       background: var(--panel);
       border: 1px solid var(--border);
       border-radius: 12px;
       padding: 16px;
       margin-bottom: 16px;
+    }
+    .ui-block.ai-block {
+      border-color: var(--ai-border);
+      background: linear-gradient(180deg, rgba(139, 92, 246, 0.08), var(--panel));
     }
     .ui-block-head {
       display: flex;
@@ -313,6 +322,16 @@
       display: flex;
       align-items: center;
       gap: 8px;
+      flex-wrap: wrap;
+    }
+    .ai-summary-lead {
+      padding: 11px 14px;
+      border-radius: 10px;
+      background: rgba(15, 23, 42, 0.65);
+      border: 1px solid rgba(167, 139, 250, 0.28);
+      color: #ede9fe;
+      font-size: 15px;
+      margin-bottom: 12px;
     }
     .attn-list { display: flex; flex-direction: column; gap: 10px; }
     .attn-item {
@@ -328,6 +347,7 @@
     }
     .attn-item.critical { background: var(--danger-bg); border-color: var(--danger-border); }
     .attn-item.warning { background: var(--warn-bg); border-color: var(--warn-border); }
+    .attn-item.ai-anomaly { background: var(--ai-bg); border-color: var(--ai-border); }
     .attn-body { flex: 1 1 320px; min-width: 0; }
     .attn-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 4px; }
     .badge {
@@ -336,122 +356,45 @@
       padding: 2px 8px;
       border-radius: 999px;
     }
-    .badge-err { background: rgba(239, 68, 68, 0.22); color: #fecaca; }
+    .badge-err { background: rgba(239, 68, 68, 0.24); color: #fecaca; }
     .badge-warn { background: rgba(245, 158, 11, 0.22); color: #fde68a; }
+    .badge-ai { background: rgba(139, 92, 246, 0.28); color: #ddd6fe; }
     .badge-ok { background: rgba(16, 185, 129, 0.2); color: #a7f3d0; }
     .badge-neutral { background: #263349; color: #cbd5e1; }
     .attn-title { font-weight: 600; color: #f8fafc; font-size: 15px; }
     .attn-desc { font-size: 14px; color: #cbd5e1; }
-    .attn-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-    .all-clear-banner {
-      padding: 14px 16px;
-      border-radius: 10px;
-      background: var(--ok-bg);
-      border: 1px solid var(--ok-border);
-      color: #d1fae5;
-      font-size: 15px;
-    }
-
-    /* Scheduled Tasks list */
-    .filter-pills { display: flex; flex-wrap: wrap; gap: 6px; }
-    .task-list { display: flex; flex-direction: column; gap: 8px; }
-    .task-row {
-      background: var(--panel-2);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 11px 14px;
-    }
-    .task-row-main {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px 14px;
-      align-items: center;
-      justify-content: space-between;
-    }
-    .task-meta {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px 10px;
-      align-items: center;
-      min-width: 0;
-    }
-    .task-time {
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    .attn-evidence {
       font-size: 13px;
-      color: #93c5fd;
-      background: rgba(30, 58, 138, 0.35);
-      padding: 2px 7px;
-      border-radius: 6px;
+      color: #c4b5fd;
+      margin-top: 5px;
     }
-    .task-name { font-weight: 600; font-size: 15px; color: #f1f5f9; }
-    .task-summary {
-      font-size: 14px;
-      color: var(--muted);
-      margin-top: 6px;
-    }
+    .attn-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
     .task-detail-drawer {
-      margin-top: 10px;
-      padding-top: 10px;
-      border-top: 1px dashed var(--border);
+      width: 100%;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px dashed rgba(251, 191, 36, 0.35);
       font-size: 14px;
-      color: #cbd5e1;
+      color: #fef3c7;
       display: none;
     }
-    .task-row.expanded .task-detail-drawer { display: block; }
+    .attn-item.expanded .task-detail-drawer { display: block; }
 
-    /* Two-column lower grid */
-    .lower-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-      gap: 16px;
+    .zero-state-box {
+      padding: 28px 20px;
+      border-radius: 12px;
+      background: var(--ok-bg);
+      border: 1px solid var(--ok-border);
+      text-align: center;
+      color: #d1fae5;
     }
-    .cap-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
-      gap: 8px;
-      margin-bottom: 12px;
+    .zero-state-box strong {
+      display: block;
+      font-size: 18px;
+      margin-bottom: 6px;
+      color: #ecfdf5;
     }
-    .cap-chip {
-      padding: 8px 10px;
-      border-radius: 8px;
-      background: var(--panel-2);
-      border: 1px solid var(--border);
-      font-size: 13px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 6px;
-    }
-    .quota-bar-wrap { margin-top: 10px; }
-    .quota-row {
-      display: flex;
-      justify-content: space-between;
-      font-size: 14px;
-      margin-bottom: 4px;
-    }
-    .quota-track {
-      height: 8px;
-      border-radius: 999px;
-      background: #1f2937;
-      overflow: hidden;
-      margin-bottom: 10px;
-    }
-    .quota-fill { height: 100%; background: #38bdf8; border-radius: 999px; }
-    .coverage-strip {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin: 8px 0 12px;
-    }
-    .cov-day {
-      padding: 5px 8px;
-      border-radius: 7px;
-      font-size: 13px;
-      background: var(--panel-2);
-      border: 1px solid var(--border);
-    }
-    .cov-day.ok { border-color: var(--ok-border); color: #a7f3d0; }
-    .cov-day.partial { border-color: var(--warn-border); color: #fde68a; }
 
     /* iOS Phone Frame */
     .ios-stage {
@@ -487,6 +430,10 @@
       padding: 12px;
       margin-bottom: 10px;
     }
+    .ios-card.ai-card {
+      border-color: var(--ai-border);
+      background: linear-gradient(180deg, rgba(139, 92, 246, 0.1), var(--panel));
+    }
     .toast-status {
       margin-top: 12px;
       padding: 10px 14px;
@@ -497,7 +444,6 @@
       font-size: 14px;
     }
 
-    /* Wide tables inside doc */
     .wide {
       max-width: 100%;
       overflow-x: auto;
@@ -539,38 +485,38 @@
 <main>
   <header id="goal">
     <div class="doc-eyebrow">
-      <span>拟议视觉方案评审 · 非已上线实现</span>
+      <span>拟议视觉方案评审（v3 全模块纯异常聚焦 + AI 自动分析）</span>
       <span>·</span>
-      <span>基线：2026-11-30（Runweave + 随记）</span>
+      <span>基线：2026-11-30</span>
     </div>
-    <h1 id="plan-title">Runweave「每日大盘」独立新页面（桌面/Web + 原生 iOS）</h1>
+    <h1 id="plan-title">Runweave「每日大盘」：全模块仅列异常 + AI 自动数据研判</h1>
     <p>
-      <strong>一句话目标：</strong>每天在桌面/Web（<code>/daily-overview</code>）或手机 Runweave iOS（<code>DailyOverviewView</code>）打开一个独立页面，5 秒内看清「今天有没有定时任务异常、服务故障、质量台账新问题或随记采集缺报」，并支持一键跳转到对应终端或详情闭环。
+      <strong>一句话目标：</strong>整页贯彻<strong>「正常项全部静默过滤、页面上出现的每一条都是需要关注的异常」</strong>——移除服务健康与额度面板，定时任务、随记采集覆盖与质量台账均过滤掉正常/成功项，并由 <strong>AI 自动比对近 7 日基线</strong>抓出状态码未报错的隐性数据异常。
     </p>
   </header>
 
   <nav class="doc-nav" aria-label="方案章节导航">
-    <a href="#decisions">已对齐决策</a>
+    <a href="#decisions">全模块只看异常规则</a>
     <a href="#interactive-preview">双端交互预览</a>
-    <a href="#data-contracts">数据来源与边界</a>
+    <a href="#data-contracts">过滤规则与 AI 协议</a>
     <a href="#code-touchpoints">真实代码落点</a>
     <a href="#verification">验证与验收</a>
   </nav>
 
   <section id="decisions" class="doc-section">
-    <h2>1. 已确认的上游取舍</h2>
+    <h2>1. 已对齐的核心设计原则（全站纯异常视图）</h2>
     <div class="decision-grid">
       <div class="decision-card">
-        <strong>承载位置：Runweave 独立全屏页面</strong>
-        <p>80% 异常与运维状态（7 个定时任务、9 大服务域、Quality Workflow 质量台账、ScreenJournal、订阅额度）原生在 Runweave Backend；不将 <code>suiji-server</code> 扩建为基础设施监控库。</p>
+        <strong>原则一：正常数据只参与后台比对，不上屏占位</strong>
+        <p>成功的定时任务、完整的随记覆盖日、正常的浏览采集连接、已关闭的质量问题一律过滤隐藏，仅在顶栏用一行小字交代「已巡检并静默过滤的正常基数」，避免把「没异常」误判为「没采集」。</p>
       </div>
       <div class="decision-card">
-        <strong>端覆盖：桌面/Web + 原生 iOS 双端入口</strong>
-        <p>桌面端接入 <code>SettingsPage</code> 应用导航侧栏、终端顶栏与命令中心；手机端接入 <code>HomeView</code> 右上角菜单与 <code>RootView</code> 导航栈，共享同一套 Backend <code>GET /api/daily-overview</code> 协议。</p>
+        <strong>原则二：移除「服务健康与额度」板块</strong>
+        <p>不展示 9 大服务能力域与 Codex/AGY 额度进度条，避免与现有顶栏状态入口重复。</p>
       </div>
       <div class="decision-card">
-        <strong>随记数据融合：按需只读拉取、保持账户隔离</strong>
-        <p>Web/桌面复用已有 <code>SuijiConnectionProvider</code> 只读拉取工作覆盖、浏览连接与自动待办计数；iOS 展示本机随记定时任务执行摘要并保持与 <code>suiji-ios</code> Keychain 隔离，Backend 不代读个人 MCP 凭据。</p>
+        <strong>原则三：AI 自动分析专抓「软异常 / 数据异常」</strong>
+        <p>硬报错由确定性规则直接捕获；AI 每日凌晨自动对比近 7 日统计基线（入库条数骤降、耗时翻倍、延迟漂移、跨任务同源故障），只在发现异常时渲染 AI 异常卡片；无异常时整块收敛为一句话结论。</p>
       </div>
     </div>
   </section>
@@ -578,7 +524,7 @@
   <section id="interactive-preview" class="doc-section">
     <h2>2. 双端拟议 UI 交互预览</h2>
     <p>
-      下方黄色工具栏仅用于<strong>原型评审切换状态与端形态</strong>（不属于产品界面）；深色容器内部均为拟落地的真实产品文案、本机真实 7 个定时任务与处置入口。
+      黄色工具栏仅用于<strong>原型评审切换端形态与模拟状态</strong>（不属于产品界面）；可点击「今日全部正常」查看所有板块零异常时的极简收敛态。
     </p>
 
     <div class="sim-toolbar" role="region" aria-label="原型演示辅助控制">
@@ -589,8 +535,8 @@
       </div>
       <div class="sim-group">
         <strong>数据场景（mock 状态）：</strong>
-        <button type="button" class="sim-btn" id="scene-attention" aria-pressed="true">有异常待关注（4 项）</button>
-        <button type="button" class="sim-btn" id="scene-clean" aria-pressed="false">今日全部正常</button>
+        <button type="button" class="sim-btn" id="scene-attention" aria-pressed="true">存在异常（仅列异常项）</button>
+        <button type="button" class="sim-btn" id="scene-clean" aria-pressed="false">今日全部正常（全过滤极简态）</button>
         <button type="button" class="sim-btn" id="scene-no-suiji" aria-pressed="false">未登录随记降级</button>
       </div>
     </div>
@@ -603,7 +549,7 @@
           <div class="rw-nav-label">应用导航</div>
           <div class="rw-nav-item active">
             <span>每日大盘</span>
-            <span class="rw-badge-dot" id="sidebar-attn-count">4</span>
+            <span class="rw-badge-dot" id="sidebar-attn-count">5</span>
           </div>
           <div class="rw-nav-item"><span>定时任务</span></div>
           <div class="rw-nav-item"><span>会话搜索</span></div>
@@ -617,98 +563,30 @@
           <div class="rw-topbar">
             <div class="rw-title-block">
               <h3>每日大盘</h3>
-              <div class="rw-sub" id="desktop-subtitle">当前电脑：MacBook Pro (local) · 统计窗口：过去 24 小时 · 更新于 23:15</div>
+              <div class="rw-sub" id="desktop-subtitle">当前电脑：MacBook Pro (local) · 过去 24 小时 · AI 最近巡检 04:02</div>
             </div>
             <div class="rw-controls">
               <button type="button" class="rw-pill selected" data-window="24h">近 24 小时</button>
               <button type="button" class="rw-pill" data-window="7d">近 7 天</button>
-              <button type="button" class="rw-action-btn" data-action="重新拉取 /api/daily-overview 及随记只读摘要">刷新</button>
+              <button type="button" class="rw-action-btn ai-btn" id="btn-rerun-ai">重新 AI 分析</button>
+              <button type="button" class="rw-action-btn" data-action="刷新异常快照">刷新</button>
             </div>
           </div>
 
-          <div class="kpi-grid" id="desktop-kpis">
-            <div class="kpi-card alert" id="kpi-attn-card">
-              <div class="kpi-label">需要关注</div>
-              <div class="kpi-value" id="kpi-attn-val">4 项待处理</div>
-              <div class="kpi-foot" id="kpi-attn-foot">1 服务异常 · 1 任务受阻 · 1 质量问题 · 1 随记缺报</div>
+          <!-- Compact Top Status Banner with Filtered Normal Proof -->
+          <div class="status-hero" id="desktop-hero">
+            <div>
+              <div class="hero-main" id="desktop-hero-title"></div>
+              <div class="hero-muted-proof" id="desktop-hero-proof"></div>
             </div>
-            <div class="kpi-card">
-              <div class="kpi-label">定时任务（24h）</div>
-              <div class="kpi-value" id="kpi-task-val">4 成功 · 1 受阻</div>
-              <div class="kpi-foot">共 7 项启用 · 今日剩余 0 项 · 周任务 2 项待触发</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">服务健康与额度</div>
-              <div class="kpi-value" id="kpi-svc-val">8 / 9 能力正常</div>
-              <div class="kpi-foot">Codex 额度 78% · AGY 额度 84% · 高负载告警 0</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">质量台账与随记采集</div>
-              <div class="kpi-value" id="kpi-qual-val">1 未闭环 · 6/7 完整</div>
-              <div class="kpi-foot" id="kpi-qual-foot">01:00 巡检已完成 · 浏览 3 连接在线</div>
-            </div>
+            <span class="badge badge-ai" id="ai-time-badge">AI 04:02 已巡检</span>
           </div>
 
-          <!-- Priority 1: Actionable Attention -->
-          <div class="ui-block" id="desktop-attention-section">
-            <div class="ui-block-head">
-              <div class="ui-block-title">需要我关注（按严重度排序）</div>
-              <span class="badge badge-neutral" id="attn-header-badge">点击操作直达原处置入口</span>
-            </div>
-            <div id="desktop-attn-container" class="attn-list"></div>
-          </div>
-
-          <!-- Priority 2: Scheduled Tasks Daily Timeline -->
-          <div class="ui-block" id="desktop-tasks-section">
-            <div class="ui-block-head">
-              <div class="ui-block-title">定时任务今日时间轴与最近运行</div>
-              <div class="filter-pills" id="task-filters">
-                <button type="button" class="rw-pill selected" data-filter="all">全部 (7)</button>
-                <button type="button" class="rw-pill" data-filter="abnormal">仅异常</button>
-                <button type="button" class="rw-pill" data-filter="ran">24h 已运行</button>
-              </div>
-            </div>
-            <div id="desktop-task-list" class="task-list"></div>
-          </div>
-
-          <!-- Priority 3: Services/Quotas + Quality/Suiji -->
-          <div class="lower-grid">
-            <div class="ui-block" id="desktop-services-section">
-              <div class="ui-block-head">
-                <div class="ui-block-title">服务运行健康 · ScreenJournal · 额度</div>
-                <button type="button" class="rw-pill" data-action="打开 RuntimeStatusPanel 查看详细版本与事实">组件版本</button>
-              </div>
-              <div class="cap-grid" id="desktop-cap-grid"></div>
-              <div class="quota-bar-wrap">
-                <div class="quota-row"><span>Codex 周期剩余额度</span><span>78%</span></div>
-                <div class="quota-track"><div class="quota-fill" style="width: 78%"></div></div>
-                <div class="quota-row"><span>Antigravity 周期剩余额度</span><span>84%</span></div>
-                <div class="quota-track"><div class="quota-fill" style="width: 84%"></div></div>
-                <div class="rw-sub">ScreenJournal：录屏采集中（今日无异常缺口）· 01:00 事项分析队列 0 失败</div>
-              </div>
-            </div>
-
-            <div class="ui-block" id="desktop-quality-suiji-section">
-              <div class="ui-block-head">
-                <div class="ui-block-title">每日质量巡检 &amp; 随记数据状态</div>
-              </div>
-              <div style="margin-bottom: 14px;">
-                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-                  <strong style="color:#f8fafc; font-size:15px;">Quality Workflow 台账（Revision #42）</strong>
-                  <span class="badge badge-ok">01:00 已巡检</span>
-                </div>
-                <p class="rw-sub" style="margin:6px 0 8px;">
-                  未闭环：1 Open · 2 Observing · 0 待确认 ｜ 终端发送延迟 P50 84ms / P90 210ms
-                </p>
-                <button type="button" class="rw-pill" data-action="展开质量台账列表并发起 POST /api/quality-workflow/issues/:id/handoff">查看问题台账与交接</button>
-              </div>
-
-              <div id="desktop-suiji-card" style="padding-top:12px; border-top:1px solid var(--border);"></div>
-            </div>
-          </div>
+          <!-- Dynamic Exception Content Container (zero normal rows!) -->
+          <div id="desktop-exception-body"></div>
 
           <div id="action-feedback" class="toast-status" role="status" aria-live="polite">
-            就绪：点击任意异常处置按钮、任务筛选器或任务行可预览拟议交互。
+            就绪：界面已过滤全部成功任务、正常采集日与已闭环记录，仅渲染异常项。
           </div>
         </div>
       </div>
@@ -720,93 +598,54 @@
         <div class="ios-navbar">
           <button type="button" class="rw-pill" data-action="iOS NavigationView 返回 HomeView">‹ 首页</button>
           <strong style="font-size:16px; color:#f8fafc;">每日大盘</strong>
-          <button type="button" class="rw-pill" data-action="切换已保存电脑连接（MacBook Pro / Linux Server）">MacBook ▾</button>
+          <button type="button" class="rw-pill" data-action="切换已保存电脑连接">MacBook ▾</button>
         </div>
 
-        <div class="ios-card" id="ios-summary-card">
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-            <span style="font-size:14px; color:var(--muted);">过去 24 小时 · MacBook Pro</span>
-            <span class="badge badge-err" id="ios-attn-pill">3 项需关注</span>
-          </div>
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px;">
-            <div style="background:var(--panel-2); padding:8px 10px; border-radius:10px;">
-              <div style="font-size:12px; color:var(--muted);">定时任务</div>
-              <div style="font-size:16px; font-weight:700;" id="ios-task-stat">4 成功 · 1 受阻</div>
-            </div>
-            <div style="background:var(--panel-2); padding:8px 10px; border-radius:10px;">
-              <div style="font-size:12px; color:var(--muted);">服务与质量</div>
-              <div style="font-size:16px; font-weight:700;" id="ios-svc-stat">8/9 正常 · 1 问题</div>
-            </div>
-          </div>
-        </div>
-
-        <div class="ios-card">
-          <div style="font-weight:700; font-size:15px; margin-bottom:8px; color:#f8fafc;">需要关注</div>
-          <div id="ios-attn-list" class="attn-list"></div>
-        </div>
-
-        <div class="ios-card">
-          <div style="font-weight:700; font-size:15px; margin-bottom:8px; color:#f8fafc;">今日定时任务（7）</div>
-          <div id="ios-task-list" class="task-list"></div>
-        </div>
-
-        <div class="ios-card">
-          <div style="font-weight:700; font-size:15px; margin-bottom:6px; color:#f8fafc;">额度与随记任务回执</div>
-          <div class="rw-sub">Codex 78% · AGY 84% · 电量 92%（已接电源）</div>
-          <div class="rw-sub" style="margin-top:6px;">
-            随记采集任务（03:00 工作事实 / 03:15 浏览 / 03:30 自动派发）运行状态已上方同步；跨设备覆盖明细保持在独立「随记」App 查看，不跨 App 共享凭据。
-          </div>
-        </div>
+        <div class="ios-card" id="ios-hero-card"></div>
+        <div id="ios-exception-body"></div>
 
         <div id="ios-feedback" class="toast-status" role="status" aria-live="polite">
-          iOS 预览：支持在手机端直接点开受阻定时任务回复或恢复终端。
+          iOS 预览：全模块仅展示异常项，无异常的子板块自动隐藏不占位。
         </div>
       </div>
     </div>
   </section>
 
   <section id="data-contracts" class="doc-section">
-    <h2>3. 数据来源盘点：已有能力 vs 拟新增协议</h2>
+    <h2>3. 全模块「只看异常」过滤规则与 AI 协议</h2>
     <div class="wide">
       <table>
         <thead>
           <tr>
-            <th>大盘模块</th>
-            <th>状态</th>
-            <th>权威数据源与代码依据</th>
-            <th>拟议接入方式</th>
+            <th>检查域</th>
+            <th>展示在页面的异常条件</th>
+            <th>默认静默过滤（不渲染）的正常项</th>
           </tr>
         </thead>
         <tbody>
           <tr>
-            <td><strong>定时任务近期运行与异常</strong></td>
-            <td><span class="tag tag-new">后端补聚合查询</span></td>
-            <td><code>backend/src/scheduled-tasks/storage/database.ts</code> 已有单任务 <code>listRuns(taskId)</code> 与 5 分钟提醒查询，列表接口不含 <code>latestRun</code> 且 <code>GET /runs</code> 仅限 <code>quick-input</code>。</td>
-            <td>在 <code>ScheduledTaskStorage</code> 增加只读查询（各启用任务最新 1 次运行 + 窗口内全部普通任务运行统计），统一汇总进 <code>GET /api/daily-overview</code>。</td>
+            <td><strong>AI 每日自动分析</strong></td>
+            <td>对比过去 7 天基线识别出的软异常：采集入库量骤降/归零、任务耗时异常翻倍、客户端阶段延迟突增、跨任务同源根因提示。</td>
+            <td>基线平稳的指标不生成卡片；若当日 AI 未发现任何软异常，不渲染列表，仅在顶部状态条合并一句「AI 比对 7 日基线无异常」。</td>
           </tr>
           <tr>
-            <td><strong>9 大能力域服务健康与待重启</strong></td>
-            <td><span class="tag tag-existing">直接复用</span></td>
-            <td><code>backend/src/runtime-status/service.ts</code> 与 <code>@runweave/shared/monitoring/service-management</code> 已提供 <code>attention(error|warning)</code> 与 <code>installation(restart-required)</code>。</td>
-            <td>Backend 在进程内直接读取 <code>RuntimeStatusService</code> 快照，将 <code>error/warning</code> 自动提升至大盘顶部「需要关注」。</td>
+            <td><strong>定时任务</strong></td>
+            <td>启用任务中最近运行或窗口内处于 <code>failed | waiting</code> 或 <code>outcome === "blocked" | "failed"</code> 的记录。</td>
+            <td>所有 <code>completed + succeeded</code> 任务与未到点周任务全部过滤隐藏（仅计入顶部 <code>已静默过滤 N 项成功任务</code>）。</td>
           </tr>
           <tr>
-            <td><strong>每日质量巡检问题台账</strong></td>
-            <td><span class="tag tag-existing">后端现成 · 补双端 UI</span></td>
-            <td><code>backend/src/routes/diagnostics/quality-workflow.ts</code> 已完整实现 <code>ledger</code>、<code>coverage</code>、<code>latency-baselines</code> 与 <code>issues/:id/handoff</code>，前端/iOS 此前零展示。</td>
-            <td>大盘直接读取最新日报摘要、<code>open/awaiting_confirmation</code> 问题及存储告警；桌面/Web 支持一键交接新终端修复。</td>
+            <td><strong>随记采集与待办（Web 只读）</strong></td>
+            <td>近 7 日 <code>work-facts</code> 中 <code>coverage === "partial"</code> 缺报日、<code>browse/connections</code> 含报错或超 36h 未成功的连接、未连接随记提醒。</td>
+            <td><code>coverage === "complete"</code> 的正常日期、状态健康的浏览连接全部过滤不展示。</td>
           </tr>
           <tr>
-            <td><strong>ScreenJournal &amp; 资源/额度</strong></td>
-            <td><span class="tag tag-existing">直接复用</span></td>
-            <td><code>/api/screen-recording/status</code>、<code>/analysis/status</code>、<code>/api/device/resources</code>（24h 高负载事件）、<code>/api/codex-quota</code>、<code>/api/agy-quota</code>。</td>
-            <td>在 <code>GET /api/daily-overview</code> 按超时保护并发采集（未安装/不支持的平台如 Linux 自动标记 <code>unsupported/disabled</code>，不报错阻断）。</td>
+            <td><strong>质量巡检台账</strong></td>
+            <td><code>QualityLedger</code> 中 <code>status === "open" | "awaiting_confirmation"</code> 或存储 <code>storage_full</code>。</td>
+            <td><code>closed</code> 与常规观察无恶化项全部过滤；若该板块异常数为 0，<strong>整个板块容器直接隐藏</strong>。</td>
           </tr>
           <tr>
-            <td><strong>随记采集覆盖与自动待办</strong></td>
-            <td><span class="tag tag-existing">Web 端直连只读</span></td>
-            <td><code>frontend/src/services/suiji.ts</code>（<code>SuijiClient</code>）已登录随记；可调 <code>/api/suiji/v1/work-facts</code>、<code>/browse/connections</code>、<code>/records?tag=自动执行</code>。</td>
-            <td>Web/桌面在已登录随记时前端并发只读拉取并合入关注列表；未登录及 Runweave iOS 不伪造跨服务凭据，保留清晰降级说明。</td>
+            <td><strong>服务健康与额度</strong></td>
+            <td colspan="2">按评审意见<strong>整块移除</strong>，不在本页面重复建设。</td>
           </tr>
         </tbody>
       </table>
@@ -816,22 +655,23 @@
   <section id="code-touchpoints" class="doc-section">
     <h2>4. 真实代码改动范围预览</h2>
     <ul>
-      <li><strong>共享协议（<code>packages/shared/src/monitoring/daily-overview.ts</code>）</strong>：定义跨运行时纯 DTO <code>DailyOverviewResponse</code>、<code>DailyAttentionItem</code>、<code>DailyScheduledTaskItem</code>，并在 <code>packages/shared/package.json</code> 导出子路径。</li>
-      <li><strong>Backend 聚合层（<code>backend/src/daily-overview/service.ts</code> + <code>backend/src/routes/daily-overview.ts</code>）</strong>：只读聚合定时任务窗口统计、Runtime Status、Quality Workflow 台账、ScreenJournal、24h 高负载告警与额度摘要；不新增后台轮询或第二套状态机。</li>
-      <li><strong>Web / Electron（<code>frontend/src/pages/daily-overview-page.tsx</code> + <code>frontend/src/features/daily-overview/</code>）</strong>：注册独立路由 <code>/daily-overview</code>，接入 <code>isManagementPath</code>、<code>appNavigationItems</code> 侧栏、终端顶栏快捷入口与 <code>AppCommandCenter</code> 命令中心。</li>
-      <li><strong>原生 iOS（<code>packages/app-ios/Sources/RunweaveIOS/Contracts/DailyOverview.swift</code> + <code>Features/DailyOverview/DailyOverviewView.swift</code>）</strong>：在 <code>AppSession</code> 增加 <code>showingDailyOverview</code>，接入 <code>RootView.swift</code> 导航栈与 <code>HomeView.swift</code> 右上角更多菜单。</li>
+      <li><strong>共享协议（<code>packages/shared/src/monitoring/daily-overview.ts</code>）</strong>：定义纯异常导向 DTO <code>DailyOverviewResponse</code>（含 <code>aiAnalysis: DailyAiAnalysisSnapshot</code>、<code>abnormalTasks[]</code>、<code>openQualityIssues[]</code>、以及用于展示已巡检证明的 <code>filteredNormalCounts</code>）。</li>
+      <li><strong>Backend（<code>backend/src/daily-overview/</code> + <code>backend/src/routes/daily-overview.ts</code>）</strong>：
+        <ul>
+          <li><code>GET /api/daily-overview?windowHours=24|168</code>：返回已过滤掉正常项的异常列表、近 7 日聚合数字摘要（供 AI 分析）与最新持久化 <code>DailyAiAnalysisSnapshot</code>；</li>
+          <li><code>POST /api/daily-overview/analyze</code>：单飞触发只读模型分析（每日凌晨例行任务窗口结束后自动跑一次，也可页面手动触发），对比近 7 日基线落盘结构化软异常列表。</li>
+        </ul>
+      </li>
+      <li><strong>Web / Electron（<code>frontend/src/pages/daily-overview-page.tsx</code>）</strong>：路由 <code>/daily-overview</code>，任一子板块无异常时自动隐藏该子板块，全无异常时展示极简绿色空态。</li>
+      <li><strong>原生 iOS（<code>packages/app-ios/Sources/RunweaveIOS/Features/DailyOverview/</code>）</strong>：<code>HomeView</code> 更多菜单新增「每日大盘」，复用同一套零噪音纯异常卡片流。</li>
     </ul>
   </section>
 
   <section id="verification" class="doc-section">
-    <h2>5. 验收边界与下一步确认</h2>
-    <p>
-      当前文件为本地行为与视觉评审原型，已内联全部样式与交互脚本，不代表产品代码已实现。确认以下设计符合预期后，即可按配套实施计划（<code>docs/plans/2026-11-30-daily-ops-dashboard.md</code>）进入正式编码与双端真实验收：
-    </p>
+    <h2>5. 验收边界</h2>
     <ul>
-      <li><strong>路由与命名</strong>：统一命名为「每日大盘」（路由 <code>/daily-overview</code>，iOS 菜单项「每日大盘」）；</li>
-      <li><strong>异常置顶规则</strong>：零异常时折叠为单行绿色安心状态，有异常时置顶展开并提供直达动作（恢复终端 / 打开状态面板 / 交接质量问题 / 打开随记抽屉）；</li>
-      <li><strong>测试与验证</strong>：实施阶段配套 <code>pnpm --filter @runweave/shared typecheck</code>、<code>backend/frontend</code> 类型与 lint、<code>pnpm architecture:check</code>、<code>docs:check</code>，以及隔离 Dev Session 下的 Playwright 浏览器交互验收与共享模拟器池 <code>agent-device</code> 原生 iOS 验收。</li>
+      <li>所有模块统一遵循「只列异常、正常静默过滤、空板块自动隐藏」；</li>
+      <li>顶部保留一行已巡检基数小字（如已过滤多少项成功任务与正常连接），严格区分「检查过且全部正常」与「未采集/未连接」。</li>
     </ul>
     <p style="margin-top:14px; margin-bottom:0;"><a href="#goal">↑ 返回顶部</a></p>
   </section>
@@ -839,111 +679,12 @@
 
 <script>
   (function () {
-    var tasks = [
-      {
-        id: "t-doc",
-        time: "00:00",
-        name: "runweave 文档整理",
-        provider: "codex",
-        status: "completed",
-        outcome: "succeeded",
-        duration: "3m 18s",
-        ran24h: true,
-        summary: "已核对昨日 6 个提交，更新 runtime-status 与 terminal 文档并清理 1 份过期计划，PR #1131 已合并。",
-        detail: "计划时间 00:00 · 实际开始 00:00（延迟 0s）· 执行权限 full-access · 无需人工介入。"
-      },
-      {
-        id: "t-quality",
-        time: "01:00",
-        name: "每日质量巡检（quality-workflow）",
-        provider: "codex",
-        status: "completed",
-        outcome: "succeeded",
-        duration: "6m 42s",
-        ran24h: true,
-        summary: "增量审计 1,420 条阶段事件，台账推进至 rev 42；新增 1 项已定位问题 QW-1042，待确认是否修复。",
-        detail: "计划时间 01:00 · 台账租约已正常释放 · 可直接在大盘将 QW-1042 交接至新终端。"
-      },
-      {
-        id: "t-work",
-        time: "03:00",
-        name: "每日工作事实记录（本机＋飞书→随记）",
-        provider: "codex",
-        status: "completed",
-        outcome: "succeeded",
-        duration: "2m 50s",
-        ran24h: true,
-        summary: "已合并导入昨日 9 条工作事实（created 7, updated 2）；本机 screen 来源未启用记为 partial。",
-        detail: "随记 work_import_runs 回执已确认 · 对应日期 2026-11-29。"
-      },
-      {
-        id: "t-browse",
-        time: "03:15",
-        name: "每日浏览同步与阅读回顾（知乎＋App 使用时长＋YouTube）",
-        provider: "codex",
-        status: "waiting",
-        outcome: "blocked",
-        duration: "4m 12s",
-        ran24h: true,
-        summary: "知乎（14 条）与 App 使用时长同步成功；YouTube 会话登录态失效导致阅读回顾阶段受阻。",
-        detail: "结构化恢复建议：needs-input / auth · 可一键恢复原会话终端重新完成浏览器协助后继续。"
-      },
-      {
-        id: "t-autotodo",
-        time: "03:30",
-        name: "随记自动执行待办派发（凌晨）",
-        provider: "agy",
-        status: "completed",
-        outcome: "succeeded",
-        duration: "41s",
-        ran24h: true,
-        summary: "扫描 open『自动执行』待办 4 条：跳过已有跟进 2 条，成功派发 2 条至独立 tmux 终端。",
-        detail: "纯派发器模式已按约结束 · 2 个 Worker 终端已完成跟进回写，等待你在随记确认完成。"
-      },
-      {
-        id: "t-weekly-report",
-        time: "周五 04:30",
-        name: "每周工作周报（过去7天→随记工作）",
-        provider: "codex",
-        status: "completed",
-        outcome: "succeeded",
-        duration: "5m 04s",
-        ran24h: false,
-        summary: "最近运行（11-27）：已发布周期 11-20～11-26 工作周报并回读校验通过。",
-        detail: "下次计划运行：本周五 04:30（Asia/Shanghai）。"
-      },
-      {
-        id: "t-radar",
-        time: "周一 10:01",
-        name: "研发效能雷达",
-        provider: "codex",
-        status: "completed",
-        outcome: "succeeded",
-        duration: "4m 19s",
-        ran24h: true,
-        summary: "今日 10:01 已完成本周研发效能统计汇总。",
-        detail: "计划时间周一 10:01 · 状态正常。"
-      }
-    ];
-
-    var capabilities = [
-      { name: "Backend 节点", state: "healthy" },
-      { name: "App Server", state: "healthy" },
-      { name: "Terminal 运行时", state: "healthy" },
-      { name: "Desktop / CDP", state: "healthy" },
-      { name: "飞书 Bridge", state: "healthy" },
-      { name: "RemoteDesk Host", state: "healthy" },
-      { name: "Agent 工具链", state: "healthy" },
-      { name: "后台存储与进化", state: "healthy" },
-      { name: "Research MCP", state: "unhealthy" }
-    ];
-
     var state = {
       surface: "desktop",
       scene: "attention",
-      taskFilter: "all",
       windowRange: "24h",
-      expandedTaskIds: {}
+      expandedTaskIds: {},
+      aiRecomputedAt: null
     };
 
     function setFeedback(msg) {
@@ -951,245 +692,6 @@
       var i = document.getElementById("ios-feedback");
       if (d) d.textContent = "交互预览反馈：" + msg;
       if (i) i.textContent = "交互预览反馈：" + msg;
-    }
-
-    function getAttentionItems() {
-      if (state.scene === "clean") return [];
-      var list = [
-        {
-          level: "critical",
-          badge: "服务异常 · Error",
-          title: "Research MCP 隧道未就绪（research-mcp.tunnel）",
-          desc: "隧道尚未就绪或控制面轮询失败（本机实测状态），影响外部云端调查调用。",
-          primaryAction: "打开运行状态面板",
-          secondaryAction: "查看诊断命令",
-          iosVisible: true
-        },
-        {
-          level: "warning",
-          badge: "定时任务 · 受阻",
-          title: "03:15 每日浏览同步与阅读回顾（outcome: blocked）",
-          desc: "知乎与 App 时长已入库，YouTube 会话过期需重新验证后继续。",
-          primaryAction: "恢复到终端处理",
-          secondaryAction: "查看运行详情",
-          iosVisible: true
-        },
-        {
-          level: "warning",
-          badge: "质量巡检 · 新定位",
-          title: "QW-1042 弱网切前台偶发 terminal_send 阶段超时",
-          desc: "今日 01:00 质量巡检自动归因（located，涉及 6 条证据），尚未提交修复 PR。",
-          primaryAction: "交接新终端修复",
-          secondaryAction: "查看台账证据",
-          iosVisible: true
-        }
-      ];
-      if (state.scene !== "no-suiji") {
-        list.push({
-          level: "warning",
-          badge: "随记采集 · 关注",
-          title: "昨日工作事实覆盖为 partial，且有 2 条『自动执行』待办已跟进待确认",
-          desc: "来自已登录随记只读摘要：11-29 缺 screen 来源回执；凌晨自治任务已回写跟进但按约未标完成。",
-          primaryAction: "打开随记抽屉核对",
-          secondaryAction: null,
-          iosVisible: false
-        });
-      }
-      return list;
-    }
-
-    function renderAttention() {
-      var items = getAttentionItems();
-      var desktopBox = document.getElementById("desktop-attn-container");
-      var iosBox = document.getElementById("ios-attn-list");
-      var sidebarCount = document.getElementById("sidebar-attn-count");
-      var kpiCard = document.getElementById("kpi-attn-card");
-      var kpiVal = document.getElementById("kpi-attn-val");
-      var kpiFoot = document.getElementById("kpi-attn-foot");
-      var iosPill = document.getElementById("ios-attn-pill");
-
-      if (items.length === 0) {
-        sidebarCount.style.display = "none";
-        kpiCard.className = "kpi-card healthy";
-        kpiVal.textContent = "0 项异常";
-        kpiFoot.textContent = "所有定时任务、服务能力域与随记采集均正常";
-        desktopBox.innerHTML = '<div class="all-clear-banner">今日一切正常：7 个定时任务、9 大服务能力域、质量巡检与随记采集均无待处理异常。</div>';
-        iosBox.innerHTML = '<div class="all-clear-banner">今日一切正常，无需人工介入。</div>';
-        iosPill.className = "badge badge-ok";
-        iosPill.textContent = "全部正常";
-        return;
-      }
-
-      sidebarCount.style.display = "inline-block";
-      sidebarCount.textContent = String(items.length);
-      kpiCard.className = "kpi-card alert";
-      kpiVal.textContent = items.length + " 项待处理";
-      kpiFoot.textContent = state.scene === "no-suiji"
-        ? "1 服务异常 · 1 任务受阻 · 1 质量问题（随记未登录）"
-        : "1 服务异常 · 1 任务受阻 · 1 质量问题 · 1 随记关注";
-
-      desktopBox.innerHTML = items.map(function (it) {
-        var bCls = it.level === "critical" ? "badge-err" : "badge-warn";
-        var secBtn = it.secondaryAction
-          ? '<button type="button" class="rw-pill" data-action="' + it.secondaryAction + '：' + it.title + '">' + it.secondaryAction + '</button>'
-          : '';
-        return (
-          '<div class="attn-item ' + it.level + '">' +
-            '<div class="attn-body">' +
-              '<div class="attn-head"><span class="badge ' + bCls + '">' + it.badge + '</span><span class="attn-title">' + it.title + '</span></div>' +
-              '<div class="attn-desc">' + it.desc + '</div>' +
-            '</div>' +
-            '<div class="attn-actions">' +
-              '<button type="button" class="rw-action-btn primary" data-action="' + it.primaryAction + '：' + it.title + '">' + it.primaryAction + '</button>' +
-              secBtn +
-            '</div>' +
-          '</div>'
-        );
-      }).join("");
-
-      var iosItems = items.filter(function (it) { return it.iosVisible; });
-      iosPill.className = "badge badge-err";
-      iosPill.textContent = iosItems.length + " 项需关注";
-      iosBox.innerHTML = iosItems.map(function (it) {
-        var bCls = it.level === "critical" ? "badge-err" : "badge-warn";
-        return (
-          '<div class="attn-item ' + it.level + '">' +
-            '<div class="attn-body">' +
-              '<div class="attn-head"><span class="badge ' + bCls + '">' + it.badge + '</span></div>' +
-              '<div class="attn-title" style="margin-bottom:4px;">' + it.title + '</div>' +
-              '<div class="attn-desc">' + it.desc + '</div>' +
-              '<div style="margin-top:8px;"><button type="button" class="rw-action-btn primary" data-action="[iOS] ' + it.primaryAction + '">' + it.primaryAction + '</button></div>' +
-            '</div>' +
-          '</div>'
-        );
-      }).join("");
-    }
-
-    function renderTasks() {
-      var list = tasks.map(function (t) {
-        if (state.scene === "clean" && t.id === "t-browse") {
-          return Object.assign({}, t, {
-            status: "completed",
-            outcome: "succeeded",
-            summary: "知乎（14 条）、YouTube（8 条）与 App 使用时长卡片全部同步并生成阅读回顾。"
-          });
-        }
-        return t;
-      });
-
-      var filtered = list.filter(function (t) {
-        if (state.taskFilter === "abnormal") return t.outcome !== "succeeded";
-        if (state.taskFilter === "ran") return t.ran24h;
-        return true;
-      });
-
-      var taskVal = document.getElementById("kpi-task-val");
-      var iosTaskStat = document.getElementById("ios-task-stat");
-      if (state.scene === "clean") {
-        taskVal.textContent = "5 成功 · 0 异常";
-        iosTaskStat.textContent = "5 成功 · 0 异常";
-      } else {
-        taskVal.textContent = "4 成功 · 1 受阻";
-        iosTaskStat.textContent = "4 成功 · 1 受阻";
-      }
-
-      var container = document.getElementById("desktop-task-list");
-      if (filtered.length === 0) {
-        container.innerHTML = '<div class="rw-sub" style="padding:10px 4px;">当前筛选条件下无匹配定时任务。</div>';
-      } else {
-        container.innerHTML = filtered.map(function (t) {
-          var ok = t.outcome === "succeeded";
-          var bCls = ok ? "badge-ok" : "badge-warn";
-          var bText = ok ? "成功" : "受阻待处理";
-          var exp = state.expandedTaskIds[t.id] ? " expanded" : "";
-          return (
-            '<div class="task-row' + exp + '" data-task-id="' + t.id + '">' +
-              '<div class="task-row-main">' +
-                '<div class="task-meta">' +
-                  '<span class="task-time">' + t.time + '</span>' +
-                  '<span class="task-name">' + t.name + '</span>' +
-                  '<span class="badge badge-neutral">' + t.provider + '</span>' +
-                  '<span class="badge ' + bCls + '">' + bText + '</span>' +
-                '</div>' +
-                '<div class="attn-actions">' +
-                  '<span class="rw-sub" style="margin:0;">耗时 ' + t.duration + '</span>' +
-                  '<button type="button" class="rw-pill" data-toggle-task="' + t.id + '">' + (exp ? "收起" : "详情") + '</button>' +
-                  '<button type="button" class="rw-pill" data-action="跳转 /scheduled-tasks/' + t.id + ' 查看完整运行输出">打开任务</button>' +
-                '</div>' +
-              '</div>' +
-              '<div class="task-summary">' + t.summary + '</div>' +
-              '<div class="task-detail-drawer">' + t.detail + '</div>' +
-            '</div>'
-          );
-        }).join("");
-      }
-
-      var iosList = document.getElementById("ios-task-list");
-      iosList.innerHTML = list.slice(0, 5).map(function (t) {
-        var ok = t.outcome === "succeeded";
-        return (
-          '<div class="task-row">' +
-            '<div class="task-row-main">' +
-              '<span class="task-time">' + t.time + '</span>' +
-              '<span class="badge ' + (ok ? "badge-ok" : "badge-warn") + '">' + (ok ? "成功" : "受阻") + '</span>' +
-            '</div>' +
-            '<div class="task-name" style="margin-top:4px;">' + t.name + '</div>' +
-            '<div class="task-summary">' + t.summary + '</div>' +
-          '</div>'
-        );
-      }).join("");
-    }
-
-    function renderCapabilitiesAndSuiji() {
-      var capGrid = document.getElementById("desktop-cap-grid");
-      var svcVal = document.getElementById("kpi-svc-val");
-      var iosSvcStat = document.getElementById("ios-svc-stat");
-      var clean = state.scene === "clean";
-      svcVal.textContent = clean ? "9 / 9 能力正常" : "8 / 9 能力正常";
-      iosSvcStat.textContent = clean ? "9/9 正常 · 0 问题" : "8/9 正常 · 1 问题";
-
-      capGrid.innerHTML = capabilities.map(function (c) {
-        var healthy = clean || c.state === "healthy";
-        return (
-          '<div class="cap-chip">' +
-            '<span>' + c.name + '</span>' +
-            '<span class="badge ' + (healthy ? "badge-ok" : "badge-err") + '">' + (healthy ? "正常" : "异常") + '</span>' +
-          '</div>'
-        );
-      }).join("");
-
-      var suijiBox = document.getElementById("desktop-suiji-card");
-      var qualVal = document.getElementById("kpi-qual-val");
-      var qualFoot = document.getElementById("kpi-qual-foot");
-
-      if (state.scene === "no-suiji") {
-        qualVal.textContent = "1 未闭环 · 随记未连接";
-        qualFoot.textContent = "01:00 巡检已完成 · 登录随记后可展示跨天覆盖";
-        suijiBox.innerHTML =
-          '<strong style="color:#f8fafc; font-size:15px;">随记采集覆盖（未登录随记账户）</strong>' +
-          '<p class="rw-sub" style="margin:6px 0 10px;">当前浏览器尚未登录随记账户；本机随记定时任务成败已在上方展示。登录后可在此合并近 7 天工作事实覆盖与浏览连接状态。</p>' +
-          '<button type="button" class="rw-pill" data-action="导航至 /settings/suiji 登录随记账户">前往设置连接随记</button>';
-        return;
-      }
-
-      qualVal.textContent = clean ? "0 未闭环 · 7/7 完整" : "1 未闭环 · 6/7 完整";
-      qualFoot.textContent = "01:00 巡检已完成 · 知乎/YouTube/App时长已接入";
-      suijiBox.innerHTML =
-        '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">' +
-          '<strong style="color:#f8fafc; font-size:15px;">随记每日采集与自治待办（只读摘要）</strong>' +
-          '<button type="button" class="rw-pill" data-action="呼出右侧 SuijiDrawer 查看详细记录">打开随记抽屉</button>' +
-        '</div>' +
-        '<div class="coverage-strip">' +
-          '<span class="cov-day ok">11-24 完整</span>' +
-          '<span class="cov-day ok">11-25 完整</span>' +
-          '<span class="cov-day ok">11-26 完整</span>' +
-          '<span class="cov-day ok">11-27 完整</span>' +
-          '<span class="cov-day ok">11-28 完整</span>' +
-          '<span class="cov-day ' + (clean ? 'ok' : 'partial') + '">11-29 ' + (clean ? '完整' : 'Partial') + '</span>' +
-          '<span class="cov-day ok">11-30 进行中</span>' +
-        '</div>' +
-        '<div class="rw-sub">浏览连接：知乎（03:16 成功）· App时长（03:17 成功）· YouTube（' + (clean ? '03:18 成功' : '03:17 鉴权受阻') + '）</div>' +
-        '<div class="rw-sub" style="margin-top:4px;">自动执行待办：待夜间派发 0 条 · 已回写跟进待人工确认 ' + (clean ? '0' : '2') + ' 条</div>';
     }
 
     function renderAll() {
@@ -1202,80 +704,257 @@
       document.getElementById("scene-clean").setAttribute("aria-pressed", String(state.scene === "clean"));
       document.getElementById("scene-no-suiji").setAttribute("aria-pressed", String(state.scene === "no-suiji"));
 
-      var subtitle = document.getElementById("desktop-subtitle");
-      subtitle.textContent = "当前电脑：MacBook Pro (local) · 统计窗口：" + (state.windowRange === "24h" ? "过去 24 小时" : "过去 7 天") + " · 更新于 23:15";
+      var winLabel = state.windowRange === "24h" ? "过去 24 小时" : "过去 7 天";
+      var aiTime = state.aiRecomputedAt ? ("AI 手动重算 " + state.aiRecomputedAt) : "AI 最近巡检 04:02";
+      document.getElementById("desktop-subtitle").textContent = "当前电脑：MacBook Pro (local) · " + winLabel + " · " + aiTime;
+      document.getElementById("ai-time-badge").textContent = aiTime;
 
-      renderAttention();
-      renderTasks();
-      renderCapabilitiesAndSuiji();
+      var hero = document.getElementById("desktop-hero");
+      var heroTitle = document.getElementById("desktop-hero-title");
+      var heroProof = document.getElementById("desktop-hero-proof");
+      var desktopBody = document.getElementById("desktop-exception-body");
+      var sidebarCount = document.getElementById("sidebar-attn-count");
+      var iosHero = document.getElementById("ios-hero-card");
+      var iosBody = document.getElementById("ios-exception-body");
+
+      if (state.scene === "clean") {
+        sidebarCount.style.display = "none";
+        hero.className = "status-hero clean";
+        heroTitle.textContent = "今日无异常需要处理";
+        heroProof.textContent = "已巡检并静默过滤：5 项成功定时任务 · 7 天完整随记工作覆盖 · 3 路正常浏览采集连接 · 18 项已闭环质量记录";
+        desktopBody.innerHTML =
+          '<div class="zero-state-box">' +
+            '<strong>全部指标与任务运行正常</strong>' +
+            '<p style="margin:0; font-size:15px;">AI 已自动比对过去 7 天采集条数、任务耗时与客户端延迟基线，未发现显式报错或静默数据异动；所有正常流水项均已按规则隐藏。</p>' +
+          '</div>';
+
+        iosHero.innerHTML =
+          '<div style="display:flex; justify-content:space-between; align-items:center;">' +
+            '<strong style="color:#a7f3d0; font-size:16px;">今日无异常</strong>' +
+            '<span class="badge badge-ok">全部正常</span>' +
+          '</div>' +
+          '<div class="rw-sub" style="margin-top:6px;">已静默过滤 5 项成功定时任务与正常质量基线；AI 比对近 7 日趋势无异动。</div>';
+        iosBody.innerHTML = "";
+        return;
+      }
+
+      var noSuiji = state.scene === "no-suiji";
+      var totalCount = noSuiji ? 4 : 5;
+      sidebarCount.style.display = "inline-block";
+      sidebarCount.textContent = String(totalCount);
+      hero.className = "status-hero";
+      heroTitle.textContent = "当前共 " + totalCount + " 项异常需要关注";
+      heroProof.textContent = noSuiji
+        ? "已静默过滤正常项：4 项成功定时任务 · 18 项已闭环质量记录（随记账户未连接）"
+        : "已静默过滤正常项：4 项成功定时任务 · 6 天完整工作覆盖 · 2 路正常采集连接（知乎/App时长） · 18 项已闭环质量记录";
+
+      /* 1. AI Soft Anomalies Block */
+      var aiCards = [];
+      if (!noSuiji) {
+        aiCards.push(
+          '<div class="attn-item ai-anomaly">' +
+            '<div class="attn-body">' +
+              '<div class="attn-head"><span class="badge badge-ai">AI 数据异常 · 数量骤降</span><span class="attn-title">知乎每日采集入库量较近 7 日均值骤降 82%（今日 2 条 vs 均值 11.4 条）</span></div>' +
+              '<div class="attn-desc">03:15 任务中知乎子阶段返回状态为 succeeded，但入库量异常偏低，且同批次 YouTube 登录态失效，疑似浏览器会话或页面结构异常。</div>' +
+              '<div class="attn-evidence">基线对比：11-23～11-29 日均 11.4 条 → 今日仅 2 条</div>' +
+            '</div>' +
+            '<div class="attn-actions">' +
+              '<button type="button" class="rw-action-btn primary" data-action="打开随记抽屉核对知乎采集记录">打开随记核对</button>' +
+            '</div>' +
+          '</div>'
+        );
+      }
+      aiCards.push(
+        '<div class="attn-item ai-anomaly">' +
+          '<div class="attn-body">' +
+            '<div class="attn-head"><span class="badge badge-ai">AI 趋势异常 · 延迟抬升</span><span class="attn-title">移动端 terminal_send P90 耗时较 7 日基线上升 2.4x（210ms → 508ms）</span></div>' +
+            '<div class="attn-desc">01:00 质量巡检任务本身执行成功，但埋点分布显示昨晚弱网恢复阶段超时显著增多，与下方新定位问题 QW-1042 相互印证。</div>' +
+            '<div class="attn-evidence">基线对比：近 7 日 P90=210ms（312 次） → 近 24h P90=508ms（46 次）</div>' +
+          '</div>' +
+          '<div class="attn-actions">' +
+            '<button type="button" class="rw-action-btn primary" data-action="定位到 QW-1042 并发起新终端修复交接">关联交接修复</button>' +
+          '</div>' +
+        '</div>'
+      );
+
+      var aiBlockHtml =
+        '<div class="ui-block ai-block" id="desktop-ai-section">' +
+          '<div class="ui-block-head">' +
+            '<div class="ui-block-title"><span>AI 自动识别的数据异常</span><span class="badge badge-ai">' + aiCards.length + ' 项软异常</span></div>' +
+            '<span class="rw-sub" style="margin:0;">正常波动指标已隐藏</span>' +
+          '</div>' +
+          '<div class="ai-summary-lead">' +
+            (noSuiji
+              ? "AI 综合研判：凌晨 03:15 浏览同步受阻需人工刷新登录态；本机近 7 日基线对比仅发现客户端发送延迟漂移 1 项软异常，其余任务耗时正常。"
+              : "AI 综合研判：今日异常集中在两条链路——① 桌面浏览器会话过期同时导致 YouTube 同步受阻与知乎采集条数骤降；② 移动端弱网切前台发送延迟抬升（对应 QW-1042）。其余 4 项定时任务产出正常已隐藏。") +
+          '</div>' +
+          '<div class="attn-list">' + aiCards.join("") + '</div>' +
+        '</div>';
+
+      /* 2. Failed / Blocked Scheduled Tasks Block */
+      var exp = state.expandedTaskIds["t-browse"] ? " expanded" : "";
+      var taskBlockHtml =
+        '<div class="ui-block" id="desktop-tasks-section">' +
+          '<div class="ui-block-head">' +
+            '<div class="ui-block-title"><span>失败与受阻定时任务</span><span class="badge badge-warn">1 项受阻</span></div>' +
+            '<span class="rw-sub" style="margin:0;">已过滤隐藏 4 项成功任务</span>' +
+          '</div>' +
+          '<div class="attn-list">' +
+            '<div class="attn-item warning' + exp + '" data-task-id="t-browse">' +
+              '<div class="attn-body">' +
+                '<div class="attn-head"><span class="badge badge-warn">03:15 · 受阻 (blocked)</span><span class="attn-title">每日浏览同步与阅读回顾（知乎＋App 使用时长＋YouTube）</span><span class="badge badge-neutral">codex</span></div>' +
+                '<div class="attn-desc">YouTube 会话 Cookie 失效导致阅读回顾阶段进入 waiting(needs-input)，耗时 4m 12s。</div>' +
+              '</div>' +
+              '<div class="attn-actions">' +
+                '<button type="button" class="rw-action-btn primary" data-action="恢复原会话到普通终端继续处理">恢复到终端处理</button>' +
+                '<button type="button" class="rw-pill" data-toggle-task="t-browse">' + (exp ? "收起详情" : "运行详情") + '</button>' +
+              '</div>' +
+              '<div class="task-detail-drawer">计划时间 03:15 · 原执行上下文与 thread 已保留，恢复终端完成浏览器验证后可直接继续当次运行。</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+
+      /* 3. Other Unresolved Anomalies (Suiji Gaps + Open Quality Issues ONLY) */
+      var otherItems = [];
+      if (noSuiji) {
+        otherItems.push(
+          '<div class="attn-item">' +
+            '<div class="attn-body">' +
+              '<div class="attn-head"><span class="badge badge-neutral">随记未连接</span><span class="attn-title">尚未登录随记账户，暂未检查跨天覆盖缺报与采集断连</span></div>' +
+              '<div class="attn-desc">连接后将仅在此列出 coverage=partial 的缺报日与报错采集源（完整日期自动隐藏）。</div>' +
+            '</div>' +
+            '<div class="attn-actions">' +
+              '<button type="button" class="rw-pill" data-action="前往 /settings/suiji 登录随记账户">前往连接随记</button>' +
+            '</div>' +
+          '</div>'
+        );
+      } else {
+        otherItems.push(
+          '<div class="attn-item warning">' +
+            '<div class="attn-body">' +
+              '<div class="attn-head"><span class="badge badge-warn">随记覆盖缺报</span><span class="attn-title">2026-11-29 工作事实覆盖为 Partial（缺少本机 screen 来源回执）</span></div>' +
+              '<div class="attn-desc">其余 6 天均为完整覆盖并已自动隐藏；此外随记有 2 条『自动执行』待办已回写跟进待确认完成。</div>' +
+            '</div>' +
+            '<div class="attn-actions">' +
+              '<button type="button" class="rw-pill" data-action="打开随记抽屉查看 11-29 缺报与待确认待办">打开随记抽屉</button>' +
+            '</div>' +
+          '</div>'
+        );
+      }
+      otherItems.push(
+        '<div class="attn-item warning">' +
+          '<div class="attn-body">' +
+            '<div class="attn-head"><span class="badge badge-warn">质量巡检 · Open</span><span class="attn-title">QW-1042 弱网切前台偶发 terminal_send 阶段超时</span></div>' +
+            '<div class="attn-desc">今日 01:00 质量巡检定位（located，6 条证据），尚未提交修复 PR（其余 18 条已关闭记录已隐藏）。</div>' +
+          '</div>' +
+          '<div class="attn-actions">' +
+            '<button type="button" class="rw-action-btn primary" data-action="调用 POST /api/quality-workflow/issues/QW-1042/handoff 交接新终端修复">交接新终端修复</button>' +
+          '</div>' +
+        '</div>'
+      );
+
+      var otherBlockHtml =
+        '<div class="ui-block" id="desktop-other-anomalies">' +
+          '<div class="ui-block-head">' +
+            '<div class="ui-block-title"><span>采集缺报与未闭环质量异常</span><span class="badge badge-warn">' + otherItems.length + ' 项待处理</span></div>' +
+            '<span class="rw-sub" style="margin:0;">正常日期与已关闭问题已隐藏</span>' +
+          '</div>' +
+          '<div class="attn-list">' + otherItems.join("") + '</div>' +
+        '</div>';
+
+      desktopBody.innerHTML = aiBlockHtml + taskBlockHtml + otherBlockHtml;
+
+      /* iOS Pure Exception Cards */
+      iosHero.innerHTML =
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">' +
+          '<strong style="font-size:15px; color:#f8fafc;">共 3 项本机异常待关注</strong>' +
+          '<button type="button" class="rw-pill" id="ios-rerun-ai" style="padding:4px 9px; font-size:12px;">重算 AI</button>' +
+        '</div>' +
+        '<div class="rw-sub" style="margin-top:5px;">已隐藏 4 项成功定时任务与 18 项已闭环质量记录</div>';
+
+      iosBody.innerHTML =
+        '<div class="ios-card ai-card">' +
+          '<div style="font-weight:700; font-size:14px; color:#ddd6fe; margin-bottom:6px;">AI 识别数据异常（1）</div>' +
+          '<div style="font-size:14px; color:#f8fafc; font-weight:600;">移动端 terminal_send P90 耗时上升 2.4x</div>' +
+          '<div class="rw-sub" style="margin-top:4px;">近 7 日基线 210ms → 近 24h 508ms，与 QW-1042 同源。</div>' +
+        '</div>' +
+        '<div class="ios-card">' +
+          '<div style="font-weight:700; font-size:14px; color:#fde68a; margin-bottom:6px;">失败与受阻任务（1）</div>' +
+          '<div style="font-size:14px; color:#f8fafc; font-weight:600;">03:15 每日浏览同步与阅读回顾</div>' +
+          '<div class="rw-sub" style="margin-top:4px;">YouTube 登录态失效受阻（4 项成功任务已隐藏）。</div>' +
+          '<div style="margin-top:8px;"><button type="button" class="rw-action-btn primary" data-action="[iOS] 打开定时任务处理">打开定时任务处理</button></div>' +
+        '</div>' +
+        '<div class="ios-card">' +
+          '<div style="font-weight:700; font-size:14px; color:#fde68a; margin-bottom:6px;">未闭环质量异常（1）</div>' +
+          '<div style="font-size:14px; color:#f8fafc; font-weight:600;">QW-1042 弱网切前台偶发发送超时</div>' +
+          '<div style="margin-top:8px;"><button type="button" class="rw-pill" data-action="[iOS] 查看问题证据">查看问题证据</button></div>' +
+        '</div>';
+
+      var iosRerun = document.getElementById("ios-rerun-ai");
+      if (iosRerun) iosRerun.addEventListener("click", triggerRerunAi);
     }
 
+    function triggerRerunAi() {
+      var now = new Date();
+      var hh = String(now.getHours()).padStart(2, "0");
+      var mm = String(now.getMinutes()).padStart(2, "0");
+      state.aiRecomputedAt = hh + ":" + mm;
+      renderAll();
+      setFeedback("已触发 POST /api/daily-overview/analyze 重新对比近 7 日基线并仅提取异常项");
+    }
+
+    document.getElementById("btn-rerun-ai").addEventListener("click", triggerRerunAi);
     document.getElementById("switch-desktop").addEventListener("click", function () {
       state.surface = "desktop";
       renderAll();
-      setFeedback("已切换至桌面 / Web 全屏独立页（/daily-overview）视图");
+      setFeedback("已切换至桌面 / Web 全屏页视图");
     });
     document.getElementById("switch-ios").addEventListener("click", function () {
       state.surface = "ios";
       renderAll();
-      setFeedback("已切换至手机 Runweave iOS 原生页（DailyOverviewView）视图");
+      setFeedback("已切换至手机 Runweave iOS 页视图");
     });
     document.getElementById("scene-attention").addEventListener("click", function () {
       state.scene = "attention";
       renderAll();
-      setFeedback("已切换演示场景：存在 4 项跨源异常置顶待处理");
+      setFeedback("已切换演示场景：全模块仅列异常项（正常项全部静默过滤）");
     });
     document.getElementById("scene-clean").addEventListener("click", function () {
       state.scene = "clean";
       renderAll();
-      setFeedback("已切换演示场景：今日所有任务、服务与采集全部正常（异常区自动折叠为安心横条）");
+      setFeedback("已切换演示场景：今日无任何异常，所有子列表自动收起为极简安心态");
     });
     document.getElementById("scene-no-suiji").addEventListener("click", function () {
       state.scene = "no-suiji";
       renderAll();
-      setFeedback("已切换演示场景：未登录随记账户时的安全降级展示");
+      setFeedback("已切换演示场景：未连接随记时的纯异常视图");
     });
 
     document.addEventListener("click", function (ev) {
       var target = ev.target;
       if (!(target instanceof HTMLElement)) return;
 
-      var filter = target.getAttribute("data-filter");
-      if (filter) {
-        state.taskFilter = filter;
-        var buttons = document.querySelectorAll("#task-filters [data-filter]");
-        buttons.forEach(function (b) {
-          b.classList.toggle("selected", b.getAttribute("data-filter") === filter);
-        });
-        renderTasks();
-        setFeedback("已筛选定时任务列表：" + target.textContent);
-        return;
-      }
-
       var win = target.getAttribute("data-window");
       if (win) {
         state.windowRange = win;
-        var wBtns = document.querySelectorAll("[data-window]");
-        wBtns.forEach(function (b) {
+        document.querySelectorAll("[data-window]").forEach(function (b) {
           b.classList.toggle("selected", b.getAttribute("data-window") === win);
         });
         renderAll();
-        setFeedback("已切换统计时间窗口：" + target.textContent);
+        setFeedback("已切换统计窗口：" + target.textContent);
         return;
       }
 
       var toggleId = target.getAttribute("data-toggle-task");
       if (toggleId) {
         state.expandedTaskIds[toggleId] = !state.expandedTaskIds[toggleId];
-        renderTasks();
-        setFeedback((state.expandedTaskIds[toggleId] ? "已展开" : "已收起") + "定时任务运行摘要详情");
+        renderAll();
+        setFeedback((state.expandedTaskIds[toggleId] ? "已展开" : "已收起") + "受阻任务详情");
         return;
       }
 
       var action = target.getAttribute("data-action");
-      if (action) {
-        setFeedback(action);
-      }
+      if (action) setFeedback(action);
     });
 
     renderAll();

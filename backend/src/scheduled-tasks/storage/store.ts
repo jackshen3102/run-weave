@@ -12,6 +12,7 @@ import type {
   ScheduledTerminalBinding,
 } from "@runweave/shared/scheduled-tasks";
 import type {
+  ScheduledDailyOverviewRunsResult,
   ScheduledOutputChunk,
   ScheduledTaskWorkerRequest,
   ScheduledTaskWorkerResponse,
@@ -329,6 +330,13 @@ export class ScheduledTaskStore {
   }
   putBinding(runId: string, binding: ScheduledTerminalBinding) {
     return this.request<ScheduledRun>({ op: "put-binding", runId, binding });
+  }
+  dailyOverviewRuns(windowSince: string, baselineSince: string) {
+    return this.request<ScheduledDailyOverviewRunsResult>({
+      op: "daily-overview-runs",
+      windowSince,
+      baselineSince,
+    });
   }
 
   dispose(): Promise<void> {

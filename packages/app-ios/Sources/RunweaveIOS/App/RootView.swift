@@ -25,7 +25,7 @@ public struct RootView: View {
         if session.checking {
           ProgressView("正在连接…")
         } else if session.authenticated {
-          HomeView(session: session)
+          HomeView(session: session, manageConnections: { managingConnections = true })
         } else {
           LoginView(session: session, store: connections, manageConnections: { managingConnections = true })
         }

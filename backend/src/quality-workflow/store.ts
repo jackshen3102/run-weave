@@ -7,10 +7,23 @@ import type { LogCheckpoint } from "./database";
 export class QualityStoreError extends Error {
   constructor(readonly status: number, readonly code: string, readonly details?: unknown) { super(code); }
 }
+export interface QualityLatencyWindowSlice {
+  count: number;
+  p50Ms: number;
+  p90Ms: number;
+  maxMs: number;
+}
+export interface QualityLatencyWindowComparisonItem {
+  client: "desktop" | "web" | "ios";
+  action: "terminal_send" | "connection_recover";
+  recent24h: QualityLatencyWindowSlice | null;
+  priorBaseline: QualityLatencyWindowSlice | null;
+}
 export type QualityCommand =
   | { op: "ingest"; batch: QualityBatch; projects: Record<string, string | null>; checkpoint?: LogCheckpoint }
   | { op: "events"; cursor?: string; limit: number } | { op: "coverage" } | { op: "ledger"; issueId?: string }
-  | { op: "latencyBaselines" } | { op: "eventsByIds"; ids: number[] }
+  | { op: "latencyBaselines" } | { op: "latencyWindowComparison"; recentSinceIso: string; baselineSinceIso: string }
+  | { op: "eventsByIds"; ids: number[] }
   | { op: "resolveKnownTerminals"; ids: string[] }
   | { op: "context"; request: QualityContextRequest }
   | { op: "commit"; request: QualityLedgerCommit } | { op: "offsets" } | { op: "close" } | { op: "ready" };
@@ -52,6 +65,9 @@ export class QualityStore {
   coverage() { return this.request<QualityCoverage>({ op: "coverage" }); }
   ledger(issueId?: string) { return this.request<QualityLedger>({ op: "ledger", issueId }); }
   latencyBaselines() { return this.request<QualityLatencyBaselinesResponse>({ op: "latencyBaselines" }); }
+  latencyWindowComparison(recentSinceIso: string, baselineSinceIso: string) {
+    return this.request<QualityLatencyWindowComparisonItem[]>({ op: "latencyWindowComparison", recentSinceIso, baselineSinceIso });
+  }
   eventsByIds(ids: number[]) { return this.request<{ events: QualityEvidence[]; expiredCount: number }>({ op: "eventsByIds", ids }); }
   resolveKnownTerminals(ids: string[]) { return this.request<Record<string, string | null>>({ op: "resolveKnownTerminals", ids }); }
   commit(request: QualityLedgerCommit) { return this.request<{ revision: number; replayed: boolean }>({ op: "commit", request }); }

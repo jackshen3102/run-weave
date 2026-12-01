@@ -286,6 +286,40 @@ export class QualityDatabase {
       return { schemaVersion: 1 as const, backendId: this.backendId, buckets };
     })();
   }
+  latencyWindowComparison(recentSinceIso: string, baselineSinceIso: string) {
+    return this.db.transaction(() => {
+      const rows = this.db.prepare(
+        `SELECT client, action, elapsedMs, at FROM operation_durations WHERE at >= ? ORDER BY elapsedMs ASC`,
+      ).all(baselineSinceIso) as { client: "desktop" | "web" | "ios"; action: "terminal_send" | "connection_recover"; elapsedMs: number; at: string }[];
+      const grouped = new Map<string, { client: "desktop" | "web" | "ios"; action: "terminal_send" | "connection_recover"; recent: number[]; baseline: number[] }>();
+      for (const row of rows) {
+        const key = `${row.client}|${row.action}`;
+        let item = grouped.get(key);
+        if (!item) {
+          item = { client: row.client, action: row.action, recent: [], baseline: [] };
+          grouped.set(key, item);
+        }
+        if (row.at >= recentSinceIso) item.recent.push(row.elapsedMs);
+        else item.baseline.push(row.elapsedMs);
+      }
+      const stat = (values: number[]) => {
+        if (!values.length) return null;
+        const n = values.length;
+        return {
+          count: n,
+          p50Ms: values[Math.floor((n - 1) * 0.5)]!,
+          p90Ms: values[Math.floor((n - 1) * 0.9)]!,
+          maxMs: values[n - 1]!,
+        };
+      };
+      return [...grouped.values()].map(item => ({
+        client: item.client,
+        action: item.action,
+        recent24h: stat(item.recent),
+        priorBaseline: stat(item.baseline),
+      }));
+    })();
+  }
   eventsByIds(ids: number[]) {
     return this.db.transaction(() => {
       const unique = [...new Set(ids.filter(id => Number.isSafeInteger(id) && id > 0))].slice(0, 1000);

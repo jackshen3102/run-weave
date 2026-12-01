@@ -10,6 +10,7 @@ export interface StoragePaths {
   agentModelCatalogStoreFile: string;
   backendLogDir: string;
   qualityWorkflowDir: string;
+  dailyOverviewDir: string;
 }
 export interface ActivityStoragePaths { activityHomeDir: string; activityDatabaseFile: string }
 export interface EvolutionStoragePaths { evolutionHomeDir: string; learningDatabaseFile: string; temporaryDir: string }
@@ -36,6 +37,7 @@ export function resolveStoragePaths(): StoragePaths {
     terminalQuickInputStoreFile: settingText("storage.terminalQuickInputStoreFile") ?? path.join(path.dirname(terminalSessionStoreFile), "terminal-quick-inputs.json"),
     agentModelCatalogStoreFile: path.join(browserProfileDir, "agent-provider-catalogs.json"),
     qualityWorkflowDir: path.join(browserProfileDir, "quality-workflow"),
+    dailyOverviewDir: path.join(browserProfileDir, "daily-overview"),
     backendLogDir: settingText("logging.backendDirectory") ?? path.join(browserProfileDir, "logs", "backend"),
   };
 }

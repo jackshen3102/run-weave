@@ -1,4 +1,5 @@
 import { SessionSearchService } from "../session-search/service";
+import { DailyOverviewService } from "../daily-overview/service";
 import { ScreenRecordingAnalysisRuntime } from "../screen-recording-analysis/runtime";
 import { ScreenRecordingService } from "../screen-recording/service";
 import { SideChatService } from "../side-chat/service";
@@ -471,6 +472,12 @@ async function assembleRuntimeServices(
   const screenRecordingAnalysis = new ScreenRecordingAnalysisRuntime(workHistoryService);
   resources.defer("screen-recording-analysis", () => screenRecordingAnalysis.dispose());
   screenRecordingAnalysis.start();
+  const dailyOverviewService = new DailyOverviewService(
+    storagePaths.dailyOverviewDir,
+    scheduledTasks.service,
+    qualityRuntime.service,
+  );
+  resources.defer("daily-overview", () => dailyOverviewService.dispose());
   let disposed = false;
   const services: RuntimeServices = {
     sessionSearch, qualityWorkflow: qualityRuntime.service, screenRecording,
@@ -488,6 +495,7 @@ async function assembleRuntimeServices(
       for (const owner of [experienceLearning, terminalTaskServices.codeReviewService]) owner.start();
       terminalTaskServices.prWatchService.start(terminalEventService);
       scheduledTasks.runtime?.start();
+      dailyOverviewService.start();
       runtimeStatusTriage?.start();
       taskAlerts?.start();
       terminalBadges?.start();
@@ -551,6 +559,7 @@ async function assembleRuntimeServices(
     experienceLearning,
     scheduledTaskRuntime: scheduledTasks.runtime,
     scheduledTaskService: scheduledTasks.service,
+    dailyOverviewService,
   };
   return services;
 }

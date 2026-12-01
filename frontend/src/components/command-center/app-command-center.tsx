@@ -250,6 +250,7 @@ export function AppCommandCenter({
       },
       onOpenSettings: (page) => openSettings(page ?? "appearance"),
       onOpenSuiji: () => useSuijiDrawer.getState().setOpen(true),
+      onOpenDailyOverview: () => navigate("/daily-overview"),
       onOpenScheduledTasks: () => navigate("/scheduled-tasks"),
       onCopyText: handleCopyText,
     });

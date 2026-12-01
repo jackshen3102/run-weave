@@ -98,19 +98,22 @@ HTML 与资源整版原子发布和回退，不使用 SPA 首页 fallback。
 
 关键操作阶段、Clarity 回放关联与本地诊断导出见[客户端操作诊断](./client-action-diagnostics.md)。
 
-| 任务                                    | 文档                                                       |
-| --------------------------------------- | ---------------------------------------------------------- |
-| 网络拓扑、Backend 与 Electron 连接      | [network-topology.md](./network-topology.md)               |
-| SSH 远程项目、多连接归属和 Browser 通道 | [ssh-remote-projects.md](./ssh-remote-projects.md)         |
-| 开发测试资源占用与手动释放              | [development-resources.md](./development-resources.md)     |
-| 跨运行时状态来源、聚合与安全边界        | [runtime-status.md](./runtime-status.md)                   |
-| App 移动端连接、页面和安全边界          | [app-mobile.md](./app-mobile.md)                           |
-| Mac 局域网远控、独立 Host 与来源边界    | [remote-desktop.md](./remote-desktop.md)                   |
-| App Server 总体架构                     | [app-server-architecture.md](./app-server-architecture.md) |
-| App Server Event Center 与 Work History | [app-server-event-center.md](./app-server-event-center.md) |
-| Mac 电量、手机提醒与统一未读总数        | [device-monitor.md](./device-monitor.md)                   |
-| 通用 APNs 通知接口、订阅与投递          | [推送服务](../../packages/push-gateway/README.md)          |
-| 本机系统资源监控                        | [system-monitor.md](./system-monitor.md)                   |
+| 任务                                    | 文档                                                                                                                              |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| 网络拓扑、Backend 与 Electron 连接      | [network-topology.md](./network-topology.md)                                                                                      |
+| SSH 远程项目、多连接归属和 Browser 通道 | [ssh-remote-projects.md](./ssh-remote-projects.md)                                                                                |
+| 开发测试资源占用与手动释放              | [development-resources.md](./development-resources.md)                                                                            |
+| 跨运行时状态来源、聚合与安全边界        | [runtime-status.md](./runtime-status.md)                                                                                          |
+| App 移动端连接、页面和安全边界          | [app-mobile.md](./app-mobile.md)                                                                                                  |
+| Mac 局域网远控、独立 Host 与来源边界    | [remote-desktop.md](./remote-desktop.md)                                                                                          |
+| App Server 总体架构                     | [app-server-architecture.md](./app-server-architecture.md)                                                                        |
+| App Server Event Center 与 Work History | [app-server-event-center.md](./app-server-event-center.md)                                                                        |
+| Mac 电量、手机提醒与统一未读总数        | [device-monitor.md](./device-monitor.md)                                                                                          |
+| 通用 APNs 通知接口、订阅与投递          | [推送服务](../../packages/push-gateway/README.md)                                                                                 |
+| 本机系统资源监控                        | [system-monitor.md](./system-monitor.md)                                                                                          |
+| 每日异常大盘与 AI 基线分析              | [Web/Backend 验收](../testing/platform/daily-overview.testplan.yaml)、[iOS 验收](../testing/app/ios-daily-overview.testplan.yaml) |
+
+每日大盘（Web/Electron `/daily-overview`、原生 iOS `DailyOverviewView`）遵循全模块仅报异常原则：Backend `/api/daily-overview` 只返回失败/受阻/跳过的普通定时任务、未闭环（`open` / `awaiting_confirmation`）质量问题与存储满告警，正常项仅计入 `filteredNormalCounts`，且不包含服务能力域或额度面板。`DailyAiAnalysisService` 每日北京时间 `04:00` 后及手动单飞触发（`POST /api/daily-overview/analyze`）通过只读 `CodexEvolutionProvider` 对比近 7 日运行摘要、耗时与操作延迟基线并持久化 `daily-overview/ai-analysis.json`；Web 端另通过前端 `SuijiConnectionProvider` 只读合并随记 `partial` 缺报日期与异常采集连接，Backend 不保存随记凭据。
 
 ### Terminal
 

@@ -11,7 +11,7 @@ final class AppSession: ObservableObject {
     didSet {
       if oldValue && !authenticated { browserGeneration = UUID() }
       if oldValue != authenticated { knowledgeInbox.reset(api: authenticated ? api : nil) }
-      if !authenticated { showingScheduledTasks = false; showingEnergyMonitor = false; showingDevelopmentResources = false; scheduledSource = nil }
+      if !authenticated { showingDailyOverview = false; showingScheduledTasks = false; showingEnergyMonitor = false; showingDevelopmentResources = false; scheduledSource = nil }
     }
   }
   @Published var checking = false
@@ -24,6 +24,7 @@ final class AppSession: ObservableObject {
   @Published var showingEnergyMonitor = false
   @Published var showingDevelopmentResources = false
   @Published var showingScheduledTasks = false
+  @Published var showingDailyOverview = false
   @Published var scheduledSource: ScheduledTaskSource?
   @Published var terminal: TerminalDetails?
   @Published private(set) var terminalController: SessionController?
@@ -117,6 +118,7 @@ final class AppSession: ObservableObject {
     reconnectRequest += 1
     routeLoginRequired = false
     let returnToScheduledTasks = showingScheduledTasks
+    let returnToDailyOverview = showingDailyOverview
     generation += 1
     healthRevision += 1
     lastServiceInstanceID = nil
@@ -175,8 +177,9 @@ final class AppSession: ObservableObject {
       checking = false
       health.status = .online
       if authenticated { await reload() }
-      if generation == epoch, authenticated, returnToScheduledTasks {
-        showingScheduledTasks = true
+      if generation == epoch, authenticated {
+        if returnToScheduledTasks { showingScheduledTasks = true }
+        if returnToDailyOverview { showingDailyOverview = true }
       }
     } catch {
       guard generation == epoch else { return }
@@ -375,7 +378,7 @@ final class AppSession: ObservableObject {
       closeTerminal()
       let controller = SessionController(api: api, terminalID: id)
       terminalController = controller; terminal = details
-      showingScheduledTasks = false; showingEnergyMonitor = false; showingDevelopmentResources = false; scheduledSource = nil
+      showingDailyOverview = false; showingScheduledTasks = false; showingEnergyMonitor = false; showingDevelopmentResources = false; scheduledSource = nil
       if health.status == .online, foreground { controller.connect() }
       clearBellMarker(id)
       await acknowledgeTerminal(id, revision: revision)
@@ -576,7 +579,7 @@ final class AppSession: ObservableObject {
   private func stopResources() {
     cancelRouteRecovery()
     attentionRetention.setForeground(false)
-    showingDevelopmentResources = false; showingScheduledTasks = false; scheduledSource = nil
+    showingDailyOverview = false; showingDevelopmentResources = false; showingScheduledTasks = false; scheduledSource = nil
     deviceStatus.suspend()
     clearBellMarkers()
     acknowledgementWrites.removeAll()

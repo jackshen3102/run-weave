@@ -45,6 +45,7 @@ import { PrototypesPage } from "./pages/prototypes-page";
 import { TerminalSnapshotShareNotification } from "./components/terminal/workspace/snapshot-share-notification";
 import { ActivityPage } from "./pages/activity-page";
 import { EvolutionPage } from "./pages/evolution-page";
+import { DailyOverviewPage } from "./pages/daily-overview-page";
 import { ScheduledTasksPage } from "./pages/scheduled-tasks-page";
 import { BackgroundRunPage } from "./pages/background-run-page";
 import { backgroundRunPath, runDetailsPath } from "./features/scheduled-tasks/run-details-path";
@@ -265,6 +266,22 @@ function RunweaveApp() {
                 activeConnectionId={activeConnectionId}
                 activeConnectionGeneration={activeConnection?.tunnelEndpointId ? activeConnection.generation : undefined}
                 connectionName={activeConnection?.name}
+              />
+            ) : <Navigate to="/login" replace state={{ returnTo: location.pathname + location.search, scope: queryScope }} />}
+          />
+          <Route
+            path="/daily-overview"
+            handle={{ analyticsScreen: "daily_overview" }}
+            element={needsConnection ? <Navigate to="/connections" replace /> : isAuthChecking ? authPendingView : token ? (
+              <DailyOverviewPage embedded
+                apiBase={apiBase}
+                token={token}
+                activeConnectionId={activeConnectionId}
+                activeConnectionGeneration={activeConnection?.tunnelEndpointId ? activeConnection.generation : undefined}
+                connectionName={activeConnection?.name}
+                connections={connections}
+                onSelectConnection={isElectron ? handleSelectConnection : undefined}
+                onOpenConnectionManager={isElectron ? openConnectionManager : undefined}
               />
             ) : <Navigate to="/login" replace state={{ returnTo: location.pathname + location.search, scope: queryScope }} />}
           />

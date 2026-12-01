@@ -21,6 +21,7 @@ import {
   Copy,
   ExternalLink,
   Eye,
+  LayoutDashboard,
   MessageCircle,
   MoreHorizontal,
   NotebookPen,
@@ -470,6 +471,10 @@ export function TerminalWorkspaceHeader({
                   订阅额度
                 </DropdownMenuItem>
               ) : null}
+              <DropdownMenuItem onSelect={() => enterScheduledTasks("/daily-overview")}>
+                <LayoutDashboard className="h-4 w-4" />
+                每日大盘
+              </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => enterScheduledTasks()}>
                 <CalendarClock className="h-4 w-4" />
                 定时任务

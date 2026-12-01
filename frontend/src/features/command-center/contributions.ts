@@ -26,6 +26,7 @@ export interface BuildActionItemsInput {
   onReturnToWorkspace: () => void;
   onOpenSettings: (page?: "appearance" | "shortcuts" | "connections") => void;
   onOpenSuiji: () => void;
+  onOpenDailyOverview: () => void;
   onOpenScheduledTasks: () => void;
   onCopyText: (label: string, text: string) => void;
 }
@@ -235,6 +236,17 @@ export function buildCommandCenterActionItems(
       group: "navigation",
       takesFocus: true,
       run: () => input.onOpenSuiji(),
+    },
+    {
+      id: "action:open-daily-overview",
+      kind: "action",
+      title: "打开每日大盘",
+      subtitle: "查看 AI 每日数据异常分析、失败或受阻定时任务与未闭环问题",
+      keywords: ["daily", "overview", "dashboard", "每日大盘", "大盘", "异常"],
+      icon: "monitor",
+      group: "navigation",
+      takesFocus: true,
+      run: () => input.onOpenDailyOverview(),
     },
     {
       id: "action:open-scheduled-tasks",
