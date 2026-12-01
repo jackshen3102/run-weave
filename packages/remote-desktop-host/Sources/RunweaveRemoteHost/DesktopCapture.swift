@@ -24,11 +24,24 @@ final class DesktopCapture {
         return (info?["kCGSSessionOnConsoleKey"] as? Bool) ?? ((info?["kCGSSessionOnConsoleKey"] as? NSNumber)?.boolValue ?? true)
     }
 
-    static func unavailableDisplayError(displayID: UInt32) -> HostError {
+    private static func unavailableDisplayError(displayID: UInt32) -> HostError {
         if screenLocked() { return .screenLocked }
         if !sessionOnConsole() { return .consoleInactive }
         if CGDisplayIsOnline(displayID) != 0, CGDisplayIsAsleep(displayID) != 0 { return .displayAsleep }
         return .noDisplay
+    }
+
+    static func displayIssue(for display: RemoteDisplay) -> HostError? {
+        let bounds = CGDisplayBounds(display.displayID)
+        guard CGDisplayIsActive(display.displayID) != 0 else {
+            return unavailableDisplayError(displayID: display.displayID)
+        }
+        let expected = display.logicalBounds
+        if bounds.minX != expected.x || bounds.minY != expected.y
+            || bounds.width != expected.width || bounds.height != expected.height {
+            return .displayReconfigured
+        }
+        return nil
     }
 
     static func geometry(displayID: UInt32, revision: UInt64) throws -> RemoteDisplay {

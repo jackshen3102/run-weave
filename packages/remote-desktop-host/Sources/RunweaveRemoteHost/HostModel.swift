@@ -533,22 +533,18 @@ final class HostModel: ObservableObject {
             }
             guard session === active else { return }
         }
-        let currentBounds = CGDisplayBounds(active.display.displayID)
-        let expected = active.display.logicalBounds
-        if CGDisplayIsActive(active.display.displayID) == 0 {
-            let error = DesktopCapture.unavailableDisplayError(displayID: active.display.displayID)
+        if let error = DesktopCapture.displayIssue(for: active.display) {
+            let reason: String
             switch error {
-            case .screenLocked, .consoleInactive:
-                await stopSession(reason: error.localizedDescription, terminal: true, errorCode: error.wireCode)
-            case .displayAsleep:
-                await stopSession(reason: error.localizedDescription, errorCode: error.wireCode)
+            case .noDisplay:
+                reason = "所选显示器已不可用。请在 Mac 本机核对显示器后重新启动。"
+            case .displayReconfigured:
+                reason = "所选显示器的几何已变化，正在重新建立桌面会话。"
             default:
-                await stopSession(reason: "所选显示器已不可用。请在 Mac 本机核对显示器后重新启动。", errorCode: .displayUnavailable)
+                reason = error.localizedDescription
             }
+            await stopSession(reason: reason, terminal: error.wireCode == .hostStopped, errorCode: error.wireCode)
             return
-        }
-        if currentBounds.minX != expected.x || currentBounds.minY != expected.y || currentBounds.width != expected.width || currentBounds.height != expected.height {
-            await stopSession(reason: "所选显示器的几何已变化，正在重新建立桌面会话。", errorCode: .sessionExpired); return
         }
         if let stats = active.sender?.stats() {
             frames = stats.frames; droppedFrames = stats.dropped; encodeMilliseconds = stats.last
