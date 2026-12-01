@@ -107,6 +107,16 @@ enum HomeOverviewEventPatcher {
         }
         overview.sessions[index].terminalState = TerminalState(state: state, agent: next.agent)
         let exited = overview.sessions[index].status == "exited"
+        if overview.sessions[index].programStatus?.source != "osc" {
+          let programState: String? = exited ? nil : [
+            "agent_running": "working",
+            "agent_starting": "starting",
+            "agent_idle": "idle",
+          ][state]
+          overview.sessions[index].programStatus = programState.map {
+            TerminalProgramStatus(state: $0, source: "hook", observedAt: nil, kind: nil)
+          }
+        }
         let labels = [
           "agent_running": ("running", "Agent Running"),
           "agent_starting": ("agent-starting", "Agent Starting"),
