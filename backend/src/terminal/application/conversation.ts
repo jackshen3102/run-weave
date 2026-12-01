@@ -6,6 +6,7 @@ import { getTerminalSessionAgent } from "../state/terminal-state-service";
 import type { TmuxService } from "../tmux/service";
 import { readClaudeConversationIdentity } from "../runtime/claude-conversation-identity";
 import { resolveAgyConversationHierarchy } from "../runtime/agy-conversation-hierarchy";
+import { readCodexContext } from "../runtime/codex-context";
 
 export class TerminalConversationError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) { super(message); }
@@ -50,10 +51,25 @@ export function resolveConversationTarget(manager: TerminalSessionManager, sessi
   } : null };
 }
 
-async function resolveReadingTarget(manager: TerminalSessionManager, sessionId: string, panelId?: string, tmux?: TmuxService) {
+async function resolveReadingTarget(manager: TerminalSessionManager, sessionId: string, panelId?: string, tmux?: TmuxService, reader = false) {
   const { session, owner, selectedPanelId } = resolveConversationOwner(manager, sessionId, panelId);
-  if (owner.status !== "running" || session.status !== "running" || getTerminalSessionAgent(owner) !== "claude") return resolveConversationTarget(manager, sessionId, panelId);
+  const agent = getTerminalSessionAgent(owner);
   const panel = selectedPanelId ? manager.getPanel(selectedPanelId) : null;
+  const running = owner.status === "running" && session.status === "running";
+  if (reader && running && agent === "codex" && panel) {
+    const { managed, context } = readCodexContext(panel);
+    if (managed) {
+      const operation = manager.getPanelAgentOperationGeneration(sessionId, panel.id);
+      if (!context?.displayedThreadId || context.closed || (operation && operation.operationId !== context.operationId))
+        return { agent, target: null };
+      return { agent, identity: context.generation, target: {
+        terminalSessionId: sessionId, panelId: panel.id, provider: agent, threadId: context.displayedThreadId,
+      } };
+    }
+  }
+  if (reader && !owner.threadId && !(running && agent === "claude"))
+    return { agent, target: null };
+  if (!running || agent !== "claude") return resolveConversationTarget(manager, sessionId, panelId);
   const identity = panel && tmux ? await readClaudeConversationIdentity(session, panel, tmux) : null;
   return { agent: "claude", identity, target: identity ? {
     terminalSessionId: sessionId, panelId: selectedPanelId ?? null, threadId: identity.threadId, provider: "claude" as const,
@@ -62,11 +78,11 @@ async function resolveReadingTarget(manager: TerminalSessionManager, sessionId: 
 
 export async function readTerminalConversation(
   manager: TerminalSessionManager, sessionId: string,
-  query: { panelId?: string; expectedThreadId?: string; handoffCwd?: string; includeActions?: boolean; metricsOnly?: boolean }, signal: AbortSignal,
+  query: { reader?: boolean; panelId?: string; expectedThreadId?: string; handoffCwd?: string; includeActions?: boolean; metricsOnly?: boolean }, signal: AbortSignal,
   tmux?: TmuxService,
 ): Promise<TerminalConversationResponse> {
   try {
-    const before = await resolveReadingTarget(manager, sessionId, query.panelId, tmux);
+    const before = await resolveReadingTarget(manager, sessionId, query.panelId, tmux, query.reader);
     if (query.expectedThreadId && before.target?.threadId !== query.expectedThreadId) changed();
     const target = before.target;
     const supported = ["codex", "claude", "pi", "trae", "traecli", "traex", "agy"];
@@ -84,7 +100,7 @@ export async function readTerminalConversation(
         includeActions: query.includeActions,
         metricsOnly: query.metricsOnly,
       });
-    const after = await resolveReadingTarget(manager, sessionId, query.panelId, tmux);
+    const after = await resolveReadingTarget(manager, sessionId, query.panelId, tmux, query.reader);
     if (JSON.stringify(before) !== JSON.stringify(after) || response.threadId !== target.threadId ||
       response.provider !== target.provider) changed();
     return {

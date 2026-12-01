@@ -446,7 +446,7 @@ export function TerminalPreviewPanel({
               title={activeSession?.alias ?? "当前会话"}
               sessionId={activeSession?.terminalSessionId ?? null}
               panelId={activePanelId}
-              currentThreadId={activeSession && !activeSession.panelSplitEnabled ? (activeSession.threadId ?? activeSession.lastThreadId ?? null) : null}
+              currentThreadId={activeSession && !activeSession.panelSplitEnabled ? activeSession.threadId : null}
               onOpenFile={openPreviewFile}
             />
           ) : null
