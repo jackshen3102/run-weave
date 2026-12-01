@@ -10,11 +10,19 @@ final class DiagnosticStore: @unchecked Sendable {
     let persistenceError: String?
   }
   private struct Stored: Codable {
+    enum CodingKeys: String, CodingKey { case scope, record }
+    var id: Int64 = 0
     let scope: String
     let record: DiagnosticRecord
   }
   private let queue = DispatchQueue(label: "com.runweave.native.diagnostics", qos: .utility)
-  private let file: URL
+  private let legacyFile: URL
+  private let database: DiagnosticRecordDatabase
+  private var initialized = false
+  private var dirty = false
+  private var removeLegacyFile = false
+  private var persistedIDs = Set<Int64>()
+  private var nextID: Int64 = 1
   private var loaded = false
   private var records: [Stored] = []
   private var sizes: [Int] = []
@@ -25,16 +33,20 @@ final class DiagnosticStore: @unchecked Sendable {
 
   private init() {
     let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-    file = root.appendingPathComponent("NativeDiagnostics/records.json")
+    let directory = root.appendingPathComponent("NativeDiagnostics")
+    legacyFile = directory.appendingPathComponent("records.json")
+    database = DiagnosticRecordDatabase(directory: directory)
   }
 
   func append(scope: String, _ record: DiagnosticRecord) {
     queue.async {
       self.load()
-      let entry = Stored(scope: scope, record: record)
+      let entry = Stored(id: self.nextID, scope: scope, record: record)
       guard let encoded = try? JSONEncoder().encode(entry), encoded.count < 256 * 1024 else {
         return
       }
+      self.nextID += 1
+      self.dirty = true
       self.records.append(entry)
       self.sizes.append(encoded.count + 1)
       self.bytes += encoded.count + 1
@@ -95,7 +107,9 @@ final class DiagnosticStore: @unchecked Sendable {
           continuation.resume(throwing: APIError.diagnosticStorageUnavailable)
           return
         }
+        let previousCount = self.records.count
         self.records.removeAll { $0.scope == scope || $0.scope == Self.analyticsScope }
+        self.dirty = self.dirty || self.records.count != previousCount
         self.recount()
         self.save()
         if self.persistenceError != nil {
@@ -121,13 +135,27 @@ final class DiagnosticStore: @unchecked Sendable {
   private func load() {
     guard !loaded else { return }
     loaded = true
-    guard FileManager.default.fileExists(atPath: file.path) else { return }
     do {
-      let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-      guard size <= 2 * 1024 * 1024 else { throw APIError.invalidResponse }
-      records = try JSONDecoder().decode([Stored].self, from: Data(contentsOf: file))
+      removeLegacyFile = FileManager.default.fileExists(atPath: legacyFile.path)
+      if let rows = try database.load() {
+        records = try rows.map { id, data in
+          var entry = try JSONDecoder().decode(Stored.self, from: data)
+          entry.id = id
+          return entry
+        }
+        initialized = true
+        persistedIDs = Set(records.map(\.id))
+      } else if removeLegacyFile {
+        let size = try legacyFile.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size <= 2 * 1024 * 1024 else { throw APIError.invalidResponse }
+        records = try JSONDecoder().decode([Stored].self, from: Data(contentsOf: legacyFile))
+        for index in records.indices { records[index].id = Int64(index + 1) }
+        dirty = true
+      }
+      nextID = (records.last?.id ?? 0) + 1
       recount()
       trim()
+      dirty = dirty || records.count != persistedIDs.count
     } catch {
       preserveUnreadableFile = true
       persistenceError = "持久日志读取失败，原文件已保留；当前仅记录在内存中"
@@ -164,21 +192,27 @@ final class DiagnosticStore: @unchecked Sendable {
     }
   }
   private func save() {
-    guard !preserveUnreadableFile else { return }
+    guard !preserveUnreadableFile, dirty || removeLegacyFile else { return }
     do {
-      let directory = file.deletingLastPathComponent()
-      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-      var excluded = URLResourceValues()
-      excluded.isExcludedFromBackup = true
-      var mutableDirectory = directory
-      try mutableDirectory.setResourceValues(excluded)
-      let data = try JSONEncoder().encode(records)
-      try data.write(
-        to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      if dirty {
+        let retained = Set(records.map(\.id))
+        let inserts = try records.filter { !persistedIDs.contains($0.id) }.map {
+          ($0.id, try JSONEncoder().encode($0))
+        }
+        try database.commit(inserting: inserts, removing: persistedIDs.subtracting(retained), initialize: !initialized)
+        persistedIDs = retained
+        initialized = true
+        dirty = false
+      }
+      if removeLegacyFile {
+        try FileManager.default.removeItem(at: legacyFile)
+        removeLegacyFile = false
+      }
       persistenceError = nil
     } catch {
       persistenceError = "持久日志写入失败，当前仅记录在内存中"
       trim()
+      dirty = true
     }
   }
 }

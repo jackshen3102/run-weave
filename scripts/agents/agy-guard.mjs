@@ -1,10 +1,7 @@
 #!/usr/bin/env node
 
-import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
-  chmodSync,
-  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -13,12 +10,19 @@ import {
   renameSync,
   rmSync,
   statSync,
-  writeFileSync,
 } from "node:fs";
-import { createReadStream } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import {
+  cachedFingerprint,
+  copyAtomic,
+  fingerprint,
+  readJson,
+  refreshLastGood,
+  writeAtomic,
+} from "./agy-guard-storage.mjs";
 
 const schemaVersion = 1;
 const repository = "https://github.com/cli117/antigravity-hakimi.git";
@@ -53,6 +57,7 @@ function paths() {
     fallback: path.join(state, "fallback-runtime", "agy"),
     fingerprint: path.join(state, "patched.fingerprint"),
     patchedSha: path.join(state, "patched.sha256"),
+    backupIdentity: path.join(state, "backup-identity.json"),
     lock: path.join(state, "repair.lock"),
     log: path.join(home, "Library", "Logs", "runweave-agy-guard.log"),
     launchAgent: path.join(
@@ -96,30 +101,6 @@ function run(command, args, options = {}) {
     );
   }
   return result;
-}
-
-function writeAtomic(target, content, mode = 0o600) {
-  mkdirSync(path.dirname(target), { recursive: true });
-  const temporary = `${target}.${randomUUID()}.tmp`;
-  writeFileSync(temporary, content, { mode });
-  renameSync(temporary, target);
-  chmodSync(target, mode);
-}
-
-function copyAtomic(source, target, mode = 0o755) {
-  mkdirSync(path.dirname(target), { recursive: true });
-  const temporary = `${target}.${randomUUID()}.tmp`;
-  copyFileSync(source, temporary);
-  chmodSync(temporary, mode);
-  renameSync(temporary, target);
-}
-
-function readJson(target) {
-  try {
-    return JSON.parse(readFileSync(target, "utf8"));
-  } catch {
-    return null;
-  }
 }
 
 function xml(value) {
@@ -226,11 +207,6 @@ function readInstallation(guardPaths, required = true) {
   return value;
 }
 
-function fingerprint(target) {
-  const value = statSync(target);
-  return `${value.dev}:${value.ino}:${value.mtimeMs}:${value.size}`;
-}
-
 function analyze(guardPaths, binary, action = "analyze") {
   const result = run(process.execPath, [
     guardPaths.patchTool,
@@ -250,16 +226,6 @@ function analyze(guardPaths, binary, action = "analyze") {
 function verifyCodesign(binary) {
   if (process.platform !== "darwin") return;
   run("/usr/bin/codesign", ["--verify", "--strict", binary]);
-}
-
-function sha256(target) {
-  return new Promise((resolve, reject) => {
-    const hash = createHash("sha256");
-    const stream = createReadStream(target);
-    stream.on("error", reject);
-    stream.on("data", (chunk) => hash.update(chunk));
-    stream.on("end", () => resolve(hash.digest("hex")));
-  });
 }
 
 function delay(milliseconds) {
@@ -292,22 +258,6 @@ async function waitForStableBinary(binary) {
   throw new Error(
     "agy binary is still changing; retry after the updater finishes",
   );
-}
-
-function cachedFingerprint(guardPaths) {
-  try {
-    return readFileSync(guardPaths.fingerprint, "utf8").trim();
-  } catch {
-    return null;
-  }
-}
-
-async function refreshLastGood(guardPaths, binary) {
-  copyAtomic(binary, guardPaths.lastGood);
-  const digest = await sha256(binary);
-  writeAtomic(guardPaths.patchedSha, `${digest}\n`);
-  writeAtomic(guardPaths.fingerprint, `${fingerprint(binary)}\n`);
-  return digest;
 }
 
 async function repair(guardPaths, { force = false } = {}) {
@@ -450,6 +400,11 @@ function removeShellPath(guardPaths) {
 }
 
 function installManagedFiles(guardPaths, installation) {
+  const storageFile = "agy-guard-storage.mjs";
+  copyAtomic(
+    fileURLToPath(new URL(storageFile, import.meta.url)),
+    path.join(guardPaths.root, storageFile),
+  );
   copyAtomic(sourceScript, guardPaths.installedScript);
   writeAtomic(
     guardPaths.installation,
