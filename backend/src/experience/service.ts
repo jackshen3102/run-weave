@@ -263,6 +263,15 @@ export class ExperienceService {
     };
   }
 
+  pageRecords(scope: ExperienceScope, after: string, limit: number) {
+    return withExperienceStore(scope.directory, (store) =>
+      store.page<ExperienceRecord>("records", after, limit).map(({ id, value }) => {
+        this.checkScope(scope, value);
+        return { id, value: withoutLegacyCodeHashes(value) };
+      }),
+    );
+  }
+
   async listRecords(cwd: string): Promise<ExperienceRecord[]> {
     return this.records(await this.scope(cwd));
   }

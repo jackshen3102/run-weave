@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -16,7 +17,9 @@ let cachedAgyProbe: {
   checkedAt: number;
 } | null = null;
 
-function isAgyBinaryAvailable(binary: string): boolean {
+const exec = promisify(execFile);
+
+async function isAgyBinaryAvailable(binary: string): Promise<boolean> {
   const now = Date.now();
   if (
     cachedAgyProbe &&
@@ -25,12 +28,13 @@ function isAgyBinaryAvailable(binary: string): boolean {
   ) {
     return cachedAgyProbe.available;
   }
-  const probe = spawnSync(binary, ["--version"], {
-    stdio: "ignore",
+  const available = await exec(binary, ["--version"], {
     timeout: 3_000,
     windowsHide: true,
-  });
-  const available = !probe.error && probe.status === 0;
+  }).then(
+    () => true,
+    () => false,
+  );
   cachedAgyProbe = { binary, available, checkedAt: now };
   return available;
 }
@@ -50,14 +54,13 @@ export interface ExperienceProviderBinding {
   maxWallTimeMs: number;
 }
 
-export function resolveExperienceProviderBinding(
+export async function resolveExperienceProviderBinding(
   override?: EvolutionProviderAdapter,
-): ExperienceProviderBinding {
+): Promise<ExperienceProviderBinding> {
   if (override) {
     const isAgy = override.provider === "agy";
     const configuredModel =
-      safeSettingText("knowledge.experience.agyModel") ||
-      "gemini-4-carbon-low";
+      safeSettingText("knowledge.experience.agyModel") || "gemini-4-carbon-low";
     return {
       provider: override,
       model: isAgy ? configuredModel : undefined,
@@ -77,7 +80,10 @@ export function resolveExperienceProviderBinding(
     agyBinary = "agy";
   }
 
-  if (pref === "agy" || (pref === "auto" && isAgyBinaryAvailable(agyBinary))) {
+  if (
+    pref === "agy" ||
+    (pref === "auto" && (await isAgyBinaryAvailable(agyBinary)))
+  ) {
     return {
       provider: new AgyEvolutionProvider(agyBinary),
       model: agyModel,

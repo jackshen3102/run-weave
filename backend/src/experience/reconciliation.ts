@@ -344,7 +344,7 @@ export async function reconcileClusterWithProvider(params: {
   }
 
   const ids = cluster.map((r) => r.id) as [string, ...string[]];
-  const binding = resolveExperienceProviderBinding(providerOverride);
+  const binding = await resolveExperienceProviderBinding(providerOverride);
   const decision = await runStructuredExperiencePrompt({
     schema: providerReconcileSchema(ids),
     binding,

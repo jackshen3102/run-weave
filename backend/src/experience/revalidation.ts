@@ -1,4 +1,6 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { readRepositoryRevision } from "../repository/identity";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -9,7 +11,7 @@ import type {
 } from "@runweave/shared/experience";
 import { z } from "zod";
 import type { EvolutionProviderAdapter } from "../evolution/providers/types";
-import { extractExperienceAnchors, resolveGitHeadCommit } from "./anchors";
+import { extractExperienceAnchors } from "./anchors";
 import { recordToFtsRow } from "./fts-index";
 import {
   resolveExperienceProviderBinding,
@@ -31,49 +33,58 @@ export interface AnchorDriftCandidate {
   matchedAnchors: string[];
 }
 
-function runGitLines(worktreeRoot: string, args: string[]): string[] {
-  try {
-    const out = execFileSync("git", ["-C", worktreeRoot, ...args], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 4_000,
-    }).trim();
-    return out ? out.split(/\r?\n/u).filter(Boolean) : [];
-  } catch {
-    return [];
-  }
+const execGit = promisify(execFile);
+
+async function runGitLines(
+  worktreeRoot: string,
+  args: string[],
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const { stdout } = await execGit("git", ["-C", worktreeRoot, ...args], {
+    encoding: "utf8",
+    timeout: 4_000,
+    signal,
+    windowsHide: true,
+  });
+  return stdout.trim().split(/\r?\n/u).filter(Boolean);
 }
 
-function commitsTouchingTermAfter(
+async function commitsTouchingTermAfter(
   worktreeRoot: string,
   paths: readonly string[],
   needle: string | null,
   baselineTimeMs: number,
+  head: string,
   verifiedAtCommit?: string,
-): string[] {
-  const revRange = verifiedAtCommit ? `${verifiedAtCommit}..HEAD` : "HEAD";
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const revRange = verifiedAtCommit ? `${verifiedAtCommit}..${head}` : head;
   const args = [
     "log",
     revRange,
     "--format=%H:%ct",
+    `--since-as-filter=@${Math.floor(baselineTimeMs / 1000)}`,
     ...(needle ? ["-S", needle] : []),
     "--",
     ...paths,
   ];
   const commits: string[] = [];
-  for (const line of runGitLines(worktreeRoot, args)) {
+  for (const line of await runGitLines(worktreeRoot, args, signal)) {
     const [sha, ctStr] = line.split(":");
     const ctMs = Number(ctStr) * 1000;
-    if (sha && Number.isFinite(ctMs) && ctMs > baselineTimeMs) commits.push(sha);
+    if (sha && Number.isFinite(ctMs) && ctMs > baselineTimeMs)
+      commits.push(sha);
   }
   return commits;
 }
 
-export function screenDriftedRecords(
+export async function screenDriftedRecords(
   worktreeRoot: string,
   records: readonly ExperienceRecord[],
-): AnchorDriftCandidate[] {
-  const head = resolveGitHeadCommit(worktreeRoot);
+  revision?: string,
+  signal?: AbortSignal,
+): Promise<AnchorDriftCandidate[]> {
+  const head = revision ?? (await readRepositoryRevision(worktreeRoot));
   if (!head) return [];
   const drifted: AnchorDriftCandidate[] = [];
 
@@ -87,7 +98,9 @@ export function screenDriftedRecords(
     if (!anchors || anchors.paths.length === 0) continue;
 
     const updatedMs = Date.parse(record.updatedAt) || 0;
-    const verifiedMs = record.verifiedAt ? Date.parse(record.verifiedAt) || 0 : 0;
+    const verifiedMs = record.verifiedAt
+      ? Date.parse(record.verifiedAt) || 0
+      : 0;
     const baselineTimeMs = Math.max(
       updatedMs + OWN_COMMIT_GRACE_WINDOW_MS,
       verifiedMs > updatedMs ? verifiedMs : 0,
@@ -97,12 +110,14 @@ export function screenDriftedRecords(
       (relPath) => !existsSync(path.join(worktreeRoot, relPath)),
     );
     if (deletedPaths.length > 0) {
-      const deleteCommits = commitsTouchingTermAfter(
+      const deleteCommits = await commitsTouchingTermAfter(
         worktreeRoot,
         deletedPaths,
         null,
         baselineTimeMs,
+        head,
         record.verifiedAtCommit,
+        signal,
       );
       if (deleteCommits.length > 0 || !record.verifiedAtCommit) {
         drifted.push({
@@ -122,12 +137,14 @@ export function screenDriftedRecords(
     );
     if (existingPaths.length === 0) continue;
 
-    const fileCommits = commitsTouchingTermAfter(
+    const fileCommits = await commitsTouchingTermAfter(
       worktreeRoot,
       existingPaths,
       null,
       baselineTimeMs,
+      head,
       record.verifiedAtCommit,
+      signal,
     );
     if (fileCommits.length === 0) continue;
 
@@ -139,12 +156,14 @@ export function screenDriftedRecords(
 
     for (const needle of needles) {
       if (needle.length < 4) continue;
-      const hits = commitsTouchingTermAfter(
+      const hits = await commitsTouchingTermAfter(
         worktreeRoot,
         existingPaths,
         needle,
         baselineTimeMs,
+        head,
         record.verifiedAtCommit,
+        signal,
       );
       if (hits.length > 0) {
         matchedAnchors.push(needle);
@@ -166,21 +185,22 @@ export function screenDriftedRecords(
   return drifted;
 }
 
-export function assembleRevalidationDiff(
+async function assembleRevalidationDiff(
   worktreeRoot: string,
   candidate: AnchorDriftCandidate,
-): { diff: string; diffTruncated: boolean } {
+  head: string,
+  signal: AbortSignal,
+): Promise<{ diff: string; diffTruncated: boolean }> {
   const targetPaths = new Set<string>(candidate.anchors.paths);
   const anchorDirs = new Set(
     candidate.anchors.paths.map((p) => path.posix.dirname(p)),
   );
   for (const sha of candidate.touchedCommits.slice(0, 5)) {
-    for (const f of runGitLines(worktreeRoot, [
-      "show",
-      "--pretty=format:",
-      "--name-only",
-      sha,
-    ])) {
+    for (const f of await runGitLines(
+      worktreeRoot,
+      ["show", "--pretty=format:", "--name-only", sha],
+      signal,
+    )) {
       if (
         anchorDirs.has(path.posix.dirname(f)) &&
         /\.(?:[cm]?ts|tsx|[cm]?js|jsx)$/u.test(f) &&
@@ -195,22 +215,18 @@ export function assembleRevalidationDiff(
     candidate.record.verifiedAtCommit ??
     (candidate.touchedCommits.at(-1)
       ? `${candidate.touchedCommits.at(-1)}~1`
-      : "HEAD~1");
-  let rawDiff = "";
-  try {
-    rawDiff = execFileSync(
-      "git",
-      ["-C", worktreeRoot, "diff", `${baseRef}..HEAD`, "--", ...targetPaths],
-      {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-        timeout: 5_000,
-        maxBuffer: 2 * 1024 * 1024,
-      },
-    );
-  } catch {
-    rawDiff = "";
-  }
+      : `${head}~1`);
+  const { stdout: rawDiff } = await execGit(
+    "git",
+    ["-C", worktreeRoot, "diff", `${baseRef}..${head}`, "--", ...targetPaths],
+    {
+      encoding: "utf8",
+      timeout: 5_000,
+      maxBuffer: 2 * 1024 * 1024,
+      signal,
+      windowsHide: true,
+    },
+  );
 
   if (Buffer.byteLength(rawDiff, "utf8") <= MAX_DIFF_BYTES) {
     return { diff: rawDiff, diffTruncated: false };
@@ -357,6 +373,14 @@ const providerRevalidationSchema = z
   })
   .strict();
 
+interface ScanProgress {
+  head: string;
+  after: string;
+  complete: boolean;
+  retry?: boolean;
+  retryAt?: number;
+}
+
 export async function runRepositorySleepRevalidation(params: {
   service: ExperienceService;
   cwd: string;
@@ -366,36 +390,83 @@ export async function runRepositorySleepRevalidation(params: {
 }): Promise<number> {
   const { service, cwd, signal, providerOverride, maxBatch = 3 } = params;
   const scope = await service.scope(cwd);
-  const head = resolveGitHeadCommit(scope.root);
+  const head = await readRepositoryRevision(scope.root);
   if (!head) return 0;
 
-  const watermark = withExperienceStore(scope.directory, (store) =>
-    store.get<{ head: string; checkedAt: string }>(
-      "sleep-watermarks",
-      "git-head",
-    ),
+  // Linked worktrees share the record database, but can be on different revisions.
+  const key = `scan:${scope.root}`;
+  const cursor = withExperienceStore<ScanProgress | undefined>(
+    scope.directory,
+    (store) => {
+      const progress = store.get<ScanProgress>("sleep-watermarks", key);
+      if (progress) return progress;
+      const previous = store.get<{ head: string }>(
+        "sleep-watermarks",
+        "git-head",
+      );
+      if (previous?.head === head) return { head, after: "", complete: true };
+    },
   );
-  if (watermark?.head === head) return 0;
+  if (cursor?.head === head && cursor.complete) return 0;
+  if ((cursor?.retryAt ?? 0) > Date.now()) return 0;
 
-  const candidates = screenDriftedRecords(
-    scope.root,
-    await service.listRecords(cwd),
-  );
-  if (candidates.length === 0) {
-    withExperienceStore(scope.directory, (store) =>
-      store.put("sleep-watermarks", "git-head", {
-        head,
-        checkedAt: new Date().toISOString(),
-      }),
-    );
-    return 0;
-  }
-
-  const binding = resolveExperienceProviderBinding(providerOverride);
+  const limit = Math.max(1, Math.min(16, Math.floor(maxBatch)));
+  // Keep advancing across commits. If HEAD moved mid-sweep, revisit the prefix
+  // after reaching the end instead of starving records near the end of the index.
+  const continuing = cursor && !cursor.complete && !!cursor.after;
+  const sweepHead = continuing ? cursor.head : head;
+  const after = continuing ? cursor.after : "";
+  const page = service.pageRecords(scope, after, limit + 1);
+  let retry = continuing && cursor.retry === true;
   let processed = 0;
-  for (const item of candidates.slice(0, maxBatch)) {
+  const checkpoint = (afterId: string, atEnd: boolean) => {
+    const repeat = retry || sweepHead !== head;
+    const progress: ScanProgress = {
+      head: sweepHead,
+      after: atEnd && repeat ? "" : afterId,
+      complete: atEnd && !repeat,
+      retry: !!retry && !atEnd,
+      retryAt: atEnd && retry ? Date.now() + 60_000 : undefined,
+    };
+    withExperienceStore(scope.directory, (store) =>
+      store.put("sleep-watermarks", key, progress),
+    );
+  };
+  for (const [index, row] of page.slice(0, limit).entries()) {
     signal.throwIfAborted();
-    const { diff, diffTruncated } = assembleRevalidationDiff(scope.root, item);
+    try {
+      const scanSignal = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
+      const [item] = await screenDriftedRecords(
+        scope.root,
+        [row.value],
+        head,
+        scanSignal,
+      );
+      if (item) {
+        await revalidate(item, head);
+        processed++;
+      }
+    } catch (error) {
+      signal.throwIfAborted();
+      // Retry incomplete evidence on another sweep without starving later records.
+      retry = true;
+      checkpoint(row.id, index + 1 === page.length);
+      throw error;
+    }
+    signal.throwIfAborted();
+    checkpoint(row.id, index + 1 === page.length);
+  }
+  if (!page.length) checkpoint(after, true);
+  return processed;
+
+  async function revalidate(item: AnchorDriftCandidate, revision: string) {
+    const { diff, diffTruncated } = await assembleRevalidationDiff(
+      scope.root,
+      item,
+      revision,
+      signal,
+    );
+    const binding = await resolveExperienceProviderBinding(providerOverride);
     const decision = await runStructuredExperiencePrompt({
       schema: providerRevalidationSchema,
       binding,
@@ -420,34 +491,35 @@ export async function runRepositorySleepRevalidation(params: {
 gitDiff=${diff}`,
     });
 
+    if ((await readRepositoryRevision(scope.root)) !== revision) {
+      throw new Error("experience_revalidation_head_changed");
+    }
+    signal.throwIfAborted();
     await applyRevalidationVerdict(
       service,
       cwd,
       item.record.id,
       item.record.revision,
       decision.verdict === "still_valid"
-        ? { verdict: "still_valid", verifiedAtCommit: head, reason: decision.reason }
+        ? {
+            verdict: "still_valid",
+            verifiedAtCommit: revision,
+            reason: decision.reason,
+          }
         : decision.verdict === "evolved"
           ? {
               verdict: "evolved",
-              verifiedAtCommit: head,
+              verifiedAtCommit: revision,
               reason: decision.reason,
               updatedFields: decision.updatedFields ?? {},
             }
           : decision.verdict === "resolved"
-            ? { verdict: "resolved", resolvedByCommit: head, reason: decision.reason }
+            ? {
+                verdict: "resolved",
+                resolvedByCommit: revision,
+                reason: decision.reason,
+              }
             : { verdict: "uncertain", reason: decision.reason },
     );
-    processed++;
   }
-
-  if (candidates.length <= maxBatch) {
-    withExperienceStore(scope.directory, (store) =>
-      store.put("sleep-watermarks", "git-head", {
-        head,
-        checkedAt: new Date().toISOString(),
-      }),
-    );
-  }
-  return processed;
 }

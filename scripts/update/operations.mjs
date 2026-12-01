@@ -1,6 +1,6 @@
+import { installMacApp } from "./install-mac-app.mjs";
 import { configurationLibrary } from "../lib/configuration.mjs";
 import fs from "node:fs/promises";
-import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import net from "node:net";
 import path from "node:path";
@@ -356,40 +356,8 @@ export async function installBuiltApp({
     return;
   }
 
-  await fs.access(releaseAppPath);
-
-  const appDir = path.dirname(appPath);
-  const tempAppPath = path.join(
-    appDir,
-    `.${appName}.app.updating-${Date.now()}`,
-  );
-
   console.log(`[runweave-update] installing ${releaseAppPath} to ${appPath}`);
-  await fs.rm(tempAppPath, { force: true, recursive: true });
-  await runChecked("ditto", [releaseAppPath, tempAppPath]);
-  await run("xattr", ["-dr", "com.apple.quarantine", tempAppPath]);
-  if (!appBackupPath) {
-    await fs.rm(appPath, { force: true, recursive: true });
-    await fs.rename(tempAppPath, appPath);
-    return;
-  }
-
-  const hadInstalledApp = existsSync(appPath);
-  if (hadInstalledApp) {
-    if (existsSync(appBackupPath)) {
-      await fs.rm(appPath, { force: true, recursive: true });
-    } else {
-      await fs.rename(appPath, appBackupPath);
-    }
-  }
-  try {
-    await fs.rename(tempAppPath, appPath);
-  } catch (error) {
-    if (hadInstalledApp && existsSync(appBackupPath)) {
-      await fs.rename(appBackupPath, appPath);
-    }
-    throw error;
-  }
+  await installMacApp({ releaseAppPath, appPath, appBackupPath, quit: () => quitApp(appPath) });
 }
 
 export async function runAppUpdate({
@@ -458,7 +426,6 @@ export async function runAppUpdate({
     desktopVerification.expectedAppVersion = info.version;
   const capability = readJsonFile(path.join(releaseAppPath, "Contents", "Resources", "configuration-compatibility.json"));
   if (!configurationLibrary.supportsConfiguration(capability, configurationLibrary.configuration().store.read().value)) throw new Error("CONFIG_RELEASE_INCOMPATIBLE");
-  await quitApp(appPath);
   await installBuiltApp({ appBackupPath, appPath, releaseAppPath });
   if (launchAfterInstall) {
     return await openApp(appPath, { desktopVerification });
