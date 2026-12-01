@@ -6,7 +6,7 @@
   - `frontend/src/features/runtime-status/services.tsx`
   - `frontend/src/features/runtime-status/versions.tsx`
   - `frontend/src/features/configuration/panel.tsx`、`desktop-status.tsx`
-  - 实施计划：[2026-11-30-runtime-status-ai-auto-triage.md](../../plans/2026-11-30-runtime-status-ai-auto-triage.md)
+  - [原实施计划（Git 历史）](https://github.com/jackshen3102/run-weave/blob/b951f2ce8e157659a373c900944b9d9fbc6496c6/docs/plans/2026-11-30-runtime-status-ai-auto-triage.md)。当前实现见[运行状态架构](../../architecture/runtime-status.md#异常自动排查与分级自愈)。
 - **打开路径**：在 Runweave 终端点击 [index.html](./index.html) 预览，或从 `/prototypes` 选择本项目下的 `runtime-status-redesign`。修改后请主动刷新页面查看最新内容。
 - **已选决策**：
   - 移除右侧抽屉顶部重复内联的 `ConfigurationPanel` 与 `DesktopConfigurationStatus`，改为直达「设置 → 高级 / 桌面」的快捷入口；
