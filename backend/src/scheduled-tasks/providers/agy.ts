@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { agyScheduledArgs } from "./agy-resume";
 import { codexScheduledEnvironment } from "./codex";
 import {
   parseScheduledResult,
@@ -158,12 +159,6 @@ export class AgyScheduledTaskProvider implements ScheduledProviderAdapter {
     schemaPath: string,
   ): Promise<ScheduledProviderResult> {
     if (request.signal.aborted) throw new Error("provider_cancelled");
-    const policyArgs =
-      request.executionPolicy === "full-access"
-        ? ["--dangerously-skip-permissions"]
-        : request.executionPolicy === "auto-review"
-          ? ["--mode", "auto"]
-          : ["--sandbox"];
     const args = [
       "-p",
       scheduledPrompt(request.prompt, request.runId),
@@ -171,9 +166,7 @@ export class AgyScheduledTaskProvider implements ScheduledProviderAdapter {
       "stream-json",
       "--json-schema",
       schemaPath,
-      ...policyArgs,
-      ...(request.model ? ["--model", request.model] : []),
-      ...(request.effort ? ["--effort", request.effort] : []),
+      ...agyScheduledArgs(request),
       ...(request.resumeThreadId ? ["--resume", request.resumeThreadId] : []),
     ];
     const child = spawn(this.binary, args, {

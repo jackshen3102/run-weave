@@ -128,8 +128,8 @@ rw terminal send "$TERMINAL_ID" --agent traex --agent-overwrite --text "继续" 
 投递前，CLI 会先检查目标 terminal 是否已经处于该 agent 的
 `agent_idle` 或 `agent_running` 状态。若目标 terminal 当前没有 agent，
 CLI 会发送 agent 名本身作为启动命令，也可以通过 `--agent-start-command`
-覆盖启动命令，并在 `--agent-start-timeout-ms`（默认 15000）内等待 agent
-状态就绪。若同时传入 `--panel` 或 `--role`，agent 启动、clear、exit 与最终
+覆盖启动命令，并在 `--agent-start-timeout-ms`（默认 120000）内等待 agent
+状态就绪（其中 `pi` 与 `agy` 会等待引导轮次完成后再投递业务输入，避免提示词在 TUI 启动前被吞）。若同时传入 `--panel` 或 `--role`，agent 启动、clear、exit 与最终
 输入都会定向到同一个 panel；`--panel` 优先于 `--role`。
 
 若目标 terminal 已经是同一个 agent，默认直接复用；传 `--agent-overwrite`
@@ -146,8 +146,12 @@ CLI 会发送 agent 名本身作为启动命令，也可以通过 `--agent-start
 
 ```bash
 rw project list --json
+rw project worktree list "$PROJECT_ID" --json
+rw project worktree preview "$PROJECT_ID" --json
+rw project worktree create "$PROJECT_ID" --name feat-foo [--branch feat/foo] [--base-ref origin/main] [--launch-agent none] --json
 rw terminal list --json
 rw terminal show "$TERMINAL_ID" --json
+rw terminal rename "$TERMINAL_ID" --alias "AutoTodo · 摘要" --json
 rw terminal state "$TERMINAL_ID" --json
 rw terminal state "$TERMINAL_ID" --explain [--json]
 rw terminal history "$TERMINAL_ID" --tail 200 --json

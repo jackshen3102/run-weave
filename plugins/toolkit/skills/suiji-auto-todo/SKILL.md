@@ -43,7 +43,7 @@ python3 ~/.agents/skills/suiji-auto-todo/scripts/dispatch.py run \
    - 非 `自动执行` 标签若为 `Runweave`（不区分大小写）→ 匹配路径包含或名称为 `browser-viewer` 的项目（`tag_alias`）；
    - 其他标签与已登记项目 `name` 不区分大小写精确匹配 → 直接命中（`tag_name`）；
    - 未命中时挂载 `isDefault == true` 项目，并在 Worker 提示词标注 `projectMatch: "unspecified"`。
-3. **派发边界**：每条通过 `rw terminal create --runtime tmux` 与 `rw terminal send --agent agy --agent-start-command "agy --dangerously-skip-permissions" --mode prompt_paste --stdin`（或 `--agent codex`）投递；确认 `agentPreparation.status in ("started", "already_ready")` 且 `inputAccepted == true` 即记为 `dispatched`。单条失败记录原因并继续其余条目。
+3. **派发边界**：对 Git 项目优先刷新 `origin` 并通过 `rw project worktree create <projectId> --name suiji-auto-<shortId>-<ts> --branch auto-todo/<shortId>-<ts> --launch-agent none --json` 创建独立 Runweave Worktree 及其初始终端（使桌面端左侧 Worktree 栏直接可见且不污染手头工作区；非 Git 仓或旧版 CLI 回退 `rw terminal create --runtime tmux`），再通过 `rw terminal rename --alias "AutoTodo · <shortId> <摘要>"` 设清晰别名，最后用 `rw terminal send --agent agy --agent-start-command "agy --dangerously-skip-permissions" --mode prompt_paste --stdin`（或 `--agent codex`）投递；确认 `agentPreparation.status in ("started", "already_ready")` 且 `inputAccepted == true` 即记为 `dispatched`。单条失败记录原因并继续其余条目。
 4. **纯派发职责**：派发器不等待、不轮询、不汇总 Worker 执行结果，也不关闭 Worker 终端；汇报派发清单后直接结束。
 
 ## 模式二：Worker（独立终端自治执行）
@@ -70,7 +70,7 @@ Worker 在独立 Runweave `tmux` 终端启动后按以下步骤自治完成单�
 
 - **分支 B：代码改动 / 功能实现 / Bug 修复类**
   1. **目标仓库确认**：若 `projectMatch == "unspecified"`，仅当正文明确指向某已登记仓库（或清晰涉及 Runweave / 随记本身代码）时才改对应仓库；无法确定时**不得猜测写入**，直接按第 4 步向随记追加简短说明（缺少目标仓库）。
-  2. **独立 Worktree 实施**：在目标仓库执行 `git fetch origin` 并刷新远端默认分支指针（`git remote set-head origin -a` 或 `git ls-remote --symref origin HEAD`），基于远端最新默认主分支在 `<repo>/.worktree/suiji-auto-<shortId>-<YYYYMMDD-HHMMSS>` 新建独立 worktree（绝不修改主工作区或其他已有 worktree）。读取目标仓库根 `AGENTS.md` 与受影响目录就近 `AGENTS.md`，实施最小且完整的改动，运行受影响包的真实静态检查与验证命令，并将需求原文写入 `/tmp/suiji-auto-todo/<recordId>/requirement.txt`、实际验证命令与结果写入 `/tmp/suiji-auto-todo/<recordId>/verification.txt`。
+  2. **独立 Worktree 实施**：若派发器已通过 Runweave Worktree API 为目标仓库预建 `assignedWorktree`，直接在该独立 Worktree 与分支内实施（不嵌套新建第二层 worktree，绝不修改主工作区或其他已有 worktree）；若需操作其他已登记仓库或未预建，则在目标仓库执行 `git fetch origin` 并刷新远端默认分支指针（`git remote set-head origin -a` 或 `git ls-remote --symref origin HEAD`），基于远端最新默认主分支在 `<repo>/.worktree/suiji-auto-<shortId>-<YYYYMMDD-HHMMSS>` 新建独立 worktree。读取目标仓库根 `AGENTS.md` 与受影响目录就近 `AGENTS.md`，实施最小且完整的改动，运行受影响包的真实静态检查与验证命令，并将需求原文写入 `/tmp/suiji-auto-todo/<recordId>/requirement.txt`、实际验证命令与结果写入 `/tmp/suiji-auto-todo/<recordId>/verification.txt`。
   3. **强制独立只读 Review 门禁**：调用内置零上下文只读审查脚本（省略 `--base` 自动实时查询 `git ls-remote --symref origin HEAD` 识别远端默认分支，或显式传入 `--base <默认远程主分支>`）：
 
      ```bash
@@ -81,9 +81,9 @@ Worker 在独立 Runweave `tmux` 终端启动后按以下步骤自治完成单�
        --out /tmp/suiji-auto-todo/<recordId>/review-round-1.json
      ```
 
-     - **退出码 `0`**（`verdict == "pass"` 且 `blockers` 为空）：提交改动，推送独立分支 `auto-todo/<shortId>-<slug>`，运行 `gh pr create` 创建**待合并 PR**（禁止 `--auto` 或 merge；PR 描述须含原 TODO 摘要、改动要点、独立 Review 结论与实际验证结果）。确认远端 PR URL 后，清理本次新建的本地临时 worktree，最后向随记 `append` 简短摘要与 PR HTTPS 链接。
+     - **退出码 `0`**（`verdict == "pass"` 且 `blockers` 为空）：提交改动，推送当前分支（或 `auto-todo/<shortId>-<slug>`），运行 `gh pr create` 创建**待合并 PR**（禁止 `--auto` 或 merge；PR 描述须含原 TODO 摘要、改动要点、独立 Review 结论与实际验证结果）。确认远端 PR URL 后，向随记 `append` 简短摘要与 PR HTTPS 链接（派发器预建的 Runweave Worktree 与终端予以保留，供次日在 Worktree 栏查看并由 Runweave 自动清理治理回收；仅清理自己额外新建的嵌套临时 worktree）。
      - **退出码 `1`**（存在 `P0`/`P1` 阻断项）：允许针对阻断项修复并重跑验证后，再执行一次 `run-review.py`（输出到 `review-round-2.json`），**最多修复复审 1 轮**。
-     - **复审仍非 `0`，或脚本异常（退出码 `2`）、验证失败、需求无法安全落地**：**禁止推送分支与创建 PR**；清理本次临时 worktree（确保不污染主工作区），转入第 4 步向随记写简短失败说明。
+     - **复审仍非 `0`，或脚本异常（退出码 `2`）、验证失败、需求无法安全落地**：**禁止推送分支与创建 PR**；清理自己额外新建的嵌套临时 worktree（预建 Runweave Worktree 与终端保留供次日排障，绝不污染主工作区），转入第 3 步向随记写简短失败说明。
 
 ### 3. 去重闭环与失败简报（本 Skill 显式授权例外）
 
