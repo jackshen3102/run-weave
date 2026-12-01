@@ -3,7 +3,7 @@ import { registerClipboardImageHandlers } from "./desktop/clipboard-images";
 import { registerTerminalBadge } from "./monitoring/terminal-badge";
 import { registerResourceNotificationHandlers } from "./monitoring/resource-notifications";
 import "./desktop/config.js";
-import { configuration } from "@runweave/config-node";
+import { acquireConfigurationOwner, configuration } from "@runweave/config-node";
 import { app, BrowserWindow, dialog, ipcMain, Menu } from "electron";
 import type {
   AttentionOpenDispatch,
@@ -323,6 +323,8 @@ if (!hasSingleInstanceLock) {
   // Only the primary instance owns resources that require asynchronous shutdown.
   app.exit(0);
 } else {
+  const owner = acquireConfigurationOwner(configuration().context, "desktop");
+  app.once("will-quit", () => owner.release());
   app.on("second-instance", () => {
     if (!desktopRuntime.mainWindow || desktopRuntime.mainWindow.isDestroyed()) {
       return;
