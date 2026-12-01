@@ -19,7 +19,7 @@ export function registerTerminalConversationRoutes(router: Router, manager: Term
     const cancel = () => { if (!res.writableEnded) controller.abort(); };
     res.on("close", cancel);
     try {
-      const response = await readTerminalConversation(manager, req.params.id, query.data, controller.signal, tmux);
+      const response = await readTerminalConversation(manager, req.params.id, { ...query.data, reader: true }, controller.signal, tmux);
       if (!controller.signal.aborted) res.json(response);
     } catch (error) {
       if (!controller.signal.aborted) res.status(error instanceof TerminalConversationError ? error.status : 503).json({

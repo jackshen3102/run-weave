@@ -34,7 +34,7 @@ struct ConversationReaderView: View {
   var body: some View {
     NavigationView {
       VStack(spacing: 0) {
-        if let failure = model.failure {
+        if let failure = model.failure, !model.targetChanged {
           Text(failure).font(.caption).foregroundColor(.orange).frame(maxWidth: .infinity, alignment: .leading).padding(16)
             .accessibilityIdentifier("conversation-error")
         }
@@ -81,11 +81,6 @@ struct ConversationReaderView: View {
             if model.data?.turns.isEmpty != false {
               VStack(spacing: 12) {
                 Text(model.loading ? "正在读取会话…" : emptyText).foregroundColor(.secondary)
-                if model.targetChanged, !model.loading {
-                  Button("读取当前会话") { model.reopen() }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("conversation-reopen-current")
-                }
               }.frame(maxWidth: .infinity).padding(.vertical, 48)
             }
           }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
@@ -164,7 +159,7 @@ struct ConversationReaderView: View {
     if model.targetChanged { return "当前终端已切换到新会话" }
     if model.failure != nil && model.data == nil { return "点击刷新重试" }
     switch model.data?.availability {
-    case "no_thread": return "当前终端暂无关联会话"
+    case "no_thread": return "未找到当前终端的最新会话"
     case "provider_unsupported": return "当前 Agent 暂不支持会话阅读"
     case "source_missing": return "会话记录已不可用"
     default: return "暂无可读取的对话"

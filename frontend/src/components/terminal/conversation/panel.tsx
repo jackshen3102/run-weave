@@ -92,7 +92,7 @@ export function TerminalConversationPanel({ sessionId, panelId, projectId, title
     useConversationLocation.getState().consume(location.requestId);
   }, [location, data, loading, error, scroll, capture]);
   const availability = data?.availability;
-  const empty = availability === "no_thread" ? "当前终端暂无关联会话"
+  const empty = availability === "no_thread" ? "未找到当前终端的最新会话"
     : availability === "provider_unsupported" ? "当前 Agent 暂不支持会话阅读"
     : availability === "source_missing" ? "会话记录已不可用"
     : "暂无可读取的对话";
@@ -107,31 +107,22 @@ export function TerminalConversationPanel({ sessionId, panelId, projectId, title
           onHandoff={() => setHandoffOpen(true)}
         />
         <Button variant="ghost" size="sm" disabled={loading} onClick={() => {
-          if (targetChanged) { void reopen(); return; }
+          if (targetChanged || staleThreadNotice) { void reopen(); return; }
           capture(); void load();
         }}>
           <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          {loading ? "读取中" : targetChanged ? "读取当前会话" : "刷新"}
+          {loading ? "读取中" : targetChanged || staleThreadNotice ? "读取当前会话" : "刷新"}
         </Button>
       </div>
     </div>
     {locationError ? <p role="status" className="px-5 py-2 text-xs text-amber-200">{locationError}</p> : null}
-    {staleThreadNotice ? <div role="status" className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-900/70 bg-amber-950/30 px-5 py-2 text-xs text-amber-200">
-      <span>当前终端已切换到新会话，正文仍为上一会话快照</span>
-      <Button variant="ghost" size="sm" disabled={loading} className="h-6 px-2 text-xs text-amber-100 hover:bg-amber-900/50"
-        onClick={() => void reopen()}>读取最新会话</Button>
-    </div> : null}
-    {error ? <div role="alert" className="flex shrink-0 items-center justify-between gap-2 border-b border-rose-900 px-5 py-2 text-xs text-rose-200">
-      <span>{error}</span>
-      {targetChanged ? <Button variant="ghost" size="sm" disabled={loading} className="h-6 shrink-0 px-2 text-xs text-rose-100 hover:bg-rose-900/50"
-        onClick={() => void reopen()}>读取当前会话</Button> : null}
-    </div> : null}
+    {error && !targetChanged ? <p role="alert" className="border-b border-rose-900 px-5 py-2 text-xs text-rose-200">{error}</p> : null}
     <div ref={scroll} onScroll={capture} data-testid="conversation-scroll" className="min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]">
       <div className="mx-auto max-w-4xl px-5 py-7">
         <p className="text-xs text-emerald-300">{data?.target?.provider ?? "Agent"}</p>
         <h1 className="mb-2 mt-3 break-words text-2xl font-semibold text-slate-100">{title || "当前会话"}</h1>
-        <p className="mb-7 text-xs text-slate-500">{data?.turns.length ?? 0} 轮对话</p>
-        {data?.turns.map((turn, index) => <div key={turn.id} className="mb-7 border-t border-slate-800 pt-6">
+        <p className="mb-7 text-xs text-slate-500">{staleThreadNotice ? 0 : data?.turns.length ?? 0} 轮对话</p>
+        {!staleThreadNotice && data?.turns.map((turn, index) => <div key={turn.id} className="mb-7 border-t border-slate-800 pt-6">
           {turn.messages.map((message) => {
             const collapsed = Boolean(collapsedMessages[message.id]);
             const previewLine = message.text.trim().split(/\r?\n/, 1)[0]?.slice(0, 140) ?? "";
@@ -183,9 +174,8 @@ export function TerminalConversationPanel({ sessionId, panelId, projectId, title
             </article>;
           })}
         </div>)}
-        {!data?.turns.length ? <div className="py-12 text-center text-sm text-slate-400">
-          <p>{loading ? "正在读取会话…" : targetChanged ? "当前终端已切换到新会话" : error && !data ? "点击刷新重试" : empty}</p>
-          {targetChanged && !loading ? <Button variant="outline" size="sm" className="mt-3" onClick={() => void reopen()}>读取当前会话</Button> : null}
+        {!data?.turns.length || staleThreadNotice ? <div className="py-12 text-center text-sm text-slate-400">
+          <p>{loading ? "正在读取会话…" : targetChanged || staleThreadNotice ? "终端已切换会话，请重新读取" : error && !data ? "点击刷新重试" : empty}</p>
         </div> : null}
       </div>
     </div>
