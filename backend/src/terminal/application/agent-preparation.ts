@@ -33,6 +33,8 @@ type LaunchAgent = TerminalAgentPreparationFailureDetails["provider"];
 type LaunchRequest = Omit<PrepareTerminalAgentRequest, "agent"> & { agent: LaunchAgent };
 
 const AGENT_SHELL_STARTUP_DELAY_MS = 10_000;
+/** macOS PTY canonical input buffer (MAX_CANON) is 1024 bytes; stage long launches to avoid truncating Enter. */
+const PTY_CANONICAL_STAGE_THRESHOLD_BYTES = 512;
 const agentPreparationLogger = logger.child({
   component: "terminal-agent-preparation",
 });
@@ -329,7 +331,12 @@ export async function prepareTerminalAgent(
         operationId,
         paneTarget,
       );
-      if (internalOptions?.stageResumeCommand) {
+      const shouldStageLaunch =
+        process.platform !== "win32" &&
+        (internalOptions?.stageResumeCommand === true ||
+          Buffer.byteLength(launchCommand, "utf8") >=
+            PTY_CANONICAL_STAGE_THRESHOLD_BYTES);
+      if (shouldStageLaunch) {
         await withStagedAgentLaunch(launchCommand, submit);
       } else {
         await submit(launchCommand);

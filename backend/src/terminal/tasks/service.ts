@@ -334,7 +334,7 @@ export class TerminalTaskService {
           ...(launchSpec ?? {}),
           prompt: this.bootstrapPrompt(task),
           ...(request.commandLine ? { commandLine: request.commandLine } : {}),
-        }, { supervisorInput: true, validateSupervisorTarget: () => this.assertControl(task) });
+        }, { supervisorInput: true, stageResumeCommand: true, validateSupervisorTarget: () => this.assertControl(task) });
         task.launchOperationId = prepared.operationId;
         await this.touch(task);
       } catch (error) {
