@@ -14,8 +14,47 @@ import type { RuntimeTerminalSessionRecord } from "./records";
 import { TerminalBellScanner } from "../runtime/bell-scanner";
 import { TerminalManagerBase } from "./base";
 
-const SCROLLBACK_FLUSH_DELAY_MS = 250;
-const ACTIVITY_FLUSH_DELAY_MS = 10_000;
+const SCROLLBACK_FLUSH_DELAY_MS = 1_000;
+const ACTIVITY_FLUSH_DELAY_MS = 30_000;
+const ESC = String.fromCharCode(0x1b);
+const BRACKETED_PASTE_ON = `${ESC}[?2004h`;
+const BRACKETED_PASTE_OFF = `${ESC}[?2004l`;
+const MODIFY_OTHER_KEYS_PREFIX = `${ESC}[>4;`;
+
+// Idle TUIs (such as AGY) periodically re-assert bracketed paste / modifyOtherKeys
+// terminal modes without producing visible output; skip metadata disk churn for those.
+function isTerminalModeHeartbeatOnly(chunk: string): boolean {
+  if (!chunk || chunk.charCodeAt(0) !== 0x1b) {
+    return false;
+  }
+  let index = 0;
+  while (index < chunk.length) {
+    if (
+      chunk.startsWith(BRACKETED_PASTE_ON, index) ||
+      chunk.startsWith(BRACKETED_PASTE_OFF, index)
+    ) {
+      index += BRACKETED_PASTE_ON.length;
+      continue;
+    }
+    if (chunk.startsWith(MODIFY_OTHER_KEYS_PREFIX, index)) {
+      const digitsStart = index + MODIFY_OTHER_KEYS_PREFIX.length;
+      let cursor = digitsStart;
+      while (
+        cursor < chunk.length &&
+        chunk.charCodeAt(cursor) >= 0x30 &&
+        chunk.charCodeAt(cursor) <= 0x39
+      ) {
+        cursor += 1;
+      }
+      if (cursor > digitsStart && chunk[cursor] === "m") {
+        index = cursor + 1;
+        continue;
+      }
+    }
+    return false;
+  }
+  return true;
+}
 
 export class TerminalManagerBufferRuntime extends TerminalManagerBase {
   getScrollback(terminalSessionId: string): string {
@@ -117,7 +156,9 @@ export class TerminalManagerBufferRuntime extends TerminalManagerBase {
     }
 
     appendToScrollbackBuffer(session.scrollbackBuffer, chunk);
-    this.touchSessionActivity(session, "deferred");
+    if (!isTerminalModeHeartbeatOnly(chunk)) {
+      this.touchSessionActivity(session, "deferred");
+    }
     const pendingChunks = this.pendingScrollbackChunks.get(terminalSessionId);
     if (pendingChunks) {
       pendingChunks.push(chunk);
@@ -146,46 +187,52 @@ export class TerminalManagerBufferRuntime extends TerminalManagerBase {
       return lastActivityAt;
     }
     this.pendingActivityUpdates.set(session.id, lastActivityAt);
-    this.scheduleActivityFlush(session.id);
+    this.scheduleActivityFlush();
     return lastActivityAt;
   }
 
-  private scheduleActivityFlush(terminalSessionId: string): void {
-    this.clearPendingActivityFlush(terminalSessionId);
+  private scheduleActivityFlush(): void {
+    if (this.activityFlushTimer) {
+      return;
+    }
 
-    const timer = setTimeout(() => {
-      this.activityFlushTimers.delete(terminalSessionId);
-      void this.flushActivity(terminalSessionId);
+    this.activityFlushTimer = setTimeout(() => {
+      this.activityFlushTimer = null;
+      void this.flushPendingActivities();
     }, ACTIVITY_FLUSH_DELAY_MS);
-    this.activityFlushTimers.set(terminalSessionId, timer);
   }
 
   protected clearPendingActivityFlush(terminalSessionId: string): void {
-    const timer = this.activityFlushTimers.get(terminalSessionId);
-    if (!timer) {
-      return;
+    this.pendingActivityUpdates.delete(terminalSessionId);
+    if (this.pendingActivityUpdates.size === 0 && this.activityFlushTimer) {
+      clearTimeout(this.activityFlushTimer);
+      this.activityFlushTimer = null;
     }
-
-    clearTimeout(timer);
-    this.activityFlushTimers.delete(terminalSessionId);
   }
 
-  private async flushActivity(terminalSessionId: string): Promise<void> {
-    if (!this.sessions.has(terminalSessionId)) {
-      this.pendingActivityUpdates.delete(terminalSessionId);
+  private async flushPendingActivities(): Promise<void> {
+    const updates: Array<{ terminalSessionId: string; lastActivityAt: string }> =
+      [];
+    for (const [terminalSessionId, lastActivityAt] of this.pendingActivityUpdates) {
+      if (this.sessions.has(terminalSessionId)) {
+        updates.push({
+          terminalSessionId,
+          lastActivityAt: lastActivityAt.toISOString(),
+        });
+      }
+    }
+    this.pendingActivityUpdates.clear();
+    if (updates.length === 0) {
       return;
     }
 
-    const lastActivityAt = this.pendingActivityUpdates.get(terminalSessionId);
-    if (!lastActivityAt) {
+    if (this.sessionStore.updateSessionsActivity) {
+      await this.sessionStore.updateSessionsActivity(updates);
       return;
     }
-    this.pendingActivityUpdates.delete(terminalSessionId);
-
-    await this.sessionStore.updateSessionActivity({
-      terminalSessionId,
-      lastActivityAt: lastActivityAt.toISOString(),
-    });
+    for (const update of updates) {
+      await this.sessionStore.updateSessionActivity(update);
+    }
   }
 
   private scheduleScrollbackFlush(terminalSessionId: string): void {
@@ -241,14 +288,10 @@ export class TerminalManagerBufferRuntime extends TerminalManagerBase {
   }
 
   private async flushAllPendingActivity(): Promise<void> {
-    const pendingSessionIds = Array.from(this.activityFlushTimers.keys());
-    pendingSessionIds.forEach((terminalSessionId) =>
-      this.clearPendingActivityFlush(terminalSessionId),
-    );
-    await Promise.all(
-      pendingSessionIds.map((terminalSessionId) =>
-        this.flushActivity(terminalSessionId),
-      ),
-    );
+    if (this.activityFlushTimer) {
+      clearTimeout(this.activityFlushTimer);
+      this.activityFlushTimer = null;
+    }
+    await this.flushPendingActivities();
   }
 }

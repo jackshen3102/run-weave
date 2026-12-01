@@ -28,6 +28,9 @@ function isUtf8ContinuationByte(byte: number): boolean {
 }
 
 export class LowDbScrollbackStore extends LowDbStoreBase {
+  private scrollbackDirReady = false;
+  private readonly scrollbackFileSizes = new Map<string, number>();
+
   async readSessionScrollback(terminalSessionId: string): Promise<string> {
     return this.readScrollbackFile(terminalSessionId);
   }
@@ -145,15 +148,27 @@ export class LowDbScrollbackStore extends LowDbStoreBase {
     }
   }
 
+  private async ensureScrollbackDir(): Promise<void> {
+    if (this.scrollbackDirReady) {
+      return;
+    }
+    await mkdir(this.scrollbackDir, { recursive: true });
+    this.scrollbackDirReady = true;
+  }
+
   protected async writeScrollbackFile(
     terminalSessionId: string,
     scrollback: string,
   ): Promise<void> {
-    await mkdir(this.scrollbackDir, { recursive: true });
+    await this.ensureScrollbackDir();
     await writeFile(
       this.resolveScrollbackFile(terminalSessionId),
       scrollback,
       "utf8",
+    );
+    this.scrollbackFileSizes.set(
+      terminalSessionId,
+      Buffer.byteLength(scrollback, "utf8"),
     );
   }
 
@@ -161,12 +176,44 @@ export class LowDbScrollbackStore extends LowDbStoreBase {
     terminalSessionId: string,
     chunk: string,
   ): Promise<void> {
-    await mkdir(this.scrollbackDir, { recursive: true });
+    await this.ensureScrollbackDir();
     const scrollbackFile = this.resolveScrollbackFile(terminalSessionId);
-    await appendFile(scrollbackFile, chunk, "utf8");
+    const appendChunk = () => appendFile(scrollbackFile, chunk, "utf8");
+    try {
+      await appendChunk();
+    } catch (error) {
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === "ENOENT"
+      ) {
+        this.scrollbackDirReady = false;
+        this.scrollbackFileSizes.delete(terminalSessionId);
+        await this.ensureScrollbackDir();
+        await appendChunk();
+      } else {
+        throw error;
+      }
+    }
+
+    const chunkBytes = Buffer.byteLength(chunk, "utf8");
+    let estimatedSize = this.scrollbackFileSizes.get(terminalSessionId);
+    if (estimatedSize === undefined) {
+      const stats = await stat(scrollbackFile);
+      estimatedSize = stats.size;
+      this.scrollbackFileSizes.set(terminalSessionId, estimatedSize);
+    } else {
+      estimatedSize += chunkBytes;
+      this.scrollbackFileSizes.set(terminalSessionId, estimatedSize);
+    }
+    if (estimatedSize <= TERMINAL_PERSISTED_SCROLLBACK_BYTES) {
+      return;
+    }
 
     const stats = await stat(scrollbackFile);
     if (stats.size <= TERMINAL_PERSISTED_SCROLLBACK_BYTES) {
+      this.scrollbackFileSizes.set(terminalSessionId, stats.size);
       return;
     }
 
@@ -193,11 +240,16 @@ export class LowDbScrollbackStore extends LowDbStoreBase {
       await file.close();
     }
     await writeFile(scrollbackFile, compactedScrollback);
+    this.scrollbackFileSizes.set(
+      terminalSessionId,
+      compactedScrollback.byteLength,
+    );
   }
 
   protected async deleteScrollbackFile(
     terminalSessionId: string,
   ): Promise<void> {
+    this.scrollbackFileSizes.delete(terminalSessionId);
     await rm(this.resolveScrollbackFile(terminalSessionId), { force: true });
   }
 }

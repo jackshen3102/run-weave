@@ -208,16 +208,31 @@ export class LowDbTerminalSessionStore
   async updateSessionActivity(
     params: UpdateTerminalSessionActivityParams,
   ): Promise<void> {
+    await this.updateSessionsActivity([params]);
+  }
+
+  async updateSessionsActivity(
+    updates: UpdateTerminalSessionActivityParams[],
+  ): Promise<void> {
+    if (updates.length === 0) {
+      return;
+    }
     await this.enqueueWrite(async () => {
       const database = this.getDatabase();
-      const session = database.data.sessions.find(
-        (candidate) => candidate.id === params.terminalSessionId,
-      );
-      if (!session) {
+      let changed = false;
+      for (const params of updates) {
+        const session = database.data.sessions.find(
+          (candidate) => candidate.id === params.terminalSessionId,
+        );
+        if (!session || session.lastActivityAt === params.lastActivityAt) {
+          continue;
+        }
+        session.lastActivityAt = params.lastActivityAt;
+        changed = true;
+      }
+      if (!changed) {
         return;
       }
-
-      session.lastActivityAt = params.lastActivityAt;
       await database.write();
     });
   }

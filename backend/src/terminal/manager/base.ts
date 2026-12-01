@@ -79,7 +79,7 @@ export abstract class TerminalManagerBase {
   >();
   protected readonly scrollbackFlushTimers = new Map<string, NodeJS.Timeout>();
   protected readonly pendingScrollbackChunks = new Map<string, string[]>();
-  protected readonly activityFlushTimers = new Map<string, NodeJS.Timeout>();
+  protected activityFlushTimer: NodeJS.Timeout | null = null;
   protected readonly pendingActivityUpdates = new Map<string, Date>();
   protected readonly bellScanners = new Map<string, TerminalBellScanner>();
   private readonly panelMutationListeners = new Map<

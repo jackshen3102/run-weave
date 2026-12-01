@@ -17,6 +17,7 @@ import { lockTmuxOutputTransport } from "./output-transport";
 import { isCodexActiveCommand } from "../state/terminal-state-service";
 
 const FORCE_TRUNCATE_TRANSPORT_BYTES_MULTIPLIER = 2;
+const COMPACT_TRANSPORT_MAX_BYTES = 64 * 1024;
 const NATIVE_SETTLE_GRACE_MS = 750;
 const tmuxOutputLogger = logger.child({ component: "terminal" });
 
@@ -36,6 +37,21 @@ export class TmuxOutputPoller {
     private readonly isDisposed: () => boolean,
     private readonly onPaneObservation?: (sessionId: string, paneId: string) => Promise<void>,
   ) {}
+
+  private get compactTransportThreshold(): number {
+    return Math.min(
+      COMPACT_TRANSPORT_MAX_BYTES,
+      Math.max(1, Math.floor(this.maxTransportBytes / 4)),
+    );
+  }
+
+  async truncateDrainedOnDispose(watched: WatchedTmuxPane): Promise<void> {
+    if (watched.offset <= 0) return;
+    await this.truncateTransportIfDrained(
+      watched.terminalSessionId,
+      watched,
+    ).catch(() => undefined);
+  }
 
   async pollPane(watched: WatchedTmuxPane): Promise<boolean> {
     if (this.isDisposed()) return false;
@@ -73,7 +89,7 @@ export class TmuxOutputPoller {
         this.settleProgramStatus(watched);
         // A preceding poll may have found the writer holding the lock. Retry
         // compaction even if no new output arrives after that poll.
-        if (watched.offset > 0) {
+        if (watched.offset >= this.compactTransportThreshold) {
           await this.truncateTransportIfDrained(terminalSessionId, watched);
         }
         return true;
@@ -128,7 +144,9 @@ export class TmuxOutputPoller {
       if (!isCurrent()) return false;
       this.settleProgramStatus(watched);
       watched.offset = fileStat.size;
-      await this.truncateTransportIfDrained(terminalSessionId, watched);
+      if (watched.offset >= this.compactTransportThreshold) {
+        await this.truncateTransportIfDrained(terminalSessionId, watched);
+      }
       return true;
     } catch (error) {
       const key = resolvePaneWatcherKey(
