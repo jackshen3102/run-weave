@@ -4,7 +4,13 @@ import type { PrepareTerminalAgentRequest, PrepareTerminalAgentResponse } from "
 import type { SendTerminalInterruptRequest, SendTerminalInterruptResponse, SendTerminalInputRequest, SendTerminalInputResponse } from "@runweave/shared/terminal/input";
 import type { CreateTerminalPanelRequest, TerminalPanelWorkspace } from "@runweave/shared/terminal/panel";
 import type { CreateTerminalProjectRequest, TerminalProjectListItem } from "@runweave/shared/terminal/project";
-import type { CreateTerminalSessionRequest, CreateTerminalSessionResponse, TerminalSessionHistoryResponse, TerminalSessionListItem, TerminalSessionStatusResponse } from "@runweave/shared/terminal/session";
+import type {
+  CreateWorktreeContextRequest,
+  CreateWorktreeContextResponse,
+  TerminalProjectContextListItem,
+  WorktreeCreatePreviewResponse,
+} from "@runweave/shared/terminal/project-context";
+import type { CreateTerminalSessionRequest, CreateTerminalSessionResponse, TerminalSessionHistoryResponse, TerminalSessionListItem, TerminalSessionStatusResponse, UpdateTerminalSessionRequest } from "@runweave/shared/terminal/session";
 import type {
   TerminalSendAndWaitRequest,
   TerminalSendAndWaitResponse,
@@ -79,6 +85,50 @@ export class TerminalHttpClient {
       `/api/terminal/project/${encodeURIComponent(projectId)}`,
       {
         method: "DELETE",
+      },
+    );
+  }
+
+  listProjectContexts(
+    parentProjectId: string,
+  ): Promise<TerminalProjectContextListItem[]> {
+    return this.auth.requestJson<TerminalProjectContextListItem[]>(
+      `/api/terminal/project/${encodeURIComponent(parentProjectId)}/contexts`,
+    );
+  }
+
+  getWorktreeCreatePreview(
+    parentProjectId: string,
+  ): Promise<WorktreeCreatePreviewResponse> {
+    return this.auth.requestJson<WorktreeCreatePreviewResponse>(
+      `/api/terminal/project/${encodeURIComponent(parentProjectId)}/worktree-create-preview`,
+    );
+  }
+
+  createWorktreeContext(
+    parentProjectId: string,
+    payload: CreateWorktreeContextRequest,
+  ): Promise<CreateWorktreeContextResponse> {
+    return this.auth.requestJson<CreateWorktreeContextResponse>(
+      `/api/terminal/project/${encodeURIComponent(parentProjectId)}/contexts`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      },
+    );
+  }
+
+  updateSession(
+    terminalSessionId: string,
+    payload: UpdateTerminalSessionRequest,
+  ): Promise<TerminalSessionListItem> {
+    return this.auth.requestJson<TerminalSessionListItem>(
+      `/api/terminal/session/${encodeURIComponent(terminalSessionId)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
       },
     );
   }

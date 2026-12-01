@@ -169,6 +169,55 @@ export async function prepareAgentSession(params: {
         throw new CliError("Pi bootstrap did not complete successfully; business prompt was not sent", 4);
       return isRequestedAgentReady(panel, "pi") && fact.event === "agent_settled" && fact.outcome === "completed";
     });
+  } else if (params.agent === "agy") {
+    const preparedAtMs = Date.parse(prepared.startedAt);
+    let sawAgyRunning = false;
+    let firstLegacyIdleAtMs: number | null = null;
+    readyPanel = await waitForPanelState(params, prepared.panelId, (panel) => {
+      const fact = panel.agy;
+      if (fact && fact.observedAt >= preparedAtMs - 1_000) {
+        if (fact.event === "stop") {
+          if (
+            fact.terminationReason === "ERROR" ||
+            fact.terminationReason === "USER_CANCELED"
+          ) {
+            throw new CliError(
+              `AGY bootstrap did not complete successfully (${fact.terminationReason}); business prompt was not sent`,
+              4,
+            );
+          }
+          return fact.fullyIdle !== false && isRequestedAgentReady(panel, "agy");
+        }
+        return false;
+      }
+      if (
+        panel.terminalState?.state === "agent_running" &&
+        isMatchingAgent("agy", panel.terminalState.agent)
+      ) {
+        sawAgyRunning = true;
+        firstLegacyIdleAtMs = null;
+        return false;
+      }
+      const updatedAtMs = panel.lastThreadUpdatedAt
+        ? Date.parse(panel.lastThreadUpdatedAt)
+        : Number.NaN;
+      const legacyIdleObserved =
+        panel.lastThreadProvider === "agy" &&
+        panel.lastThreadStatus === "idle" &&
+        Number.isFinite(updatedAtMs) &&
+        updatedAtMs >= preparedAtMs &&
+        isRequestedAgentReady(panel, "agy");
+      if (!legacyIdleObserved) {
+        firstLegacyIdleAtMs = null;
+        return false;
+      }
+      if (sawAgyRunning) return true;
+      if (firstLegacyIdleAtMs === null) {
+        firstLegacyIdleAtMs = Date.now();
+        return false;
+      }
+      return Date.now() - firstLegacyIdleAtMs >= 2_000;
+    });
   }
   actions.push("start");
   return {
@@ -179,7 +228,7 @@ export async function prepareAgentSession(params: {
     terminalState: readyPanel?.terminalState ?? { state: "agent_starting", agent: prepared.provider },
     actions,
     operationId: prepared.operationId,
-    threadId: readyPanel?.pi?.sessionId ?? prepared.threadId,
+    threadId: readyPanel?.agy?.conversationId ?? readyPanel?.pi?.sessionId ?? prepared.threadId,
   };
 }
 

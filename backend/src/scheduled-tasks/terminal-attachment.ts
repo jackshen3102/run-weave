@@ -1,4 +1,10 @@
+import { resolveAgyConfiguration } from "@runweave/config-node/agy";
 import { codexScheduledArgs } from "./providers/codex-options";
+import {
+  agyScheduledArgs,
+  checkpointAgyResume,
+  confirmAgyResume,
+} from "./providers/agy-resume";
 import { validateExecutionContext } from "./execution-context";
 import { settingText } from "@runweave/config-node";
 import type {
@@ -120,7 +126,7 @@ export class ScheduledTerminalAttachment {
         const pane = panes.find((item) => item.paneId === paneId);
         if (
           pane?.cwd === run.executionContext.cwd! &&
-          (pane.activeCommand === "codex" || pane.paneCommand === "node" || pane.paneCommand === "codex")
+          isProviderPaneActive(run.threadRef.provider, pane)
         ) {
           return this.persistAndRespond(run, {
             terminalSessionId: session.id,
@@ -161,7 +167,17 @@ export class ScheduledTerminalAttachment {
     }
 
     // Reject missing history before allocating any terminal resources.
-    await checkpointCodexResume(run.threadRef.threadId, run.executionContext.cwd!);
+    if (run.threadRef.provider === "codex") {
+      await checkpointCodexResume(run.threadRef.threadId, run.executionContext.cwd!);
+    } else if (run.threadRef.provider === "agy") {
+      await checkpointAgyResume(run.threadRef.threadId, run.executionContext.cwd!);
+    } else {
+      throw new ScheduledTaskError(
+        "provider_attachment_unavailable",
+        409,
+        "This provider does not support terminal attachment",
+      );
+    }
     if (!session || !panel) {
       session = await createTerminalSession(
         this.manager,
@@ -212,12 +228,23 @@ export class ScheduledTerminalAttachment {
       const session = this.manager.getSession(terminalSessionId);
       if (!session || !run.threadRef)
         throw new Error("terminal_or_thread_missing");
-      if (run.threadRef.provider !== "codex")
+      const provider = run.threadRef.provider;
+      if (provider !== "codex" && provider !== "agy")
         throw new Error("provider_attachment_unavailable");
-      const checkpoint = await checkpointCodexResume(
-        run.threadRef.threadId,
-        run.executionContext.cwd!,
-      );
+      const codexCheckpoint =
+        provider === "codex"
+          ? await checkpointCodexResume(
+              run.threadRef.threadId,
+              run.executionContext.cwd!,
+            )
+          : null;
+      const agyCheckpoint =
+        provider === "agy"
+          ? await checkpointAgyResume(
+              run.threadRef.threadId,
+              run.executionContext.cwd!,
+            )
+          : null;
       const { tmuxService, runtimeRegistry, ptyService } = this.options;
       if (
         tmuxService &&
@@ -265,7 +292,7 @@ export class ScheduledTerminalAttachment {
       // A timeout does not stop the TUI. Reconfirm the original launch instead
       // of preparing another agent (which also discards its operation identity).
       let operationId =
-        pane?.agentPrepareCommand === "codex" &&
+        pane?.agentPrepareCommand === provider &&
         pane.agentPrepareExit?.startsWith("pending:") &&
         !isStalePendingAgentPrepare(pane)
           ? pane.agentPrepareExit.slice("pending:".length)
@@ -278,7 +305,7 @@ export class ScheduledTerminalAttachment {
         if (
           generation &&
           (generation.operationId !== operationId ||
-            generation.provider !== "codex")
+            generation.provider !== provider)
         )
           throw new Error("terminal_attachment_changed");
         if (!generation) {
@@ -287,7 +314,7 @@ export class ScheduledTerminalAttachment {
               session.id,
               panelId,
               operationId,
-              "codex",
+              provider,
             ))
           )
             throw new Error("terminal_attachment_changed");
@@ -302,19 +329,29 @@ export class ScheduledTerminalAttachment {
           this.manager,
           session,
           this.options,
-          {
-            agent: "codex",
-            command: settingText("agents.codex.binary") ?? "codex",
-            prompt: "Resume scheduled task conversation",
-            panelId,
-            resumeThreadId: run.threadRef.threadId,
-            args: [
-              ...codexScheduledArgs(run.snapshot),
-              "-c",
-              'tui.resume_cwd="current"',
-            ],
-            cwd: run.executionContext.cwd!,
-          },
+          provider === "codex"
+            ? {
+                agent: "codex",
+                command: settingText("agents.codex.binary") ?? "codex",
+                prompt: "Resume scheduled task conversation",
+                panelId,
+                resumeThreadId: run.threadRef.threadId,
+                args: [
+                  ...codexScheduledArgs(run.snapshot),
+                  "-c",
+                  'tui.resume_cwd="current"',
+                ],
+                cwd: run.executionContext.cwd!,
+              }
+            : {
+                agent: "agy",
+                command: resolveAgyConfiguration().binary,
+                prompt: "Resume scheduled task conversation",
+                panelId,
+                resumeThreadId: agyCheckpoint!.targetId,
+                args: agyScheduledArgs(run.snapshot),
+                cwd: run.executionContext.cwd!,
+              },
           {
             resetPanelBeforeResume: true,
             skipInitialPrompt: true,
@@ -343,7 +380,7 @@ export class ScheduledTerminalAttachment {
             terminalSessionId,
             panelId,
             operationId,
-            "codex",
+            provider,
           )
         ) {
           await this.manager.updatePanelTerminalState(
@@ -356,36 +393,51 @@ export class ScheduledTerminalAttachment {
           );
         }
         let confirmedState: "agent_idle" | "agent_running" | null = null;
-        // A staged shell launch can retain "." as its command hint; the foreground native Codex still requires exact resume proof below.
+        // A staged shell launch can retain "." as its command hint; the foreground native CLI still requires exact resume proof below.
         if (
           currentSession &&
           currentPanel &&
           current?.cwd === run.executionContext.cwd! &&
-          (current?.activeCommand === "codex" ||
-            current?.paneCommand === "node" ||
-            current?.paneCommand === "codex") &&
+          isProviderPaneActive(provider, current) &&
           this.manager.matchesPanelAgentOperationGeneration(
             terminalSessionId,
             panelId,
             operationId,
-            "codex",
+            provider,
           ) &&
-          (confirmedState = await confirmCodexResume(
-            checkpoint,
-            run.threadRef.threadId,
-            run.executionContext.cwd!,
-            run.snapshot,
-            {
-              panePid: (
-                await tmuxService.textAttachmentProcessIdentity({
-                  ...resolveTmuxTarget(currentSession, tmuxService),
-                  paneId: currentPanel.tmuxPaneId,
-                })
-              ).panePid,
-              panel: currentPanel,
-              operationId,
-            },
-          ))
+          (confirmedState =
+            provider === "codex"
+              ? await confirmCodexResume(
+                  codexCheckpoint!,
+                  run.threadRef.threadId,
+                  run.executionContext.cwd!,
+                  run.snapshot,
+                  {
+                    panePid: (
+                      await tmuxService.textAttachmentProcessIdentity({
+                        ...resolveTmuxTarget(currentSession, tmuxService),
+                        paneId: currentPanel.tmuxPaneId,
+                      })
+                    ).panePid,
+                    panel: currentPanel,
+                    operationId,
+                  },
+                )
+              : await confirmAgyResume(
+                  agyCheckpoint!,
+                  run.threadRef.threadId,
+                  run.executionContext.cwd!,
+                  {
+                    panePid: (
+                      await tmuxService.textAttachmentProcessIdentity({
+                        ...resolveTmuxTarget(currentSession, tmuxService),
+                        paneId: currentPanel.tmuxPaneId,
+                      })
+                    ).panePid,
+                    panel: currentPanel,
+                    operationId,
+                  },
+                ))
         ) {
           const latestPanel = this.manager.getPanel(panelId);
           if (
@@ -396,17 +448,17 @@ export class ScheduledTerminalAttachment {
               terminalSessionId,
               panelId,
               operationId,
-              "codex",
+              provider,
             ) ||
             (latestPanel.threadId &&
               (latestPanel.threadId !== run.threadRef.threadId ||
-                latestPanel.threadProvider !== "codex"))
+                latestPanel.threadProvider !== provider))
           )
             throw new Error("terminal_attachment_changed");
           await this.manager.updatePanelThreadId(
             panelId,
             run.threadRef.threadId,
-            "codex",
+            provider,
             operationId,
           );
           // Only complete startup; hooks may already have advanced the state.
@@ -414,7 +466,7 @@ export class ScheduledTerminalAttachment {
           if (state === "agent_starting" || state === "shell_idle") {
             await this.manager.updatePanelTerminalState(
               panelId,
-              { state: confirmedState, agent: "codex" },
+              { state: confirmedState, agent: provider },
               operationId,
             );
           }
@@ -459,6 +511,28 @@ export class ScheduledTerminalAttachment {
     this.bindings.set(run.id, binding);
     return response(this.manager.getSession(binding.terminalSessionId)!.projectId, binding);
   }
+}
+
+function isProviderPaneActive(
+  provider: string,
+  pane: { activeCommand?: string | null; paneCommand?: string | null } | null | undefined,
+): boolean {
+  if (!pane) return false;
+  if (provider === "codex") {
+    return (
+      pane.activeCommand === "codex" ||
+      pane.paneCommand === "node" ||
+      pane.paneCommand === "codex"
+    );
+  }
+  if (provider === "agy") {
+    return (
+      pane.activeCommand === "agy" ||
+      pane.paneCommand === "agy" ||
+      pane.paneCommand === "node"
+    );
+  }
+  return false;
 }
 
 function response(

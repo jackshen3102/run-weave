@@ -179,6 +179,7 @@ export function toPanelListItem(
     role: panel.role,
     threadId: panel.threadId,
     threadProvider: panel.threadProvider,
+    ...(panel.agy ? { agy: panel.agy } : {}),
     pi: panel.pi,
     preview: panel.preview,
     lastThreadId: panel.lastThreadId,

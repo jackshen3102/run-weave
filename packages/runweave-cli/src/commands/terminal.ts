@@ -9,6 +9,7 @@ import { resolveAuthContext } from "../client/auth-context.js";
 import { TerminalHttpClient } from "../client/terminal-http-client.js";
 import { CliError } from "../errors.js";
 import { normalizeTerminalProfileOption } from "./agent-profile.js";
+import { resolvePanelIdentifier, runTerminalPanelCommand } from "./terminal-panel.js";
 import { runTerminalTaskCommand } from "./terminal-task.js";
 import { runTerminalReviewCommand } from "./terminal-review.js";
 import {
@@ -47,7 +48,7 @@ export async function runTerminalCommand(
 ): Promise<void> {
   if (!subcommand) {
     throw new CliError(
-      "Usage: rw terminal <create|list|show|snapshot|handoff|send|wait-output|interrupt|state|history|delete|panel|task|review>",
+      "Usage: rw terminal <create|list|show|rename|snapshot|handoff|send|wait-output|interrupt|state|history|delete|panel|task|review>",
       2,
     );
   }
@@ -71,6 +72,7 @@ export async function runTerminalCommand(
       "unwrap",
       "no-unwrap",
       "explain",
+      "clear",
     ]),
   );
   const mode = resolveOutputMode(parsed.options);
@@ -94,71 +96,14 @@ export async function runTerminalCommand(
   }
 
   if (subcommand === "panel") {
-    const panelCommand = parsed.positionals[0];
-    const terminalSessionId = parsed.positionals[1];
-    if (!panelCommand || !terminalSessionId) {
-      throw new CliError(
-        "Usage: rw terminal panel <list|split|focus|close> <terminalSessionId>",
-        2,
-      );
-    }
-
-    if (panelCommand === "list") {
-      writeOutput(io.stdout, mode, await client.listPanels(terminalSessionId));
-      return;
-    }
-
-    if (panelCommand === "split") {
-      const workspace = await client.listPanels(terminalSessionId);
-      const from = getStringOption(parsed.options, "from");
-      const direction = requireStringOption(parsed.options, "direction");
-      if (direction !== "right" && direction !== "down") {
-        throw new CliError("--direction must be one of: right, down", 2);
-      }
-      const sourcePanel = from
-        ? resolvePanelIdentifier(workspace, from)
-        : workspace.panels.find((panel) => panel.focused) ?? workspace.panels[0];
-      const result = await client.createPanel(terminalSessionId, {
-        sourcePanelId: sourcePanel?.panelId,
-        direction,
-        alias: getStringOption(parsed.options, "alias") ?? null,
-        role: getStringOption(parsed.options, "role") ?? null,
-      });
-      writeOutput(io.stdout, mode, result);
-      return;
-    }
-
-    if (panelCommand === "focus") {
-      const target = parsed.positionals[2] ?? getStringOption(parsed.options, "panel");
-      if (!target) {
-        throw new CliError("Missing panel id or alias", 2);
-      }
-      const workspace = await client.listPanels(terminalSessionId);
-      const panel = resolvePanelIdentifier(workspace, target);
-      writeOutput(
-        io.stdout,
-        mode,
-        await client.focusPanel(terminalSessionId, panel.panelId),
-      );
-      return;
-    }
-
-    if (panelCommand === "close") {
-      const target = parsed.positionals[2] ?? getStringOption(parsed.options, "panel");
-      if (!target) {
-        throw new CliError("Missing panel id or alias", 2);
-      }
-      const workspace = await client.listPanels(terminalSessionId);
-      const panel = resolvePanelIdentifier(workspace, target);
-      writeOutput(
-        io.stdout,
-        mode,
-        await client.closePanel(terminalSessionId, panel.panelId),
-      );
-      return;
-    }
-
-    throw new CliError(`Unknown terminal panel command: ${panelCommand}`, 2);
+    await runTerminalPanelCommand({
+      client,
+      positionals: parsed.positionals,
+      options: parsed.options,
+      mode,
+      stdout: io.stdout,
+    });
+    return;
   }
 
   if (subcommand === "create") {
@@ -197,6 +142,23 @@ export async function runTerminalCommand(
   if (subcommand === "show") {
     const terminalSessionId = requireTerminalId(parsed.positionals);
     writeOutput(io.stdout, mode, await client.getSession(terminalSessionId));
+    return;
+  }
+
+  if (subcommand === "rename") {
+    const terminalSessionId = requireTerminalId(parsed.positionals);
+    const clearAlias = getBooleanOption(parsed.options, "clear");
+    const alias = getStringOption(parsed.options, "alias");
+    if (clearAlias && alias !== undefined) {
+      throw new CliError("Pass either --alias or --clear, not both", 2);
+    }
+    if (!clearAlias && alias === undefined) {
+      throw new CliError("Missing required option --alias (or --clear)", 2);
+    }
+    const updated = await client.updateSession(terminalSessionId, {
+      alias: clearAlias ? null : alias!,
+    });
+    writeOutput(io.stdout, mode, updated);
     return;
   }
 
@@ -461,28 +423,6 @@ function resolveInputMode(value: string | undefined): TerminalInputMode {
     "--mode must be one of: raw, line, codex_slash_command, prompt_paste, prompt_replace",
     2,
   );
-}
-
-function resolvePanelIdentifier(
-  workspace: TerminalPanelWorkspace,
-  value: string,
-): TerminalPanelWorkspace["panels"][number] {
-  const matches = workspace.panels.filter(
-    (panel) =>
-      panel.panelId === value || panel.alias === value || panel.role === value,
-  );
-  if (matches.length === 1) {
-    return matches[0]!;
-  }
-  if (matches.length > 1) {
-    throw new CliError(
-      `Panel selector matches multiple panels: ${matches
-        .map((panel) => panel.panelId)
-        .join(", ")}`,
-      4,
-    );
-  }
-  throw new CliError(`Panel not found: ${value}`, 4);
 }
 
 function extractRepeatedOption(

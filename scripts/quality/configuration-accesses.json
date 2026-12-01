@@ -1011,6 +1011,14 @@
     "reason": "源码开发模式下补充部署传入的提交标识；打包产物优先使用固化构建信息，不作为用户设置。"
   },
   {
+    "file": "backend/src/scheduled-tasks/providers/agy-resume.ts",
+    "kind": "file-io",
+    "expression": "readFile(resolvedMeta)",
+    "count": 1,
+    "category": "external-protocol",
+    "reason": "Read AGY session .runweave-agy-meta.json metadata to verify conversationId and cwd before resuming a scheduled run in an interactive terminal."
+  },
+  {
     "file": "backend/src/scheduled-tasks/providers/agy.ts",
     "kind": "file-io",
     "expression": "writeFile(schemaPath)",
