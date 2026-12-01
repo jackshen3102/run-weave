@@ -156,6 +156,8 @@ iOS 沿用独立更新入口的产品版本和构建号递增规则。
 
 ## 异常自动排查与分级自愈
 
+状态面板按节点切换，并提供「概览」「能力与服务」「版本与环境」三个页签。根因异常和自动排查的状态在概览中查看，配置从面板入口跳转至设置。
+
 [RuntimeStatusTriageService](../../backend/src/runtime-status-triage/service.ts) 作为 `RuntimeStatusRegistry` 的独立只读消费者运行，不修改任何 owner 健康判定或状态协议枚举。
 
 - 默认关闭（`runtimeStatusTriage.enabled = false`），开启前必须显式配置有效 Codex 模型（`runtimeStatusTriage.model`）；`runtimeStatusTriage.mode`（`safe-remediate` / `read-only`）仅允许本机修改（`remote: false`），不静默降级执行权限。

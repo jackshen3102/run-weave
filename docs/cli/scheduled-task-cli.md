@@ -99,7 +99,7 @@ CLI 不自行重启服务。核对新描述与权限后，再按正常编辑流�
 `continuationPolicy.mode` 为 `off` 或 `bounded`，随运行快照冻结；配置更改不修改已开始的运行。
 旧任务缺省关闭，新 Web/iOS 表单在 provider 支持原会话恢复时默认开启；新快捷运行默认值见
 [运行配置](./configuration-reference.md#scheduledtasksquickinputdefaultscontinuationmode)。
-Backend 需确认 `codex exec resume` 能力，不支持时拒绝开启，不降级为新对话。
+Backend 需确认对应 CLI 提供原生恢复能力。Codex 使用 `codex exec resume`，Agy 使用 `--resume`；不支持时拒绝开启，不降级为新对话。
 
 自动续接沿用同一 run、thread、目录、模型与权限。仅结构化的 `continue/remaining-work`、
 `wait/transient` 和 `wait/external-wait` 可以自动推进；输入、权限拒绝、未知结果、进程异常与结果缺失

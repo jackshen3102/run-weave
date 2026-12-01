@@ -124,13 +124,17 @@ pnpm runweave:update --dry-run
 
 1. `mode=runtime` 时先构建并安装 Desktop Runtime；除非传入 `--no-restart`，否则重启
    桌面端。
-2. `mode=app` 时构建并替换 `/Applications/Runweave.app`，然后重新打开桌面端。
+2. `mode=app` 时先在安装目录所在卷暂存完整 App，再原子替换 `/Applications/Runweave.app`，然后重新打开桌面端。
 3. `app-server action=update` 时构建当前源码中的 app-server bundle，安装到
    `app-server home/runtime/releases/<releaseId>`，再通过 `rw app-server restart`
    切换运行中的全局 owner。CLI 最多等待 30 秒，服务通过健康检查后即可继续。超时错误包含 release ID 和服务日志路径。
 4. Stable 同步全局 `rw`，核验 npm prefix 下命令指向的文件与本次 CLI 构建 SHA-256 一致，并执行
    `--version`。`cli verification` 和更新 state 的 `cli` 保存动作、全局路径、版本、哈希和当前 shell 入口 `shellCommand`。
    不递增源码版本号，因此同版本号也会按内容更新。CLI 失败则整个命令失败，不报告全部完成。
+
+普通 Stable 桌面重启通过 macOS LaunchServices 进入已登录用户的图形会话。App Server 为本机发现模式时，
+启动会清除旧终端继承的 `RUNWEAVE_APP_SERVER_URL` 和 `RUNWEAVE_APP_SERVER_TOKEN`，由新进程发现当前 owner。
+如果由桌面端管理随包 Backend，更新器还会等待新桌面进程报告该 Backend 健康，最长 10 分钟。
 
 更新 Desktop 前及退出 App 前检查本机未结束的定时任务；有任务正在排队或执行时停止更新，待运行结束后重试，避免关闭 Backend 取消任务。
 

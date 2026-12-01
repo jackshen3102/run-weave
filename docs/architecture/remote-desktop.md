@@ -137,6 +137,10 @@ Host 本地执行，界面明确区分两种操作。Host 不创建隧道；可�
 Agent 控制不属于首版；不降低 SIP/AMFI，不承诺 FileVault、Touch ID 或系统安全弹窗
 都可远控。
 
+Host 会分别报告 Mac 锁屏、控制台会话不活动、显示器休眠和所选显示器不可用。
+锁屏会结束远控并释放输入，需在 Mac 本机解锁后重新打开桌面。显示器休眠或不可用时，
+需在 Mac 本机唤醒或重新选择显示器。显示器几何变化会使当前桌面会话失效，并触发重连。
+
 远控与配对全屏在宿主整体 `clarityMask()`；原生视频 layer 允许用户截屏与录屏，
 Clarity 云端回放遮罩需单独验收。screen 分类固定为 `remote_desktop`、`remote_hosts`
 和 `remote_pairing`，不包含机器名、Host ID、endpoint 或输入正文。日志只保留非敏感

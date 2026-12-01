@@ -138,6 +138,11 @@ Pi 原生 CLI 的生命周期、输入与恢复合同见 [Pi Agent](./pi-agent.m
 
 ### Agent 系统
 
+当前 CLI 适配按领域维护。Backend 的[模型目录](../../backend/src/agent-model-catalog/)负责模型枚举，
+[定时任务](../../backend/src/scheduled-tasks/providers/)与 [Evolution](../../backend/src/evolution/providers/)各自拥有后台执行适配。
+接入或变更 CLI 时，按消费方核对运行时能力与历史标识兼容性，特别是 `traex`、`trae` 与 `traecli`。
+统一注册表的分期提案见 [Git 历史](https://github.com/jackshen3102/run-weave/blob/b951f2ce8e157659a373c900944b9d9fbc6496c6/docs/plans/2026-12-01-unified-agent-provider-architecture.md)。
+
 实例级 Claude 原生目录引用和登录后的只读能力响应见[配置与能力边界](../cli/configuration.md#claude-code-原生引用与能力)。
 CLI 探测成功不等同当前会话就绪，未验证的 Claude 操作保持不可用。
 

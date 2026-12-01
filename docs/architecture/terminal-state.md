@@ -127,7 +127,7 @@ Companion 不单独维护运行状态；Completion 的来源是历史事件，�
    - `activeCommand=codex` 推进到 `agent_starting` 且 `agent=codex`，除非同 agent 已有更具体的 stored/persisted 状态。
    - `activeCommand=trae`、`traex` 或 `traecli` 推进到 `agent_starting` 且 `agent` 保留对应 Trae family kind，除非同 agent 已有更具体的 stored/persisted 状态。
    - `activeCommand` 为空或不是受支持 AI CLI 时推进到 `shell_idle`。
-2. AI agent hook，用来判断受支持 AI CLI 当前 turn 是否运行中。
+2. AI agent hook，用来判断受支持 AI CLI 当前 turn 是否运行中。已绑定的 Agent 状态变更会推送给客户端；iOS 首页在没有 OSC 程序状态时，用 hook 的启动、运行和空闲状态更新展示。
    - `SessionStart` -> `agent_idle`
    - `UserPromptSubmit` -> `agent_running`
    - `Stop` -> `agent_idle`
