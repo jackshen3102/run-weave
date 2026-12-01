@@ -6,9 +6,13 @@ import type {
   ExperienceCandidate,
   ExperienceLearningFailureReceipt,
 } from "@runweave/shared/experience";
-import { CodexEvolutionProvider } from "../evolution/providers/codex";
 import type { EvolutionProviderAdapter } from "../evolution/providers/types";
-import { draftSchema } from "./schema";
+import { draftSchema, experienceIdSchema } from "./schema";
+import { retireSupersededRecords } from "./reconciliation";
+import {
+  buildExperienceProviderPrompt,
+  resolveExperienceProviderBinding,
+} from "./provider-binding";
 import {
   digest,
   type LearningJob,
@@ -18,7 +22,10 @@ import { LearningSegments, splitLearningFacts } from "./learning-segments";
 import type { LearningFact } from "./learning-source";
 import type { ExperienceService } from "./service";
 import { learningFailureReceipt } from "./learning-failure";
-import { selectLearningBaseline } from "./learning-baseline";
+import {
+  hasWorthwhileLearningSignal,
+  selectLearningBaseline,
+} from "./learning-baseline";
 import {
   historicalLearningFacts,
   learningEvidenceRanges,
@@ -38,6 +45,13 @@ const extractionSchema = (ids: [string, ...string[]]) =>
               expiresAt: true,
               state: true,
               codePaths: true,
+              anchors: true,
+              verifiedAtCommit: true,
+              verifiedAt: true,
+              previousRevision: true,
+              supersededBy: true,
+              resolvedByCommit: true,
+              revalidationReason: true,
             })
             .extend({
               triggers: z
@@ -46,6 +60,15 @@ const extractionSchema = (ids: [string, ...string[]]) =>
                 .max(6),
             }),
           evidenceIds: z.array(z.enum(ids)).min(2).max(8),
+          reconcileAction: z
+            .enum([
+              "MERGE_DUPLICATE",
+              "CONSOLIDATE_EVOLVED",
+              "SUPERSEDE_WRONG_PREMISE",
+              "KEEP_BOTH",
+            ])
+            .optional(),
+          supersedesIds: z.array(experienceIdSchema).max(4).optional(),
         })
         .strict()
         .nullable(),
@@ -64,7 +87,7 @@ export class ExperienceLearningAnalysis {
   constructor(
     private readonly service: ExperienceService,
     private readonly queue: ExperienceLearningQueue,
-    private readonly provider: EvolutionProviderAdapter = new CodexEvolutionProvider(),
+    private readonly providerOverride?: EvolutionProviderAdapter,
   ) {}
 
   async run(
@@ -108,6 +131,15 @@ export class ExperienceLearningAnalysis {
         reason: "no_observed_tool_result",
         status: "skipped",
       };
+    const previousCandidate = (await this.service.candidates(job.cwd)).find(
+      (c) => c.sourceJobId === job.jobId,
+    );
+    if (!previousCandidate && !hasWorthwhileLearningSignal(facts, segmented))
+      return {
+        candidateId: null,
+        reason: "routine_turn_no_signal",
+        status: "skipped",
+      };
     // Restrict structured output to real fact IDs instead of asking the model
     // to reproduce arbitrary identifiers without a constrained vocabulary.
     // Uninspected images remain visible as limitations, but are not citable proof.
@@ -145,30 +177,31 @@ export class ExperienceLearningAnalysis {
           outcome,
         }),
       );
-    const baseline = selectLearningBaseline(existing, facts).map(
-      ({
-        id,
-        title,
-        triggers,
-        applicability,
-        avoid,
-        actions,
-        verification,
-        state,
-      }) => ({
-        id,
-        title,
-        triggers,
-        applicability,
-        avoid,
-        actions,
-        verification,
-        state,
-      }),
-    );
-    const previousCandidate = (await this.service.candidates(job.cwd)).find(
-      (c) => c.sourceJobId === job.jobId,
-    );
+    const baseline = selectLearningBaseline(existing, facts)
+      .slice(0, 8)
+      .map(
+        ({
+          id,
+          title,
+          triggers,
+          errorPatterns,
+          applicability,
+          avoid,
+          actions,
+          verification,
+          state,
+        }) => ({
+          id,
+          title,
+          triggers,
+          ...(errorPatterns ? { errorPatterns } : {}),
+          applicability,
+          avoid,
+          actions,
+          verification,
+          state,
+        }),
+      );
     const segments = segmented
       ? new LearningSegments(
           this.queue,
@@ -197,7 +230,9 @@ omittedImageContent=true 表示图片未解析；其哈希仅供追溯，不能�
 例如 [["rw", "全局 CLI"], ["更新", "版本", "shasum"]]；不能为了命中加入无关宽泛词。
 经验记录适用条件、处理方法与验证结果，不复制源码或绑定文件内容；版本、配置等已验证前提写入 applicability，不推断其在当前环境仍成立。
 baseline 是从全量旧经验按本轮原文相关性选出的比对候选，不是已确认的同主题记录。不能仅因词语相似就合并不同问题或不同根因。
-确认同一主题后沿用 baseline 的 id；更新必须保留原反例及适用范围，并区分不同环境和验证条件。过期或停用记录也只用于比对，不能据此直接恢复有效性。证据不足时返回 null。
+若存在精确报错特征短语（如特定错误码、异常类名或失败日志片段），填入可选 errorPatterns；并根据内容类型标注可选 kind（bug_workaround / workflow / invariant）。
+同主题对账守卫：只读诊断与持久化改写配置互斥，不得合并（reconcileAction="KEEP_BOTH"）；安装/构建前预检阻断与安装后服务启动失败属于不同阶段，不得合并（KEEP_BOTH）。
+确认同一主题演进时沿用最新主记录 id 或将已被替代/证伪的旧记录 id 填入 supersedesIds（reconcileAction 选 MERGE_DUPLICATE / CONSOLIDATE_EVOLVED / SUPERSEDE_WRONG_PREMISE），并在 avoid/actions 中完整保留未过时的正交子规则。过期或停用记录只用于比对，不能据此直接恢复有效性。证据不足时返回 null。
 近期失败回执是待解释的反例，不能用另一场景的成功直接抹去；适用范围必须说明失败条件。
 baseline=${JSON.stringify(baseline)}\n近期失败回执=${JSON.stringify(failureSummaries)}\nfacts=${analysisInput}`,
         signal,
@@ -208,7 +243,8 @@ baseline=${JSON.stringify(baseline)}\n近期失败回执=${JSON.stringify(failur
           reason: extracted.reason,
           status: "skipped",
         };
-      const { draft, evidenceIds } = extracted.candidate;
+      const { draft, evidenceIds, reconcileAction, supersedesIds } =
+        extracted.candidate;
       const previous = existing.find((record) => record.id === draft.id);
       if (draft.triggers.length < 2 || !hasToolPair(facts, evidenceIds))
         throw new Error("experience_candidate_evidence_invalid");
@@ -222,7 +258,7 @@ baseline=${JSON.stringify(baseline)}\n近期失败回执=${JSON.stringify(failur
       const record = await this.service.prepare(job.cwd, {
         ...draft,
         state: "active",
-        expiresAt: new Date(Date.now() + 30 * 86400_000).toISOString(),
+        expiresAt: new Date(Date.now() + 180 * 86400_000).toISOString(),
         evidence: learningEvidenceRanges(selected, proof, job.threadId),
       });
       record.evidence = await retainLearningEvidence(
@@ -230,6 +266,12 @@ baseline=${JSON.stringify(baseline)}\n近期失败回执=${JSON.stringify(failur
         previous?.evidence,
       );
       record.sourceJobId = job.jobId;
+      if (supersedesIds?.length) {
+        this.queue.saveCheckpoint(job, "supersedes-v1", {
+          reconcileAction: reconcileAction ?? "CONSOLIDATE_EVOLVED",
+          supersedesIds,
+        });
+      }
       this.assertCurrent(job, signal);
       candidate = await this.service.stage(job.cwd, {
         evidenceIds,
@@ -319,11 +361,23 @@ supported 只能引用候选已经归档的本轮 evidenceIds 和所列历史证
       throw new Error("experience_review_evidence_invalid");
     selectFacts([...reviewFacts, ...historyFacts], reviewed.evidenceIds);
     this.assertCurrent(job, signal);
+    const pendingSupersedes = this.queue.checkpoint(job, "supersedes-v1") as
+      | { reconcileAction: string; supersedesIds: string[] }
+      | undefined;
     const result: ExperienceCandidate = await this.service.reviewCandidate(
       job.cwd,
       candidate.candidateId,
       reviewed,
     );
+    if (result.status === "promoted" && pendingSupersedes?.supersedesIds.length) {
+      await retireSupersededRecords(
+        this.service,
+        job.cwd,
+        pendingSupersedes.supersedesIds,
+        result.record.id,
+        `reconciled:${pendingSupersedes.reconcileAction}:${job.jobId}`,
+      );
+    }
     return {
       candidateId: result.candidateId,
       status: "completed",
@@ -346,6 +400,7 @@ supported 只能引用候选已经归档的本轮 evidenceIds 和所列历史证
     signal.throwIfAborted();
     if (Buffer.byteLength(prompt) > 600_000)
       throw new Error("experience_partial_prompt_budget_exceeded");
+    const binding = resolveExperienceProviderBinding(this.providerOverride);
     await mkdir(this.queue.directory, { recursive: true, mode: 0o700 });
     const directory = await mkdtemp(
       path.join(this.queue.directory, "analysis-"),
@@ -357,13 +412,12 @@ supported 只能引用候选已经归档的本轮 evidenceIds 和所列历史证
       );
       await writeFile(outputSchemaPath, schemaText, { mode: 0o600 });
       const request = {
-        // Native constrained decoding can stall on evidence-heavy schemas.
-        // Validate the complete response locally before any checkpoint or write.
-        prompt: `${prompt}\n仅输出符合以下 JSON Schema 的完整 JSON 对象，不要 Markdown 或额外文字：\n${schemaText}`,
-        outputSchemaMode: "prompt" as const,
+        prompt: buildExperienceProviderPrompt(prompt, schemaText, binding),
+        outputSchemaMode: binding.outputSchemaMode,
+        model: binding.model,
         workingDirectory: directory,
         outputSchemaPath,
-        maxWallTimeMs: 90_000,
+        maxWallTimeMs: binding.maxWallTimeMs,
         maxOutputBytes: 512_000,
         signal,
       };
@@ -375,7 +429,7 @@ supported 只能引用候选已经归档的本轮 evidenceIds 和所列历史证
         const startedAt = Date.now();
         let output: unknown;
         try {
-          output = (await this.provider.run(request)).output;
+          output = (await binding.provider.run(request)).output;
           return schema.parse(output);
         } catch (error) {
           if (!signal.aborted)
@@ -385,7 +439,7 @@ supported 只能引用候选已经归档的本轮 evidenceIds 和所列历史证
                 attempt: job.attempts,
                 phase,
                 callAttempt,
-                provider: this.provider.provider,
+                provider: binding.provider.provider,
                 request,
                 schema: schemaText,
                 durationMs: Date.now() - startedAt,

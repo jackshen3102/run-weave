@@ -7,6 +7,7 @@ import { ExperienceLearningAnalysis } from "./learning-analysis";
 import { ExperienceLearningQueue, digest } from "./learning-queue";
 import { LearningDeferred } from "./learning-segments";
 import { readLearningFacts, type LearningFact } from "./learning-source";
+import { runRepositorySleepRevalidation } from "./revalidation";
 import type { ExperienceStorage } from "./storage";
 
 export class ExperienceLearningRuntime {
@@ -14,6 +15,7 @@ export class ExperienceLearningRuntime {
   private running: Promise<void> | null = null;
   private abort: AbortController | null = null;
   private stopping = false;
+  private readonly knownWorktrees = new Set<string>();
   readonly queue: ExperienceLearningQueue;
   readonly analysis: ExperienceLearningAnalysis;
   constructor(
@@ -41,7 +43,7 @@ export class ExperienceLearningRuntime {
       p.rawHookEvent?.toLowerCase() !== "stop" ||
       !p.cwd ||
       !p.threadId ||
-      !["codex", "pi"].includes(p.source)
+      !["codex", "pi", "agy"].includes(p.source)
     )
       return;
     let scope: Awaited<ReturnType<ExperienceService["scope"]>>;
@@ -56,6 +58,7 @@ export class ExperienceLearningRuntime {
       }
       throw error;
     }
+    this.knownWorktrees.add(scope.root);
     const snapshot = await this.activity?.facts({
       threadId: p.threadId,
       terminalSessionId: event.terminalSessionId,
@@ -150,7 +153,11 @@ export class ExperienceLearningRuntime {
   }
   private async work(): Promise<void> {
     const job = this.queue.claim();
-    if (!job) return;
+    if (!job) {
+      await this.runIdleRevalidation();
+      return;
+    }
+    this.knownWorktrees.add(job.cwd);
     this.abort = new AbortController();
     const heartbeat = setInterval(() => {
       try {
@@ -187,6 +194,29 @@ export class ExperienceLearningRuntime {
         this.onError(error);
     } finally {
       clearInterval(heartbeat);
+      this.abort = null;
+    }
+  }
+
+  private async runIdleRevalidation(): Promise<void> {
+    const target = this.knownWorktrees.values().next().value as
+      | string
+      | undefined;
+    if (!target || this.stopping) return;
+    // Rotate round-robin across known repositories during idle ticks.
+    this.knownWorktrees.delete(target);
+    this.knownWorktrees.add(target);
+    this.abort = new AbortController();
+    try {
+      await runRepositorySleepRevalidation({
+        service: this.service,
+        cwd: target,
+        signal: this.abort.signal,
+        maxBatch: 2,
+      });
+    } catch (error) {
+      if (!this.stopping) this.onError(error);
+    } finally {
       this.abort = null;
     }
   }

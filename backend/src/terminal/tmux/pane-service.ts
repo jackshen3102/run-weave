@@ -15,6 +15,7 @@ import {
   TMUX_MISSING_CWD_OPTION,
 } from "./types";
 import { TmuxSessionService } from "./session-service";
+import { waitForZshPrompt } from "./zsh-prompt-readiness";
 import { resolveTmuxOutputWriter } from "./output-transport";
 import {
   CaptureHistoryLines,
@@ -158,6 +159,8 @@ export class TmuxPaneService extends TmuxSessionService {
         target.paneId,
         "-c",
         params.cwd,
+        ...(params.env?.RUNWEAVE_ZSH_PROMPT_OPERATION
+          ? this.buildShellIntegrationEnvArgs({ command: params.command, args: params.args ?? [] }) : []),
         formatShellCommand({
           command: params.command,
           args: params.args ?? [],
@@ -556,6 +559,9 @@ export class TmuxPaneService extends TmuxSessionService {
     }
   }
 
+  waitForZshPrompt(target: TmuxPaneTarget, operationId: string): Promise<void> {
+    return waitForZshPrompt(operationId, () => this.runTmux(["display-message", "-p", "-t", target.paneId, "#{@runweave_zsh_prompt_operation}"], target));
+  }
   async waitForPaneReady(target: TmuxTarget): Promise<void> {
     const startedAt = Date.now();
     let lastCapture = "";

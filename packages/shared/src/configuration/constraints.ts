@@ -12,6 +12,7 @@ export const CONFIGURATION_ENUMS: Readonly<Record<string, readonly string[]>> = 
   "services.feishu.role": ["standalone", "hub", "node"],
   "services.feishu.legacyWebhook.transport": ["app", "webhook"],
   "runtimeStatusTriage.mode": ["read-only", "safe-remediate"],
+  "knowledge.experience.provider": ["auto", "agy", "codex"],
 };
 export const CONFIGURATION_CREDENTIAL_GROUPS: Readonly<Record<string, readonly string[]>> = {
   "backend.auth": ["username", "password", "jwtSecret"],

@@ -320,10 +320,12 @@ export class CodeReviewService {
         if (!usePty) await this.tasks.start(record.reviewerTaskId, { expectedRevision: task.revision }, launch);
       }
     }
-    if (Date.now() - record.startedAt > (run.phase === "starting" ? 120_000 : 60 * 60_000))
-      throw new CodeReviewError(409, "review_timeout", "自动推进已超时，Reviewer 未被强制停止，请查看评审终端");
     const observation = await this.tasks.observe(record.reviewerTaskId);
     const task = observation.task;
+    if (run.phase === "starting" && task.phase === "starting" && task.error && !task.launchOperationId)
+      throw new CodeReviewError(503, "reviewer_launch_failed", task.error);
+    if (Date.now() - record.startedAt > (run.phase === "starting" ? 120_000 : 60 * 60_000))
+      throw new CodeReviewError(409, "review_timeout", "自动推进已超时，Reviewer 未被强制停止，请查看评审终端");
     if (["target_changed", "terminal_unavailable"].includes(observation.availability))
       throw new CodeReviewError(409, observation.availability, "Reviewer 身份已变化或终端不可用");
     if (task.phase === "unavailable") throw new CodeReviewError(503, "reviewer_unavailable", "Reviewer 启动服务不可用");

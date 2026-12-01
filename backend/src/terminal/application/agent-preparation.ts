@@ -1,4 +1,5 @@
 import { getAgentAdapter } from "../runtime/agent-adapters";
+import { terminalShellName } from "@runweave/shared/terminal/shell";
 import { randomUUID } from "node:crypto";
 import {
   type PrepareTerminalAgentRequest,
@@ -251,6 +252,7 @@ export async function prepareTerminalAgent(
       });
     }
 
+    let waitForZshPrompt = false;
     try {
       if (
         reusingPanel &&
@@ -262,20 +264,29 @@ export async function prepareTerminalAgent(
             "Terminal session command is not a persistent interactive shell",
           );
         }
+        // A login shell can echo queued PTY input long before it can execute it.
+        waitForZshPrompt =
+          process.platform !== "win32" &&
+          internalOptions?.supervisorInput === true &&
+          terminalShellName(session.command) === "zsh" &&
+          session.args.every((arg) => /^-[il]+$/.test(arg) || arg === "--login" || arg === "--interactive");
         await options.tmuxService.respawnPane(paneTarget, {
           command: session.command,
           args: session.args,
           cwd: request.cwd?.trim() || panel.cwd || session.cwd,
-          env: buildTerminalRuntimeEnvironment({
-            terminalSessionId: session.id,
-            terminalPanelId: panel.id,
-            projectId: session.projectId,
-            source: session.source,
-            tmuxSessionName:
-              session.tmuxSessionName ??
-              options.tmuxService.buildSessionName(session.id),
-            tmuxSocketPath: paneTarget.socketPath,
-          }),
+          env: {
+            ...buildTerminalRuntimeEnvironment({
+              terminalSessionId: session.id,
+              terminalPanelId: panel.id,
+              projectId: session.projectId,
+              source: session.source,
+              tmuxSessionName:
+                session.tmuxSessionName ??
+                options.tmuxService.buildSessionName(session.id),
+              tmuxSocketPath: paneTarget.socketPath,
+            }),
+            ...(waitForZshPrompt ? { RUNWEAVE_ZSH_PROMPT_OPERATION: operationId } : {}),
+          },
         });
         internalOptions?.onPanelRespawned?.();
         if (resetPanelBeforeLaunch) {
@@ -292,7 +303,9 @@ export async function prepareTerminalAgent(
           );
         }
       }
-      if (resetPanelBeforeResume || resetPanelBeforeLaunch) {
+      if (waitForZshPrompt) {
+        await options.tmuxService.waitForZshPrompt(paneTarget, operationId);
+      } else if (resetPanelBeforeResume || resetPanelBeforeLaunch) {
         await options.tmuxService.waitForPaneReady(paneTarget);
       } else if (createdPanel || (reusingPanel && !resumingThread && !internalOptions?.reuseReadyShell)) {
         await delay(AGENT_SHELL_STARTUP_DELAY_MS);

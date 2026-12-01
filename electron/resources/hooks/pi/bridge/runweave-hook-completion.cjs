@@ -126,6 +126,15 @@ async function postAgentHook({
     agent,
     hookEvent,
   });
+  const timeoutMs =
+    hookEvent === "SessionStart"
+      ? 400
+      : hookEvent === "UserPromptSubmit" ||
+          hookEvent === "ToolCompleted" ||
+          hookEvent === "ToolRequested"
+        ? 300
+        : 2000;
+  const retryableHook = hookEvent === "Stop" || hookEvent === "AgentMetadata";
   let lastError;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {
@@ -136,6 +145,7 @@ async function postAgentHook({
           "X-Runweave-Hook-Token": token,
         },
         body,
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (response.status === 400 && attempt === 1 && (turnId || toolHook?.toolExecution)) {
         const error = await response.json().catch(() => null);
@@ -150,13 +160,23 @@ async function postAgentHook({
           continue;
         }
       }
-      if (response.ok || response.status < 500 || attempt === 2) {
-        return { ok: response.ok, status: response.status, attempt };
+      if (response.ok || response.status < 500 || attempt === 2 || !retryableHook) {
+        const parsedBody = response.ok
+          ? await response.json().catch(() => null)
+          : null;
+        return {
+          ok: response.ok,
+          status: response.status,
+          attempt,
+          ...(parsedBody?.experienceInjection
+            ? { experienceInjection: parsedBody.experienceInjection }
+            : {}),
+        };
       }
       lastError = new Error(`hook_endpoint_${response.status}`);
     } catch (error) {
       lastError = error;
-      if (attempt === 2) break;
+      if (attempt === 2 || !retryableHook) break;
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }

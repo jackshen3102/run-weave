@@ -6,6 +6,7 @@ import { createInternalTerminalAgentHookRouter } from "../terminal/state";
 
 type InternalTerminalServices = Pick<
   RuntimeServices,
+  | "experienceProactiveInjector"
   | "feishuConnector"
   | "hookDiagnostics"
   | "terminalActivity"
@@ -43,6 +44,7 @@ export function registerInternalTerminalRoutes(
       questionNotifications: services.terminalQuestionsService.notifications,
       terminalQuestionsService: services.terminalQuestionsService,
       hookDiagnostics: services.hookDiagnostics,
+      proactiveInjector: services.experienceProactiveInjector,
     }),
   );
   app.use(

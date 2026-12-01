@@ -4,6 +4,25 @@ const text = z.string().trim().min(1).max(2000);
 export const experienceIdSchema = z
   .string()
   .regex(/^[a-z0-9][a-z0-9-]{0,79}$/u);
+export const experienceKindSchema = z.enum([
+  "bug_workaround",
+  "workflow",
+  "invariant",
+]);
+export const experienceDismissReasonSchema = z.enum([
+  "not_relevant",
+  "already_covered",
+  "premise_mismatch",
+  "wrong_root_cause",
+  "superseded_by_code",
+]);
+export const experienceAnchorSchema = z
+  .object({
+    paths: z.array(z.string().trim().min(1).max(400)).max(12),
+    symbols: z.array(z.string().trim().min(1).max(160)).max(12),
+    errorPhrases: z.array(z.string().trim().min(1).max(240)).max(12),
+  })
+  .strict();
 export const evidenceSchema = z
   .object({
     path: text,
@@ -32,6 +51,16 @@ export const draftSchema = z
     state: z.enum(["active", "retired", "needs_revalidation"]),
     evidence: z.array(evidenceSchema).min(1).max(10),
     codePaths: z.array(text).max(10).optional(),
+    kind: experienceKindSchema.optional(),
+    errorPatterns: z.array(z.string().trim().min(3).max(240)).max(8).optional(),
+    checkBeforeApply: z.string().trim().min(1).max(500).optional(),
+    anchors: experienceAnchorSchema.optional(),
+    verifiedAtCommit: z.string().regex(/^[0-9a-f]{7,64}$/iu).optional(),
+    verifiedAt: z.string().datetime().optional(),
+    previousRevision: z.string().uuid().optional(),
+    supersededBy: experienceIdSchema.optional(),
+    resolvedByCommit: z.string().regex(/^[0-9a-f]{7,64}$/iu).optional(),
+    revalidationReason: z.string().trim().min(1).max(500).optional(),
   })
   .strict();
 export const feedbackSchema = z
@@ -41,6 +70,7 @@ export const feedbackSchema = z
     revision: z.string().uuid(),
     task: text,
     decision: z.enum(["used", "dismissed"]),
+    dismissReason: experienceDismissReasonSchema.optional(),
     reason: text,
     action: text,
     outcome: text,

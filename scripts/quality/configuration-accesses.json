@@ -794,6 +794,22 @@
     "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；writeFile(proof)"
   },
   {
+    "file": "backend/src/experience/proactive-injector.ts",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_EXPERIENCE_PROACTIVE",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "RUNWEAVE_EXPERIENCE_PROACTIVE：进程级紧急关闭主动经验注入的运行上下文开关，持久默认值由 knowledge.experience.proactive 管理。"
+  },
+  {
+    "file": "backend/src/experience/provider-binding.ts",
+    "kind": "file-io",
+    "expression": "writeFile(outputSchemaPath)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "向一次性隔离临时目录写入受约束输出 JSON Schema 文件，调用结束后立即删除，不作为配置来源。"
+  },
+  {
     "file": "backend/src/experience/storage.ts",
     "kind": "environment",
     "expression": "process.env.RUNWEAVE_BETTER_SQLITE3_NATIVE_BINDING",
@@ -2137,6 +2153,14 @@
     "count": 1,
     "category": "runtime-state",
     "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；writeFile(filePath)"
+  },
+  {
+    "file": "backend/src/terminal/tmux/pane-service.ts",
+    "kind": "environment",
+    "expression": "params.env?.RUNWEAVE_ZSH_PROMPT_OPERATION",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "将 tmux 提示符就绪信号绑定到本次终端启动操作，作用域为当前 pane 和启动进程。"
   },
   {
     "file": "backend/src/terminal/tmux/pane-service.ts",
