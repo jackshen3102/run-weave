@@ -2156,6 +2156,14 @@
   },
   {
     "file": "backend/src/terminal/tmux/pane-service.ts",
+    "kind": "environment",
+    "expression": "params.env?.RUNWEAVE_ZSH_PROMPT_OPERATION",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "将 tmux 提示符就绪信号绑定到本次终端启动操作，作用域为当前 pane 和启动进程。"
+  },
+  {
+    "file": "backend/src/terminal/tmux/pane-service.ts",
     "kind": "file-io",
     "expression": "tty.writeFile(data)",
     "count": 1,
