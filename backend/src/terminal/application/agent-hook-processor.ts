@@ -93,6 +93,7 @@ export type ProcessTerminalAgentHookResult =
       hookEvent: AgentHookStateEvent;
       terminalState: TerminalState;
       panelId: string | null;
+      agyMidTurnInvocation?: boolean;
     };
 
 export async function processTerminalAgentHook(
@@ -573,7 +574,7 @@ async function processTerminalAgentHookUnlocked(
       session.id,
       session.completionRevision,
     );
-    await options.terminalSessionManager.setSessionDone(session.id, false);
+    await options.terminalSessionManager.setSessionDone?.(session.id, false);
   }
   return {
     status: "recorded",
@@ -582,5 +583,6 @@ async function processTerminalAgentHookUnlocked(
     hookEvent: input.hookEvent,
     terminalState,
     panelId: panel?.id ?? null,
+    ...(input.agent === "agy" && agyAlreadyRunning && input.hookEvent === "UserPromptSubmit" ? { agyMidTurnInvocation: true } : {}),
   };
 }

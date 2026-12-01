@@ -1,4 +1,4 @@
-/* global module, process, require */
+/* global Buffer, module, process, require */
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { spawnSync } = require("node:child_process");
 const { performance } = require("node:perf_hooks");
@@ -276,9 +276,34 @@ function writeAgySessionMeta(payload) {
   }
 }
 
-function writeAgyHookStdout(normalizedEvent) {
+function writeAgyHookStdout(normalizedEvent, experienceInjection) {
   if (normalizedEvent === "pretooluse" || normalizedEvent === "pre_tool_use") {
     process.stdout.write('{"decision":"allow"}\n');
+    return;
+  }
+  // Agy PostToolUse strictly requires {} on stdout; staged failures are delivered on PreInvocation.
+  if (
+    (normalizedEvent === "sessionstart" ||
+      normalizedEvent === "session_start" ||
+      normalizedEvent === "preinvocation" ||
+      normalizedEvent === "pre_invocation") &&
+    typeof experienceInjection?.formattedBlock === "string" &&
+    experienceInjection.formattedBlock.startsWith(
+      '<project-experience-reference advisory="true"',
+    ) &&
+    Buffer.byteLength(experienceInjection.formattedBlock, "utf8") <= 4096
+  ) {
+    process.stdout.write(
+      `${JSON.stringify({
+        injectSteps: [
+          {
+            systemMessage: {
+              systemMessage: experienceInjection.formattedBlock,
+            },
+          },
+        ],
+      })}\n`,
+    );
     return;
   }
   process.stdout.write("{}\n");

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* global __dirname, process, require */
+/* global Buffer, __dirname, process, require */
 /* eslint-disable @typescript-eslint/no-require-imports */
 
 const { spawn } = require("node:child_process");
@@ -101,17 +101,42 @@ function main() {
     process.exitCode = 0;
   });
   child.on("close", () => {
-    if (source === "codex") {
+    if (source === "codex" || source === "claude") {
       try {
         const result = JSON.parse(output);
         if (
+          source === "codex" &&
           result.decision === "block" &&
           typeof result.reason === "string" &&
           result.reason.startsWith("[runweave-task-supervision:")
-        )
+        ) {
           process.stdout.write(
             JSON.stringify({ decision: "block", reason: result.reason }),
           );
+        } else if (
+          result.hookSpecificOutput &&
+          typeof result.hookSpecificOutput === "object" &&
+          ["SessionStart", "UserPromptSubmit", "PostToolUse"].includes(
+            result.hookSpecificOutput.hookEventName,
+          ) &&
+          typeof result.hookSpecificOutput.additionalContext === "string" &&
+          result.hookSpecificOutput.additionalContext.startsWith(
+            '<project-experience-reference advisory="true"',
+          ) &&
+          Buffer.byteLength(
+            result.hookSpecificOutput.additionalContext,
+            "utf8",
+          ) <= 4096
+        ) {
+          process.stdout.write(
+            JSON.stringify({
+              hookSpecificOutput: {
+                hookEventName: result.hookSpecificOutput.hookEventName,
+                additionalContext: result.hookSpecificOutput.additionalContext,
+              },
+            }),
+          );
+        }
       } catch {
         /* Empty output is the normal allow-stop path. */
       }

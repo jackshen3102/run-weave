@@ -28,6 +28,7 @@ import type {
   HookDiagnosticService,
   HookDiagnosticSource,
 } from "../../terminal/hook-diagnostics/service";
+import type { ExperienceProactiveInjector } from "../../experience/proactive-injector";
 
 const terminalStateLogger = logger.child({ component: "terminal-state" });
 const AGENT_HOOKS = ["codex", "claude", "trae", "traecli", "traex", "pi", "agy"] as const;
@@ -153,9 +154,26 @@ export function createInternalTerminalAgentHookRouter(options: {
   questionNotifications?: TerminalQuestionNotifications;
   terminalQuestionsService?: Pick<TerminalQuestionsService, "observeQuestion">;
   hookDiagnostics?: HookDiagnosticService;
+  proactiveInjector?: Pick<ExperienceProactiveInjector, "resolve">;
 }): Router {
   const router = Router();
   const hookActivityEvents = new Map<string, ActivityEventInput>();
+  const resolveHookInjection = async (
+    hook: AgentHookStateRequest,
+    cwd: string | undefined,
+  ) => {
+    if (!options.proactiveInjector || !cwd) return undefined;
+    try {
+      return await Promise.race([
+        options.proactiveInjector.resolve(hook, cwd),
+        new Promise<undefined>((resolve) =>
+          setTimeout(() => resolve(undefined), 150).unref(),
+        ),
+      ]);
+    } catch {
+      return undefined;
+    }
+  };
   const recordAcceptedDiagnostic = (
     terminalSessionId: string,
     source: HookDiagnosticSource,
@@ -271,11 +289,19 @@ export function createInternalTerminalAgentHookRouter(options: {
       ) {
         recordAcceptedDiagnostic(session.id, parsed.data.agent);
       }
+      const toolCwd = resolveHookActivityCwd(
+        options.terminalSessionManager,
+        parsed.data,
+      );
       recordAgentHookActivity(
         options.activity,
         parsed.data,
         hookActivityEvents,
-        resolveHookActivityCwd(options.terminalSessionManager, parsed.data),
+        toolCwd,
+      );
+      const experienceInjection = await resolveHookInjection(
+        parsed.data,
+        toolCwd,
       );
       res.status(202).json({
         terminalState: options.terminalStateService.getCurrent(
@@ -283,6 +309,7 @@ export function createInternalTerminalAgentHookRouter(options: {
           session,
         ),
         disposition: "recorded",
+        ...(experienceInjection ? { experienceInjection } : {}),
       } satisfies AgentHookStateResponse);
       return;
     }
@@ -338,16 +365,27 @@ export function createInternalTerminalAgentHookRouter(options: {
       panelId: result.panelId,
       state: result.terminalState.state,
     });
-    recordAgentHookActivity(
-      options.activity,
+    const hookCwd = resolveHookActivityCwd(
+      options.terminalSessionManager,
       parsed.data,
-      hookActivityEvents,
-      resolveHookActivityCwd(options.terminalSessionManager, parsed.data),
+    );
+    if (!result.agyMidTurnInvocation) {
+      recordAgentHookActivity(
+        options.activity,
+        parsed.data,
+        hookActivityEvents,
+        hookCwd,
+      );
+    }
+    const experienceInjection = await resolveHookInjection(
+      parsed.data,
+      hookCwd,
     );
     res.status(202).json({
       terminalState: result.terminalState,
       disposition: "recorded",
       panelId: result.panelId,
+      ...(experienceInjection ? { experienceInjection } : {}),
     } satisfies AgentHookStateResponse);
   });
 

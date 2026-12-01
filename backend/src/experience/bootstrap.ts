@@ -3,6 +3,7 @@ import type { ActivityStore } from "../activity/recording/store";
 import { logger } from "../logging/index";
 import { ExperienceService } from "./service";
 import { ExperienceLearningRuntime } from "./learning-runtime";
+import { ExperienceProactiveInjector } from "./proactive-injector";
 import { resolveExperienceStorage } from "./storage";
 
 export function createExperienceLearning(
@@ -11,6 +12,9 @@ export function createExperienceLearning(
 ) {
   const storage = resolveExperienceStorage();
   const experienceService = new ExperienceService(storage);
+  const experienceProactiveInjector = new ExperienceProactiveInjector(
+    experienceService,
+  );
   let valid = true;
   try { configuration().requireDomain("knowledge"); } catch { valid = false; }
   const enabled = valid && (
@@ -25,5 +29,9 @@ export function createExperienceLearning(
     channel,
     (error) => logger.warn("experience.learning.failed", { error }),
   );
-  return { experienceService, experienceLearning };
+  return {
+    experienceService,
+    experienceLearning,
+    experienceProactiveInjector,
+  };
 }

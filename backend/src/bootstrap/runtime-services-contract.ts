@@ -109,6 +109,7 @@ export interface RuntimeServices extends DeviceMonitoringRuntime {
   hookDiagnostics: import("../terminal/hook-diagnostics/service").HookDiagnosticService;
   experienceService: ExperienceService;
   experienceLearning: ExperienceLearningRuntime;
+  experienceProactiveInjector: import("../experience/proactive-injector").ExperienceProactiveInjector;
   scheduledTaskRuntime?: import("../scheduled-tasks/runtime").ScheduledTaskRuntime | null;
   scheduledTaskService: ScheduledTaskService;
   dailyOverviewService: import("../daily-overview/service").DailyOverviewService;

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* global __filename, process, require, URL */
+/* global Buffer, __filename, process, require, URL */
 /* eslint-disable @typescript-eslint/no-require-imports */
 
 const { spawn, spawnSync } = require("node:child_process");
@@ -119,6 +119,7 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   let source = normalizeSource(args.source);
   let normalizedEvent = "unknown";
+  let experienceInjection = null;
   try {
     const payload = parsePayload(await readStdin());
     const rawEvent = readHookEvent(payload);
@@ -386,6 +387,31 @@ async function main() {
         endpoint: redactEndpoint(stateEndpoint),
         ...result,
       });
+      if (result.experienceInjection) {
+        experienceInjection = result.experienceInjection;
+      }
+      if (
+        (source === "codex" || source === "claude") &&
+        (stateHookEvent === "SessionStart" ||
+          stateHookEvent === "UserPromptSubmit" ||
+          stateHookEvent === "ToolCompleted") &&
+        typeof experienceInjection?.formattedBlock === "string" &&
+        experienceInjection.formattedBlock.startsWith(
+          '<project-experience-reference advisory="true"',
+        ) &&
+        Buffer.byteLength(experienceInjection.formattedBlock, "utf8") <= 4096
+      ) {
+        const hookEventName =
+          stateHookEvent === "ToolCompleted" ? "PostToolUse" : stateHookEvent;
+        process.stdout.write(
+          `${JSON.stringify({
+            hookSpecificOutput: {
+              hookEventName,
+              additionalContext: experienceInjection.formattedBlock,
+            },
+          })}\n`,
+        );
+      }
     }
 
     if (source === "claude") {
@@ -472,7 +498,7 @@ async function main() {
     }
   } finally {
     if (source === "agy") {
-      writeAgyHookStdout(normalizedEvent);
+      writeAgyHookStdout(normalizedEvent, experienceInjection);
     }
   }
 }

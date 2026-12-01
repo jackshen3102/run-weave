@@ -263,6 +263,15 @@ function ensureZshHookDirectory(command: string, env: NodeJS.ProcessEnv): string
     'if [[ "${preexec_functions[(Ie)_runweave_preexec]}" -eq 0 ]]; then',
     '  preexec_functions+=(_runweave_preexec)',
     "fi",
+    // Signal only from a real prompt, after login startup files have finished.
+    'if [[ -n "${RUNWEAVE_ZSH_PROMPT_OPERATION:-}" ]]; then',
+    '  _runweave_signal_prompt() {',
+    '    "${RUNWEAVE_RUNTIME_TMUX_BINARY:-tmux}" set-option -p -t "$TMUX_PANE" @runweave_zsh_prompt_operation "$RUNWEAVE_ZSH_PROMPT_OPERATION" || return',
+    '    unset RUNWEAVE_ZSH_PROMPT_OPERATION',
+    '    precmd_functions[(Ie)_runweave_signal_prompt]=()',
+    '  }',
+    '  precmd_functions+=(_runweave_signal_prompt)',
+    'fi',
     "_runweave_precmd",
     // Nested login shells also need the bound CLI. The managed startup files
     // source the user's original files before restoring this instance's PATH.

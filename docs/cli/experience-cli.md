@@ -1,6 +1,6 @@
 # 普通会话的项目经验
 
-`rw experience` 为普通 Codex / Pi 会话提供本机、按项目隔离的经验检索与结果回执。
+`rw experience` 为普通 Agy / Codex / Claude Code / Pi 会话提供本机、按项目隔离的经验检索、低延迟主动参考注入与结果回执。
 它读取人工或 Agent 核实后保存的记录，不自动消费 Evolution 的分析候选。
 
 ```bash
@@ -170,17 +170,18 @@ catalog 作用域；`--cursor` 不能与 `--all` 同用。分页不是跨请求�
 }
 ```
 
-触发组之间为 AND，组内同义词为 OR；ASCII 词有词边界，中文按短语匹配。
-返回最多三条记录，保留适用条件、反例、行动、验证方式和证据索引，`matchedTerms` 说明命中原因。
+检索使用仓库内派生的 SQLite FTS5 混合索引（中英双字/词元分词 + `triggers` 软加权 + 可选 `errorPatterns` 报错特征匹配 + IDF 症状覆盖硬门禁），避免单组未命中导致漏召回，同时拦截仅含高频组件词的普通任务误报；ASCII 词保留完整词边界。
+返回最多三条记录，保留适用条件、反例、行动、验证方式、准入层级 `tier`（`L0_hot` / `L1_verified` / `L1_probation_static`）和证据索引，`matchedTerms` 说明命中原因。
+当旧错误假说已退役（`state: "retired"`）且 `supersededBy` 指向仍处于 `active` 的新根因经验时，按旧表层症状检索会自动沿替代链（最多 3 跳并防环）重定向返回新经验，并附 `redirectedFrom` 说明来源。
 检索响应不附带 `evidence[].archived` 历史摘录；需要核对原文时用 `show` 读取完整记录。
 先判断是否适用，不要求每次命中都读取原文。不要把宽泛的“问题”“测试”单独作为触发。
 触发词应是自然提问中的短词或错误片段，而非完整描述句；例如
 `[["rw", "全局 CLI"], ["更新", "版本", "shasum"]]`。自动提炼要求至少两组，
 每词最多 48 字符，并参考已有经验的触发词；人工保存的旧记录仍兼容原有长度。
 
-不要求 codePaths；兼容旧输入中的可选路径提示，但不会读取或散列这些文件。旧数据库中的
-codeHashes 在读取时忽略，不自动重写历史数据。保存与检索仅校验证据完整性、有效期和状态；
-证据改变/不可读、过期、`retired` 或 `needs_revalidation` 的记录进入 `excluded`。
+不要求手填 `codePaths`；保存时后端自动从引用证据与正文确定性提取仓库叶节点源码相对路径、关键标识符与报错短语写入可选 `anchors`（剔除 `README.md`、`AGENTS.md`、`package.json`、`backend/src/index.ts`、`docs/plans/*` 等枢纽与过程文件），并记录当前 `verifiedAtCommit`。
+同步检索不因源码移动直接判死经验；证据改变/不可读、显式过期、`retired`、`needs_revalidation` 或命中提示注入特征（`poison_suspected`）的记录进入 `excluded`。
+仅有静态源码阅读而无实际运行验证回执且尚无正向采用记录的经验归入观察层 `L1_probation_static`：显式 CLI `search` 可见并附 `[待运行验证]` 提示，但禁止进入会话启动热索引与任务前主动注入。
 `show` 保留审计可读性并明确 `available: false`。可召回不代表当前现场已满足适用前提。
 新记录会保存所引用行的脱敏摘录（每项最多 64 KiB），而不是复制整段对话。
 原文件删除后仍可通过摘录校验；原文件仍存在但内容变化时停止推荐。旧记录没有摘录时，
@@ -199,11 +200,12 @@ codeHashes 在读取时忽略，不自动重写历史数据。保存与检索仅
 ## 正式环境的持续更新
 
 Stable 默认启用后台学习；`RUNWEAVE_EXPERIENCE_LEARNING=false` 可关闭。Beta/dev 默认关闭，
-验收时显式设为 `true`。需安装并登录本机 Codex CLI；复用现有只读 Provider，通过普通终端执行。
+验收时显式设为 `true`。通过 `knowledge.experience.provider`（`auto` | `agy` | `codex`，默认 `auto`）优先选用本机可用的 `agy` CLI（回退 `codex`）；使用 `agy` 时启用原生 `--json-schema` 与低思考档后台模型 `knowledge.experience.agyModel`（默认 `gemini-4-carbon-low`），单并发串行执行、单次上限 120 秒，避免与前台交互会话争抢配额。
 更新客户端后这条链路生效；旧版本不支持。本机终端之外的会话没有完成事件，不会自动纳入。
 
-1. 已通过身份门禁的普通 Codex/Pi `Stop` 完成事件，在回复 hook 前写入命名空间内持久队列。
+1. 已通过身份门禁的普通 Agy / Codex / Pi 主会话 `Stop` 完成事件，在回复 hook 前写入命名空间内持久队列。
    不使用 shell 退出、通知、子 Agent 或 Team pane 作为学习触发。学习入队失败不阻塞原任务，写诊断日志。
+   调用后台模型前先经过本地信号预筛：纯静态读文件/查看状态问答、无报错且无排障意图的单次常规小改动直接记为 `skipped`（`routine_turn_no_signal`），仅对包含工具报错恢复、多步运行验证或排障诊断信号的轮次发起模型提炼。
 2. 后台每五秒领取任务；同命名空间的多个 Backend 共用一个五分钟租约。
    入队时记录 Activity 快照，按游标读取该轮最近一次用户输入到完成时刻之间的工具请求与结果；
    后续会话不会挤掉已入队任务的来源。旧任务没有快照时也按完成时间过滤并翻页。最多扫描
@@ -229,8 +231,12 @@ Stable 默认启用后台学习；`RUNWEAVE_EXPERIENCE_LEARNING=false` 可关闭
    十项证据预算时明确失败，不丢弃证据后继续晋级。复核 supported 只能引用候选已归档的证据。
    无新发现可合法跳过；不足的候选保持 pending，反证成立则 rejected；supported 且证据有效、数据库旧版本
    未变化时才原子晋级。模型复核仍是 advisory 判断，不是独立认证的实际收益。
-4. 更新沿用经验 ID，保留旧版本和反例；新经验默认三十天有效。不自动续期。
+4. 更新沿用经验 ID，保留旧版本和反例；新经验默认 180 天滚动观察期，在收到 `used + succeeded` 回执或后台复验判定 `still_valid / evolved` 时自动续签。
+   提炼与整合阶段对同主题近邻执行 `MERGE_DUPLICATE / CONSOLIDATE_EVOLVED / SUPERSEDE_WRONG_PREMISE / KEEP_BOTH` 对账（强制保护“只读诊断 vs 持久化改写配置”及“预检阻断 vs 安装后启动失败”不被误合并，演进整合保留正交防坑子规则并写入 `supersededBy`）。
+   后台空闲窗口按语义代码锚点（跳过经验更新后 15 分钟自身提交宽限窗与同文件无关函数改动，通过叶节点删除检测及 `git log -S` 窄筛并补全同提交关联实现 diff）执行 `still_valid / evolved / resolved / uncertain` 四类复验裁决。
    崩溃后租约到期可重新领取；正常关闭会取消分析并把任务重新排队。失败可通过 `retry` 重试。
+5. 终端 Hook 默认启用三段式主动经验参考注入（可通过 `knowledge.experience.proactive=false` 或环境变量 `RUNWEAVE_EXPERIENCE_PROACTIVE=false` 关闭）：
+   `SessionStart` 注入不超过 2 KiB 的 L0 热索引；`UserPromptSubmit` / `PreInvocation` 与工具失败 `PostToolUse` 按症状门禁注入至多 2 条已核实参考（包裹于 `<project-experience-reference advisory="true" non-authoritative="true">`，同一会话同一 `id@revision` 只注入一次；`Agy` 的 `PostToolUse` 严格输出 `{}` 并在紧邻的下一次 `PreInvocation` 投递暂存结果；请求硬超时放行绝不阻塞终端）。
 
 `status` 返回本仓库最近五十个任务（queued/running/completed/skipped/failed）、失败或跳过原因，
 以及按经验正文更新时间排序的最近五十个候选和复核理由。`candidateTotal` 是候选总数，
@@ -303,19 +309,23 @@ id 与 revision。其他项目、未召回的记录或伪造版本不能冒充�
 历史版本仍可提交反馈，不能因经验更新而丢失事实。`history` 返回回执，`attribution: agent_report`
 明确它不是已认证的收益。
 `result` 可为 `succeeded`、`failed`、`unknown`；缺省不推断结果。
-`used + failed` 且附本次证据时，若被使用的仍是当前 active 版本，在同一事务中生成
-`needs_revalidation` 新版本并停止推荐。若经验已更新，保留旧版本失败回执，不直接停用新版。
-这表示出现待调查的反例，不等于旧结论已被证明错误；普通 `dismissed` 不自动全局停用。
+`used + failed` 且附本次证据时，或 `dismissed` 携带证伪类 `dismissReason`（`premise_mismatch`、`wrong_root_cause`、`superseded_by_code`）时，若命中的仍是当前 active 版本，在同一事务中生成 `needs_revalidation` 新版本立即熔断停止推荐。若经验已更新，保留旧版本回执，不直接停用新版。
+这表示出现待复验的反例或前提偏差；普通相关性原因（如 `not_relevant`、`already_covered` 或未填 `dismissReason`）不自动停用记录。
 后续用新证据显式更新才能重新生效。客观效果仍需检查外部证据和同条件基线；召回或采纳次数不是成功率。
 
 实现入口：[Backend service](../../backend/src/experience/service.ts)、
+[混合检索索引](../../backend/src/experience/fts-index.ts)、
+[漂移复验](../../backend/src/experience/revalidation.ts)、
+[主动注入器](../../backend/src/experience/proactive-injector.ts)、
 [HTTP 路由](../../backend/src/routes/experience.ts)、
 [Toolkit 使用入口](../../plugins/toolkit/skills/experience/SKILL.md)。
 
-验收合同：[普通会话经验测试计划](../testing/experience/ordinary-session.testplan.yaml)。
-采集修复验收：[学习来源采集](../testing/experience/learning-ingestion.testplan.yaml)，
-执行 `pnpm --filter @runweave/backend exec tsx ../scripts/verify/experience/ingestion.mts`。
-它使用独占临时存储、真实 HTTP 路由和 SQLite worker，不向 production 写入验收记录。
+验收合同：[普通会话经验测试计划](../testing/experience/ordinary-session.testplan.yaml)、
+[主动经验触达与防漂移自进化](../testing/experience/active-self-evolution.testplan.yaml)。
+采集与自进化隔离验收：[学习来源采集](../testing/experience/learning-ingestion.testplan.yaml)，
+执行 `pnpm --filter @runweave/backend exec tsx ../scripts/verify/experience/ingestion.mts` 与
+`pnpm --filter @runweave/backend exec tsx ../scripts/verify/experience/active-self-evolution.mts`。
+它们使用独占临时存储、真实 HTTP 路由、真实 Provider 与 SQLite worker，不向 production 写入验收记录。
 
 ## 未处理经验与处理闭环
 

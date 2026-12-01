@@ -313,11 +313,20 @@ export type AgentHookIgnoreReason =
   | "agent_identity_mismatch"
   | "inactive_agent";
 
+export interface AgentHookExperienceInjection {
+  surface: "SessionStart" | "UserPromptSubmit" | "PostToolUse";
+  lookupId: string;
+  items: Array<{ id: string; revision: string }>;
+  /** Escaped advisory reference block wrapped in <project-experience-reference advisory="true" non-authoritative="true">. */
+  formattedBlock: string;
+}
+
 export type AgentHookStateResponse =
   | {
       terminalState: TerminalState;
       disposition: "recorded" | "exited";
       panelId?: string | null;
+      experienceInjection?: AgentHookExperienceInjection;
     }
   | {
       terminalState: TerminalState;

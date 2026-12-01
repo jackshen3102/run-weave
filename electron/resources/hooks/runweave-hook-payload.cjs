@@ -214,7 +214,15 @@ function extractToolHook(payload) {
   const toolUseId =
     payload?.tool_use_id ?? payload?.toolUseId ?? payload?.tool_call_id ?? toolCall?.id;
   const toolName = payload?.tool_name ?? payload?.toolName ?? payload?.name ?? toolCall?.name;
-  const toolResult = payload?.tool_response ?? payload?.tool_result ?? payload?.output;
+  const rawResult = payload?.tool_response ?? payload?.tool_result ?? payload?.output;
+  const toolResult =
+    payload?.tool_response !== undefined || payload?.tool_result !== undefined
+      ? rawResult
+      : typeof payload?.error === "string" && payload.error.length > 0
+        ? rawResult
+          ? `${String(rawResult)}\n${payload.error}`
+          : payload.error
+        : rawResult;
   // Read provider metadata only. Text output (including JSON-looking text) is
   // untrusted tool content and cannot establish execution success or failure.
   const exitCode = payload?.exit_code ?? toolResult?.exit_code;

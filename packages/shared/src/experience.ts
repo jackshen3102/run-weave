@@ -1,4 +1,19 @@
 /** Local, curated experience for ordinary agent sessions. No Team dependency. */
+export type ExperienceKind = "bug_workaround" | "workflow" | "invariant";
+export type ExperienceTier = "L0_hot" | "L1_verified" | "L1_probation_static";
+export type ExperienceDismissReason =
+  | "not_relevant"
+  | "already_covered"
+  | "premise_mismatch"
+  | "wrong_root_cause"
+  | "superseded_by_code";
+
+export interface ExperienceCodeAnchor {
+  paths: string[];
+  symbols: string[];
+  errorPhrases: string[];
+}
+
 export interface ExperienceEvidenceInput {
   path: string;
   startLine: number;
@@ -13,7 +28,7 @@ export interface ExperienceEvidence extends ExperienceEvidenceInput {
 export interface ExperienceDraft {
   id: string;
   title: string;
-  /** Every group must match; synonyms within a group are alternatives. */
+  /** Semantic trigger groups; matched via hybrid FTS5 + symptom coverage gate. */
   triggers: string[][];
   avoid: string[];
   actions: string[];
@@ -24,6 +39,16 @@ export interface ExperienceDraft {
   evidence: ExperienceEvidenceInput[];
   /** Optional navigation hints only; never read or hashed to determine availability. */
   codePaths?: string[];
+  kind?: ExperienceKind;
+  errorPatterns?: string[];
+  checkBeforeApply?: string;
+  anchors?: ExperienceCodeAnchor;
+  verifiedAtCommit?: string;
+  verifiedAt?: string;
+  previousRevision?: string;
+  supersededBy?: string;
+  resolvedByCommit?: string;
+  revalidationReason?: string;
 }
 export interface ExperienceRecord extends Omit<ExperienceDraft, "evidence"> {
   repositoryId: string;
@@ -42,7 +67,13 @@ export interface ExperienceSearchResult {
   lookupId: string;
   repositoryId: string;
   namespace: string;
-  matches: Array<ExperienceView & { matchedTerms: string[] }>;
+  matches: Array<
+    ExperienceView & {
+      matchedTerms: string[];
+      tier?: ExperienceTier;
+      redirectedFrom?: string;
+    }
+  >;
   excluded: Array<{ id: string; reasons: string[] }>;
 }
 export interface ExperienceDiagnostics {
@@ -71,6 +102,7 @@ export interface ExperienceDiagnostics {
     returned: number;
     used: number;
     dismissed: number;
+    tier?: ExperienceTier;
     /** Present only for a diagnostic query; never creates a lookup. */
     queryMatch?: {
       matchedTerms: string[];
@@ -86,6 +118,7 @@ export interface ExperienceFeedbackInput {
   revision: string;
   task: string;
   decision: "used" | "dismissed";
+  dismissReason?: ExperienceDismissReason;
   reason: string;
   action: string;
   outcome: string;
@@ -208,7 +241,7 @@ export interface ExperienceLearningFailureReceipt {
   receiptId: string;
   at: string;
   attempt: number;
-  phase: "extraction" | "review" | "segment";
+  phase: "extraction" | "review" | "segment" | "reconciliation" | "revalidation";
   callAttempt: number;
   provider: string;
   /** null means provider default; it is not a verified actual model identity. */

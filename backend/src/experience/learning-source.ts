@@ -45,6 +45,7 @@ export async function readLearningFacts(
       limit: 200,
     });
     asOfActivityOffset = page.asOfActivityOffset;
+    let stopAfterAgyTurn = false;
     for (const fact of page.facts) {
       if (
         fact.occurredAt > source.completedAt ||
@@ -52,13 +53,24 @@ export async function readLearningFacts(
         (fact.scope.panelId ?? null) !== source.panelId
       )
         continue;
+      const isAgyFact = fact.payload.agent === "agy";
+      if (
+        foundBoundary &&
+        isAgyFact &&
+        (fact.eventName === "agent.response.observed" ||
+          fact.eventName === "agent.thread.started" ||
+          fact.eventName === "agent.thread.resumed")
+      ) {
+        stopAfterAgyTurn = true;
+        break;
+      }
       selected.push(fact);
       if (fact.eventName === "user.query.submit_requested") {
         foundBoundary = true;
-        break;
+        if (!isAgyFact) break;
       }
     }
-    if (foundBoundary || !page.nextCursor) break;
+    if ((foundBoundary && !selected.some((f) => f.payload.agent === "agy")) || stopAfterAgyTurn || !page.nextCursor) break;
     cursor = page.nextCursor;
     if (pageIndex === 49) throw new Error("experience_source_scan_limit");
   }
@@ -66,6 +78,7 @@ export async function readLearningFacts(
   selected.reverse();
   const output: LearningFact[] = [];
   let bytes = 0;
+  let lastUserQueryText: string | null = null;
   for (const fact of selected) {
     if (
       ![
@@ -77,6 +90,17 @@ export async function readLearningFacts(
     )
       continue;
     const { text, omittedImageContent } = await readFactText(store, fact);
+    if (
+      fact.eventName === "user.query.submit_requested" &&
+      fact.payload.agent === "agy" &&
+      lastUserQueryText === text
+    ) {
+      // Agy PreInvocation fires before every model step in a multi-tool turn with the same lastUserInput.
+      continue;
+    }
+    if (fact.eventName === "user.query.submit_requested") {
+      lastUserQueryText = text;
+    }
     bytes += Buffer.byteLength(text);
     if (bytes > 4 * 1024 * 1024)
       throw new Error("experience_partial_source_budget_exceeded");

@@ -2,32 +2,48 @@ import { ExperienceError } from "./errors";
 export { ExperienceError } from "./errors";
 import { readCandidate, retireCandidate } from "./candidate-lifecycle";
 import { readExperienceCatalog } from "./catalog";
-import { readExperienceMaintenance, readExperienceMaintenanceReview, saveExperienceMaintenanceReview } from "./maintenance-review";
-import type { SaveExperienceMaintenanceReview } from "@runweave/shared/experience";
-import type { ExperienceCatalogKind } from "@runweave/shared/experience";
-import { randomUUID } from "node:crypto";
-import path from "node:path";
+import {
+  readExperienceMaintenance,
+  readExperienceMaintenanceReview,
+  saveExperienceMaintenanceReview,
+} from "./maintenance-review";
 import type {
-  ExperienceDraft,
-  ExperienceDiagnostics,
+  ExperienceCatalogKind,
   ExperienceCandidate,
+  ExperienceDiagnostics,
+  ExperienceDismissReason,
+  ExperienceDraft,
   ExperienceFeedback,
   ExperienceFeedbackInput,
   ExperienceRecord,
   ExperienceSearchResult,
   ExperienceView,
+  SaveExperienceMaintenanceReview,
 } from "@runweave/shared/experience";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
 import { withExperienceStore, type ExperienceStorage } from "./storage";
 import { snapshotEvidence, inspectEvidence } from "./evidence";
 import { draftSchema, experienceIdSchema, feedbackSchema } from "./schema";
-
+import {
+  detectMemoryPoisoning,
+  extractExperienceAnchors,
+  resolveGitHeadCommit,
+} from "./anchors";
+import {
+  buildRecordDiagnostics,
+  evaluateHybridSearch,
+  recordToFtsRow,
+} from "./fts-index";
 import { resolveRepositoryIdentity } from "../repository/identity";
-interface Scope {
+
+export interface ExperienceScope {
   repositoryId: string;
   namespace: string;
   root: string;
   directory: string;
 }
+
 interface Lookup {
   repositoryId: string;
   namespace: string;
@@ -37,61 +53,75 @@ interface Lookup {
   excluded: ExperienceSearchResult["excluded"];
 }
 
+const FALSIFYING_DISMISS = new Set<ExperienceDismissReason>([
+  "premise_mismatch",
+  "wrong_root_cause",
+  "superseded_by_code",
+]);
+const ROLLING_WINDOW_MS = 180 * 86_400_000;
+
 /** Repository identity is independent of Backend registration, profile and port. */
 export class ExperienceService {
   constructor(private readonly storage: ExperienceStorage) {}
 
-  async scope(cwd: string): Promise<Scope> {
+  async scope(cwd: string): Promise<ExperienceScope> {
     if (!path.isAbsolute(cwd))
       throw new ExperienceError("experience_cwd_must_be_absolute");
     const identity = await resolveRepositoryIdentity(cwd).catch(() => {
       throw new ExperienceError("experience_git_repository_required");
     });
-    const repositoryId = identity.repositoryId;
     return {
-      repositoryId,
+      repositoryId: identity.repositoryId,
       namespace: this.storage.namespace,
       root: identity.worktreeRoot,
       directory: path.join(
         this.storage.home,
         this.storage.namespace,
-        repositoryId,
+        identity.repositoryId,
       ),
     };
   }
 
-  async search(cwd: string, query: string): Promise<ExperienceSearchResult> {
+  async search(
+    cwd: string,
+    query: string,
+    options?: {
+      allowProbationStatic?: boolean;
+      limit?: number;
+      recordLookup?: boolean;
+    },
+  ): Promise<ExperienceSearchResult> {
     const scope = await this.scope(cwd);
-    const records = await this.records(scope);
-    const matches: ExperienceSearchResult["matches"] = [];
-    const excluded: ExperienceSearchResult["excluded"] = [];
-    for (const record of records) {
-      const groups = record.triggers.map((group) =>
-        group.filter((term) => matchesTerm(query, term)),
-      );
-      if (groups.some((group) => !group.length)) continue;
-      const view = await this.inspect(record);
-      if (!view.available)
-        excluded.push({ id: record.id, reasons: view.invalidReasons });
-      else matches.push({ ...view, matchedTerms: groups.flat() });
-    }
-    matches.sort(
-      (a, b) =>
-        b.matchedTerms.length - a.matchedTerms.length ||
-        a.record.id.localeCompare(b.record.id),
+    const { records, feedback, revisionCounts } = this.loadStoreSnapshot(scope);
+    const evaluated = await withExperienceStore(scope.directory, (store) =>
+      evaluateHybridSearch({
+        query,
+        records,
+        feedback,
+        revisionCounts,
+        store,
+        inspect: (record) => this.inspect(record),
+        allowProbationStatic: options?.allowProbationStatic ?? true,
+        limit: options?.limit ?? 3,
+      }),
     );
     const result: ExperienceSearchResult = {
       lookupId: randomUUID(),
       repositoryId: scope.repositoryId,
       namespace: scope.namespace,
-      matches: matches.slice(0, 3).map((match) => ({
+      matches: evaluated.matches.map((match) => ({
         ...match,
         record: {
           ...match.record,
-          // Keep archived excerpts in storage; show loads them on demand.
+          ...(match.tier === "L1_probation_static" && !match.record.checkBeforeApply
+            ? {
+                checkBeforeApply:
+                  "[待运行验证] 该经验仅基于静态源码阅读，尚未经实际运行回执验证，采用前请先通过真实命令核实。",
+              }
+            : {}),
           evidence: match.record.evidence.map(
-            ({ path, startLine, endLine, note, sha256 }) => ({
-              path,
+            ({ path: p, startLine, endLine, note, sha256 }) => ({
+              path: p,
               startLine,
               endLine,
               note,
@@ -100,119 +130,89 @@ export class ExperienceService {
           ),
         },
       })),
-      excluded,
+      excluded: evaluated.excluded,
     };
-    withExperienceStore(scope.directory, (store) =>
-      store.put("lookups", result.lookupId, {
-        repositoryId: scope.repositoryId,
-        namespace: scope.namespace,
-        query,
-        at: new Date().toISOString(),
-        matches: result.matches.map(({ record }) => ({
-          id: record.id,
-          revision: record.revision,
-        })),
-        excluded,
-      }),
-    );
+    if (options?.recordLookup !== false) {
+      withExperienceStore(scope.directory, (store) =>
+        store.put("lookups", result.lookupId, {
+          repositoryId: scope.repositoryId,
+          namespace: scope.namespace,
+          query,
+          at: new Date().toISOString(),
+          matches: result.matches.map(({ record }) => ({
+            id: record.id,
+            revision: record.revision,
+          })),
+          excluded: evaluated.excluded,
+        }),
+      );
+    }
     return result;
   }
 
   /** Read existing observations and preview retrieval without polluting usage history. */
   async diagnose(cwd: string, query?: string): Promise<ExperienceDiagnostics> {
     const scope = await this.scope(cwd);
-    const records = await this.records(scope);
-    const { lookups, feedback } = withExperienceStore(
-      scope.directory,
-      (store) => ({
-        lookups: store.list<Lookup>("lookups"),
-        feedback: store.list<ExperienceFeedback>("feedback"),
+    const { records, lookups, feedback, revisionCounts } =
+      this.loadStoreSnapshot(scope);
+    const evaluated = await withExperienceStore(scope.directory, (store) =>
+      evaluateHybridSearch({
+        query: query ?? "",
+        records,
+        feedback,
+        revisionCounts,
+        store: query === undefined ? undefined : store,
+        inspect: (record) => this.inspect(record),
+        allowProbationStatic: true,
+        limit: 3,
       }),
     );
-    const result: ExperienceDiagnostics = {
+    const returnedIds = new Set(evaluated.matches.map((m) => m.record.id));
+    return {
       repositoryId: scope.repositoryId,
       namespace: scope.namespace,
       lookups: {
         total: lookups.length,
-        withMatches: lookups.filter((lookup) => lookup.matches.length > 0)
-          .length,
-        withFeedback: new Set(feedback.map((receipt) => receipt.lookupId)).size,
-        recent: lookups
+        withMatches: lookups.filter((l) => l.matches.length > 0).length,
+        withFeedback: new Set(feedback.map((r) => r.lookupId)).size,
+        recent: [...lookups]
           .sort((a, b) => b.at.localeCompare(a.at))
           .slice(0, 20)
-          .map(({ query, at, matches, excluded }) => ({
-            query,
+          .map(({ query: q, at, matches, excluded }) => ({
+            query: q,
             at,
             matches,
             excluded,
           })),
       },
       feedback: {
-        used: feedback.filter((receipt) => receipt.decision === "used").length,
-        dismissed: feedback.filter(
-          (receipt) => receipt.decision === "dismissed",
-        ).length,
+        used: feedback.filter((r) => r.decision === "used").length,
+        dismissed: feedback.filter((r) => r.decision === "dismissed").length,
         attribution: "agent_report",
       },
-      records: [],
+      records: buildRecordDiagnostics({
+        records,
+        lookups,
+        feedback,
+        evaluations: evaluated.evaluations,
+        returnedIds,
+        hasQuery: query !== undefined,
+      }),
     };
-    for (const record of records) {
-      const view = await this.inspect(record);
-      const receipts = feedback.filter((receipt) => receipt.id === record.id);
-      const groups =
-        query === undefined
-          ? undefined
-          : record.triggers.map((group) =>
-              group.filter((term) => matchesTerm(query, term)),
-            );
-      const missingGroups = groups
-        ? record.triggers.filter((_, index) => !groups[index]?.length)
-        : [];
-      result.records.push({
-        id: record.id,
-        revision: record.revision,
-        title: record.title,
-        available: view.available,
-        invalidReasons: view.invalidReasons,
-        returned: lookups.filter((lookup) =>
-          lookup.matches.some((match) => match.id === record.id),
-        ).length,
-        used: receipts.filter((receipt) => receipt.decision === "used").length,
-        dismissed: receipts.filter(
-          (receipt) => receipt.decision === "dismissed",
-        ).length,
-        ...(groups
-          ? {
-              queryMatch: {
-                matchedTerms: groups.flat(),
-                missingGroups,
-                outcome: missingGroups.length
-                  ? ("trigger_mismatch" as const)
-                  : !view.available
-                    ? ("excluded" as const)
-                    : ("ranked_out" as const),
-              },
-            }
-          : {}),
-      });
-    }
-    result.records
-      .filter((record) => record.queryMatch?.outcome === "ranked_out")
-      .sort(
-        (a, b) =>
-          b.queryMatch!.matchedTerms.length -
-            a.queryMatch!.matchedTerms.length || a.id.localeCompare(b.id),
-      )
-      .slice(0, 3)
-      .forEach((record) => {
-        record.queryMatch!.outcome = "returned";
-      });
-    return result;
   }
 
   async show(cwd: string, id: string): Promise<ExperienceView> {
     const scope = await this.scope(cwd);
-    return this.inspect(await this.load(scope, id));
+    const record = await this.load(scope, id);
+    const baseView = await this.inspect(record);
+    const poison = detectMemoryPoisoning(record);
+    return poison
+      ? {
+          record,
+          available: false,
+          invalidReasons: [...baseView.invalidReasons, poison],
+        }
+      : baseView;
   }
 
   async save(
@@ -221,34 +221,46 @@ export class ExperienceService {
     expectedRevision?: string,
   ): Promise<ExperienceView> {
     const scope = await this.scope(cwd);
-    const record = await this.prepare(cwd, draft);
+    const prepared = await this.prepare(cwd, draft);
+    let storedRecord = prepared;
     withExperienceStore(scope.directory, (store) =>
       store.transaction(() => {
         const previous = store.get<ExperienceRecord>("records", draft.id);
         if ((previous?.revision ?? undefined) !== expectedRevision)
           throw new ExperienceError("experience_revision_conflict", 409);
-        store.put("revisions", record.revision, record);
-        store.put("records", record.id, record);
+        storedRecord =
+          previous && !prepared.previousRevision
+            ? { ...prepared, previousRevision: previous.revision }
+            : prepared;
+        store.put("revisions", storedRecord.revision, storedRecord);
+        store.put("records", storedRecord.id, storedRecord);
+        store.upsertFtsRow(recordToFtsRow(storedRecord));
       }),
     );
-    return this.inspect(record);
+    return this.inspect(storedRecord);
   }
 
-  async prepare(
-    cwd: string,
-    draft: ExperienceDraft,
-  ): Promise<ExperienceRecord> {
+  async prepare(cwd: string, draft: ExperienceDraft): Promise<ExperienceRecord> {
     const parsed = draftSchema.parse(draft);
     const scope = await this.scope(cwd);
-    const record: ExperienceRecord = {
+    const evidence = await Promise.all(parsed.evidence.map(snapshotEvidence));
+    const anchors =
+      parsed.anchors ?? extractExperienceAnchors(scope.root, parsed, evidence);
+    const headCommit =
+      parsed.verifiedAtCommit ?? resolveGitHeadCommit(scope.root);
+    const now = new Date().toISOString();
+    return {
       ...parsed,
+      ...(anchors ? { anchors } : {}),
+      ...(headCommit
+        ? { verifiedAtCommit: headCommit, verifiedAt: parsed.verifiedAt ?? now }
+        : {}),
       repositoryId: scope.repositoryId,
       namespace: scope.namespace,
       revision: randomUUID(),
-      updatedAt: new Date().toISOString(),
-      evidence: await Promise.all(parsed.evidence.map(snapshotEvidence)),
+      updatedAt: now,
+      evidence,
     };
-    return record;
   }
 
   async listRecords(cwd: string): Promise<ExperienceRecord[]> {
@@ -256,18 +268,20 @@ export class ExperienceService {
   }
 
   /** Read-only publication boundary; does not create lookups or feedback. */
-  async publicationRecords(cwd: string): Promise<Array<{
-    view: ExperienceView; revisions: ExperienceRecord[];
-  }>> {
+  async publicationRecords(
+    cwd: string,
+  ): Promise<Array<{ view: ExperienceView; revisions: ExperienceRecord[] }>> {
     const scope = await this.scope(cwd);
     const records = await this.records(scope);
     const revisions = withExperienceStore(scope.directory, (store) =>
       store.list<ExperienceRecord>("revisions"),
     );
-    return Promise.all(records.map(async (record) => ({
-      view: await this.inspect(record),
-      revisions: revisions.filter((revision) => revision.id === record.id),
-    })));
+    return Promise.all(
+      records.map(async (record) => ({
+        view: await this.inspect(record),
+        revisions: revisions.filter((rev) => rev.id === record.id),
+      })),
+    );
   }
 
   catalog(repositoryId: string, sourceAvailable: boolean, kind: ExperienceCatalogKind, limit: number, cursor?: string) {
@@ -302,27 +316,17 @@ export class ExperienceService {
 
   async candidates(cwd: string): Promise<ExperienceCandidate[]> {
     const scope = await this.scope(cwd);
-    const candidates = withExperienceStore(scope.directory, (store) =>
+    return withExperienceStore(scope.directory, (store) =>
       store.list<ExperienceCandidate>("candidates"),
-    );
-    return candidates.map((candidate) => ({
-      ...candidate,
-      record: withoutLegacyCodeHashes(candidate.record),
-    }));
+    ).map((c) => ({ ...c, record: withoutLegacyCodeHashes(c.record) }));
   }
 
-  async stage(
-    cwd: string,
-    candidate: ExperienceCandidate,
-  ): Promise<ExperienceCandidate> {
+  async stage(cwd: string, candidate: ExperienceCandidate): Promise<ExperienceCandidate> {
     const scope = await this.scope(cwd);
     this.checkScope(scope, candidate.record);
     return withExperienceStore(scope.directory, (store) =>
       store.transaction(() => {
-        const existing = store.get<ExperienceCandidate>(
-          "candidates",
-          candidate.candidateId,
-        );
+        const existing = store.get<ExperienceCandidate>("candidates", candidate.candidateId);
         if (existing) return existing;
         store.put("candidates", candidate.candidateId, candidate);
         return candidate;
@@ -336,44 +340,35 @@ export class ExperienceService {
     review: NonNullable<ExperienceCandidate["review"]>,
   ): Promise<ExperienceCandidate> {
     const scope = await this.scope(cwd);
-    const candidate = (await this.candidates(cwd)).find(
-      (c) => c.candidateId === candidateId,
-    );
-    if (!candidate)
-      throw new ExperienceError("experience_candidate_not_found", 404);
+    const candidate = (await this.candidates(cwd)).find((c) => c.candidateId === candidateId);
+    if (!candidate) throw new ExperienceError("experience_candidate_not_found", 404);
     if (candidate.status !== "pending") return candidate;
-    const view = await this.inspect(candidate.record);
+    const poison = detectMemoryPoisoning(candidate.record);
+    const baseView = await this.inspect(candidate.record);
+    const view: ExperienceView = poison
+      ? { record: candidate.record, available: false, invalidReasons: [...baseView.invalidReasons, poison] }
+      : baseView;
     return withExperienceStore(scope.directory, (store) =>
       store.transaction(() => {
-        const latest = store.get<ExperienceCandidate>(
-          "candidates",
-          candidateId,
-        )!;
+        const latest = store.get<ExperienceCandidate>("candidates", candidateId)!;
         if (latest.status !== "pending") return latest;
-        const current = store.get<ExperienceRecord>(
-          "records",
-          candidate.record.id,
-        );
-        const next: ExperienceCandidate = {
-          ...latest,
-          record: withoutLegacyCodeHashes(latest.record),
-          review,
-        };
+        const current = store.get<ExperienceRecord>("records", candidate.record.id);
+        const next: ExperienceCandidate = { ...latest, record: withoutLegacyCodeHashes(latest.record), review };
         if (review.verdict === "contradicted") next.status = "rejected";
         if (review.verdict === "supported") {
           if (!view.available)
-            next.review = {
-              verdict: "insufficient",
-              reason: view.invalidReasons.join(","),
-            };
+            next.review = { verdict: "insufficient", reason: view.invalidReasons.join(",") };
           else if ((current?.revision ?? null) !== candidate.expectedRevision)
-            next.review = {
-              verdict: "insufficient",
-              reason: "experience_revision_conflict",
-            };
+            next.review = { verdict: "insufficient", reason: "experience_revision_conflict" };
           else {
-            store.put("revisions", candidate.record.revision, candidate.record);
-            store.put("records", candidate.record.id, candidate.record);
+            const promoted: ExperienceRecord =
+              current && !candidate.record.previousRevision
+                ? { ...candidate.record, previousRevision: current.revision }
+                : candidate.record;
+            store.put("revisions", promoted.revision, promoted);
+            store.put("records", promoted.id, promoted);
+            store.upsertFtsRow(recordToFtsRow(promoted));
+            next.record = promoted;
             next.status = "promoted";
           }
         }
@@ -383,10 +378,7 @@ export class ExperienceService {
     );
   }
 
-  async feedback(
-    cwd: string,
-    input: ExperienceFeedbackInput,
-  ): Promise<ExperienceFeedback> {
+  async feedback(cwd: string, input: ExperienceFeedbackInput): Promise<ExperienceFeedback> {
     feedbackSchema.parse(input);
     const scope = await this.scope(cwd);
     const lookup = withExperienceStore(scope.directory, (store) =>
@@ -396,40 +388,53 @@ export class ExperienceService {
     if (
       lookup.repositoryId !== scope.repositoryId ||
       lookup.namespace !== scope.namespace ||
-      !lookup.matches.some(
-        (item) => item.id === input.id && item.revision === input.revision,
-      )
+      !lookup.matches.some((i) => i.id === input.id && i.revision === input.revision)
     )
       throw new ExperienceError("experience_not_in_lookup", 409);
+    const now = new Date().toISOString();
     const result: ExperienceFeedback = {
       ...input,
       feedbackId: randomUUID(),
       repositoryId: scope.repositoryId,
       namespace: scope.namespace,
-      recordedAt: new Date().toISOString(),
+      recordedAt: now,
       attribution: "agent_report",
       evidence: await Promise.all(input.evidence.map(snapshotEvidence)),
     };
+    const falsified =
+      input.decision === "dismissed" &&
+      input.dismissReason !== undefined &&
+      FALSIFYING_DISMISS.has(input.dismissReason);
+    const shouldBreak = (input.decision === "used" && input.result === "failed") || falsified;
+
     withExperienceStore(scope.directory, (store) =>
       store.transaction(() => {
-        // Record the version actually retrieved, even if the task or record has since changed.
         store.put("feedback", result.feedbackId, result);
         const record = store.get<ExperienceRecord>("records", input.id);
-        // A late failure of an older version must not retire a newer recommendation.
-        if (
-          input.decision === "used" &&
-          input.result === "failed" &&
-          record?.revision === input.revision &&
-          record.state === "active"
-        ) {
+        if (!record || record.revision !== input.revision || record.state !== "active") return;
+        if (shouldBreak) {
+          const tag = falsified ? `dismissed:${input.dismissReason}` : "used_failed";
           const invalidated: ExperienceRecord = {
             ...withoutLegacyCodeHashes(record),
             state: "needs_revalidation",
+            previousRevision: record.revision,
+            revalidationReason: `${tag}:${input.reason.slice(0, 200)}`,
             revision: randomUUID(),
-            updatedAt: new Date().toISOString(),
+            updatedAt: now,
           };
           store.put("revisions", invalidated.revision, invalidated);
           store.put("records", invalidated.id, invalidated);
+          store.upsertFtsRow(recordToFtsRow(invalidated));
+        } else if (input.decision === "used" && input.result === "succeeded") {
+          const refreshed: ExperienceRecord = {
+            ...withoutLegacyCodeHashes(record),
+            verifiedAt: now,
+            expiresAt: new Date(
+              Math.max(Date.parse(record.expiresAt) || 0, Date.now() + ROLLING_WINDOW_MS),
+            ).toISOString(),
+          };
+          store.put("records", refreshed.id, refreshed);
+          store.put("revisions", refreshed.revision, refreshed);
         }
       }),
     );
@@ -443,36 +448,45 @@ export class ExperienceService {
     );
   }
 
-  private async records(scope: Scope): Promise<ExperienceRecord[]> {
-    const stored = withExperienceStore(scope.directory, (store) =>
+  private loadStoreSnapshot(scope: ExperienceScope) {
+    const raw = withExperienceStore(scope.directory, (store) => ({
+      storedRecords: store.list<ExperienceRecord>("records"),
+      revisions: store.list<ExperienceRecord>("revisions"),
+      lookups: store.list<Lookup>("lookups"),
+      feedback: store.list<ExperienceFeedback>("feedback"),
+    }));
+    const records = raw.storedRecords.map(withoutLegacyCodeHashes);
+    for (const record of records) this.checkScope(scope, record);
+    const revisionCounts = new Map<string, number>();
+    for (const rev of raw.revisions) revisionCounts.set(rev.id, (revisionCounts.get(rev.id) ?? 0) + 1);
+    return { records, lookups: raw.lookups, feedback: raw.feedback, revisionCounts };
+  }
+
+  private async records(scope: ExperienceScope): Promise<ExperienceRecord[]> {
+    const records = withExperienceStore(scope.directory, (store) =>
       store.list<ExperienceRecord>("records"),
-    );
-    const records = stored.map(withoutLegacyCodeHashes);
+    ).map(withoutLegacyCodeHashes);
     for (const record of records) this.checkScope(scope, record);
     return records;
   }
 
-  private checkScope(scope: Scope, record: ExperienceRecord): void {
-    if (
-      record.repositoryId !== scope.repositoryId ||
-      record.namespace !== scope.namespace
-    )
+  private checkScope(scope: ExperienceScope, record: ExperienceRecord): void {
+    if (record.repositoryId !== scope.repositoryId || record.namespace !== scope.namespace)
       throw new ExperienceError("experience_scope_mismatch", 409);
   }
 
-  private async load(scope: Scope, id: string): Promise<ExperienceRecord> {
+  private async load(scope: ExperienceScope, id: string): Promise<ExperienceRecord> {
     experienceIdSchema.parse(id);
     const record = withExperienceStore(scope.directory, (store) =>
       store.get<ExperienceRecord>("records", id),
     );
     if (!record) throw new ExperienceError("experience_not_found", 404);
     this.checkScope(scope, record);
-    if (record.id !== id)
-      throw new ExperienceError("experience_scope_mismatch", 409);
+    if (record.id !== id) throw new ExperienceError("experience_scope_mismatch", 409);
     return withoutLegacyCodeHashes(record);
   }
 
-  private async inspect(record: ExperienceRecord): Promise<ExperienceView> {
+  async inspect(record: ExperienceRecord): Promise<ExperienceView> {
     const reasons: string[] = [];
     if (record.state !== "active") reasons.push(record.state);
     if (Date.parse(record.expiresAt) <= Date.now()) reasons.push("expired");
@@ -484,23 +498,8 @@ export class ExperienceService {
   }
 }
 
-/** Keep old SQLite records readable without propagating obsolete source fingerprints. */
-function withoutLegacyCodeHashes(record: ExperienceRecord): ExperienceRecord {
-  const { codeHashes, ...current } = record as ExperienceRecord & {
-    codeHashes?: unknown;
-  };
+export function withoutLegacyCodeHashes(record: ExperienceRecord): ExperienceRecord {
+  const { codeHashes, ...current } = record as ExperienceRecord & { codeHashes?: unknown };
   void codeHashes;
   return current;
-}
-
-function matchesTerm(query: string, term: string): boolean {
-  const haystack = query.normalize("NFKC").toLowerCase();
-  const needle = term.normalize("NFKC").toLowerCase();
-  if (/^[a-z0-9 _-]+$/u.test(needle)) {
-    const escaped = needle.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-    return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, "u").test(
-      haystack,
-    );
-  }
-  return haystack.includes(needle);
 }

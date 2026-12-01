@@ -25,7 +25,8 @@ type Bucket =
   | "jobs"
   | "maintenance-reviews"
   | "maintenance-review-heads"
-  | "learning-checkpoints";
+  | "learning-checkpoints"
+  | "sleep-watermarks";
 
 /** Only short synchronous transactions hold SQLite locks; evidence I/O happens outside. */
 export function withExperienceStore<T>(
@@ -67,18 +68,100 @@ export function openExperienceStore(directory: string, readOnly = false): Experi
       ON documents(bucket, json_extract(value, '$.expiresAt'))
       WHERE bucket = 'learning-checkpoints'`);
     }
-    return new ExperienceStore(database);
+    return new ExperienceStore(database, readOnly);
   } catch (error) {
     database.close();
     throw error;
   }
 }
 
-class ExperienceStore {
-  constructor(private readonly database: Database.Database) {}
+export class ExperienceStore {
+  constructor(
+    private readonly database: Database.Database,
+    readonly readOnly = false,
+  ) {}
 
   close(): void {
     if (this.database.open) this.database.close();
+  }
+
+  ensureFtsTable(): boolean {
+    const cols = this.database
+      .prepare("PRAGMA table_info(experience_fts)")
+      .all() as Array<{ name: string }>;
+    const hasRevisionCol = cols.some((col) => col.name === "revision");
+    if (this.readOnly) {
+      return hasRevisionCol;
+    }
+    if (cols.length > 0 && !hasRevisionCol) {
+      this.database.exec("DROP TABLE IF EXISTS experience_fts");
+    }
+    this.database.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS experience_fts USING fts5(
+      id UNINDEXED,
+      revision UNINDEXED,
+      title_tok,
+      triggers_tok,
+      body_tok,
+      paths_tok,
+      tokenize = 'unicode61'
+    )`);
+    return true;
+  }
+
+  listFtsRevisions(): Map<string, string> {
+    if (!this.ensureFtsTable()) return new Map();
+    const rows = this.database
+      .prepare("SELECT id, revision FROM experience_fts")
+      .all() as Array<{ id: string; revision: string }>;
+    return new Map(rows.map((row) => [row.id, row.revision]));
+  }
+
+  deleteFtsRow(id: string): void {
+    if (this.readOnly || !this.ensureFtsTable()) return;
+    this.database.prepare("DELETE FROM experience_fts WHERE id = ?").run(id);
+  }
+
+  upsertFtsRow(row: {
+    id: string;
+    revision: string;
+    titleTok: string;
+    triggersTok: string;
+    bodyTok: string;
+    pathsTok: string;
+  }): void {
+    if (this.readOnly || !this.ensureFtsTable()) return;
+    this.database
+      .prepare("DELETE FROM experience_fts WHERE id = ?")
+      .run(row.id);
+    this.database
+      .prepare(
+        "INSERT INTO experience_fts (id, revision, title_tok, triggers_tok, body_tok, paths_tok) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .run(
+        row.id,
+        row.revision,
+        row.titleTok,
+        row.triggersTok,
+        row.bodyTok,
+        row.pathsTok,
+      );
+  }
+
+  queryFts(
+    matchExpr: string,
+    limit = 24,
+  ): Array<{ id: string; bm25Score: number }> {
+    if (!matchExpr.trim() || !this.ensureFtsTable()) return [];
+    const rows = this.database
+      .prepare(
+        `SELECT id, bm25(experience_fts, 0.0, 0.0, 4.5, 5.5, 1.2, 3.5) AS bm25Score
+         FROM experience_fts
+         WHERE experience_fts MATCH ?
+         ORDER BY bm25Score ASC
+         LIMIT ?`,
+      )
+      .all(matchExpr, limit) as Array<{ id: string; bm25Score: number }>;
+    return rows;
   }
 
   get<T>(bucket: Bucket, id: string): T | undefined {

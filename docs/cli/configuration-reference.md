@@ -1715,6 +1715,48 @@ tmux 可执行文件
 | 约束              | 按字段类型校验                                    |
 | 显式迁移来源      | RUNWEAVE_EXPERIENCE_LEARNING                      |
 
+### knowledge.experience.provider
+
+经验后台分析与复验模型执行器：auto（优先本机可用 agy，回退 codex）、agy 或 codex
+
+| 属性              | 合同                       |
+| ----------------- | -------------------------- |
+| 类型              | string；允许 null 恢复默认 |
+| 默认              | "auto"                     |
+| 所属模块          | backend/experience         |
+| 生效              | 所属消费者重载             |
+| 敏感 / 远端可修改 | 否 / 否                    |
+| 约束              | 枚举：auto、agy、codex     |
+| 显式迁移来源      | new-field:no-legacy-source |
+
+### knowledge.experience.agyModel
+
+经验后台分析使用 agy 时的低思考档模型 ID
+
+| 属性              | 合同                       |
+| ----------------- | -------------------------- |
+| 类型              | string；允许 null 恢复默认 |
+| 默认              | "gemini-4-carbon-low"      |
+| 所属模块          | backend/experience         |
+| 生效              | 所属消费者重载             |
+| 敏感 / 远端可修改 | 否 / 否                    |
+| 约束              | 按字段类型校验             |
+| 显式迁移来源      | new-field:no-legacy-source |
+
+### knowledge.experience.proactive
+
+启用终端 Hook 三段式主动经验参考注入
+
+| 属性              | 合同                        |
+| ----------------- | --------------------------- |
+| 类型              | boolean；允许 null 恢复默认 |
+| 默认              | true                        |
+| 所属模块          | backend/experience          |
+| 生效              | 所属消费者重载              |
+| 敏感 / 远端可修改 | 否 / 否                     |
+| 约束              | 按字段类型校验              |
+| 显式迁移来源      | new-field:no-legacy-source  |
+
 ## 日志
 
 配置域：`logging`。

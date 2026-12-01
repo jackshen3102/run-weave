@@ -1,0 +1,105 @@
+version: 1
+name: 主动经验触达与防漂移自进化
+description: 验证混合检索症状门禁、替代指针症状重定向、分级准入、一次证伪熔断、语义锚点复验、同主题防误合并对账及 Agy 主力学习与 Hook 主动注入边界。
+cases:
+  - id: EXPACTIVE-001
+    name: 混合检索召回部分触发组命中并拦截高频单组件词误报
+    required: true
+    description: 包含具体特征症状的查询在未满全组触发词时仍可命中有效经验，日常普通改动查询及仅含高频组件词的无症状查询不返回误报。
+    preconditions:
+      - 独占临时测试命名空间的已认证 Backend 运行中，准备一个独立临时 Git 仓库与合法证据文件。
+      - 已保存包含三组触发词及报错特征的已核实经验记录。
+    steps:
+      - 使用仅覆盖其中一组组件词加具体症状描述的自然查询调用检索；确认返回该经验且响应耗时低于 50 毫秒。
+      - 分别使用普通界面样式修改查询及仅含该组件名配无关症状的查询调用检索；确认 matches 均为空。
+      - 关闭并清理本次独占临时存储，确认正式 production 存储未发生变化。
+
+  - id: EXPACTIVE-002
+    name: 错误假说退役后沿替代指针完成表层症状重定向
+    required: true
+    description: 旧错误根因记录退役并指向新活跃经验后，即使新经验触发词仅包含新根因，按旧表层症状查询仍能召回新经验且不返回旧记录。
+    preconditions:
+      - 独占临时测试仓库中有一条带旧表层症状触发词、状态为 retired 且 supersededBy 指向新经验 ID 的旧记录。
+      - 同一仓库中存在状态为 active、触发词仅写新根因的新经验记录。
+    steps:
+      - 使用旧表层症状词调用检索；确认 matches 返回新经验并标明 redirectedFrom 为旧记录 ID，旧记录自身位于 excluded 且标明 retired 与 superseded_by。
+      - 将新经验也更新为 retired 后再次查询同一症状；确认 matches 为空，不产生悬空或死循环重定向。
+      - 清理本次独占临时仓库与测试存储。
+
+  - id: EXPACTIVE-003
+    name: 分级准入阻止纯静态猜测经验进入主动注入与热索引
+    required: true
+    description: 仅有静态源码阅读而无运行验证回执的新经验归入观察层，显式 CLI 搜索可读但不会进入会话启动热索引或任务前主动注入。
+    preconditions:
+      - 独占临时测试仓库中分别保存一条仅静态读码的 active 经验和一条包含实际运行验证回执的 active 经验。
+    steps:
+      - 请求该仓库的会话启动 L0 热索引与任务前主动预检注入；确认仅返回已含运行验证的经验，纯静态经验被明确排除在主动注入之外且总字节数不超过 2048 字节。
+      - 使用 CLI 按具体症状显式调用 search；确认可看到观察层标记，不会把静态猜测包装成已验证规律。
+      - 清理本次独占临时仓库与测试存储。
+
+  - id: EXPACTIVE-004
+    name: 结构化证伪驳回回执触发一次熔断停止推荐
+    required: true
+    description: 提交带前提不符或根因错误原因码的驳回回执后，当前活跃版本立即降级为待复验，后续查询不再推荐该版本。
+    preconditions:
+      - 独占临时测试仓库中存在一条 active 经验，且已通过正式 search 取得本次 lookupId 与命中 revision。
+    steps:
+      - 提交 decision 为 dismissed 且 dismissReason 为 wrong_root_cause 的反馈回执；确认请求成功并生成 needs_revalidation 新版本，原版本历史仍保留。
+      - 在新查询中检索完全相同的症状；确认 matches 为空，excluded 包含该记录及待复验原因；提交普通 not_relevant 的驳回回执对照确认不会误停其他有效记录。
+      - 清理本次独占临时仓库与测试存储。
+
+  - id: EXPACTIVE-005
+    name: 语义代码锚点区分模块下线、自身提交宽限窗与同文件无关修改
+    required: true
+    description: 从归档工具证据自动提取叶节点源码路径与符号锚点，忽略经验写入后宽限窗内的本轮提交和同文件无关函数修改，准确筛出模块删除与锚定符号演进。
+    preconditions:
+      - 独占临时 Git 仓库中存在业务源码文件与枢纽入口文件，并基于真实工具证据保存三条 active 经验。
+    steps:
+      - 在第一条经验保存后 5 分钟内提交对应源码改动，并在 20 分钟后修改同一源码文件中的无关函数；运行锚点漂移筛查，确认两条均不被误标为待复验，且枢纽入口文件未进入锚点。
+      - 删除第二条经验锚定的叶节点源码文件并提交，修改第三条经验锚定的报错短语并提交；运行锚点漂移筛查，确认仅第二条与第三条进入待复验队列。
+      - 清理本次独占临时 Git 仓库与测试存储。
+
+  - id: EXPACTIVE-006
+    name: 四类 Git Diff 复验裁决原子更新记录与召回状态
+    required: true
+    description: 复验裁决分别按模块下线退役、逻辑演进升版、仍然有效续签和局部信息不足降级四类路径原子更新存储并反映到后续检索。
+    preconditions:
+      - 独占临时测试仓库中有四条待复验的 active 经验及各自对应的后续 Git 提交差异。
+    steps:
+      - 分别应用 resolved、evolved、still_valid 与 uncertain 四类复验结果；确认 resolved 记录变为 retired 并保存 resolvedByCommit，evolved 记录生成新 revision 并保留旧版本，still_valid 记录保持原 revision 并推进 verifiedAtCommit，uncertain 记录变为 needs_revalidation。
+      - 逐条检索对应症状；确认仅 evolved 新版本与 still_valid 记录出现在 matches 中，resolved 与 uncertain 记录进入 excluded 且 show 仍可审计历史证据。
+      - 清理本次独占临时仓库与测试存储。
+
+  - id: EXPACTIVE-007
+    name: 同主题对账合并演进链并拦截读写互斥或跨阶段误合并
+    required: true
+    description: 同提交重复项与多日门禁演进链可整合退役旧条并保留正交子规则，词高度重叠但读写副作用互斥或故障阶段不同的经验必须并存。
+    preconditions:
+      - 独占临时测试仓库中准备一组多日门禁演进的三条经验、一组只读诊断对持久改写配置的两条高重叠经验，以及一组预检阻断对安装后启动失败的两条高重叠经验。
+    steps:
+      - 执行同主题对账；确认门禁演进组将旧两条置为 retired 并写入 supersededBy，整合后的活跃记录同时包含新门禁与旧记录中的正交防坑子规则，查询不再被旧记录霸占前排槽位。
+      - 检查读写互斥组与跨故障阶段组；确认两组均保持 KEEP_BOTH，四条记录仍各自 active 且按具体意图检索能分别排在首位。
+      - 清理本次独占临时仓库与测试存储。
+
+  - id: EXPACTIVE-008
+    name: Agy 主会话完成事件入队并通过只读 Agy Provider 完成经验提炼
+    required: true
+    description: 已通过身份门禁的普通 Agy 主会话 Stop 事件自动入队，子 Agent 会话不入队，后台使用低思考档只读 Agy Provider 单轮生成结构化候选并复核。
+    preconditions:
+      - 独占临时环境已开启经验学习，本机已安装可用的 agy CLI，Activity 已记录本轮用户提问与配对工具请求及结果。
+    steps:
+      - 发送带合法 agy 上下文且 fullyIdle 为 true 的主会话 Stop 完成事件，同时发送一条子 Agent Stop 事件对照；确认仅主会话生成 queued 任务。
+      - 等待后台分析完成；确认调用使用原生 json-schema 且单轮返回，不阻塞或争抢交互配置，复核通过后新经验可通过症状与原始报错特征检索命中。
+      - 停止后台学习运行时并清理独占临时存储。
+
+  - id: EXPACTIVE-009
+    name: Agy Hook 主动注入遵循 PostToolUse 空输出契约并在会话内去重防投毒
+    required: true
+    description: Agy 会话在启动、提问与工具失败后的下一次模型调用前收到非指令隔离封装的参考经验，PostToolUse 保持空对象输出，同一会话不重复注入同一版本，可疑提示注入内容被拦截。
+    preconditions:
+      - 独占临时环境已启动 Backend 与 Hook 路由，测试仓库存有匹配的已核实报错经验及一条含提示注入特征的污染候选。
+    steps:
+      - 模拟 Agy 发送 SessionStart 与首次 PreInvocation；确认输出符合 injectSteps.systemMessage 格式，正文包裹在 advisory 参考标签内，污染条目进入 excluded 未被注入。
+      - 模拟 Agy 发送带非零错误的 PostToolUse；确认桥接脚本 stdout 严格输出空 JSON 对象，紧接着发送下一轮 PreInvocation 时收到刚暂存的报错匹配经验。
+      - 在同一 conversationId 再次触发相同报错与提问；确认不再重复输出已注入过的经验版本；将后端设为超时或不可达时，确认桥接脚本在预算内静默返回空对象不阻塞终端。
+      - 清理本次独占临时环境与测试存储。
