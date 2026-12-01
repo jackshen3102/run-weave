@@ -209,13 +209,52 @@ function extractUserPrompt(payload) {
   return null;
 }
 
+function readTranscriptStepContent(payload, stepIdx) {
+  const rawPath = payload?.transcriptPath ?? payload?.transcript_path;
+  if (typeof rawPath !== "string" || !rawPath) return undefined;
+  let descriptor;
+  try {
+    descriptor = fs.openSync(rawPath, "r");
+    const stat = fs.fstatSync(descriptor);
+    if (!stat.isFile() || stat.size === 0) return undefined;
+    const start = Math.max(0, stat.size - 512 * 1024);
+    const buffer = Buffer.alloc(stat.size - start);
+    const bytes = fs.readSync(descriptor, buffer, 0, buffer.length, start);
+    const tail = buffer.subarray(0, bytes).toString("utf8");
+    const lines = (start ? tail.slice(tail.indexOf("\n") + 1) : tail).split(/\r?\n/);
+    for (let index = lines.length - 1; index >= 0; index -= 1) {
+      const line = lines[index];
+      if (!line) continue;
+      let record;
+      try {
+        record = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (record?.step_index === stepIdx && typeof record.content === "string") {
+        return record.content.length <= 32000
+          ? record.content
+          : `${record.content.slice(0, 32000)}\n...[truncated]`;
+      }
+    }
+  } catch {
+    // Missing or unflushed transcript is recovered asynchronously at Stop/learning time.
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+  }
+  return undefined;
+}
+
 function extractToolHook(payload) {
   const toolCall = payload?.toolCall && typeof payload.toolCall === "object" ? payload.toolCall : null;
   const toolUseId =
     payload?.tool_use_id ?? payload?.toolUseId ?? payload?.tool_call_id ?? toolCall?.id;
   const toolName = payload?.tool_name ?? payload?.toolName ?? payload?.name ?? toolCall?.name;
+  const rawStepIdx = payload?.stepIdx ?? payload?.step_idx;
+  const toolStepIndex =
+    Number.isSafeInteger(rawStepIdx) && rawStepIdx >= 0 ? rawStepIdx : undefined;
   const rawResult = payload?.tool_response ?? payload?.tool_result ?? payload?.output;
-  const toolResult =
+  let toolResult =
     payload?.tool_response !== undefined || payload?.tool_result !== undefined
       ? rawResult
       : typeof payload?.error === "string" && payload.error.length > 0
@@ -223,6 +262,10 @@ function extractToolHook(payload) {
           ? `${String(rawResult)}\n${payload.error}`
           : payload.error
         : rawResult;
+  if (toolResult === undefined && toolStepIndex !== undefined) {
+    // Agy PostToolUse omits tool stdout from stdin; recover from transcript when already flushed.
+    toolResult = readTranscriptStepContent(payload, toolStepIndex);
+  }
   // Read provider metadata only. Text output (including JSON-looking text) is
   // untrusted tool content and cannot establish execution success or failure.
   const exitCode = payload?.exit_code ?? toolResult?.exit_code;
@@ -240,6 +283,7 @@ function extractToolHook(payload) {
       typeof toolName === "string" && toolName.trim() ? toolName.trim() : null,
     toolInput: payload?.tool_input ?? payload?.input ?? toolCall?.args,
     toolResult,
+    ...(toolStepIndex !== undefined ? { toolStepIndex } : {}),
     ...(Object.keys(toolExecution).length ? { toolExecution } : {}),
   };
 }

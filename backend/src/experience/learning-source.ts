@@ -1,7 +1,119 @@
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { resolveAgyConfiguration } from "@runweave/config-node/agy";
 import type { ActivityFactDto } from "@runweave/shared/activity";
 import type { ActivityStore } from "../activity/recording/store";
 import { redactExcerpt } from "./evidence";
+
+const AGY_UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+interface AgyTranscriptStep {
+  stepIndex: number;
+  type: string;
+  createdAtMs: number;
+  content: string;
+}
+
+class AgyTranscriptToolRecovery {
+  private loaded = false;
+  private steps: AgyTranscriptStep[] = [];
+  private readonly byStepIndex = new Map<number, AgyTranscriptStep>();
+  private readonly consumedSteps = new Set<number>();
+
+  constructor(private readonly threadId: string) {}
+
+  private async ensureLoaded(): Promise<void> {
+    if (this.loaded) return;
+    this.loaded = true;
+    if (!AGY_UUID_PATTERN.test(this.threadId)) return;
+    let brainDirectory: string;
+    try {
+      brainDirectory = resolveAgyConfiguration().brainDirectory;
+    } catch {
+      return;
+    }
+    const transcriptPath = path.join(
+      brainDirectory,
+      this.threadId,
+      ".system_generated",
+      "logs",
+      "transcript.jsonl",
+    );
+    let raw: string;
+    try {
+      raw = await readFile(transcriptPath, "utf8");
+    } catch {
+      return;
+    }
+    for (const line of raw.split(/\r?\n/u)) {
+      if (!line.trim()) continue;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (!parsed || typeof parsed !== "object") continue;
+      const obj = parsed as Record<string, unknown>;
+      const stepIndex = obj.step_index;
+      if (typeof stepIndex !== "number" || !Number.isSafeInteger(stepIndex)) {
+        continue;
+      }
+      const type = typeof obj.type === "string" ? obj.type : "";
+      const createdAtMs =
+        typeof obj.created_at === "string" ? Date.parse(obj.created_at) : NaN;
+      const content = typeof obj.content === "string" ? obj.content : "";
+      const step: AgyTranscriptStep = {
+        stepIndex,
+        type,
+        createdAtMs: Number.isFinite(createdAtMs) ? createdAtMs : 0,
+        content,
+      };
+      this.steps.push(step);
+      this.byStepIndex.set(stepIndex, step);
+    }
+  }
+
+  async resolveCompletedToolText(
+    fact: ActivityFactDto,
+    requestedAtMs: number | undefined,
+  ): Promise<string | null> {
+    await this.ensureLoaded();
+    if (this.steps.length === 0) return null;
+
+    const rawStepIdx = fact.payload.stepIdx;
+    if (typeof rawStepIdx === "number" && Number.isSafeInteger(rawStepIdx)) {
+      const exact = this.byStepIndex.get(rawStepIdx);
+      if (exact) {
+        this.consumedSteps.add(exact.stepIndex);
+        return exact.content;
+      }
+    }
+
+    // Fallback for historical Agy facts recorded without stepIdx:
+    // Agy GENERIC step created_at aligns closely with tool request start time.
+    const anchorMs = requestedAtMs ?? Date.parse(fact.occurredAt);
+    if (!Number.isFinite(anchorMs)) return null;
+    let best: AgyTranscriptStep | null = null;
+    let bestDelta = Infinity;
+    for (const step of this.steps) {
+      if (step.type !== "GENERIC" || this.consumedSteps.has(step.stepIndex)) {
+        continue;
+      }
+      if (!step.createdAtMs) continue;
+      const delta = Math.abs(step.createdAtMs - anchorMs);
+      if (delta <= 60_000 && delta < bestDelta) {
+        best = step;
+        bestDelta = delta;
+      }
+    }
+    if (!best) return null;
+    this.consumedSteps.add(best.stepIndex);
+    return best.content;
+  }
+}
 
 export interface LearningSource {
   terminalSessionId: string;
@@ -79,6 +191,19 @@ export async function readLearningFacts(
   const output: LearningFact[] = [];
   let bytes = 0;
   let lastUserQueryText: string | null = null;
+  const agyRecovery = new AgyTranscriptToolRecovery(source.threadId);
+  const requestedAtByToolUseId = new Map<string, number>();
+  for (const fact of selected) {
+    if (
+      fact.eventName === "agent.tool.requested" &&
+      typeof fact.payload.toolUseId === "string"
+    ) {
+      const ts = Date.parse(fact.occurredAt);
+      if (Number.isFinite(ts)) {
+        requestedAtByToolUseId.set(fact.payload.toolUseId, ts);
+      }
+    }
+  }
   for (const fact of selected) {
     if (
       ![
@@ -89,7 +214,35 @@ export async function readLearningFacts(
       ].includes(fact.eventName)
     )
       continue;
-    const { text, omittedImageContent } = await readFactText(store, fact);
+    let text: string;
+    let omittedImageContent = false;
+    if (
+      fact.contentDescriptors.length === 0 &&
+      fact.payload.agent === "agy" &&
+      fact.eventName === "agent.tool.completed"
+    ) {
+      const toolUseId =
+        typeof fact.payload.toolUseId === "string"
+          ? fact.payload.toolUseId
+          : undefined;
+      const recovered = await agyRecovery.resolveCompletedToolText(
+        fact,
+        toolUseId ? requestedAtByToolUseId.get(toolUseId) : undefined,
+      );
+      if (recovered === null) {
+        throw new Error("experience_source_unavailable");
+      }
+      const projected = projectToolImages(recovered);
+      text = redactExcerpt(projected.text);
+      omittedImageContent = projected.omittedImageContent;
+      if (Buffer.byteLength(text) > 4 * 1024 * 1024) {
+        throw new Error("experience_partial_source_budget_exceeded");
+      }
+    } else {
+      const read = await readFactText(store, fact);
+      text = read.text;
+      omittedImageContent = read.omittedImageContent;
+    }
     if (
       fact.eventName === "user.query.submit_requested" &&
       fact.payload.agent === "agy" &&

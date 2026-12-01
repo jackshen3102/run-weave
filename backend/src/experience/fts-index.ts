@@ -216,47 +216,14 @@ function resolveSupersedeTarget(
   return undefined;
 }
 
-export interface HybridCandidateEvaluation {
-  record: ExperienceRecord;
-  view: ExperienceView;
-  tier: ExperienceTier;
-  score: number;
-  passedGate: boolean;
-  matchedTerms: string[];
-  missingGroups: string[][];
-  redirectedFrom?: string;
+export interface ExperienceCorpusIndex {
+  coreTokensById: Map<string, Set<string>>;
+  docFreq: Map<string, number>;
 }
 
-export async function evaluateHybridSearch(params: {
-  query: string;
-  records: readonly ExperienceRecord[];
-  feedback: readonly ExperienceFeedback[];
-  revisionCounts: ReadonlyMap<string, number>;
-  store?: ExperienceStore;
-  inspect: (record: ExperienceRecord) => Promise<ExperienceView>;
-  allowProbationStatic?: boolean;
-  limit?: number;
-}): Promise<{
-  matches: ExperienceSearchResult["matches"];
-  excluded: ExperienceSearchResult["excluded"];
-  evaluations: Map<string, HybridCandidateEvaluation>;
-}> {
-  const {
-    query,
-    records,
-    feedback,
-    revisionCounts,
-    store,
-    inspect,
-    allowProbationStatic = true,
-    limit = 3,
-  } = params;
-
-  const byId = new Map(records.map((r) => [r.id, r]));
-  const queryTokens = extractSearchTokens(query);
-  const queryTokenSet = new Set(queryTokens);
-
-  // Build corpus DF over core tokens (title + triggers + errorPatterns + codePaths/anchors)
+export function buildExperienceCorpusIndex(
+  records: readonly ExperienceRecord[],
+): ExperienceCorpusIndex {
   const coreTokensById = new Map<string, Set<string>>();
   const docFreq = new Map<string, number>();
   for (const record of records) {
@@ -277,6 +244,56 @@ export async function evaluateHybridSearch(params: {
       docFreq.set(tok, (docFreq.get(tok) ?? 0) + 1);
     }
   }
+  return { coreTokensById, docFreq };
+}
+
+export interface HybridCandidateEvaluation {
+  record: ExperienceRecord;
+  view: ExperienceView;
+  tier: ExperienceTier;
+  score: number;
+  passedGate: boolean;
+  matchedTerms: string[];
+  missingGroups: string[][];
+  redirectedFrom?: string;
+}
+
+export async function evaluateHybridSearch(params: {
+  query: string;
+  records: readonly ExperienceRecord[];
+  feedback: readonly ExperienceFeedback[];
+  revisionCounts: ReadonlyMap<string, number>;
+  store?: ExperienceStore;
+  inspect: (record: ExperienceRecord) => Promise<ExperienceView>;
+  allowProbationStatic?: boolean;
+  limit?: number;
+  inspectAll?: boolean;
+  corpusIndex?: ExperienceCorpusIndex;
+}): Promise<{
+  matches: ExperienceSearchResult["matches"];
+  excluded: ExperienceSearchResult["excluded"];
+  evaluations: Map<string, HybridCandidateEvaluation>;
+}> {
+  const {
+    query,
+    records,
+    feedback,
+    revisionCounts,
+    store,
+    inspect,
+    allowProbationStatic = true,
+    limit = 3,
+    inspectAll = false,
+    corpusIndex,
+  } = params;
+
+  const byId = new Map(records.map((r) => [r.id, r]));
+  const queryTokens = extractSearchTokens(query);
+  const queryTokenSet = new Set(queryTokens);
+
+  // Build or reuse corpus DF over core tokens (title + triggers + errorPatterns + codePaths/anchors)
+  const { coreTokensById, docFreq } =
+    corpusIndex ?? buildExperienceCorpusIndex(records);
 
   const effectiveDocs = Math.max(20, records.length);
   const idf = (tok: string) =>
@@ -388,6 +405,8 @@ export async function evaluateHybridSearch(params: {
         ...specificCoreTokens.slice(0, 6),
       ]),
     ];
+
+    if (!passedGate && !inspectAll) continue;
 
     const poisonReason = detectMemoryPoisoning(record);
     const baseView = await inspect(record);

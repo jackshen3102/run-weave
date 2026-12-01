@@ -178,6 +178,46 @@ export class ExperienceStore {
     return rows.map((row) => JSON.parse(row.value) as T);
   }
 
+  /** Fast SQLite fingerprint of mutable knowledge state (excludes lookups & watermarks). */
+  knowledgeFingerprint(): string {
+    const rows = this.database
+      .prepare(
+        `SELECT bucket, COUNT(*) AS cnt, COALESCE(MAX(rowid), 0) AS maxRowId, COALESCE(SUM(length(value)), 0) AS totalLen
+         FROM documents
+         WHERE bucket IN ('records', 'revisions', 'feedback')
+         GROUP BY bucket
+         ORDER BY bucket`,
+      )
+      .all() as Array<{
+      bucket: string;
+      cnt: number;
+      maxRowId: number;
+      totalLen: number;
+    }>;
+    return rows
+      .map((row) => `${row.bucket}:${row.cnt}:${row.maxRowId}:${row.totalLen}`)
+      .join("|");
+  }
+
+  /** Counts revision entries per record ID without deserializing archived evidence payloads. */
+  countRevisionsByRecordId(): Map<string, number> {
+    const rows = this.database
+      .prepare(
+        `SELECT json_extract(value, '$.id') AS recordId, COUNT(*) AS cnt
+         FROM documents
+         WHERE bucket = 'revisions'
+         GROUP BY recordId`,
+      )
+      .all() as Array<{ recordId: string | null; cnt: number }>;
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+      if (typeof row.recordId === "string" && row.recordId) {
+        counts.set(row.recordId, row.cnt);
+      }
+    }
+    return counts;
+  }
+
   page<T>(bucket: Bucket, after: string, limit: number, repositoryId?: string): Array<{ id: string; value: T }> {
     const rows = this.database.prepare(
       `SELECT id, value FROM documents WHERE bucket = ? AND id > ?

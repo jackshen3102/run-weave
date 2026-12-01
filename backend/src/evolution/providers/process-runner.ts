@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import os from "node:os";
 import path from "node:path";
 import { resolveProviderBinary } from "./launch";
 import { ProviderProcessError, readProviderOutput } from "./output";
@@ -52,12 +53,22 @@ export async function runProviderProcess(params: {
     "last-message.json",
   );
   const isAgy = params.provider === "agy";
+  const resolvedBinary = resolveProviderBinary(
+    params.provider,
+    params.binary,
+    params.env ?? process.env,
+  );
   const child = spawn(
-    resolveProviderBinary(params.provider, params.binary, params.env ?? process.env),
+    resolvedBinary,
     isAgy ? params.args : [...params.args, "--output-last-message", outputFile, "-"],
     {
       cwd: params.request.workingDirectory,
-      env: providerEnvironment(params.env ?? process.env, params.request, params.provider),
+      env: providerEnvironment(
+        params.env ?? process.env,
+        params.request,
+        params.provider,
+        resolvedBinary,
+      ),
       stdio: [isAgy ? "ignore" : "pipe", "pipe", "pipe"],
       detached: process.platform !== "win32",
       windowsHide: true,
@@ -137,6 +148,7 @@ function providerEnvironment(
   source: NodeJS.ProcessEnv,
   request: EvolutionProviderRequest,
   provider?: EvolutionProviderName,
+  resolvedBinary?: string,
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const key of ENV_ALLOWLIST) {
@@ -145,6 +157,22 @@ function providerEnvironment(
   if (provider === "agy") {
     for (const key of AGY_ENV_ALLOWLIST) {
       if (source[key] !== undefined) env[key] = source[key];
+    }
+    if (process.platform !== "win32") {
+      const home = env.HOME?.trim() || os.homedir();
+      const agyConfigDir =
+        env.RUNWEAVE_AGY_CONFIG_DIR?.trim() ||
+        env.AGY_CONFIG_DIR?.trim() ||
+        path.join(home, ".gemini", "antigravity-cli");
+      const extraDirs = [
+        path.join(agyConfigDir, "bin"),
+        path.join(home, ".local", "bin"),
+        ...(resolvedBinary && path.isAbsolute(resolvedBinary)
+          ? [path.dirname(resolvedBinary)]
+          : []),
+      ];
+      const existing = (env.PATH ?? "").split(path.delimiter).filter(Boolean);
+      env.PATH = [...new Set([...extraDirs, ...existing])].join(path.delimiter);
     }
   }
   if (request.mcp) {
