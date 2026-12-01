@@ -59,13 +59,13 @@ struct HostIdentity {
 }
 
 enum HostError: Error, LocalizedError {
-    case identityFailure, expiredIdentity, screenPermission, noDisplay, encoderUnavailable, consoleInactive, displayReconfigured, rejected(String)
+    case identityFailure, expiredIdentity, screenPermission, noDisplay, displayAsleep, encoderUnavailable, screenLocked, consoleInactive, displayReconfigured, rejected(String)
     var wireCode: RemoteControlMessage.ErrorCode {
         switch self {
         case .screenPermission: return .permissionScreenRecording
-        case .noDisplay: return .displayUnavailable
+        case .noDisplay, .displayAsleep: return .displayUnavailable
         case .encoderUnavailable: return .encoderUnavailable
-        case .consoleInactive: return .hostStopped
+        case .screenLocked, .consoleInactive: return .hostStopped
         case .displayReconfigured: return .sessionExpired
         default: return .authentication
         }
@@ -76,7 +76,9 @@ enum HostError: Error, LocalizedError {
         case .expiredIdentity: return "本机 TLS 证书已过期。停止服务后重新部署身份并重新配对。"
         case .screenPermission: return "Mac 尚未授予屏幕录制权限；请在本机系统设置中授权。"
         case .noDisplay: return "所选显示器已不可用。请在 Mac 本机重新选择。"
+        case .displayAsleep: return "Mac 显示器已休眠，请在本机唤醒屏幕后重新打开桌面。"
         case .encoderUnavailable: return "VideoToolbox 硬件 H.264 编码不可用。"
+        case .screenLocked: return "Mac 已锁屏，请在本机解锁后重新打开桌面。"
         case .consoleInactive: return "Mac 图形会话已锁定或切换用户，请在本机恢复后重新打开桌面。"
         case .displayReconfigured: return "所选显示器正在更新，请等待桌面会话重新建立。"
         case .rejected(let reason): return reason
