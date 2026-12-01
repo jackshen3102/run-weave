@@ -1,3 +1,4 @@
+import { installMacApp } from "../update/install-mac-app.mjs";
 import { configurationLibrary as configuration } from "../lib/configuration.mjs";
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
@@ -207,27 +208,6 @@ async function quitApp() {
   await waitForAppExit();
 }
 
-async function installBuiltApp() {
-  if (process.platform !== "darwin") {
-    return;
-  }
-
-  await fs.access(releaseAppPath);
-
-  const appDir = path.dirname(appPath);
-  const tempAppPath = path.join(
-    appDir,
-    `.${appName}.app.updating-${Date.now()}`,
-  );
-
-  console.log(`[local-update] installing ${releaseAppPath} to ${appPath}`);
-  await fs.rm(tempAppPath, { force: true, recursive: true });
-  await runChecked("ditto", [releaseAppPath, tempAppPath]);
-  await run("xattr", ["-dr", "com.apple.quarantine", tempAppPath]);
-  await fs.rm(appPath, { force: true, recursive: true });
-  await fs.rename(tempAppPath, appPath);
-}
-
 async function openApp() {
   if (process.platform !== "darwin") {
     return;
@@ -256,8 +236,7 @@ async function main() {
   }
 
   console.log(`[local-update] restarting ${appName}`);
-  await quitApp();
-  await installBuiltApp();
+  await installMacApp({ releaseAppPath, appPath, quit: quitApp });
   await openApp();
   console.log(`[local-update] done`);
 }

@@ -400,7 +400,7 @@ supported 只能引用候选已经归档的本轮 evidenceIds 和所列历史证
     signal.throwIfAborted();
     if (Buffer.byteLength(prompt) > 600_000)
       throw new Error("experience_partial_prompt_budget_exceeded");
-    const binding = resolveExperienceProviderBinding(this.providerOverride);
+    const binding = await resolveExperienceProviderBinding(this.providerOverride);
     await mkdir(this.queue.directory, { recursive: true, mode: 0o700 });
     const directory = await mkdtemp(
       path.join(this.queue.directory, "analysis-"),

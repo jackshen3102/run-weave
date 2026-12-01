@@ -560,7 +560,7 @@ async function verifyDeterministicCases(): Promise<void> {
       );
 
       assert.equal(
-        screenDriftedRecords(repo, await service.listRecords(repo)).length,
+        (await screenDriftedRecords(repo, await service.listRecords(repo))).length,
         0,
         "Grace-window own commit (+5m) and unrelated same-file edit (+20m) must not be flagged",
       );
@@ -583,7 +583,7 @@ async function verifyDeterministicCases(): Promise<void> {
         new Date(recordSavedMs + 26 * 60_000).toISOString(),
       );
 
-      const drifted = screenDriftedRecords(repo, await service.listRecords(repo));
+      const drifted = await screenDriftedRecords(repo, await service.listRecords(repo));
       assert.deepEqual(
         drifted.map((d) => d.record.id).sort(),
         ["legacy-tunnel-rule", "quota-gate-rule"],
