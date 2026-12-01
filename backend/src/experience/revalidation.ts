@@ -1,11 +1,8 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { readRepositoryRevision } from "../repository/identity";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type {
-  ExperienceCodeAnchor,
   ExperienceDraft,
   ExperienceRecord,
 } from "@runweave/shared/experience";
@@ -17,37 +14,18 @@ import {
   resolveExperienceProviderBinding,
   runStructuredExperiencePrompt,
 } from "./provider-binding";
+import {
+  assembleRevalidationDiff,
+  runGitLines,
+  type AnchorDriftCandidate,
+} from "./revalidation-diff";
 import { withoutLegacyCodeHashes, type ExperienceService } from "./service";
 import { withExperienceStore } from "./storage";
 
+export type { AnchorDriftCandidate } from "./revalidation-diff";
+
 const OWN_COMMIT_GRACE_WINDOW_MS = 15 * 60_000;
 const ROLLING_OBSERVATION_WINDOW_MS = 180 * 86_400_000;
-const MAX_DIFF_BYTES = 24 * 1024;
-
-export interface AnchorDriftCandidate {
-  record: ExperienceRecord;
-  anchors: ExperienceCodeAnchor;
-  driftReason: "deleted_anchor_path" | "symbol_or_phrase_modified";
-  deletedPaths: string[];
-  touchedCommits: string[];
-  matchedAnchors: string[];
-}
-
-const execGit = promisify(execFile);
-
-async function runGitLines(
-  worktreeRoot: string,
-  args: string[],
-  signal?: AbortSignal,
-): Promise<string[]> {
-  const { stdout } = await execGit("git", ["-C", worktreeRoot, ...args], {
-    encoding: "utf8",
-    timeout: 4_000,
-    signal,
-    windowsHide: true,
-  });
-  return stdout.trim().split(/\r?\n/u).filter(Boolean);
-}
 
 async function commitsTouchingTermAfter(
   worktreeRoot: string,
@@ -183,58 +161,6 @@ export async function screenDriftedRecords(
     }
   }
   return drifted;
-}
-
-async function assembleRevalidationDiff(
-  worktreeRoot: string,
-  candidate: AnchorDriftCandidate,
-  head: string,
-  signal: AbortSignal,
-): Promise<{ diff: string; diffTruncated: boolean }> {
-  const targetPaths = new Set<string>(candidate.anchors.paths);
-  const anchorDirs = new Set(
-    candidate.anchors.paths.map((p) => path.posix.dirname(p)),
-  );
-  for (const sha of candidate.touchedCommits.slice(0, 5)) {
-    for (const f of await runGitLines(
-      worktreeRoot,
-      ["show", "--pretty=format:", "--name-only", sha],
-      signal,
-    )) {
-      if (
-        anchorDirs.has(path.posix.dirname(f)) &&
-        /\.(?:[cm]?ts|tsx|[cm]?js|jsx)$/u.test(f) &&
-        targetPaths.size < 12
-      ) {
-        targetPaths.add(f);
-      }
-    }
-  }
-
-  const baseRef =
-    candidate.record.verifiedAtCommit ??
-    (candidate.touchedCommits.at(-1)
-      ? `${candidate.touchedCommits.at(-1)}~1`
-      : `${head}~1`);
-  const { stdout: rawDiff } = await execGit(
-    "git",
-    ["-C", worktreeRoot, "diff", `${baseRef}..${head}`, "--", ...targetPaths],
-    {
-      encoding: "utf8",
-      timeout: 5_000,
-      maxBuffer: 2 * 1024 * 1024,
-      signal,
-      windowsHide: true,
-    },
-  );
-
-  if (Buffer.byteLength(rawDiff, "utf8") <= MAX_DIFF_BYTES) {
-    return { diff: rawDiff, diffTruncated: false };
-  }
-  const sliced = Buffer.from(rawDiff, "utf8")
-    .subarray(0, MAX_DIFF_BYTES)
-    .toString("utf8");
-  return { diff: `${sliced}\n...[diffTruncated: true]`, diffTruncated: true };
 }
 
 export type RevalidationVerdictInput =
@@ -495,6 +421,15 @@ gitDiff=${diff}`,
       throw new Error("experience_revalidation_head_changed");
     }
     signal.throwIfAborted();
+    // Do not demote an active experience to needs_revalidation solely because our own diff
+    // budget truncated the anchored diff (unless an anchored file was actually deleted).
+    if (
+      decision.verdict === "uncertain" &&
+      diffTruncated &&
+      item.driftReason !== "deleted_anchor_path"
+    ) {
+      return;
+    }
     await applyRevalidationVerdict(
       service,
       cwd,

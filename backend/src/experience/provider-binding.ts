@@ -12,31 +12,56 @@ import { CodexEvolutionProvider } from "../evolution/providers/codex";
 import type { EvolutionProviderAdapter } from "../evolution/providers/types";
 
 let cachedAgyProbe: {
-  binary: string;
-  available: boolean;
+  configuredBinary: string;
+  resolvedBinary: string | null;
   checkedAt: number;
 } | null = null;
 
 const exec = promisify(execFile);
 
-async function isAgyBinaryAvailable(binary: string): Promise<boolean> {
-  const now = Date.now();
-  if (
-    cachedAgyProbe &&
-    cachedAgyProbe.binary === binary &&
-    now - cachedAgyProbe.checkedAt < 60_000
-  ) {
-    return cachedAgyProbe.available;
-  }
-  const available = await exec(binary, ["--version"], {
+async function probeAgyBinary(candidate: string): Promise<boolean> {
+  return exec(candidate, ["--version"], {
     timeout: 3_000,
     windowsHide: true,
   }).then(
     () => true,
     () => false,
   );
-  cachedAgyProbe = { binary, available, checkedAt: now };
-  return available;
+}
+
+/** Resolve bare "agy" across Electron GUI minimal PATH by checking standard user-local installs. */
+async function resolveAvailableAgyBinary(
+  configuredBinary: string,
+): Promise<string | null> {
+  const now = Date.now();
+  if (
+    cachedAgyProbe &&
+    cachedAgyProbe.configuredBinary === configuredBinary &&
+    now - cachedAgyProbe.checkedAt < 60_000
+  ) {
+    return cachedAgyProbe.resolvedBinary;
+  }
+  const candidates = [configuredBinary];
+  if (
+    configuredBinary === "agy" &&
+    !path.isAbsolute(configuredBinary) &&
+    process.platform !== "win32"
+  ) {
+    const home = os.homedir();
+    candidates.push(
+      path.join(home, ".local", "bin", "agy"),
+      path.join(home, ".runweave", "agy-guard", "bin", "agy"),
+    );
+  }
+  let resolvedBinary: string | null = null;
+  for (const candidate of candidates) {
+    if (await probeAgyBinary(candidate)) {
+      resolvedBinary = candidate;
+      break;
+    }
+  }
+  cachedAgyProbe = { configuredBinary, resolvedBinary, checkedAt: now };
+  return resolvedBinary;
 }
 
 function safeSettingText(key: string): string | undefined {
@@ -80,12 +105,14 @@ export async function resolveExperienceProviderBinding(
     agyBinary = "agy";
   }
 
-  if (
-    pref === "agy" ||
-    (pref === "auto" && (await isAgyBinaryAvailable(agyBinary)))
-  ) {
+  const resolvedAgyBinary =
+    pref === "agy" || pref === "auto"
+      ? await resolveAvailableAgyBinary(agyBinary)
+      : null;
+
+  if (pref === "agy" || (pref === "auto" && resolvedAgyBinary)) {
     return {
-      provider: new AgyEvolutionProvider(agyBinary),
+      provider: new AgyEvolutionProvider(resolvedAgyBinary ?? agyBinary),
       model: agyModel,
       outputSchemaMode: "native",
       maxWallTimeMs: 120_000,

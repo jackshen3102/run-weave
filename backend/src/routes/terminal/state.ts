@@ -76,6 +76,7 @@ const agentHookStateSchema = z
     toolName: z.string().trim().min(1).max(256).optional(),
     toolInput: z.unknown().optional(),
     toolResult: z.unknown().optional(),
+    toolStepIndex: z.number().int().min(0).safe().optional(),
     toolExecution: z
       .object({
         exitCode: z.number().int().safe().optional(),
@@ -163,11 +164,12 @@ export function createInternalTerminalAgentHookRouter(options: {
     cwd: string | undefined,
   ) => {
     if (!options.proactiveInjector || !cwd) return undefined;
+    const budgetMs = 950;
     try {
       return await Promise.race([
         options.proactiveInjector.resolve(hook, cwd),
         new Promise<undefined>((resolve) =>
-          setTimeout(() => resolve(undefined), 150).unref(),
+          setTimeout(() => resolve(undefined), budgetMs).unref(),
         ),
       ]);
     } catch {
@@ -327,15 +329,26 @@ export function createInternalTerminalAgentHookRouter(options: {
       return;
     }
     if (result.status === "ignored") {
-      // App Server and the direct hook share Pi sequencing, but only the direct
-      // hook carries Activity content. Do not lose it when state arrived first.
+      // App Server and the direct hook share sequencing, but only the direct
+      // hook carries Activity content and synchronous proactive injection.
+      let experienceInjection:
+        | AgentHookStateResponse["experienceInjection"]
+        | undefined;
       if (result.activityReplayAllowed) {
+        const replayCwd = resolveHookActivityCwd(
+          options.terminalSessionManager,
+          parsed.data,
+        );
         recordAcceptedDiagnostic(result.terminalSessionId, parsed.data.agent);
         recordAgentHookActivity(
           options.activity,
           parsed.data,
           hookActivityEvents,
-          resolveHookActivityCwd(options.terminalSessionManager, parsed.data),
+          replayCwd,
+        );
+        experienceInjection = await resolveHookInjection(
+          parsed.data,
+          replayCwd,
         );
       }
       terminalStateLogger.info("terminal-state.hook.ignored", {
@@ -351,6 +364,7 @@ export function createInternalTerminalAgentHookRouter(options: {
         terminalState: result.terminalState,
         disposition: "ignored",
         ignoreReason: result.ignoreReason,
+        ...(experienceInjection ? { experienceInjection } : {}),
       } satisfies AgentHookStateResponse);
       return;
     }
@@ -488,6 +502,7 @@ function recordAgentHookActivity(
       source: hook.sessionSource ?? "unknown",
       ...(hook.toolUseId ? { toolUseId: hook.toolUseId } : {}),
       ...(hook.toolName ? { toolName: hook.toolName } : {}),
+      ...(hook.toolStepIndex !== undefined ? { stepIdx: hook.toolStepIndex } : {}),
     },
   });
   if (hook.activityEventId) {

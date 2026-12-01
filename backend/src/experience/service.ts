@@ -31,9 +31,11 @@ import {
   resolveGitHeadCommit,
 } from "./anchors";
 import {
+  buildExperienceCorpusIndex,
   buildRecordDiagnostics,
   evaluateHybridSearch,
   recordToFtsRow,
+  type ExperienceCorpusIndex,
 } from "./fts-index";
 import { resolveRepositoryIdentity } from "../repository/identity";
 
@@ -59,18 +61,40 @@ const FALSIFYING_DISMISS = new Set<ExperienceDismissReason>([
   "superseded_by_code",
 ]);
 const ROLLING_WINDOW_MS = 180 * 86_400_000;
+const SCOPE_CACHE_TTL_MS = 10_000;
+const MAX_SCOPE_CACHE_ENTRIES = 32;
+const MAX_SNAPSHOT_CACHE_ENTRIES = 8;
+
+interface CachedSearchSnapshot {
+  fingerprint: string;
+  records: ExperienceRecord[];
+  feedback: ExperienceFeedback[];
+  revisionCounts: Map<string, number>;
+  corpusIndex: ExperienceCorpusIndex;
+}
 
 /** Repository identity is independent of Backend registration, profile and port. */
 export class ExperienceService {
+  private readonly scopeCache = new Map<
+    string,
+    { scope: ExperienceScope; expiresAt: number }
+  >();
+  private readonly snapshotCache = new Map<string, CachedSearchSnapshot>();
+
   constructor(private readonly storage: ExperienceStorage) {}
 
   async scope(cwd: string): Promise<ExperienceScope> {
     if (!path.isAbsolute(cwd))
       throw new ExperienceError("experience_cwd_must_be_absolute");
+    const now = Date.now();
+    const cached = this.scopeCache.get(cwd);
+    if (cached && cached.expiresAt > now) {
+      return cached.scope;
+    }
     const identity = await resolveRepositoryIdentity(cwd).catch(() => {
       throw new ExperienceError("experience_git_repository_required");
     });
-    return {
+    const resolved: ExperienceScope = {
       repositoryId: identity.repositoryId,
       namespace: this.storage.namespace,
       root: identity.worktreeRoot,
@@ -80,6 +104,15 @@ export class ExperienceService {
         identity.repositoryId,
       ),
     };
+    if (this.scopeCache.size >= MAX_SCOPE_CACHE_ENTRIES) {
+      const oldest = this.scopeCache.keys().next().value;
+      if (oldest) this.scopeCache.delete(oldest);
+    }
+    this.scopeCache.set(cwd, {
+      scope: resolved,
+      expiresAt: now + SCOPE_CACHE_TTL_MS,
+    });
+    return resolved;
   }
 
   async search(
@@ -92,17 +125,19 @@ export class ExperienceService {
     },
   ): Promise<ExperienceSearchResult> {
     const scope = await this.scope(cwd);
-    const { records, feedback, revisionCounts } = this.loadStoreSnapshot(scope);
+    const snapshot = this.loadSearchSnapshot(scope);
     const evaluated = await withExperienceStore(scope.directory, (store) =>
       evaluateHybridSearch({
         query,
-        records,
-        feedback,
-        revisionCounts,
+        records: snapshot.records,
+        feedback: snapshot.feedback,
+        revisionCounts: snapshot.revisionCounts,
+        corpusIndex: snapshot.corpusIndex,
         store,
         inspect: (record) => this.inspect(record),
         allowProbationStatic: options?.allowProbationStatic ?? true,
         limit: options?.limit ?? 3,
+        inspectAll: false,
       }),
     );
     const result: ExperienceSearchResult = {
@@ -153,18 +188,23 @@ export class ExperienceService {
   /** Read existing observations and preview retrieval without polluting usage history. */
   async diagnose(cwd: string, query?: string): Promise<ExperienceDiagnostics> {
     const scope = await this.scope(cwd);
-    const { records, lookups, feedback, revisionCounts } =
-      this.loadStoreSnapshot(scope);
+    const snapshot = this.loadSearchSnapshot(scope);
+    const lookups = withExperienceStore(scope.directory, (store) =>
+      store.list<Lookup>("lookups"),
+    );
+    const { records, feedback, revisionCounts, corpusIndex } = snapshot;
     const evaluated = await withExperienceStore(scope.directory, (store) =>
       evaluateHybridSearch({
         query: query ?? "",
         records,
         feedback,
         revisionCounts,
+        corpusIndex,
         store: query === undefined ? undefined : store,
         inspect: (record) => this.inspect(record),
         allowProbationStatic: true,
         limit: 3,
+        inspectAll: true,
       }),
     );
     const returnedIds = new Set(evaluated.matches.map((m) => m.record.id));
@@ -457,18 +497,51 @@ export class ExperienceService {
     );
   }
 
-  private loadStoreSnapshot(scope: ExperienceScope) {
-    const raw = withExperienceStore(scope.directory, (store) => ({
-      storedRecords: store.list<ExperienceRecord>("records"),
-      revisions: store.list<ExperienceRecord>("revisions"),
-      lookups: store.list<Lookup>("lookups"),
-      feedback: store.list<ExperienceFeedback>("feedback"),
-    }));
-    const records = raw.storedRecords.map(withoutLegacyCodeHashes);
-    for (const record of records) this.checkScope(scope, record);
-    const revisionCounts = new Map<string, number>();
-    for (const rev of raw.revisions) revisionCounts.set(rev.id, (revisionCounts.get(rev.id) ?? 0) + 1);
-    return { records, lookups: raw.lookups, feedback: raw.feedback, revisionCounts };
+  /** Fast cached snapshot for SessionStart hot index assembly without loading revision bodies. */
+  async hotIndexSnapshot(cwd: string): Promise<{
+    repositoryId: string;
+    fingerprint: string;
+    records: readonly ExperienceRecord[];
+    feedback: readonly ExperienceFeedback[];
+    revisionCounts: ReadonlyMap<string, number>;
+  }> {
+    const scope = await this.scope(cwd);
+    const snapshot = this.loadSearchSnapshot(scope);
+    return {
+      repositoryId: scope.repositoryId,
+      fingerprint: snapshot.fingerprint,
+      records: snapshot.records,
+      feedback: snapshot.feedback,
+      revisionCounts: snapshot.revisionCounts,
+    };
+  }
+
+  private loadSearchSnapshot(scope: ExperienceScope): CachedSearchSnapshot {
+    return withExperienceStore(scope.directory, (store) => {
+      const fingerprint = store.knowledgeFingerprint();
+      const cached = this.snapshotCache.get(scope.directory);
+      if (cached && cached.fingerprint === fingerprint) {
+        return cached;
+      }
+      const storedRecords = store.list<ExperienceRecord>("records");
+      const feedback = store.list<ExperienceFeedback>("feedback");
+      const revisionCounts = store.countRevisionsByRecordId();
+      const records = storedRecords.map(withoutLegacyCodeHashes);
+      for (const record of records) this.checkScope(scope, record);
+      const snapshot: CachedSearchSnapshot = {
+        fingerprint,
+        records,
+        feedback,
+        revisionCounts,
+        corpusIndex: buildExperienceCorpusIndex(records),
+      };
+      if (this.snapshotCache.size >= MAX_SNAPSHOT_CACHE_ENTRIES) {
+        const oldest = this.snapshotCache.keys().next().value;
+        if (oldest) this.snapshotCache.delete(oldest);
+      }
+      this.snapshotCache.set(scope.directory, snapshot);
+      return snapshot;
+    });
   }
 
   private async records(scope: ExperienceScope): Promise<ExperienceRecord[]> {

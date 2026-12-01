@@ -690,8 +690,8 @@ export async function verifyExpActive008And009(): Promise<void> {
     const elapsedMs = Date.now() - t0;
     assert.deepEqual(JSON.parse(timeoutRes.stdout), {});
     assert.ok(
-      elapsedMs < 1000,
-      `Stalled backend hook must fail open quickly (<1000ms), took ${elapsedMs}ms`,
+      elapsedMs < 1800,
+      `Stalled backend hook must fail open quickly (<1800ms), took ${elapsedMs}ms`,
     );
     console.log(
       `EXPACTIVE-009 PASS: SessionStart hot index, PostToolUse {} -> PreInvocation delivery, dedupe, anti-poisoning & fail-open (${elapsedMs}ms)`,

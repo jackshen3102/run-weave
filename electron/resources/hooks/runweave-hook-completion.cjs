@@ -120,6 +120,9 @@ async function postAgentHook({
     ...(toolHook?.toolResult !== undefined
       ? { toolResult: toolHook.toolResult }
       : {}),
+    ...(toolHook?.toolStepIndex !== undefined
+      ? { toolStepIndex: toolHook.toolStepIndex }
+      : {}),
     ...(hookEvent === "ToolCompleted" && toolHook?.toolExecution
       ? { toolExecution: toolHook.toolExecution }
       : {}),
@@ -127,13 +130,12 @@ async function postAgentHook({
     hookEvent,
   });
   const timeoutMs =
-    hookEvent === "SessionStart"
-      ? 400
-      : hookEvent === "UserPromptSubmit" ||
-          hookEvent === "ToolCompleted" ||
-          hookEvent === "ToolRequested"
-        ? 300
-        : 2000;
+    hookEvent === "SessionStart" ||
+    hookEvent === "UserPromptSubmit" ||
+    hookEvent === "ToolCompleted" ||
+    hookEvent === "ToolRequested"
+      ? 1000
+      : 2000;
   const retryableHook = hookEvent === "Stop" || hookEvent === "AgentMetadata";
   let lastError;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
@@ -147,15 +149,17 @@ async function postAgentHook({
         body,
         signal: AbortSignal.timeout(timeoutMs),
       });
-      if (response.status === 400 && attempt === 1 && (turnId || toolHook?.toolExecution)) {
+      if (response.status === 400 && attempt === 1 && (turnId || toolHook?.toolExecution || toolHook?.toolStepIndex !== undefined)) {
         const error = await response.json().catch(() => null);
         const rejected = error?.errors?.formErrors ?? [];
-        const legacyField = turnId ? "turnId" : "toolExecution";
-        if (rejected.includes(`Unrecognized key(s) in object: '${legacyField}'`)) {
+        const legacyFields = ["turnId", "toolExecution", "toolStepIndex"].filter((field) =>
+          rejected.some((msg) => typeof msg === "string" && msg.includes(`'${field}'`)),
+        );
+        if (legacyFields.length > 0) {
           // Older Backends reject unknown fields. Preserve the tool event and
-          // its content there, leaving the outcome unknown until they upgrade.
+          // its content there, leaving optional metadata omitted until they upgrade.
           const legacy = JSON.parse(body);
-          delete legacy[legacyField];
+          for (const field of legacyFields) delete legacy[field];
           body = JSON.stringify(legacy);
           continue;
         }

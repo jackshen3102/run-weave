@@ -332,6 +332,7 @@ export type AgentHookStateResponse =
       terminalState: TerminalState;
       disposition: "ignored";
       ignoreReason: AgentHookIgnoreReason;
+      experienceInjection?: AgentHookExperienceInjection;
     };
 
 export type AgentHookStateEvent =
@@ -363,6 +364,8 @@ export interface AgentHookStateRequest {
   toolName?: string;
   toolInput?: unknown;
   toolResult?: unknown;
+  /** Optional provider transcript step index (e.g. Agy PostToolUse stepIdx) for tool output recovery. */
+  toolStepIndex?: number;
   /** Explicit provider execution signals; absence means unknown, not success. */
   toolExecution?: { exitCode?: number; isError?: boolean };
   agent: TerminalAgentKind;
