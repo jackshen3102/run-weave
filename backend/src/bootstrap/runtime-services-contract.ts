@@ -111,4 +111,5 @@ export interface RuntimeServices extends DeviceMonitoringRuntime {
   experienceLearning: ExperienceLearningRuntime;
   scheduledTaskRuntime?: import("../scheduled-tasks/runtime").ScheduledTaskRuntime | null;
   scheduledTaskService: ScheduledTaskService;
+  dailyOverviewService: import("../daily-overview/service").DailyOverviewService;
 }

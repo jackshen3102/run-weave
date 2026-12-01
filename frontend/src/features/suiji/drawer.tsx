@@ -12,7 +12,12 @@ export function SuijiDrawer() {
   const browser = useSuijiBrowserNavigation(() => dialog.current?.close());
   const location = useLocation();
   useEffect(() => {
-    if (!location.pathname.startsWith("/terminal")) setOpen(false);
+    if (
+      !location.pathname.startsWith("/terminal") &&
+      !location.pathname.startsWith("/daily-overview")
+    ) {
+      setOpen(false);
+    }
   }, [location.pathname, setOpen]);
   useEffect(() => {
     if (open) dialog.current?.showModal();

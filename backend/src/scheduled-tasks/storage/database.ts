@@ -22,9 +22,13 @@ import {
 import { migrateScheduledTasks } from "./migrations";
 import { appendScheduledOutput, readScheduledOutput } from "./output";
 import { archiveQuickInputRun } from "./run-archive";
+import { queryDailyOverviewRuns } from "./daily-overview-runs";
 import { listQuickInputRuns } from "./quick-input-runs";
 import { createRuntimeStatusTriageRunInDb } from "./triage-runs";
-import type { ScheduledOutputChunk } from "./worker-protocol";
+import type {
+  ScheduledDailyOverviewRunsResult,
+  ScheduledOutputChunk,
+} from "./worker-protocol";
 
 const UNFINISHED = ["queued", "running", "stopping", "waiting"] as const;
 
@@ -327,6 +331,19 @@ export class ScheduledTaskDatabase {
       const run = this.readBackground(row, parseRun);
       return run ? [run] : [];
     });
+  }
+
+  dailyOverviewRuns(
+    windowSince: string,
+    baselineSince: string,
+  ): ScheduledDailyOverviewRunsResult {
+    return queryDailyOverviewRuns(
+      this.database,
+      windowSince,
+      baselineSince,
+      (row) => this.readBackground(row, parseTask),
+      (row) => this.readBackground(row, parseRun),
+    );
   }
 
   claimNextRun(

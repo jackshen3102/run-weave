@@ -554,6 +554,30 @@
     "reason": "RUNWEAVE_HOOK_ENDPOINT：绑定实例的启动/进程上下文；不作为持久配置默认值；作用仅限此调用点。"
   },
   {
+    "file": "backend/src/daily-overview/ai-analyzer.ts",
+    "kind": "file-io",
+    "expression": "readFile(this.stateFile)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取上次每日异常分析快照和调度日期，用于恢复进程运行状态。"
+  },
+  {
+    "file": "backend/src/daily-overview/ai-analyzer.ts",
+    "kind": "file-io",
+    "expression": "writeFile(schemaPath)",
+    "count": 1,
+    "category": "external-protocol",
+    "reason": "在本次分析的临时目录生成 Codex 结构化输出契约，分析结束后删除。"
+  },
+  {
+    "file": "backend/src/daily-overview/ai-analyzer.ts",
+    "kind": "file-io",
+    "expression": "writeFile(tempPath)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "将分析快照和调度日期写入临时文件，随后原子替换运行状态文件。"
+  },
+  {
     "file": "backend/src/dev-resources/control.ts",
     "kind": "environment",
     "expression": "environment.RUNWEAVE_DEV_SESSION_ID",

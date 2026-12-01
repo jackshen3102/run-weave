@@ -12,10 +12,12 @@ import {
   Sun,
   User,
   CalendarClock,
+  LayoutDashboard,
   PanelsTopLeft,
   Search,
 } from "lucide-react";
 export const appNavigationItems = [
+  { path: "/daily-overview", title: "每日大盘", icon: LayoutDashboard },
   { path: "/session-search", title: "会话搜索", icon: Search },
   { path: "/activity", title: "Activity", icon: Activity },
   { path: "/evolution", title: "Evolution", icon: Sparkles },

@@ -153,6 +153,11 @@ function execute(command: ScheduledTaskWorkerCommand) {
       );
     case "put-binding":
       return database.putBinding(command.runId, command.binding);
+    case "daily-overview-runs":
+      return database.dailyOverviewRuns(
+        command.windowSince,
+        command.baselineSince,
+      );
   }
 }
 

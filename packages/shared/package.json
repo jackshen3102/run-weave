@@ -118,7 +118,8 @@
     "./terminal/code-review": "./src/terminal/code-review.ts",
     "./terminal/shell": "./src/terminal/shell.ts",
     "./terminal/pty-host": "./src/terminal/pty-host.ts",
-    "./session-search": "./src/session-search.ts"
+    "./session-search": "./src/session-search.ts",
+    "./daily-overview": "./src/monitoring/daily-overview.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

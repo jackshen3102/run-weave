@@ -16,6 +16,7 @@ public enum MobileAnalytics {
     case composer, quickReplies = "quick_replies", quickReplyEditor = "quick_reply_editor"
     case quickCommands = "quick_commands", quickCommandRuns = "quick_command_runs", quickCommandRun = "quick_command_run"
     case scheduledTasks = "scheduled_tasks", scheduledTaskEditor = "scheduled_task_editor"
+    case dailyOverview = "daily_overview"
     case browser, filePreview = "file_preview", history, terminalInfo = "terminal_info", diagnostics
     case remoteDesktop = "remote_desktop", remoteHosts = "remote_hosts", remotePairing = "remote_pairing"
     case remoteHostEditor = "remote_host_editor", remoteUsage = "remote_usage", remoteUsageDetail = "remote_usage_detail"

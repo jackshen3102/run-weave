@@ -3,6 +3,7 @@ import SwiftUI
 
 struct HomeView: View {
   @ObservedObject var session: AppSession
+  let manageConnections: () -> Void
   @ObservedObject private var attentionRetention: AttentionRetentionStore
   @EnvironmentObject private var remoteDesktop: RemoteDesktopCoordinator
   @StateObject private var branchStatuses = HomeBranchStatusModel()
@@ -28,8 +29,9 @@ struct HomeView: View {
   @State private var initializedGeneration: Int?
   @State private var visibleConversationCounts: [String: Int] = [:]
 
-  init(session: AppSession) {
+  init(session: AppSession, manageConnections: @escaping () -> Void = {}) {
     self.session = session
+    self.manageConnections = manageConnections
     self.attentionRetention = session.attentionRetention
     _state = StateObject(wrappedValue: HomeViewState(session: session))
   }
@@ -174,6 +176,12 @@ struct HomeView: View {
         SessionSearchView(session: session).id(session.generation)
       } label: { EmptyView() }.hidden()
     }
+    .background {
+      NavigationLink(isActive: $session.showingDailyOverview) {
+        DailyOverviewView(session: session, manageConnections: manageConnections)
+          .id(session.generation)
+      } label: { EmptyView() }.hidden()
+    }
     .searchable(text: $query, prompt: "Search projects and terminals")
     .refreshable { await refreshHome() }
     .task(id: conversationRefreshKey) {
@@ -227,6 +235,8 @@ struct HomeView: View {
     .toolbar {
       ToolbarItem(placement: .navigationBarTrailing) {
         Menu {
+          Button("每日大盘") { session.showingDailyOverview = true }
+            .accessibilityIdentifier("daily-overview-entry")
           Button("会话搜索") { showingSessionSearch = true }.accessibilityIdentifier("session-search-entry")
           Button("自进化") { showingKnowledgeInbox = true }
             .accessibilityIdentifier("knowledge-inbox-entry")

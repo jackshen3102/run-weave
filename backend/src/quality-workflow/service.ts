@@ -47,6 +47,9 @@ export class QualityService {
   async coverage() { const value = await this.available().coverage(); return { ...value, logSources: [{ kind: "backend", state: "configured" }, { kind: "desktop", state: this.desktopConfigured ? "configured" : "unconfigured" }] }; }
   ledger(issueId?: string) { return this.available().ledger(issueId); }
   latencyBaselines() { return this.available().latencyBaselines(); }
+  latencyWindowComparison(recentSinceIso: string, baselineSinceIso: string) {
+    return this.available().latencyWindowComparison(recentSinceIso, baselineSinceIso);
+  }
   commit(input: unknown) {
     const parsed = commitSchema.safeParse(input); if (!parsed.success) throw new QualityStoreError(400, "invalid_commit");
     const request: QualityLedgerCommit = parsed.data; this.target(request.backendId); return this.available().commit(request);

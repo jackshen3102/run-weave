@@ -1,11 +1,37 @@
 import type { ScheduledExecutionResult } from "./execution";
+import type { DailyAbnormalTaskItem } from "@runweave/shared/daily-overview";
 import type {
   ScheduledExecutionLease,
   ScheduledRun,
   ScheduledRunAttempt,
+  ScheduledRunStatus,
   ScheduledTask,
+  ScheduledTaskOutcome,
+  ScheduledTaskProvider,
   ScheduledTerminalBinding,
 } from "@runweave/shared/scheduled-tasks";
+
+export interface ScheduledDailyBaselineRun {
+  taskId: string;
+  taskName: string;
+  provider: ScheduledTaskProvider;
+  runId: string;
+  scheduledFor: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  durationMs: number | null;
+  latenessMs: number | null;
+  status: ScheduledRunStatus;
+  outcome: ScheduledTaskOutcome | null;
+  summaryExcerpt: string | null;
+}
+
+export interface ScheduledDailyOverviewRunsResult {
+  totalEnabledTaskCount: number;
+  succeededTaskCount: number;
+  abnormalTasks: DailyAbnormalTaskItem[];
+  baselineRuns: ScheduledDailyBaselineRun[];
+}
 
 export type ScheduledTaskWorkerCommand =
   | { id: number; op: "replay-create"; requestHash: string; key: string }
@@ -156,6 +182,12 @@ export type ScheduledTaskWorkerCommand =
       op: "put-binding";
       runId: string;
       binding: ScheduledTerminalBinding;
+    }
+  | {
+      id: number;
+      op: "daily-overview-runs";
+      windowSince: string;
+      baselineSince: string;
     };
 
 export type ScheduledTaskWorkerRequest =
@@ -178,6 +210,7 @@ export type ScheduledTaskWorkerResult =
   | ScheduledRun[]
   | ScheduledRunAttempt[]
   | ScheduledOutputChunk
+  | ScheduledDailyOverviewRunsResult
   | boolean
   | null;
 

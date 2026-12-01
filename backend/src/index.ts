@@ -59,6 +59,7 @@ import { createEvolutionActivationRouter } from "./routes/evolution/activation";
 import { createEvolutionFoundationRouter } from "./routes/evolution/foundation";
 import { createEvolutionMcpRouter } from "./routes/evolution/mcp";
 import { createScheduledTasksRouter } from "./routes/scheduled-tasks";
+import { createDailyOverviewRouter } from "./routes/daily-overview";
 import { createCorsMiddleware, parseConfiguredOrigins } from "./server/cors";
 import { resolveFrontendDistDir } from "./server/frontend-dist";
 import {
@@ -135,6 +136,7 @@ function createHttpApp(
   app.use(createWorkspaceServiceHttpProxy(services.workspaceServiceManager));
   app.use("/api/device/notifications", express.json({ limit: "8kb" }));
   app.use("/api/connection", express.json({ limit: "1kb" }));
+  app.use("/api/daily-overview", express.json({ limit: "32kb" }));
   installQualityWorkflowBodyParsers(app, requireTunnelAuth, requireAuth);
   app.use(express.json({ limit: TERMINAL_CLIPBOARD_IMAGE_JSON_LIMIT }));
   app.use(
@@ -284,6 +286,7 @@ function createHttpApp(
   app.use("/api/session-search", requireAuth, createSessionSearchRouter(services.sessionSearch));
   app.use("/api/side-chats", requireTunnelAuth, requireAuth, createSideChatRouter(services.sideChatService));
   app.use("/api/scheduled-tasks", requireAuth, createScheduledTasksRouter(services.scheduledTaskService));
+  app.use("/api/daily-overview", requireAuth, createDailyOverviewRouter(services.dailyOverviewService));
   app.use("/api/knowledge-inbox", createKnowledgeInboxRouter(services.knowledgeInboxService, services.authService));
   app.use(
     "/api/experience",
