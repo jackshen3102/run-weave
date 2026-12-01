@@ -55,15 +55,21 @@ export function quickInputRunLabel(run: ScheduledRun) {
   }[run.status];
 }
 export function quickInputRunRuntimeLabel(run: ScheduledRun) {
-  return run.snapshot.origin?.backgroundRuntime === "terminal"
+  return run.snapshot.origin?.kind === "quick-input" &&
+    run.snapshot.origin.backgroundRuntime === "terminal"
     ? "临时终端"
     : "纯后台";
 }
 export function quickInputRunProjectLabel(run: ScheduledRun) {
   const origin = run.snapshot.origin;
-  return origin?.kind === "quick-input"
-    ? `${origin.projectName} / ${origin.worktreeName ?? "主项目"}`
-    : run.executionContext.cwd;
+  if (origin?.kind === "quick-input") {
+    return `${origin.projectName} / ${origin.worktreeName ?? "主项目"}`;
+  }
+  if (origin?.kind === "runtime-status-triage") {
+    const modeLabel = origin.mode === "safe-remediate" ? "分级自愈" : "只读诊断";
+    return `运行状态自动排查 · ${origin.itemId} · ${modeLabel}`;
+  }
+  return run.executionContext.cwd;
 }
 
 export function useQuickInputBackgroundRuns(enabled: boolean) {

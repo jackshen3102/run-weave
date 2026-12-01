@@ -48,14 +48,35 @@ const config = z.object({
     }),
   ]),
   origin: z
-    .object({
-      kind: z.literal("quick-input"),
-      quickInputId: text,
-      projectId: text,
-      projectName: text,
-      worktreeName: text.nullable(),
-      backgroundRuntime: z.enum(["headless", "terminal"]).optional(),
-    })
+    .discriminatedUnion("kind", [
+      z.object({
+        kind: z.literal("quick-input"),
+        quickInputId: text,
+        projectId: text,
+        projectName: text,
+        worktreeName: text.nullable(),
+        backgroundRuntime: z.enum(["headless", "terminal"]).optional(),
+      }),
+      z.object({
+        kind: z.literal("runtime-status-triage"),
+        incidentId: text,
+        itemId: text,
+        sourceId: text,
+        capabilityId: z.enum([
+          "node",
+          "terminal",
+          "feishu",
+          "app-server",
+          "workspace-services",
+          "desktop",
+          "background-tasks",
+          "research-mcp",
+          "agent-toolchain",
+        ]),
+        attention: z.enum(["warning", "error"]),
+        mode: z.enum(["read-only", "safe-remediate"]),
+      }),
+    ])
     .optional(),
 });
 const taskSchema: z.ZodType<ScheduledTask> = config.extend({

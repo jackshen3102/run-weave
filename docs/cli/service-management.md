@@ -70,3 +70,5 @@ pnpm configuration:docs:check
 
 运行状态面板保留能力分组；配置编辑按服务/功能折叠，保留已有远端编辑能力。
 动态占位字段仍通过 CLI 的实际路径管理。
+
+运行异常自动排查配置归属 `runtimeStatusTriage` 域（`apply: reload`），其中 `runtimeStatusTriage.mode`（`read-only` / `safe-remediate`）限制本机修改；启用、宽限时间、冷却、配额和排查模型可在「设置 → 电脑状态 → 运行状态」或通过 `rw config set` + `rw config reload` 管理。

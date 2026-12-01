@@ -922,6 +922,22 @@
     "reason": "资源监控独立状态与本机通知偏好，不替代 settings.yaml 中现有业务配置。"
   },
   {
+    "file": "backend/src/runtime-status-triage/store.ts",
+    "kind": "file-io",
+    "expression": "handle.writeFile(payload)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "运行异常自动排查状态机持久化（冷却、静默与24小时配额账本），不替代 settings.yaml 业务配置。"
+  },
+  {
+    "file": "backend/src/runtime-status-triage/store.ts",
+    "kind": "file-io",
+    "expression": "readFile(filePath)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "运行异常自动排查状态机持久化（冷却、静默与24小时配额账本），不替代 settings.yaml 业务配置。"
+  },
+  {
     "file": "backend/src/routes/activity/index.ts",
     "kind": "environment",
     "expression": "env.RUNWEAVE_DESKTOP_CHANNEL",

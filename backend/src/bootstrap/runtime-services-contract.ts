@@ -54,6 +54,7 @@ export interface RuntimeServices extends DeviceMonitoringRuntime {
   start(controlPlaneBaseUrl: string): void;
   dispose(): Promise<void>;
   runtimeStatus: BackendRuntimeStatusService;
+  runtimeStatusTriage: import("../runtime-status-triage/service").RuntimeStatusTriageService | null;
   feishuConnector?: import("../feishu/bridge-connector").FeishuBridgeConnector;
   devResources: import("../dev-resources/service").DevResourcesService;
   activityStore: ActivityStore | null;

@@ -69,6 +69,7 @@ import { DefaultEvolutionSupplementalSourceReader } from "../evolution/supplemen
 import { RaceRecordStore } from "../race/race-record-store";
 import { RaceService } from "../race/race-service";
 import { BackendRuntimeStatusService } from "../runtime-status/service";
+import { createRuntimeStatusTriageRuntime } from "../runtime-status-triage/bootstrap";
 import { createScheduledTasks } from "./scheduled-tasks";
 import {
   resolveDefaultTmuxSocketPath,
@@ -410,6 +411,21 @@ async function assembleRuntimeServices(
     },
   );
   resources.defer("runtime-status", () => runtimeStatus.dispose());
+  const runtimeStatusTriage = await createRuntimeStatusTriageRuntime({
+    browserProfileDir: storagePaths.browserProfileDir,
+    registry: runtimeStatus.registry,
+    scheduledTaskService: scheduledTasks.service,
+    scheduledTaskStore: scheduledTasks.store,
+  });
+  if (runtimeStatusTriage) {
+    resources.defer("runtime-status-triage", () => runtimeStatusTriage.dispose());
+    resources.defer(
+      "runtime-status-triage-config",
+      configuration().register("runtimeStatusTriage", () => {
+        void runtimeStatusTriage.tick();
+      }),
+    );
+  }
   const feishuConnector = createFeishuNode(connectionIdentity, terminalSessionManager, {
     ptyService, runtimeRegistry: terminalRuntimeRegistry, tmuxService, tmuxOutputWatcher, terminalEventService, terminalStateService, quickInputService: terminalQuickInputService,
   }, runtimeStatus.registry);
@@ -472,6 +488,7 @@ async function assembleRuntimeServices(
       for (const owner of [experienceLearning, terminalTaskServices.codeReviewService]) owner.start();
       terminalTaskServices.prWatchService.start(terminalEventService);
       scheduledTasks.runtime?.start();
+      runtimeStatusTriage?.start();
       taskAlerts?.start();
       terminalBadges?.start();
     },
@@ -480,6 +497,7 @@ async function assembleRuntimeServices(
       return resources.dispose();
     },
     runtimeStatus,
+    runtimeStatusTriage,
     feishuConnector,
     devResources,
     activityStore,

@@ -1,0 +1,133 @@
+version: 1
+name: Runtime Status 异常 AI 自动排查与分级自愈验收
+description: >
+  验证 Backend 在 Runtime Status 根因异常持续超过宽限期后能够按配置自动触发受控 AI 排查，
+  正确处理宽限期自愈、短时闪断防抖、同源合并、冷却与配额防风暴、分级权限与人工确认闭环、
+  跨重启状态持久化，以及 Web 运行状态面板的展示与交互。
+
+cases:
+  - id: RSAT-001
+    name: 未开启或未配置模型时不会静默触发且接口明确返回就绪状态
+    required: true
+    description: >
+      验证默认关闭状态下即使出现持续 error 异常也不启动后台 AI 任务；开启但未选择有效模型时，
+      状态接口明确返回需要配置模型且不创建运行记录。
+    preconditions:
+      - 已启动隔离的真实 Backend，具备有效 Bearer Token，且已完成启动预热。
+      - runtimeStatusTriage.enabled 为默认值 false。
+    steps:
+      - 不带 Token 请求 GET /api/runtime-status/triage；确认返回 401 且不泄露任何事件详情。
+      - 使用有效 Token 请求 GET /api/runtime-status/triage；确认 readiness 为 disabled，incidents 为空。
+      - 注入一个会触发 error 的 Runtime Status 根因异常并等待超过宽限时间；确认没有新建 runtime-status-triage 类型的后台运行记录。
+      - 将 runtimeStatusTriage.enabled 设为 true 但保持 runtimeStatusTriage.model 为空并执行配置重载；再次请求 GET /api/runtime-status/triage，确认 readiness 为 model_required 且仍不自动创建运行。
+
+  - id: RSAT-002
+    name: 宽限期内自愈不触发且短时闪断不重置连续异常计时
+    required: true
+    description: >
+      验证异常在宽限期届满前持续恢复稳定满 60 秒后取消触发；而仅短暂恢复不足 60 秒又回到异常时，
+      保留首次异常起点并在累计满宽限期后正常触发。
+    preconditions:
+      - 已启动隔离 Backend，已开启 runtimeStatusTriage.enabled 并配置有效模型，宽限期设为可观察的短测试值。
+      - 存在可控的外部状态上报入口（或可切换故障的托管组件）及有效 Bearer Token。
+    steps:
+      - 制造一次 error 级别根因异常，在宽限期过半时将其恢复为 healthy 并保持超过 60 秒；请求 GET /api/runtime-status/triage，确认该异常回到已解决或退出观测状态，且未触发任何后台 AI 运行。
+      - 再次制造同一根因异常并记录 firstUnhealthyAt，等待宽限期过半后恢复为 healthy 持续 10 秒再立即切回 unhealthy；确认 firstUnhealthyAt 未被重置，累计满宽限期后准时进入 triaging 并创建 1 条后台运行记录。
+
+  - id: RSAT-003
+    name: 跳过上游已异常的下游 blocked 项并合并同源多异常为单次排查
+    required: true
+    description: >
+      验证因上游故障被标记为 blocked 的下游项不会单独建 Incident，且同一来源同时存在多个根因异常到期时，
+      仅合并启动 1 个后台 AI 任务，防止级联风暴。
+    preconditions:
+      - 已启动隔离 Backend，已开启 runtimeStatusTriage.enabled 并配置有效模型与短测试宽限期。
+      - 已开启 includeWarnings 以同时覆盖受控来源测试报告（或准备包含多子项与 dependsOn 的受控异常来源）。
+    steps:
+      - 制造一个包含上游根因项和两个依赖该根因的下游 blocked 项的异常快照；等待满宽限期后查询 GET /api/runtime-status/triage，确认只为根因项创建 Incident，两个下游 blocked 项未单独触发排查。
+      - 在同一 sourceId 下制造两个独立根因异常项同时持续满宽限期；查询 GET /api/runtime-status/triage 与后台运行列表，确认两者绑定到同一个 activeRunId 且仅启动 1 个后台 AI 任务，不出现在普通定时任务列表中。
+
+  - id: RSAT-004
+    name: 自动修复成功并复验通过后收敛为已解决且默认低打扰
+    required: true
+    description: >
+      验证 safe-remediate 模式下 AI 执行可逆恢复并经二次状态复验回到 healthy 后，
+      Incident 正确收敛为 resolved，记录关联运行摘要，且不触发阻塞/升级类强打扰提醒。
+    preconditions:
+      - 已启动隔离 Backend（启用 safe-remediate 模式与可用 Codex 模型），存在一个可通过可逆运维操作恢复的受控异常组件。
+      - 具备有效 Bearer Token 可读取运行状态、自动排查快照和后台运行详情。
+    steps:
+      - 让目标受控组件进入 error 异常并持续满宽限期，确认 Incident 进入 triaging 并生成 origin.kind 为 runtime-status-triage 的后台运行。
+      - 等待该后台运行结束且目标组件恢复 healthy 并保持稳定 60 秒；查询 GET /api/runtime-status/triage，确认 Incident 状态变为 resolved，保留 lastRunId 与非空 lastRunSummary，且未进入 awaiting_confirmation 或 escalated。
+      - 查询该 runId 的后台运行详情，确认执行工作目录为隔离任务目录而非用户业务项目仓库，且最终结果为 succeeded。
+
+  - id: RSAT-005
+    name: 触及高风险红线或只读模式时停下并进入人工确认闭环
+    required: true
+    description: >
+      验证 read-only 模式禁止修改与重启、safe-remediate 遇到需人工确认的高风险动作时停止执行，
+      返回 blocked 与具体 confirmation，暂停自动重试并支持在后台运行详情中人工回复继续。
+    preconditions:
+      - 已启动隔离 Backend，具备有效 Bearer Token 与可用 Codex 模型。
+      - 存在一个需要人工授权操作或处于 read-only 模式下的受控异常场景。
+    steps:
+      - 在 read-only 模式下触发异常排查并等待运行结束；确认 AI 未修改配置或重启目标服务，返回包含根因与建议的诊断摘要。
+      - 当运行返回 outcome 为 blocked 且 recovery.action 为 needs-input 并附带具体 confirmation 时，查询 GET /api/runtime-status/triage；确认 Incident 状态为 awaiting_confirmation，展示 confirmation 内容，且在后续等待期间不再自动重复触发新 Run。
+      - 通过 POST /api/scheduled-tasks/runs/:runId/continue 提交明确用户回复；确认原运行恢复同一会话继续执行，且 Incident 状态同步回到 triaging。
+
+  - id: RSAT-006
+    name: 未恢复时执行指数退避冷却、达到上限升级人工并遵守 24 小时配额
+    required: true
+    description: >
+      验证故障持续无法自动恢复时，Incident 按退避时间冷却并在耗尽单周期最大尝试次数后进入 escalated，
+      同时滚动 24 小时全局自动排查配额到达上限后阻止继续自动拉起。
+    preconditions:
+      - 已启动隔离 Backend，配置 maxAttemptsPerEpisode 为 2、短测试宽限期与冷却时间，以及较低的 maxRunsPer24Hours（如 2）。
+      - 存在一个在测试期间保持不可自动修复的持久异常项。
+    steps:
+      - 触发第 1 次自动排查并待其未恢复结束；确认 Incident 进入 cooldown，attempts 为 1，且在 nextEligibleAt 之前不启动第 2 次排查。
+      - 等待冷却到期完成第 2 次自动排查且异常仍未恢复；确认 attempts 达到 2 后 Incident 进入 escalated，不再继续自动拉起新 Run。
+      - 再制造一个新的不同来源根因异常并等满宽限期；确认由于 24 小时配额已满（usedInLast24Hours 等于 limitPer24Hours），新 Incident 保持 pendingReason 为 rate_limited 且未创建新运行。
+
+  - id: RSAT-007
+    name: 进程重启后重置观测计时但保留冷却与配额账本并清理悬空运行
+    required: true
+    description: >
+      验证 Backend 重启后不会把停机期间计入连续异常，同时保留已持久化的冷却、静默与 24 小时配额，
+      并能收口重启前处于 triaging 的中断运行。
+    preconditions:
+      - 已启动隔离 Backend，启用自动排查，并已产生 1 条处于 observing 的事件、1 条处于 cooldown 或 snoozed 的事件与至少 1 条 24 小时配额记录。
+    steps:
+      - 在重启前记录 GET /api/runtime-status/triage 返回的各事件状态、snoozedUntil、nextEligibleAt 与 usedInLast24Hours。
+      - 重启该 Backend 实例，重新获取有效连接与鉴权会话，并在启动预热结束后查询 GET /api/runtime-status/triage。
+      - 确认重启前处于 observing 的异常不会因停机时长立即触发而是重新计时；cooldown、snoozedUntil 与 usedInLast24Hours 保持持久化一致；若重启前存在被中断的 triaging 事件，其不再永久卡在 triaging 状态。
+
+  - id: RSAT-008
+    name: Web 运行状态面板与设置页配置、静默、手动触发及详情跳转可用
+    required: true
+    description: >
+      验证用户可通过 Web 设置页配置自动排查策略，并在重构后的运行状态抽屉「概览」首屏查看异常倒计时、
+      执行静默与手动立即排查，点击报告后直达 /background-runs/:runId 查看完整摘要与确认入口。
+    preconditions:
+      - 已启动隔离 Dev Session（含 Web 前端与 Backend），并已通过登录态打开主界面。
+      - 存在一个受控 Runtime Status 异常项以便在面板中观察状态变化。
+    steps:
+      - 使用 $toolkit:playwright-cli 打开设置页的运行状态设置区域，开启运行异常 AI 自动排查、配置宽限时间与 Codex 模型并保存；刷新页面后确认配置已持久化生效，且非本机远端会话不能直接修改 mode 权限档位。
+      - 使用 $toolkit:playwright-cli 打开右上角运行状态抽屉，确认默认停留在「概览」Tab，异常项置顶显示距离自动排查的倒计时以及「立即排查」「暂停 1h」操作按钮，顶部不再堆叠重复的配置大表单。
+      - 点击「暂停 1h」；确认该项进入已静默状态并显示取消静默入口，并发重复修改旧 revision 时接口返回冲突而不静默覆盖。
+      - 取消静默后点击「立即排查」；确认进入 AI 排查中状态并出现详情链接，点击链接跳转至 /background-runs/:runId，能够查看实时输出、结构化摘要及确认/恢复入口。
+
+  - id: RSAT-009
+    name: 重构后运行状态抽屉 3-Tab 分层、默认降噪与多节点切换不回归既有合同
+    required: true
+    description: >
+      验证运行状态抽屉按「概览 / 能力与服务 / 版本与环境」分层展示，默认隐藏已停用服务噪音，
+      组件版本与配置入口移至次级视图，且多节点切换与只读重新检查符合既有运行状态合同。
+    preconditions:
+      - 已启动隔离 Dev Session，存在至少一个已停用的可选服务与一个处于正常状态的核心能力域。
+      - 具备本机节点及可选的远程节点连接，支持运行状态 protocolVersion 1。
+    steps:
+      - 使用 $toolkit:playwright-cli 打开运行状态抽屉；确认默认「概览」视图不平铺完整服务清单、不展开全部组件构建哈希，且底部提供 System Monitor 与节点配置快捷跳转。
+      - 切换至「能力与服务」Tab；确认默认筛选为「已启用」并隐藏 disabled 服务，切换为「全部含停用」后可完整查看所有停用项，异常能力域默认展开、健康能力域默认折叠，且保留 data-runtime-status-capability 与安装重启提示。
+      - 切换至「版本与环境」Tab；确认集中展示 Web 当前页面与各组件运行版本、安装对照及复制按钮，点击「重新检查」只刷新只读快照而不产生服务启停或消息副作用。
+      - 在多节点场景下切换顶部节点标签；确认可在不纵向重复整套面板的情况下分别查看各节点地址与状态，点击地址即可复制。

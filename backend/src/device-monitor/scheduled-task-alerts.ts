@@ -201,6 +201,15 @@ function deliveryPlans(
   const deliveries = data.taskDeliveries ?? {};
   return runs.flatMap((run) => {
     if (!run.finishedAt) return [];
+    // Runtime status auto-triage stays quiet on successful auto-remediation;
+    // only escalate to push notifications when confirmation is required or remediation failed.
+    if (
+      run.snapshot.origin?.kind === "runtime-status-triage" &&
+      run.status === "completed" &&
+      run.outcome === "succeeded"
+    ) {
+      return [];
+    }
     const targets = new Map<string, DeviceSubscription>();
     for (const subscription of recipients) {
       if (Date.parse(subscription.confirmedAt!) <= Date.parse(run.finishedAt))
@@ -234,10 +243,16 @@ function createDelivery(
     (run.snapshot.origin?.kind !== "quick-input" || run.outcome === "succeeded");
   const origin = run.snapshot.origin;
   const quick = origin?.kind === "quick-input";
+  const triage = origin?.kind === "runtime-status-triage";
   const project = quick ? `${origin.projectName}${origin.worktreeName ? ` / ${origin.worktreeName}` : ""}` : "";
   const title = quick
     ? `${project} · ${completed && run.outcome === "succeeded" ? "已完成" : "需要处理"}`
-    : completed ? "定时任务已完成" : "定时任务失败";
+    : triage
+      ? "运行异常需要人工处理"
+      : completed ? "定时任务已完成" : "定时任务失败";
+  const body = triage
+    ? `${run.snapshot.name} · ${run.outcome === "blocked" ? "AI 等待人工确认，打开查看详情" : "未能自动恢复，打开查看诊断报告"}`
+    : `${run.snapshot.name} · ${quick ? completed ? "已完成，打开查看结果" : "失败或受阻，打开查看原因" : completed ? "已完成" : "运行失败，请打开 Runweave 查看结果"}`;
   return {
     id,
     runId: run.id,
@@ -245,12 +260,9 @@ function createDelivery(
     notification: {
       category: completed ? "task.completed" : "task.failed",
       title: title.slice(-120),
-      body: `${run.snapshot.name} · ${quick ? completed ? "已完成，打开查看结果" : "失败或受阻，打开查看原因" : completed ? "已完成" : "运行失败，请打开 Runweave 查看结果"}`.slice(
-        0,
-        240,
-      ),
+      body: body.slice(0, 240),
       occurredAt: run.finishedAt!,
-      ...(quick ? { target: { resourceType: "scheduled-run" as const, resourceId: run.id } } : {}),
+      ...(quick || triage ? { target: { resourceType: "scheduled-run" as const, resourceId: run.id } } : {}),
     },
     state: "pending",
     attempts: 0,
