@@ -178,8 +178,9 @@ export class LowDbScrollbackStore extends LowDbStoreBase {
   ): Promise<void> {
     await this.ensureScrollbackDir();
     const scrollbackFile = this.resolveScrollbackFile(terminalSessionId);
+    const appendChunk = () => appendFile(scrollbackFile, chunk, "utf8");
     try {
-      await appendFile(scrollbackFile, chunk, "utf8");
+      await appendChunk();
     } catch (error) {
       if (
         typeof error === "object" &&
@@ -190,7 +191,7 @@ export class LowDbScrollbackStore extends LowDbStoreBase {
         this.scrollbackDirReady = false;
         this.scrollbackFileSizes.delete(terminalSessionId);
         await this.ensureScrollbackDir();
-        await appendFile(scrollbackFile, chunk, "utf8");
+        await appendChunk();
       } else {
         throw error;
       }
