@@ -18,6 +18,13 @@ import { getTerminalProjectPreviewAsset } from "../../../../services/terminal/in
 import { TerminalMarkdownReferenceControls } from "../../markdown/controls";
 import { addMarkdownSourceLineMetadata } from "../../markdown/markdown-reference";
 import {
+  cleanupMermaidRenderArtifacts,
+  handleMermaidActionClick,
+  initializeTerminalMermaid,
+  renderMermaidCard,
+  renderMermaidErrorCard,
+} from "../../markdown/mermaid";
+import {
   enhanceTopLevelBlockquotes,
   extractBlockquoteCopyPayload,
   setQuoteCopyButtonState,
@@ -54,10 +61,10 @@ interface ZoomedMarkdownImage {
   src: string;
   alt: string;
   assetPath?: string;
+  revokeOnClose?: boolean;
 }
 
 let markdown: MarkdownIt | null = null;
-let mermaidInitialized = false;
 
 function hashString(value: string): string {
   let hash = 0;
@@ -147,18 +154,6 @@ function getMarkdownRenderer(): MarkdownIt {
   return renderer;
 }
 
-function initializeMermaid(): void {
-  if (mermaidInitialized) {
-    return;
-  }
-  mermaid.initialize({
-    startOnLoad: false,
-    securityLevel: "strict",
-    htmlLabels: false,
-  });
-  mermaidInitialized = true;
-}
-
 function renderMarkdown(
   content: string,
   currentPath: string | undefined,
@@ -230,6 +225,8 @@ export const TerminalMarkdownPreview = memo(function TerminalMarkdownPreview({
   const instanceId = useId().replace(/:/g, "");
   const containerRef = useRef<HTMLDivElement | null>(null);
   const quoteCopyTimersRef = useRef<Map<HTMLButtonElement, number>>(new Map());
+  const mermaidCopyTimersRef = useRef<Map<HTMLButtonElement, number>>(new Map());
+  const zoomedBlobUrlRef = useRef<string | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
   const [zoomedImage, setZoomedImage] = useState<ZoomedMarkdownImage | null>(
     null,
@@ -242,13 +239,34 @@ export const TerminalMarkdownPreview = memo(function TerminalMarkdownPreview({
     () => ({ __html: rendered.html }),
     [rendered.html],
   );
+  const updateZoomedImage = useMemoizedFn(
+    (next: ZoomedMarkdownImage | null) => {
+      if (zoomedBlobUrlRef.current && zoomedBlobUrlRef.current !== next?.src) {
+        URL.revokeObjectURL(zoomedBlobUrlRef.current);
+        zoomedBlobUrlRef.current = null;
+      }
+      if (next?.revokeOnClose) {
+        zoomedBlobUrlRef.current = next.src;
+      }
+      setZoomedImage(next);
+    },
+  );
   const closeZoomedImage = useMemoizedFn(() => {
-    setZoomedImage(null);
+    updateZoomedImage(null);
   });
 
   useEffect(() => {
-    setZoomedImage(null);
-  }, [content, path]);
+    updateZoomedImage(null);
+  }, [content, path, updateZoomedImage]);
+
+  useEffect(() => {
+    return () => {
+      if (zoomedBlobUrlRef.current) {
+        URL.revokeObjectURL(zoomedBlobUrlRef.current);
+        zoomedBlobUrlRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (scrollRatio === undefined) {
@@ -270,7 +288,8 @@ export const TerminalMarkdownPreview = memo(function TerminalMarkdownPreview({
       return;
     }
     let cancelled = false;
-    initializeMermaid();
+    const timers = mermaidCopyTimersRef.current;
+    initializeTerminalMermaid();
     const renderDiagrams = async (): Promise<void> => {
       const container = containerRef.current;
       if (!container) {
@@ -279,33 +298,36 @@ export const TerminalMarkdownPreview = memo(function TerminalMarkdownPreview({
       const targets = Array.from(
         container.querySelectorAll<HTMLElement>(".terminal-markdown-mermaid"),
       );
-      await Promise.all(
-        targets.map(async (target) => {
-          const index = Number(target.dataset.mermaidIndex);
-          const source = rendered.mermaidBlocks[index];
-          if (!source) {
-            return;
+      for (const target of targets) {
+        if (cancelled) {
+          return;
+        }
+        const index = Number(target.dataset.mermaidIndex);
+        const source = rendered.mermaidBlocks[index];
+        if (!source) {
+          continue;
+        }
+        const id = `terminal-mermaid-${instanceId}-${index}-${hashString(`${path ?? ""}:${index}:${source}`)}`;
+        try {
+          const result = await mermaid.render(id, source);
+          if (!cancelled) {
+            renderMermaidCard(target, source, result.svg);
           }
-          try {
-            const id = `terminal-mermaid-${instanceId}-${hashString(`${path}:${index}:${source}`)}`;
-            const result = await mermaid.render(id, source);
-            if (!cancelled) {
-              target.innerHTML = DOMPurify.sanitize(result.svg);
-            }
-          } catch (error) {
-            if (!cancelled) {
-              target.innerHTML = `<pre>${DOMPurify.sanitize(
-                error instanceof Error ? error.message : String(error),
-              )}</pre>`;
-              target.classList.add("text-rose-300");
-            }
+        } catch (error) {
+          cleanupMermaidRenderArtifacts(id);
+          if (!cancelled) {
+            renderMermaidErrorCard(target, source, error);
           }
-        }),
-      );
+        }
+      }
     };
     void renderDiagrams();
     return () => {
       cancelled = true;
+      for (const timer of timers.values()) {
+        window.clearTimeout(timer);
+      }
+      timers.clear();
     };
   }, [path, rendered, instanceId]);
 
@@ -425,6 +447,26 @@ export const TerminalMarkdownPreview = memo(function TerminalMarkdownPreview({
           return;
         }
         const target = event.target;
+        if (
+          handleMermaidActionClick({
+            target,
+            mermaidBlocks: rendered.mermaidBlocks,
+            copyTimers: mermaidCopyTimersRef.current,
+            onZoom: (lightbox) => {
+              updateZoomedImage({
+                src: lightbox.src,
+                alt: lightbox.label,
+                assetPath: lightbox.label,
+                revokeOnClose: true,
+              });
+            },
+            onError: setLinkError,
+          })
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
         const quoteCopyButton = target.closest("[data-quote-copy-button='true']");
         if (quoteCopyButton instanceof HTMLButtonElement) {
           event.preventDefault();
@@ -523,7 +565,7 @@ export const TerminalMarkdownPreview = memo(function TerminalMarkdownPreview({
         const imageElement = target.closest("img");
         if (imageElement instanceof HTMLImageElement) {
           event.preventDefault();
-          setZoomedImage({
+          updateZoomedImage({
             src: imageElement.currentSrc || imageElement.src,
             alt:
               imageElement.alt ||
