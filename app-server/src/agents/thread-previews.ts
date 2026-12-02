@@ -1,3 +1,4 @@
+import { normalizeAgentProviderId } from "@runweave/shared/agent-providers";
 import { open, realpath } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -130,8 +131,9 @@ export class ThreadPreviewReader {
   private async refresh(entry: Entry): Promise<void> {
     const thread = entry.thread;
     entry.checkedAt = Date.now();
-    if (thread.agent === "claude" || thread.agent === "agy") {
-      const reader = thread.agent === "agy" ? this.agy : this.claude;
+    const canonical = normalizeAgentProviderId(thread.agent);
+    if (canonical === "claude" || canonical === "agy") {
+      const reader = canonical === "agy" ? this.agy : this.claude;
       if (entry.ready && entry.valid && entry.sourceSignature &&
           await reader?.isSourceUnchanged(thread.threadId, entry.sourceSignature, thread.cwd)) return;
       const result = await reader?.read(thread);
@@ -146,12 +148,12 @@ export class ThreadPreviewReader {
         agentText: formatThreadPreviewText(turn?.messages.filter(message => message.role === "assistant").at(-1)?.text) };
       return;
     }
-    if (thread.agent !== "codex" && thread.agent !== "pi" && !this.trae.supports(thread.agent)) {
+    if (canonical !== "codex" && canonical !== "pi" && canonical !== "traex") {
       entry.availability = "provider_unsupported";
       return;
     }
-    const file = thread.agent === "pi" ? thread.pi?.sessionFile :
-      entry.file ?? await (thread.agent === "codex" ? this.codex : this.trae).findThreadPath(thread.threadId);
+    const file = canonical === "pi" ? thread.pi?.sessionFile :
+      entry.file ?? await (canonical === "codex" ? this.codex : this.trae).findThreadPath(thread.threadId);
     if (!file || !path.isAbsolute(file) || path.extname(file) !== ".jsonl" || await realpath(file) !== file) {
       entry.ready = false;
       entry.availability = "source_missing";

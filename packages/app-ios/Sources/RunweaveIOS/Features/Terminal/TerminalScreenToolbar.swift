@@ -43,7 +43,7 @@ extension TerminalScreen {
         openDesktop: { remoteDesktop.requestOpen(backendConnectionID: session.connection?.id) },
         supervisionEnabled: supervision.watch?.enabled == true,
         isDone: presentation.value.doneAt != nil,
-        canFork: session.canWrite && currentTerminal?.terminalState.agent == "codex"
+        canFork: session.canWrite && session.agentProviders.canFork(currentTerminal?.terminalState.agent)
           && currentTerminal?.terminalState.state == "agent_idle",
         showingBranchUpdates: $showingBranchUpdates, showingSupervision: $showingSupervision,
         deleting: $deleting, showingHistory: $showingHistory,

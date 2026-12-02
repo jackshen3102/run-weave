@@ -10,7 +10,7 @@ final class AppSession: ObservableObject {
   @Published var authenticated = false {
     didSet {
       if oldValue && !authenticated { browserGeneration = UUID() }
-      if oldValue != authenticated { knowledgeInbox.reset(api: authenticated ? api : nil) }
+      if oldValue != authenticated { knowledgeInbox.reset(api: authenticated ? api : nil); syncAgentProviders(authenticated: authenticated) }
       if !authenticated { showingDailyOverview = false; showingScheduledTasks = false; showingEnergyMonitor = false; showingDevelopmentResources = false; scheduledSource = nil }
     }
   }
@@ -49,7 +49,7 @@ final class AppSession: ObservableObject {
   let knowledgeInbox = KnowledgeInboxModel()
   let deviceStatus = DeviceStatusStore()
   let attachmentDrafts = TerminalAttachmentDrafts()
-  let agentSettingsCache = TerminalAgentSettingsStore()
+  let agentSettingsCache = TerminalAgentSettingsStore(); @Published var agentProviders: AgentProvidersCatalog = .fallback; var agentProvidersTask: Task<Void, Never>?
   let draftArchive = ConnectionDraftArchive()
   var draftSaveTask: Task<Void, Never>?
   var changingDraftScope = false

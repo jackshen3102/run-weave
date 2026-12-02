@@ -100,15 +100,16 @@ reason 用简短中文解释本轮依据，会随下一步发给原会话核对�
 ${assessmentInstructions}
 input=${JSON.stringify(input)}`,
       });
-      if (
-        result.events.some((event) => {
-          const item = (event as { item?: { type?: string } })?.item;
-          return (
-            item &&
-            !["agent_message", "reasoning", "error"].includes(item.type ?? "")
-          );
-        })
-      )
+      const hasForbiddenToolCall = result.normalizedEvents
+        ? result.normalizedEvents.some((event) => event.kind === "tool_call")
+        : result.events.some((event) => {
+            const item = (event as { item?: { type?: string } })?.item;
+            return (
+              item &&
+              !["agent_message", "reasoning", "error"].includes(item.type ?? "")
+            );
+          });
+      if (hasForbiddenToolCall)
         throw new Error("分类进程出现非判断行为，已拒绝结果。");
       const { assessment, ...output } = modelClassificationSchema.parse(result.output);
       const ids = new Set(

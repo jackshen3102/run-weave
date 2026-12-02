@@ -8,6 +8,10 @@ import type {
   TerminalSessionRecord,
 } from "../manager/manager";
 import { settingText } from "@runweave/config-node";
+import {
+  AGENT_PROVIDER_MANIFESTS,
+  normalizeAgentProviderId,
+} from "@runweave/shared/agent-providers";
 import { logger } from "../../logging/index";
 import { getAgentForCommand } from "../state/terminal-state-service";
 import { isInteractiveShellLaunch } from "../tmux/output-watcher-helpers";
@@ -82,14 +86,11 @@ export async function recoverTerminalAgent(
     threadId: resumedThreadId,
   });
 
-  const configuredCommand =
-    agent === "claude"
-      ? settingText("agents.claude.binary")?.trim()
-      : agent === "agy"
-        ? settingText("agents.agy.binary")?.trim()
-        : agent === "codex"
-          ? settingText("agents.codex.binary")?.trim()
-          : undefined;
+  const canonicalAgent = normalizeAgentProviderId(agent);
+  const configuredCommand = canonicalAgent
+    ? settingText(`${AGENT_PROVIDER_MANIFESTS[canonicalAgent].configDomain}.binary`)?.trim() ||
+      undefined
+    : undefined;
   const result = await prepareTerminalAgent(
     terminalSessionManager,
     session,

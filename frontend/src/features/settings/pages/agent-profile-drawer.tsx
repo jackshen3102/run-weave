@@ -1,5 +1,10 @@
 import type { AgentModelCatalogsResponse } from "@runweave/shared/agent-model-catalog";
 import {
+  AGENT_PROVIDER_MANIFESTS,
+  listProfileEligibleAgentProviders,
+  type AgentProvidersResponse,
+} from "@runweave/shared/agent-providers";
+import {
   AGENT_PROFILE_NOTES_MAX_LENGTH,
   AGENT_PROFILES_MAX_COUNT,
   type AgentProfileProvider,
@@ -20,10 +25,8 @@ import {
   SheetTitle,
 } from "../../../components/ui/sheet";
 
-const FALLBACK_EFFORTS: Record<AgentProfileProvider, string[]> = {
-  agy: ["low", "medium", "high", "xhigh", "max"],
-  codex: ["low", "medium", "high", "xhigh"],
-};
+const PROFILE_ELIGIBLE_PROVIDERS =
+  listProfileEligibleAgentProviders() as AgentProfileProvider[];
 
 export interface ProfileEditorDraft {
   mode: "create" | "edit";
@@ -42,6 +45,7 @@ export function AgentProfileEditorDrawer({
   draft,
   profiles,
   catalogs,
+  providersSnapshot,
   catalogLoading,
   saving,
   diskError,
@@ -55,6 +59,7 @@ export function AgentProfileEditorDrawer({
   draft: ProfileEditorDraft | null;
   profiles: ResolvedAgentProfile[];
   catalogs: AgentModelCatalogsResponse | null;
+  providersSnapshot?: AgentProvidersResponse | null;
   catalogLoading: boolean;
   saving: boolean;
   diskError: boolean;
@@ -65,6 +70,18 @@ export function AgentProfileEditorDrawer({
   onDuplicate: (profile: ResolvedAgentProfile) => void;
   onRequestDelete: (profile: ResolvedAgentProfile) => void;
 }) {
+  const serverManifests = providersSnapshot?.providers.map(
+    (entry) => entry.manifest,
+  );
+  const eligibleProviders: AgentProfileProvider[] = serverManifests?.length
+    ? (serverManifests
+        .filter((manifest) => manifest.profileEligible)
+        .map((manifest) => manifest.id) as AgentProfileProvider[])
+    : PROFILE_ELIGIBLE_PROVIDERS;
+  const activeManifest = draft
+    ? (serverManifests?.find((manifest) => manifest.id === draft.provider) ??
+      AGENT_PROVIDER_MANIFESTS[draft.provider])
+    : null;
   const activeCatalog = draft ? catalogs?.catalogs[draft.provider] : undefined;
   const catalogModels = activeCatalog?.models ?? [];
   const selectedModelMeta = draft?.model
@@ -78,7 +95,7 @@ export function AgentProfileEditorDrawer({
   const effortOptions = draft
     ? selectedModelMeta?.reasoningEfforts.length
       ? selectedModelMeta.reasoningEfforts
-      : FALLBACK_EFFORTS[draft.provider]
+      : [...(activeManifest?.terminalInteraction.fallbackEfforts ?? [])]
     : [];
   const savedEffortMissing = Boolean(
     draft?.reasoningEffort && !effortOptions.includes(draft.reasoningEffort),
@@ -197,7 +214,11 @@ export function AgentProfileEditorDrawer({
             <div className="grid gap-1.5 text-sm">
               <span className="font-medium">Provider</span>
               <div className="grid grid-cols-2 gap-1.5 rounded-md border border-border bg-muted/40 p-1">
-                {(["agy", "codex"] as const).map((provider) => (
+                {eligibleProviders.map((provider) => {
+                  const providerManifest =
+                    serverManifests?.find((manifest) => manifest.id === provider) ??
+                    AGENT_PROVIDER_MANIFESTS[provider];
+                  return (
                   <button
                     key={provider}
                     type="button"
@@ -217,9 +238,10 @@ export function AgentProfileEditorDrawer({
                         : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
                     ].join(" ")}
                   >
-                    {provider === "agy" ? "Antigravity (agy)" : "Codex (codex)"}
+                    {`${providerManifest?.displayName ?? provider} (${provider})`}
                   </button>
-                ))}
+                  );
+                })}
               </div>
             </div>
 

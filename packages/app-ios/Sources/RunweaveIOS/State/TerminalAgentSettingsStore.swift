@@ -24,11 +24,12 @@ final class TerminalAgentSettingsStore {
   private var mutations: [String: Int] = [:]
   private var flights: [String: Flight] = [:]
 
-  static func normalizedProvider(_ raw: String?) -> String? {
-    guard let raw else { return nil }
-    if raw == "codex" || raw == "agy" { return raw }
-    if raw == "trae" || raw == "traex" || raw == "traecli" { return "traex" }
-    return nil
+  static func normalizedProvider(
+    _ raw: String?,
+    catalog: AgentProvidersCatalog = .fallback
+  ) -> String? {
+    guard let id = catalog.normalizeProviderID(raw) else { return nil }
+    return catalog.liveModelSelectionMode(for: id) == "unsupported" ? nil : id
   }
 
   static func isAuthoritativelyUnavailable(_ error: Error) -> Bool {
@@ -44,7 +45,7 @@ final class TerminalAgentSettingsStore {
       entry.response.settings.terminalSessionId == terminalID else { return nil }
     if let known = session.home.terminal(terminalID) {
       if known.status == "exited" || known.terminalState.state == "shell_idle" { return nil }
-      if let provider = Self.normalizedProvider(known.terminalState.agent),
+      if let provider = Self.normalizedProvider(known.terminalState.agent, catalog: session.agentProviders),
         provider != entry.response.settings.provider {
         return nil
       }

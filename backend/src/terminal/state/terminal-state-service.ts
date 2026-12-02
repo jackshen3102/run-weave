@@ -1,3 +1,7 @@
+import {
+  AGENT_PROVIDER_MANIFEST_LIST,
+  listAllAgentCommandNames,
+} from "@runweave/shared/agent-providers";
 import type { AgentHookStateEvent } from "@runweave/shared/terminal/events";
 import type { TerminalAgentKind, TerminalState, TerminalStateChangeReason } from "@runweave/shared/terminal/state";
 import { getExecutableCommandName } from "../completion/source-gate";
@@ -15,15 +19,15 @@ type TerminalStatePanelSnapshot = Pick<
 >;
 
 const SHELL_IDLE: TerminalState = { state: "shell_idle", agent: null };
-const AGENT_COMMANDS: Record<TerminalAgentKind, ReadonlySet<string>> = {
-  pi: new Set(["pi"]),
-  codex: new Set(["codex"]),
-  claude: new Set(["claude"]),
-  trae: new Set(["trae"]),
-  traecli: new Set(["traecli"]),
-  traex: new Set(["traex"]),
-  agy: new Set(["agy"]),
-};
+const AGENT_COMMANDS: Readonly<Record<string, ReadonlySet<string>>> =
+  Object.fromEntries(
+    AGENT_PROVIDER_MANIFEST_LIST.flatMap((manifest) =>
+      listAllAgentCommandNames(manifest.id).map((name) => [
+        name,
+        new Set([name]),
+      ]),
+    ),
+  );
 
 interface TerminalStatePublishContext {
   projectId: string | null;

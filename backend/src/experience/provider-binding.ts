@@ -1,67 +1,24 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { settingText } from "@runweave/config-node";
-import { resolveAgyConfiguration } from "@runweave/config-node/agy";
 import type { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
+import {
+  createDefaultAgentProviderRegistry,
+  HeadlessProviderSelector,
+  type AgentProviderRegistry,
+} from "../agent-providers";
 import { AgyEvolutionProvider } from "../evolution/providers/agy";
 import { CodexEvolutionProvider } from "../evolution/providers/codex";
 import type { EvolutionProviderAdapter } from "../evolution/providers/types";
 
-let cachedAgyProbe: {
-  configuredBinary: string;
-  resolvedBinary: string | null;
-  checkedAt: number;
-} | null = null;
-
-const exec = promisify(execFile);
-
-async function probeAgyBinary(candidate: string): Promise<boolean> {
-  return exec(candidate, ["--version"], {
-    timeout: 3_000,
-    windowsHide: true,
-  }).then(
-    () => true,
-    () => false,
-  );
-}
-
-/** Resolve bare "agy" across Electron GUI minimal PATH by checking standard user-local installs. */
-async function resolveAvailableAgyBinary(
-  configuredBinary: string,
-): Promise<string | null> {
-  const now = Date.now();
-  if (
-    cachedAgyProbe &&
-    cachedAgyProbe.configuredBinary === configuredBinary &&
-    now - cachedAgyProbe.checkedAt < 60_000
-  ) {
-    return cachedAgyProbe.resolvedBinary;
+let sharedRegistry: AgentProviderRegistry | null = null;
+function getExperienceRegistry(): AgentProviderRegistry {
+  if (!sharedRegistry || sharedRegistry.isClosed()) {
+    sharedRegistry = createDefaultAgentProviderRegistry();
   }
-  const candidates = [configuredBinary];
-  if (
-    configuredBinary === "agy" &&
-    !path.isAbsolute(configuredBinary) &&
-    process.platform !== "win32"
-  ) {
-    const home = os.homedir();
-    candidates.push(
-      path.join(home, ".local", "bin", "agy"),
-      path.join(home, ".runweave", "agy-guard", "bin", "agy"),
-    );
-  }
-  let resolvedBinary: string | null = null;
-  for (const candidate of candidates) {
-    if (await probeAgyBinary(candidate)) {
-      resolvedBinary = candidate;
-      break;
-    }
-  }
-  cachedAgyProbe = { configuredBinary, resolvedBinary, checkedAt: now };
-  return resolvedBinary;
+  return sharedRegistry;
 }
 
 function safeSettingText(key: string): string | undefined {
@@ -81,14 +38,15 @@ export interface ExperienceProviderBinding {
 
 export async function resolveExperienceProviderBinding(
   override?: EvolutionProviderAdapter,
+  registry: AgentProviderRegistry = getExperienceRegistry(),
 ): Promise<ExperienceProviderBinding> {
+  const agyModel =
+    safeSettingText("knowledge.experience.agyModel") || "gemini-4-carbon-low";
   if (override) {
     const isAgy = override.provider === "agy";
-    const configuredModel =
-      safeSettingText("knowledge.experience.agyModel") || "gemini-4-carbon-low";
     return {
       provider: override,
-      model: isAgy ? configuredModel : undefined,
+      model: isAgy ? agyModel : undefined,
       outputSchemaMode: isAgy ? "native" : "prompt",
       maxWallTimeMs: isAgy ? 120_000 : 90_000,
     };
@@ -96,27 +54,41 @@ export async function resolveExperienceProviderBinding(
   const pref = (
     safeSettingText("knowledge.experience.provider") || "auto"
   ).toLowerCase();
-  const agyModel =
-    safeSettingText("knowledge.experience.agyModel") || "gemini-4-carbon-low";
-  let agyBinary = "agy";
-  try {
-    agyBinary = resolveAgyConfiguration().binary;
-  } catch {
-    agyBinary = "agy";
-  }
+  const selector = new HeadlessProviderSelector(registry);
 
-  const resolvedAgyBinary =
-    pref === "agy" || pref === "auto"
-      ? await resolveAvailableAgyBinary(agyBinary)
-      : null;
-
-  if (pref === "agy" || (pref === "auto" && resolvedAgyBinary)) {
+  if (pref === "agy") {
     return {
-      provider: new AgyEvolutionProvider(resolvedAgyBinary ?? agyBinary),
+      provider: new AgyEvolutionProvider(),
       model: agyModel,
       outputSchemaMode: "native",
       maxWallTimeMs: 120_000,
     };
+  }
+  if (pref === "codex") {
+    return {
+      provider: new CodexEvolutionProvider(),
+      model: undefined,
+      outputSchemaMode: "prompt",
+      maxWallTimeMs: 90_000,
+    };
+  }
+
+  try {
+    const [selected] = await selector.select({
+      mode: "auto",
+      priority: ["agy", "codex"],
+      count: 1,
+    });
+    if (selected?.provider === "agy") {
+      return {
+        provider: new AgyEvolutionProvider(),
+        model: agyModel,
+        outputSchemaMode: "native",
+        maxWallTimeMs: 120_000,
+      };
+    }
+  } catch {
+    /* Fall back to default Codex binding so caller handles unavailability consistently. */
   }
   return {
     provider: new CodexEvolutionProvider(),

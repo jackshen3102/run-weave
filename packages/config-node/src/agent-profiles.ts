@@ -1,4 +1,8 @@
 import {
+  AGENT_PROVIDER_MANIFESTS,
+  isAgentProviderId,
+} from "@runweave/shared/agent-providers";
+import {
   AGENT_PROFILES_MAX_COUNT,
   AGENT_PROFILE_ID_PATTERN,
   AGENT_PROFILE_LABEL_MAX_LENGTH,
@@ -18,7 +22,9 @@ function hasControlCharacters(value: string): boolean {
 }
 
 function isAgentProfileProvider(value: unknown): value is AgentProfileProvider {
-  return value === "codex" || value === "agy";
+  return (
+    isAgentProviderId(value) && AGENT_PROVIDER_MANIFESTS[value].profileEligible
+  );
 }
 
 export function resolveConfiguredAgentProfiles(): {

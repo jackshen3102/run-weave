@@ -4,6 +4,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { settingText } from "@runweave/config-node";
+import {
+  AGENT_PROVIDER_MANIFESTS,
+  isAgentProviderId,
+} from "@runweave/shared/agent-providers";
 import type { CreateWorktreeContextRequest } from "@runweave/shared/terminal/project-context";
 import { terminalShellName } from "@runweave/shared/terminal/shell";
 import { prepareTerminalAgent } from "../application/agent-preparation";
@@ -127,12 +131,25 @@ export async function startWorktreeTerminal(
   const launch = async () => {
     if (!agent || agent === "none") return;
     validate();
+    let configuredBinary: string | null = null;
+    if (isAgentProviderId(agent)) {
+      try {
+        configuredBinary =
+          settingText(`${AGENT_PROVIDER_MANIFESTS[agent].configDomain}.binary`)?.trim() ||
+          null;
+      } catch {
+        configuredBinary = null;
+      }
+    }
     const command =
-      agent === "pi"
-        ? "pi"
-        : (settingText(`agents.${agent}.binary`)?.trim() || agent);
+      configuredBinary ||
+      (isAgentProviderId(agent)
+        ? AGENT_PROVIDER_MANIFESTS[agent]?.defaultBinary
+        : null) ||
+      agent;
     const args =
-      agent === "codex" || agent === "agy"
+      isAgentProviderId(agent) &&
+      (launchSpec?.model || launchSpec?.reasoningEffort)
         ? buildProviderModelArgs(
             agent,
             launchSpec?.model ?? null,

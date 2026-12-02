@@ -1,6 +1,7 @@
+import type { AgentProviderId } from "../../agent-providers";
 import type { TerminalAgentKind } from "./state";
 
-export type TerminalAgentPreparationAgent = "codex" | "traex" | "pi" | "agy";
+export type TerminalAgentPreparationAgent = Exclude<AgentProviderId, "claude">;
 
 export const DEFAULT_TERMINAL_AGENT_BOOTSTRAP_PROMPT =
   "只读回答当前工作目录的绝对路径，不运行后台任务、不修改任何文件；完成后等待下一条输入。";

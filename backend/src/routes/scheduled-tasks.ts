@@ -26,7 +26,9 @@ const scheduleSchema = z.discriminatedUnion("kind", [
     })
     .strict(),
 ]);
-const provider = z.enum(["codex", "trae", "pi", "agy"]);
+const provider = z
+  .enum(["codex", "trae", "traex", "pi", "agy"])
+  .transform((value) => (value === "traex" ? "trae" : value));
 const continuationPolicy = z
   .object({ mode: z.enum(["off", "bounded"]) })
   .strict();

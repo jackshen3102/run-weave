@@ -1,6 +1,11 @@
 import { useMemoizedFn } from "ahooks";
 import { useEffect, useRef, useState } from "react";
 import {
+  AGENT_PROVIDER_MANIFEST_LIST,
+  AGENT_PROVIDER_MANIFESTS,
+  normalizeAgentProviderId,
+} from "@runweave/shared/agent-providers";
+import {
   HANDOFF_PROMPT_BYTES,
   HANDOFF_TARGET_AGENTS,
   type HandoffContextScope,
@@ -371,11 +376,25 @@ export function ContextHandoffDialog({
                     setAgent(e.target.value as HandoffTargetAgent);
                   }}
                 >
-                  {HANDOFF_TARGET_AGENTS.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
+                  {(AGENT_PROVIDER_MANIFEST_LIST.filter(
+                    (manifest) =>
+                      manifest.terminalLaunchEligible &&
+                      (HANDOFF_TARGET_AGENTS as readonly string[]).includes(
+                        manifest.id,
+                      ),
+                  ).map((manifest) => manifest.id) as HandoffTargetAgent[]).map(
+                    (item) => {
+                      const canonical = normalizeAgentProviderId(item);
+                      const label = canonical
+                        ? `${AGENT_PROVIDER_MANIFESTS[canonical].displayName} (${item})`
+                        : item;
+                      return (
+                        <option key={item} value={item}>
+                          {label}
+                        </option>
+                      );
+                    },
+                  )}
                 </select>
               </label>
 

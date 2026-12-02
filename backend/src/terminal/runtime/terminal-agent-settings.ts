@@ -10,10 +10,9 @@ import type { TerminalSessionManager, TerminalSessionRecord } from "../manager/m
 import type { TmuxService } from "../tmux/service";
 import type { TerminalRuntimeRegistry } from "./registry";
 import { beginTerminalReturn, TerminalInputBusyError } from "./input-admission";
-import { probeAgyCatalog } from "../../agent-model-catalog/agy";
-import { probeCodexCatalog } from "../../agent-model-catalog/codex";
+import type { AgentCatalogModel } from "@runweave/shared/agent-model-catalog";
+import { createDefaultAgentProviderRegistry } from "../../agent-providers";
 import type { AgentModelCatalogService } from "../../agent-model-catalog/service";
-import { probeTraexCatalog } from "../../agent-model-catalog/traex";
 import { fail, resolveTerminalAgentTarget, type TerminalAgentTarget as Target } from "./terminal-agent-target";
 import { agyModelReplies, readCurrentModel, readDefaultModel, readScreenModel, type ModelSelection } from "./terminal-agent-model-readback";
 
@@ -44,12 +43,13 @@ async function modelsFor(
   }
   const cached = !options?.forceProbe ? catalogCache.get(provider) : undefined;
   if (cached && cached.expires > Date.now()) return cached.models;
+  const registry = createDefaultAgentProviderRegistry(process.env);
   try {
-    const catalog = provider === "codex"
-      ? await probeCodexCatalog(process.env)
-      : provider === "agy"
-        ? await probeAgyCatalog(process.env)
-        : await probeTraexCatalog(process.env);
+    const entry = registry.resolve(provider);
+    if (!entry?.modelCatalog) throw new Error("catalog unsupported");
+    const catalog = await entry.modelCatalog.probeCatalog(
+      registry.createProbeContext({ env: process.env }),
+    );
     const models = catalog.models.map((model) => terminalModelOption(provider, model));
     if (!models.length) throw new Error("empty catalog");
     catalogCache.set(provider, { expires: Date.now() + CATALOG_TTL_MS, models });
@@ -57,15 +57,25 @@ async function modelsFor(
   } catch {
     // A stale catalog is unsafe for a write. Read-only UI may retry on reopen.
     fail(503, "agent_settings_unavailable", "当前账号的模型目录暂不可用");
+  } finally {
+    await registry.dispose().catch(() => undefined);
   }
 }
 
 function terminalModelOption(
   provider: TerminalAgentSettingsProvider,
-  { id, label, description, defaultReasoningEffort, reasoningEfforts }: TerminalAgentModelOption,
+  model: Pick<
+    AgentCatalogModel,
+    "id" | "label" | "description" | "defaultReasoningEffort" | "reasoningEfforts" | "effortBinding"
+  >,
 ): TerminalAgentModelOption {
-  if (provider === "agy") {
-    // The interactive /model command accepts a variant ID, including its effort.
+  const { id, label, description, defaultReasoningEffort, reasoningEfforts, effortBinding } = model;
+  if (effortBinding === "baked_in_model_id") {
+    const effort = defaultReasoningEffort ?? "default";
+    return { id, label, description, defaultReasoningEffort: effort, reasoningEfforts: [effort] };
+  }
+  if (provider === "agy" && !effortBinding) {
+    // Backward compatibility with cached catalogs persisted before effortBinding existed.
     const effort = /-(low|medium|high|xhigh|max)$/i.exec(id)?.[1]?.toLowerCase() ?? "default";
     return { id, label, description, defaultReasoningEffort: effort, reasoningEfforts: [effort] };
   }

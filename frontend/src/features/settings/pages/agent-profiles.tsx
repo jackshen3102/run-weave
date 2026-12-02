@@ -21,6 +21,7 @@ import {
   toConfiguredAgentProfile,
   validateAgentProfileDraft,
 } from "../../agent-profiles/mutations";
+import { useAgentProviders } from "../../agent-providers/use-agent-providers";
 import { useSettingsDraft } from "../edit-session";
 import { useSettingsTarget } from "../target-context";
 import {
@@ -93,6 +94,7 @@ export default function AgentProfilesSettingsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { apiBase, auth } = target;
   const token = auth.token;
+  const { data: providersSnapshot } = useAgentProviders(apiBase, token);
 
   const [configStatus, setConfigStatus] = useState<PublicConfigurationStatus | null>(null);
   const [profiles, setProfiles] = useState<ResolvedAgentProfile[]>([]);
@@ -291,6 +293,7 @@ export default function AgentProfilesSettingsPage() {
       candidate,
       new Set(profiles.map((item) => item.id)),
       drawerDraft.originalId,
+      providersSnapshot,
     );
     if (validationError) {
       setDrawerError(validationError);
@@ -454,6 +457,7 @@ export default function AgentProfilesSettingsPage() {
         draft={drawerDraft}
         profiles={profiles}
         catalogs={catalogs}
+        providersSnapshot={providersSnapshot}
         catalogLoading={catalogLoading}
         saving={saving}
         diskError={Boolean(configStatus?.diskError)}

@@ -148,6 +148,7 @@ export async function startAppServer(prepareRuntime?: () => void): Promise<void>
     codexThreadDetailReader: codexAppServerClient,
     codexQuota: new CodexQuotaService(codexAppServerClient),
     agyQuota: new AgyQuotaService(),
+    agyConversationReader,
     threadPreviews,
     conversations,
     claudeConversationReader,

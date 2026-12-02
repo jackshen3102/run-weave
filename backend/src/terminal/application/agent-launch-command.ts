@@ -1,4 +1,8 @@
 import { resolveAgyAuthMode } from "@runweave/config-node/agy";
+import {
+  AGENT_PROVIDER_MANIFESTS,
+  normalizeAgentProviderId,
+} from "@runweave/shared/agent-providers";
 import type {
   PrepareTerminalAgentRequest,
   TerminalAgentPreparationFailureDetails,
@@ -37,11 +41,16 @@ export function buildAgentLaunchCommand(
     request.agent === "codex"
       ? withCodexSkipUpdateOnStartupArgs(requestedArgs)
       : requestedArgs;
+  const canonicalProvider = normalizeAgentProviderId(request.agent);
+  const promptArgSpec = canonicalProvider
+    ? AGENT_PROVIDER_MANIFESTS[canonicalProvider].terminalInteraction
+        .initialPromptArg
+    : { kind: "positional" as const };
   const initialPromptArg =
     skipInitialPrompt || !request.prompt.trim()
       ? null
-      : request.agent === "agy"
-        ? `-i ${shellQuote(request.prompt)}`
+      : promptArgSpec.kind === "flag"
+        ? `${promptArgSpec.value} ${shellQuote(request.prompt)}`
         : shellQuote(request.prompt);
   const hasCustomCommandLine = Boolean(request.commandLine?.trim());
   const invocation = hasCustomCommandLine

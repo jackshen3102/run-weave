@@ -14,6 +14,7 @@ import type { ExperienceService } from "../experience/service";
 import type { TerminalSessionManager } from "../terminal/manager/manager";
 import type { ResourceScope } from "./resource-scope";
 import { AgentToolchainService } from "../agent-toolchain/service";
+import type { AgentProviderRegistry } from "../agent-providers";
 import { HookDiagnosticService } from "../terminal/hook-diagnostics/service";
 import { KnowledgeInboxLiveCheckService } from "../knowledge-inbox/live-check";
 
@@ -26,6 +27,7 @@ export function createKnowledgeInboxRuntime(
     activityQueryService: ActivityQueryService;
     experienceService: ExperienceService;
     terminalSessionManager: TerminalSessionManager;
+    agentProviderRegistry?: AgentProviderRegistry;
   },
 ): {
   knowledgeInboxService: KnowledgeInboxService;
@@ -35,6 +37,7 @@ export function createKnowledgeInboxRuntime(
   const hookDiagnostics = new HookDiagnosticService();
   const agentToolchain = new AgentToolchainService(
     dependencies.evolutionService.repositories,
+    dependencies.agentProviderRegistry,
   );
   resources.defer("agent-toolchain", () => agentToolchain.dispose());
   const storage = resolveExperienceStorage();

@@ -10,12 +10,15 @@ final class TerminalAgentSettingsModel: ObservableObject {
   @Published private(set) var selectedModelID: String?
   @Published private(set) var saving = false
   @Published private(set) var error: String?
+  private var providersCatalog: AgentProvidersCatalog = .fallback
 
   init(initial: TerminalAgentSettingsResponse? = nil) {
     self.response = initial
   }
 
-  var commitsModelOnSelection: Bool { response?.settings.provider == "agy" }
+  var commitsModelOnSelection: Bool {
+    providersCatalog.commitsModelOnSelection(for: response?.settings.provider)
+  }
 
   var summary: String? {
     guard let response else { return nil }
@@ -37,6 +40,7 @@ final class TerminalAgentSettingsModel: ObservableObject {
   }
 
   func refresh(session: AppSession, terminalID: String) async {
+    providersCatalog = session.agentProviders
     guard session.api != nil, session.terminal?.id == terminalID else { return }
     if response == nil, !saving,
       let cached = session.agentSettingsCache.cached(session: session, terminalID: terminalID) {

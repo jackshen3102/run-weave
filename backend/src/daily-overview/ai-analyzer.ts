@@ -7,7 +7,11 @@ import type {
   DailyAiAnalysisSnapshot,
   TriggerDailyAiAnalysisRequest,
 } from "@runweave/shared/daily-overview";
-import { CodexEvolutionProvider } from "../evolution/providers/codex";
+import type { AgentProviderId } from "@runweave/shared/agent-providers";
+import {
+  createDefaultAgentProviderRegistry,
+  HeadlessExecutionService,
+} from "../agent-providers";
 import type { EvolutionProviderAdapter } from "../evolution/providers/types";
 import { logger } from "../logging/index";
 import type { QualityLatencyWindowComparisonItem } from "../quality-workflow/store";
@@ -121,7 +125,8 @@ export class DailyAiAnalysisService {
     private readonly collectBaseline: (
       suijiDailyDigest?: TriggerDailyAiAnalysisRequest["suijiDailyDigest"],
     ) => Promise<DailyAiBaselineInput>,
-    private readonly provider: EvolutionProviderAdapter = new CodexEvolutionProvider(),
+    private readonly provider?: EvolutionProviderAdapter,
+    private readonly providerId: AgentProviderId = "codex",
   ) {
     this.stateFile = path.join(directory, "ai-analysis.json");
     this.tmpRoot = path.join(directory, "tmp");
@@ -231,16 +236,45 @@ export class DailyAiAnalysisService {
         JSON.stringify(baseline),
       ].join("\n");
 
-      const result = await this.provider.run({
-        workingDirectory: runDir,
-        outputSchemaPath: schemaPath,
-        maxWallTimeMs: AI_ANALYSIS_TIMEOUT_MS,
-        maxOutputBytes: AI_MAX_OUTPUT_BYTES,
-        signal: timeoutSignal,
-        prompt,
-      });
+      let rawOutput: unknown;
+      if (this.provider) {
+        const result = await this.provider.run({
+          workingDirectory: runDir,
+          outputSchemaPath: schemaPath,
+          maxWallTimeMs: AI_ANALYSIS_TIMEOUT_MS,
+          maxOutputBytes: AI_MAX_OUTPUT_BYTES,
+          signal: timeoutSignal,
+          prompt,
+        });
+        rawOutput = result.output;
+      } else {
+        const registry = createDefaultAgentProviderRegistry();
+        try {
+          const headless = new HeadlessExecutionService(registry);
+          const result = await headless.run({
+            provider: this.providerId,
+            workingDirectory: runDir,
+            sandboxPolicy: "read_only",
+            outputSchema: { schemaPath, mode: "native" },
+            isolation: {
+              ephemeral: true,
+              ignoreUserConfig: true,
+              ignoreRules: true,
+            },
+            limits: {
+              maxWallTimeMs: AI_ANALYSIS_TIMEOUT_MS,
+              maxOutputBytes: AI_MAX_OUTPUT_BYTES,
+            },
+            signal: timeoutSignal,
+            prompt,
+          });
+          rawOutput = result.output;
+        } finally {
+          await registry.dispose().catch(() => undefined);
+        }
+      }
 
-      const parsed = dailyAiModelOutputSchema.parse(result.output);
+      const parsed = dailyAiModelOutputSchema.parse(rawOutput);
       const next: DailyAiAnalysisSnapshot = {
         status: "ready",
         generatedAt: new Date().toISOString(),

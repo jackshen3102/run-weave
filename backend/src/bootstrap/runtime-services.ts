@@ -28,6 +28,7 @@ import { resolveTmuxShutdownPolicy } from "./tmux-shutdown-policy";
 import { MobileLoginService } from "../auth/mobile-login";
 import path from "node:path";
 import { createExperienceLearning } from "../experience/bootstrap";
+import { createDefaultAgentProviderRegistry } from "../agent-providers";
 import { AgentModelCatalogStore } from "../agent-model-catalog/store";
 import { AgentModelCatalogService } from "../agent-model-catalog/service";
 import { AgentCapabilitiesService } from "../agent-capabilities/service";
@@ -147,10 +148,19 @@ async function assembleRuntimeServices(
     terminalQuickInputStore.dispose(),
   );
   await terminalQuickInputStore.initialize();
+  const agentProviderRegistry = createDefaultAgentProviderRegistry(
+    process.env,
+    { ownsProcessSingletons: true },
+  );
+  resources.defer("agent-provider-registry", () => agentProviderRegistry.dispose());
   const agentModelCatalogStore = new AgentModelCatalogStore(storagePaths.agentModelCatalogStoreFile);
   resources.defer("agent-model-catalog", () => agentModelCatalogStore.dispose());
   await agentModelCatalogStore.initialize();
-  const agentModelCatalogService = new AgentModelCatalogService(agentModelCatalogStore, process.env);
+  const agentModelCatalogService = new AgentModelCatalogService(
+    agentModelCatalogStore,
+    process.env,
+    agentProviderRegistry,
+  );
   resources.defer("agent-model-catalog-service", () => agentModelCatalogService.dispose());
   agentModelCatalogService.startBackgroundRefresh();
   const terminalQuickInputService = new TerminalQuickInputService(
@@ -335,6 +345,7 @@ async function assembleRuntimeServices(
   const { knowledgeInboxService, hookDiagnostics, agentToolchain } = createKnowledgeInboxRuntime(resources, {
     evolutionService, evolutionAnalysisStore, evolutionFoundationStore,
     activityQueryService, experienceService, terminalSessionManager,
+    agentProviderRegistry,
   });
   const raceService = new RaceService({
     terminalSessionManager,
@@ -466,8 +477,19 @@ async function assembleRuntimeServices(
     ),
   );
   resources.defer("local-browser", () => localBrowserService.dispose());
-  const agentCapabilitiesService = new AgentCapabilitiesService(() => scheduledTasks.service.capabilities());
+  const agentCapabilitiesService = new AgentCapabilitiesService(
+    () => scheduledTasks.service.capabilities(),
+    process.env,
+    agentProviderRegistry,
+  );
   resources.defer("agent-capabilities", () => agentCapabilitiesService.dispose());
+  resources.defer(
+    "agent-provider-config-invalidation",
+    configuration().register("agents.agy", () => {
+      agentProviderRegistry.invalidate("agy");
+      agentCapabilitiesService.invalidate();
+    }),
+  );
   const screenRecording = new ScreenRecordingService();
   resources.defer("screen-recording", () => screenRecording.dispose());
   const screenRecordingAnalysis = new ScreenRecordingAnalysisRuntime(workHistoryService);
@@ -527,6 +549,7 @@ async function assembleRuntimeServices(
     terminalQuickInputStore,
     terminalQuickInputService,
     terminalStateService,
+    agentProviderRegistry,
     agentModelCatalogStore,
     agentModelCatalogService,
     agentCapabilitiesService,

@@ -1,4 +1,9 @@
-export type AgentModelProvider = "codex" | "traex" | "agy";
+import type {
+  AgentEffortBinding,
+  AgentProviderId,
+} from "./agent-providers";
+
+export type AgentModelProvider = AgentProviderId;
 
 export interface AgentCatalogModel {
   id: string;
@@ -7,6 +12,7 @@ export interface AgentCatalogModel {
   contextWindow: number | null;
   defaultReasoningEffort: string | null;
   reasoningEfforts: string[];
+  effortBinding?: AgentEffortBinding;
   supportsFast: boolean;
   supportsMax: boolean;
 }
@@ -23,13 +29,14 @@ export interface AgentProviderCatalog {
   errorCode: "cli_missing" | "catalog_unavailable" | null;
   authMode?: "inherit" | "keychain" | "ssh-token" | null;
   effectiveAuthSource?: "keychain" | "ssh-token" | null;
+  providerMeta?: Record<string, string | null>;
 }
 
 export interface AgentModelCatalogsResponse {
-  catalogs: Record<AgentModelProvider, AgentProviderCatalog>;
+  catalogs: Partial<Record<AgentModelProvider, AgentProviderCatalog>>;
 }
 
-export type AgentCliId = "agy" | "codex" | "claude" | "pi" | "traex";
+export type AgentCliId = AgentProviderId;
 
 export type AgentCliPackageManager = "npm" | "pnpm" | "homebrew" | "unknown";
 

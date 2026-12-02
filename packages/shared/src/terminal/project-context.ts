@@ -1,3 +1,4 @@
+import type { AgentProviderId } from "../agent-providers";
 import type { AppHomeBranchStatus } from "./runtime/session";
 
 const CHILD_PROJECT_ID_PREFIX = "wt";
@@ -265,7 +266,7 @@ export interface RecycleWorktreeRequest {
   closeIdleTerminals?: boolean;
   runSetup?: boolean;
   approvedSetupRevision?: string;
-  launchAgent?: "none" | "codex" | "claude" | "pi" | "traex" | "agy";
+  launchAgent?: "none" | AgentProviderId;
   launchProfileId?: string;
 }
 
@@ -319,7 +320,7 @@ export interface CreateWorktreeContextRequest {
   checkoutExistingBranch?: boolean;
   runSetup?: boolean;
   approvedSetupRevision?: string;
-  launchAgent?: "none" | "codex" | "claude" | "pi" | "traex" | "agy";
+  launchAgent?: "none" | AgentProviderId;
   launchProfileId?: string;
 }
 

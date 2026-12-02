@@ -86,12 +86,7 @@ extension AppSession {
       ["agent_starting", "agent_idle", "agent_running"].contains($0.state) ? $0.agent : nil
     }
     let agent = Self.executableBasename(command) ?? (command == nil ? stateAgent : nil)
-    switch agent {
-    case "codex", "trae", "traex", "traecli": return .tab
-    case "pi": return .altEnter
-    case "agy": return .altM
-    default: return nil
-    }
+    return agentProviders.queueSubmitKey(for: agent)
   }
 
   @discardableResult

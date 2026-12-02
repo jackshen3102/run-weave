@@ -1,3 +1,7 @@
+import {
+  listAllAgentCommandNames,
+  type AgentProviderId,
+} from "@runweave/shared/agent-providers";
 import { PiSessionReader } from "../pi/session-reader.js";
 import { isNewerPiContext, type PiAgentContext } from "@runweave/shared/terminal/pi-agent";
 import type {
@@ -15,13 +19,16 @@ const DEFAULT_START_DELAY_MS = 10_000;
 const DEFAULT_INTERVAL_MS = 30_000;
 const ACTIVE_WINDOW_MS = 3 * 60 * 60 * 1000;
 const MAX_CANDIDATE_THREADS = 100;
-const RECONCILED_AGENTS = new Set<AppServerAgentKind>([
+const RECONCILED_PROVIDER_IDS: readonly AgentProviderId[] = [
   "codex",
-  "trae",
-  "traecli",
   "traex",
   "pi",
-]);
+];
+const RECONCILED_AGENTS = new Set<AppServerAgentKind>(
+  RECONCILED_PROVIDER_IDS.flatMap(
+    (id) => listAllAgentCommandNames(id) as AppServerAgentKind[],
+  ),
+);
 
 interface ObservedThreadState {
   pi?: PiAgentContext;

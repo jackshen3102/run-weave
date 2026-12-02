@@ -2,6 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemoizedFn } from "ahooks";
 import type { AgentModelCatalogsResponse } from "@runweave/shared/agent-model-catalog";
+import {
+  AGENT_PROVIDER_MANIFEST_LIST,
+  AGENT_PROVIDER_MANIFESTS,
+  isAgentProviderId,
+} from "@runweave/shared/agent-providers";
 import type {
   AgentProfileProvider,
   ConfiguredAgentProfile,
@@ -21,13 +26,13 @@ import {
   saveAgentProfilesConfiguration,
   toConfiguredAgentProfile,
 } from "../../../features/agent-profiles/mutations";
+import { useAgentProviders } from "../../../features/agent-providers/use-agent-providers";
 import { useSettingsNavigation } from "../../../features/settings/navigation";
 import { listAgentProfiles } from "../../../services/agent-profiles";
 
-const QUICK_FALLBACK_EFFORTS: Record<AgentProfileProvider, string[]> = {
-  agy: ["low", "medium", "high", "xhigh", "max"],
-  codex: ["low", "medium", "high", "xhigh"],
-};
+const FALLBACK_TERMINAL_LAUNCH_PROVIDERS = AGENT_PROVIDER_MANIFEST_LIST.filter(
+  (manifest) => manifest.terminalLaunchEligible,
+);
 
 export function formatSlotPrSummary(
   slot: RecyclableWorktreeSlot,
@@ -107,8 +112,20 @@ export function WorktreeLaunchSelect({
 }) {
   const queryClient = useQueryClient();
   const openSettings = useSettingsNavigation();
+  const { data: providersSnapshot } = useAgentProviders(apiBase, token);
+  const terminalLaunchProviders = providersSnapshot?.providers.length
+    ? providersSnapshot.providers
+        .map((entry) => entry.manifest)
+        .filter((manifest) => manifest.terminalLaunchEligible)
+    : FALLBACK_TERMINAL_LAUNCH_PROVIDERS;
+  const selectedProviderManifest = isAgentProviderId(value)
+    ? (providersSnapshot?.providers.find((entry) => entry.manifest.id === value)
+        ?.manifest ?? AGENT_PROVIDER_MANIFESTS[value])
+    : null;
   const editableProvider: AgentProfileProvider | null =
-    value === "agy" || value === "codex" ? value : null;
+    isAgentProviderId(value) && selectedProviderManifest?.profileEligible
+      ? (value as AgentProfileProvider)
+      : null;
 
   const [catalogs, setCatalogs] = useState<AgentModelCatalogsResponse | null>(
     () => (apiBase ? getCachedAgentModelCatalogs(apiBase) : null),
@@ -163,7 +180,7 @@ export function WorktreeLaunchSelect({
   const efforts = editableProvider
     ? selectedModelMeta?.reasoningEfforts.length
       ? selectedModelMeta.reasoningEfforts
-      : QUICK_FALLBACK_EFFORTS[editableProvider]
+      : [...AGENT_PROVIDER_MANIFESTS[editableProvider].terminalInteraction.fallbackEfforts]
     : [];
 
   const invalidateAgentProfiles = useMemoizedFn(async () => {
@@ -307,9 +324,9 @@ export function WorktreeLaunchSelect({
               </optgroup>
             ) : null}
             <optgroup label="内置 CLI">
-              {["codex", "claude", "pi", "traex", "agy"].map((agent) => (
-                <option key={agent} value={agent}>
-                  {agent}
+              {terminalLaunchProviders.map((manifest) => (
+                <option key={manifest.id} value={manifest.id}>
+                  {manifest.id}
                 </option>
               ))}
             </optgroup>
