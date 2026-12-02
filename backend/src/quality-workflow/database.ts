@@ -199,6 +199,19 @@ export class QualityDatabase {
     for (const row of rows) result[row.terminalSessionId] = row.projectId ?? null;
     return result;
   }
+  recordKnownTerminals(entries: { terminalSessionId: string; projectId: string | null }[]) {
+    const valid = entries.filter(entry => Boolean(entry.terminalSessionId));
+    if (!valid.length) return;
+    const updatedAt = new Date().toISOString();
+    this.db.transaction(() => {
+      const state = this.state();
+      const reserve = valid.reduce((bytes, entry) => bytes + entry.terminalSessionId.length + (entry.projectId?.length ?? 0) + updatedAt.length, 0);
+      if (!this.prune(state, reserve)) return;
+      const upsert = this.db.prepare("INSERT INTO known_terminals(terminalSessionId, projectId, updatedAt) VALUES(?,?,?) ON CONFLICT(terminalSessionId) DO UPDATE SET projectId=excluded.projectId, updatedAt=excluded.updatedAt");
+      for (const entry of valid) upsert.run(entry.terminalSessionId, entry.projectId ?? null, updatedAt);
+      this.save(state);
+    })();
+  }
   private cursor(state: State, after: number, upper = 0) { return Buffer.from(JSON.stringify({ epoch: state.epoch, after, upper })).toString("base64url"); }
   private parseCursor(state: State, cursor?: string, allowPruned = false) {
     if (!cursor) return { after: 0, upper: 0 };

@@ -1,13 +1,14 @@
 import { open, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import type { QualityBatch, QualityEvent } from "@runweave/shared/quality-workflow";
+import { QUALITY_LIMITS, type QualityBatch, type QualityEvent } from "@runweave/shared/quality-workflow";
 import type { QualityStore } from "./store";
 /** Reads only the configured host's backend log directory. Never opens device exports. */
 export class QualityLogReader {
   constructor(private store: QualityStore, private backendId: string, private directory: string, private projectForTerminal: (id: string) => string | null | undefined, private kind: "backend" | "desktop" = "backend") {}
   async poll(): Promise<void> {
     const offsets = await this.store.offsets();
+    const retentionCutoffMs = Date.now() - QUALITY_LIMITS.retentionDays * 86_400_000;
     let files: string[];
     try { files = (await readdir(this.directory)).filter(f => this.kind === "backend" ? /^backend-.*\.jsonl$/.test(f) : /^events\.jsonl(?:\.1)?$/.test(f)).sort(); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; files = []; }
@@ -18,8 +19,10 @@ export class QualityLogReader {
       if (!info.isFile()) continue;
       const baseIdentity = `${info.dev}-${info.ino}-${info.birthtimeMs}`;
       const key = prefix + createHash("sha256").update(baseIdentity).digest("hex");
-      observed.add(key);
       const previous = offsets[key];
+      // Skip untracked historical rolling files already outside the retention window.
+      if (!previous && info.mtimeMs < retentionCutoffMs) continue;
+      observed.add(key);
       let identity = previous?.identity.startsWith(baseIdentity) ? previous.identity : baseIdentity;
       let offset = previous?.identity === identity ? previous.offset : 0;
       let gap: string | undefined = previous && previous.identity !== identity ? "log_rotated" : undefined;
@@ -42,7 +45,7 @@ export class QualityLogReader {
           consumed = end + 1;
           try {
             const raw = JSON.parse(bytes.subarray(start, end).toString("utf8"));
-            const event = fromLog(raw, seq, `${streamId}-${offset + start}`, this.kind);
+            const event = fromLog(raw, seq, `${streamId}-${offset + start}`, this.kind, retentionCutoffMs);
             if (event) {
               if (event.terminalSessionId) projects[event.terminalSessionId] = this.projectForTerminal(event.terminalSessionId) ?? null;
               events.push(event); seq++;
@@ -64,15 +67,18 @@ export class QualityLogReader {
     }
   }
 }
-function fromLog(raw: Record<string, unknown>, seq: number, position: string, kind: "backend" | "desktop"): QualityEvent | null {
+function fromLog(raw: Record<string, unknown>, seq: number, position: string, kind: "backend" | "desktop", retentionCutoffMs: number): QualityEvent | null {
   if (!raw || typeof raw !== "object" || typeof raw.event !== "string" || !/^[a-zA-Z0-9._-]{1,64}$/.test(raw.event)) return null;
   if (kind === "desktop" && !["main.stalled", "renderer.unresponsive", "renderer.probeFailed", "renderer.gone", "observer.gap"].includes(raw.event)) return null;
   const correlated = kind === "backend" && raw.event.startsWith("terminal.input.") && typeof raw.operationId === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(raw.operationId);
   if (kind === "backend" && !correlated && raw.level !== "error" && raw.level !== "warn") return null;
   if (raw.event.startsWith("quality.")) return null;
+  const rawTimestamp = raw.timestamp ?? raw.at;
+  const parsedMs = typeof rawTimestamp === "string" ? Date.parse(rawTimestamp) : Number.NaN;
+  if (Number.isFinite(parsedMs) && parsedMs < retentionCutoffMs) return null;
   const identifier = (v: unknown) => typeof v === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(v) ? v : undefined;
   const terminalSessionId = identifier(raw.terminalSessionId);
-  return { seq, at: typeof (raw.timestamp ?? raw.at) === "string" && Number.isFinite(Date.parse((raw.timestamp ?? raw.at) as string)) ? new Date((raw.timestamp ?? raw.at) as string).toISOString() : new Date().toISOString(),
+  return { seq, at: Number.isFinite(parsedMs) ? new Date(parsedMs).toISOString() : new Date().toISOString(),
     action: correlated ? "terminal_send" : kind === "backend" ? "backend_incident" : "desktop_incident", stage: raw.event === "terminal.input.accepted" ? "confirmed" : raw.event === "terminal.input.requested" ? "request_started" : "failed",
     operationId: correlated ? raw.operationId as string : createHash("sha256").update(position).digest("hex"),
     launchId: identifier(raw.launchId) ?? "log-source", elapsedMs: typeof raw.durationMs === "number" && Number.isSafeInteger(raw.durationMs) && raw.durationMs >= 0 ? raw.durationMs : 0,

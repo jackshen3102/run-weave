@@ -9,7 +9,7 @@ import type {
   TmuxTarget,
   TmuxPaneTarget,
 } from "./types";
-import { TmuxRebuildLimitError } from "./types";
+import { TMUX_PROMPT_READY_OPTION, TmuxRebuildLimitError } from "./types";
 import { recordTerminalRebuildAttempt, TerminalRebuildLimitError } from "../runtime/recovery-policy";
 import {
   INHERITED_OUTER_AGENT_ENV_KEYS,
@@ -168,6 +168,7 @@ export class TmuxSessionService extends TmuxProcess {
     beforeCommandLaunch?: () => Promise<void>,
   ): Promise<TmuxLaunchCommand & { fallbackReason?: string }> {
     const fallback = this.shellFallback(launchCommand);
+    const shellIntegration = this.prepareShellIntegration(launchCommand);
     await this.runTmux(
       [
         ...TMUX_SANITIZE_ENV_ARGS,
@@ -177,7 +178,7 @@ export class TmuxSessionService extends TmuxProcess {
         "-d",
         "-s",
         target.sessionName,
-        ...this.buildShellIntegrationEnvArgs(launchCommand),
+        ...shellIntegration.envArgs,
         ...this.buildLaunchEnvArgs(launchCommand.env),
         ...this.buildExtraEnvArgs(),
         "-c",
@@ -185,6 +186,9 @@ export class TmuxSessionService extends TmuxProcess {
         // A bounded staging process keeps the pane alive while its startup
         // retention is installed; no user shell or queued input runs here.
         ...(fallback || beforeCommandLaunch ? ["/bin/sleep", "30"] : [formatShellCommand(launchCommand)]),
+        ...(!fallback && !beforeCommandLaunch && shellIntegration.signalsPromptReady
+          ? [";", "set-option", "-p", "-q", "-o", "-t", target.sessionName, TMUX_PROMPT_READY_OPTION, "pending"]
+          : []),
       ],
       target,
     );
@@ -192,7 +196,12 @@ export class TmuxSessionService extends TmuxProcess {
       if (!fallback) {
         if (beforeCommandLaunch) {
           await beforeCommandLaunch();
-          await this.runTmux(["respawn-pane", "-k", "-t", target.sessionName, "-c", cwd, formatShellCommand(launchCommand)], target);
+          await this.runTmux([
+            ...(shellIntegration.signalsPromptReady
+              ? ["set-option", "-p", "-q", "-t", target.sessionName, TMUX_PROMPT_READY_OPTION, "pending", ";"]
+              : ["set-option", "-p", "-q", "-u", "-t", target.sessionName, TMUX_PROMPT_READY_OPTION, ";"]),
+            "respawn-pane", "-k", "-t", target.sessionName, "-c", cwd, formatShellCommand(launchCommand),
+          ], target);
         }
         return launchCommand;
       }

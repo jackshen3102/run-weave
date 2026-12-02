@@ -10,6 +10,13 @@ import { readLearningFacts, type LearningFact } from "./learning-source";
 import { runRepositorySleepRevalidation } from "./revalidation";
 import type { ExperienceStorage } from "./storage";
 
+function isGitRepositoryRequiredError(error: unknown): boolean {
+  return (
+    error instanceof ExperienceError &&
+    error.message === "experience_git_repository_required"
+  );
+}
+
 export class ExperienceLearningRuntime {
   private timer: NodeJS.Timeout | null = null;
   private running: Promise<void> | null = null;
@@ -50,10 +57,7 @@ export class ExperienceLearningRuntime {
     try {
       scope = await this.service.scope(p.cwd);
     } catch (error) {
-      if (
-        error instanceof ExperienceError &&
-        error.message === "experience_git_repository_required"
-      ) {
+      if (isGitRepositoryRequiredError(error)) {
         return;
       }
       throw error;
@@ -179,6 +183,9 @@ export class ExperienceLearningRuntime {
       this.queue.clearCheckpoints(job);
       this.queue.update(job, result);
     } catch (error) {
+      if (isGitRepositoryRequiredError(error)) {
+        this.knownWorktrees.delete(job.cwd);
+      }
       this.queue.update(job, {
         status:
           this.stopping || error instanceof LearningDeferred
@@ -215,6 +222,10 @@ export class ExperienceLearningRuntime {
         maxBatch: 2,
       });
     } catch (error) {
+      if (isGitRepositoryRequiredError(error)) {
+        this.knownWorktrees.delete(target);
+        return;
+      }
       if (!this.stopping) this.onError(error);
     } finally {
       this.abort = null;

@@ -1,4 +1,5 @@
 import { resolveTerminalFallbackLaunchConfig, type TerminalLaunchConfig } from "../runtime/default-shell";
+import { terminalShellName } from "@runweave/shared/terminal/shell";
 import { configuration, settingText } from "@runweave/config-node";
 import { constants } from "node:fs";
 import { access, mkdir, writeFile } from "node:fs/promises";
@@ -9,7 +10,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { sanitizeTerminalProcessEnv } from "../runtime/env";
 import { applyShellIntegration, isShellIntegrationLaunch } from "../runtime/shell-integration";
-import { TmuxShellStartupError } from "./types";
+import { TMUX_PROMPT_READY_OPTION, TmuxShellStartupError } from "./types";
 import type {
   TmuxAvailability,
   TmuxExecFile,
@@ -152,22 +153,45 @@ export abstract class TmuxProcess {
     return ["-S", socketPath, "-f", this.configPath];
   }
 
-  protected buildShellIntegrationEnvArgs(
+  protected prepareShellIntegration(
     launchCommand: TmuxLaunchCommand,
-  ): string[] {
+  ): { envArgs: string[]; signalsPromptReady: boolean } {
     if (!isShellIntegrationLaunch(launchCommand)) {
-      return [];
+      return { envArgs: [], signalsPromptReady: false };
     }
     const integratedEnv = applyShellIntegration(launchCommand.command, {
       ...this.env,
     });
-    return SHELL_INTEGRATION_ENV_KEYS.flatMap((key) => {
+    const shellName = terminalShellName(launchCommand.command);
+    const hasShellIntegration =
+      (shellName === "zsh" && Boolean(integratedEnv.ZDOTDIR?.includes("runweave-zsh-"))) ||
+      (shellName === "bash" && Boolean(integratedEnv.PROMPT_COMMAND?.includes("_runweave_precmd")));
+    // Only mark @runweave_prompt_ready=pending when Runweave controls post-rc
+    // precmd registration; bash PROMPT_COMMAND can be overwritten by ~/.bashrc,
+    // and zsh flags like -f/--no-rcs skip .zshrc entirely.
+    const signalsPromptReady =
+      hasShellIntegration &&
+      shellName === "zsh" &&
+      launchCommand.args.every(
+        (arg) => /^-[il]+$/.test(arg) || arg === "--login" || arg === "--interactive",
+      );
+    const envArgs = SHELL_INTEGRATION_ENV_KEYS.flatMap((key) => {
       const value = integratedEnv[key];
       if (value === undefined || value === this.env[key]) {
         return [];
       }
       return ["-e", `${key}=${value}`];
     });
+    if (hasShellIntegration && !launchCommand.env?.RUNWEAVE_RUNTIME_TMUX_BINARY) {
+      envArgs.push("-e", `RUNWEAVE_RUNTIME_TMUX_BINARY=${this.binary}`);
+    }
+    return { envArgs, signalsPromptReady };
+  }
+
+  protected buildShellIntegrationEnvArgs(
+    launchCommand: TmuxLaunchCommand,
+  ): string[] {
+    return this.prepareShellIntegration(launchCommand).envArgs;
   }
 
   protected buildLaunchEnvArgs(
@@ -227,11 +251,17 @@ export abstract class TmuxProcess {
     target: TmuxTarget & { paneId: string }, cwd: string, launch: TmuxLaunchCommand,
     fallback: TerminalLaunchConfig,
   ): Promise<TmuxLaunchCommand & { fallbackReason?: string }> {
-    const spawn = (next: TmuxLaunchCommand, message?: string) => this.runTmux([
-      "respawn-pane", "-k", "-t", target.paneId, "-c", cwd,
-      ...this.buildShellIntegrationEnvArgs(next), ...this.buildLaunchEnvArgs(next.env),
-      message ? `printf '%s\\r\\n' ${shellQuote(message)}; exec ${formatShellCommand(next)}` : formatShellCommand(next),
-    ], target);
+    const spawn = (next: TmuxLaunchCommand, message?: string) => {
+      const shellIntegration = this.prepareShellIntegration(next);
+      return this.runTmux([
+        ...(shellIntegration.signalsPromptReady
+          ? ["set-option", "-p", "-q", "-t", target.paneId, TMUX_PROMPT_READY_OPTION, "pending", ";"]
+          : ["set-option", "-p", "-q", "-u", "-t", target.paneId, TMUX_PROMPT_READY_OPTION, ";"]),
+        "respawn-pane", "-k", "-t", target.paneId, "-c", cwd,
+        ...shellIntegration.envArgs, ...this.buildLaunchEnvArgs(next.env),
+        message ? `printf '%s\\r\\n' ${shellQuote(message)}; exec ${formatShellCommand(next)}` : formatShellCommand(next),
+      ], target);
+    };
     const wait = async (): Promise<number | null> => {
       const deadline = Date.now() + 1000;
       do {

@@ -9,6 +9,7 @@ import type { AgentProfileProvider } from "@runweave/shared/agent-profiles";
 import type { AgentProviderId } from "@runweave/shared/agent-providers";
 import { z } from "zod";
 import { DEFAULT_BACKEND_AGENT_PROVIDERS } from "../../agent-providers";
+import { resolveAgyExecutable } from "../../agent-providers/providers/agy/cli-runtime";
 import { resolveProviderBinary } from "../../evolution/providers/launch";
 import { resolveTerminalExecutable } from "../runtime/default-shell";
 import { resolveExecutableFromPath } from "../tmux/internals";
@@ -150,7 +151,7 @@ export async function prepareAgyControlledLaunch(input: {
   const resolved =
     process.platform === "win32"
       ? resolveTerminalExecutable(agyConfig.binary)
-      : resolveExecutableFromPath(agyConfig.binary, agyEnv);
+      : await resolveAgyExecutable(agyConfig.binary, agyEnv);
   if (
     !resolved ||
     !/[\\/]/.test(resolved) ||
@@ -159,7 +160,7 @@ export async function prepareAgyControlledLaunch(input: {
     throw new CodeReviewError(
       503,
       "reviewer_hooks_unavailable",
-      "无法解析 AGY 可执行文件，未启动交互进程",
+      `无法解析 AGY 可执行文件（${agyConfig.binary}），请检查 agents.agy.binary 或 Backend 的 PATH`,
     );
   }
   await assertManagedAgyHooksReady(agyConfig.globalCustomizationsDirectory);

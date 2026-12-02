@@ -19,6 +19,7 @@ port.on("message", ({ id, command }: { id: number; command: QualityCommand }) =>
       case "latencyWindowComparison": result = database.latencyWindowComparison(command.recentSinceIso, command.baselineSinceIso); break;
       case "eventsByIds": result = database.eventsByIds(command.ids); break;
       case "resolveKnownTerminals": result = database.resolveKnownTerminals(command.ids); break;
+      case "recordKnownTerminals": database.recordKnownTerminals(command.entries); result = true; break;
       case "commit": result = database.commit(command.request); break;
       case "offsets": result = database.offsets(); break;
       case "close": database.close(); result = true; break;

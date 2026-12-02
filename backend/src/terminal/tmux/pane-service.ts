@@ -13,17 +13,14 @@ import {
   TMUX_AGENT_PREPARE_EXIT_OPTION,
   TMUX_FALLBACK_CWD_OPTION,
   TMUX_MISSING_CWD_OPTION,
+  TMUX_PROMPT_READY_OPTION,
 } from "./types";
 import { TmuxSessionService } from "./session-service";
-import { waitForZshPrompt } from "./zsh-prompt-readiness";
+import { waitForTmuxPaneReady, waitForZshPrompt } from "./zsh-prompt-readiness";
 import { resolveTmuxOutputWriter } from "./output-transport";
 import {
   CaptureHistoryLines,
-  InteractivePaneReadyMinWaitMs,
-  InteractivePaneReadyStableMs,
-  InteractivePaneReadyTimeoutMs,
   TMUX_METADATA_FIELD_SEPARATOR,
-  delay,
   delayAfterTmuxKey,
   describeTmuxInputChunk,
   formatShellCommand,
@@ -116,6 +113,7 @@ export class TmuxPaneService extends TmuxSessionService {
   ): Promise<TmuxPaneTarget & { launch?: { command: string; args: string[] } }> {
     const launch = params.command ? { command: params.command, args: params.args ?? [], env: params.env } : undefined;
     const fallback = launch ? this.shellFallback(launch) : null;
+    const shellIntegration = launch ? this.prepareShellIntegration(launch) : { envArgs: [], signalsPromptReady: false };
     const result = await this.runTmux(
       [
         "split-window",
@@ -124,7 +122,7 @@ export class TmuxPaneService extends TmuxSessionService {
         "-P",
         "-F",
         "#{pane_id}",
-        ...(launch ? this.buildShellIntegrationEnvArgs(launch) : []),
+        ...shellIntegration.envArgs,
         "-t",
         target.paneId,
         "-c",
@@ -138,6 +136,9 @@ export class TmuxPaneService extends TmuxSessionService {
       throw new Error(`tmux split did not return a pane id: ${paneId}`);
     }
     const launchTarget = { ...target, paneId };
+    if (!fallback && shellIntegration.signalsPromptReady) {
+      await this.runTmux(["set-option", "-p", "-q", "-o", "-t", paneId, TMUX_PROMPT_READY_OPTION, "pending"], target).catch(() => undefined);
+    }
     const actual = fallback && launch ? await this.startShellInPane(launchTarget, params.cwd, launch, fallback) : undefined;
     return { ...launchTarget, ...(actual ? { launch: { command: actual.command, args: actual.args } } : {}) };
   }
@@ -151,16 +152,19 @@ export class TmuxPaneService extends TmuxSessionService {
       env?: Record<string, string | undefined>;
     },
   ): Promise<void> {
+    const shellIntegration = this.prepareShellIntegration({ command: params.command, args: params.args ?? [], env: params.env });
     await this.runTmux(
       [
+        ...(shellIntegration.signalsPromptReady
+          ? ["set-option", "-p", "-q", "-t", target.paneId, TMUX_PROMPT_READY_OPTION, "pending", ";"]
+          : ["set-option", "-p", "-q", "-u", "-t", target.paneId, TMUX_PROMPT_READY_OPTION, ";"]),
         "respawn-pane",
         "-k",
         "-t",
         target.paneId,
         "-c",
         params.cwd,
-        ...(params.env?.RUNWEAVE_ZSH_PROMPT_OPERATION
-          ? this.buildShellIntegrationEnvArgs({ command: params.command, args: params.args ?? [] }) : []),
+        ...shellIntegration.envArgs,
         formatShellCommand({
           command: params.command,
           args: params.args ?? [],
@@ -562,39 +566,16 @@ export class TmuxPaneService extends TmuxSessionService {
   waitForZshPrompt(target: TmuxPaneTarget, operationId: string): Promise<void> {
     return waitForZshPrompt(operationId, () => this.runTmux(["display-message", "-p", "-t", target.paneId, "#{@runweave_zsh_prompt_operation}"], target));
   }
-  async waitForPaneReady(target: TmuxTarget): Promise<void> {
-    const startedAt = Date.now();
-    let lastCapture = "";
-    let stableSince = 0;
-
-    while (Date.now() - startedAt < InteractivePaneReadyTimeoutMs) {
-      try {
-        const capture = await this.capturePane(target, 80);
-        const currentCapture = capture.data.trimEnd();
-        if (currentCapture && currentCapture === lastCapture) {
-          if (stableSince === 0) {
-            stableSince = Date.now();
-          }
-          if (
-            Date.now() - startedAt >= InteractivePaneReadyMinWaitMs &&
-            Date.now() - stableSince >= InteractivePaneReadyStableMs
-          ) {
-            return;
-          }
-        } else {
-          lastCapture = currentCapture;
-          stableSince = 0;
-        }
-      } catch {
-        stableSince = 0;
-      }
-      await delay(100);
-    }
-    tmuxLogger.warn("terminal.tmux.wait-pane-ready.timeout", {
-      message: "Tmux pane ready wait timed out",
-      sessionName: target.sessionName,
-      socketPath: target.socketPath,
-      timeoutMs: InteractivePaneReadyTimeoutMs,
-    });
+  waitForPaneReady(target: TmuxTarget): Promise<void> {
+    const tmuxTarget = resolveTmuxTargetName(target);
+    return waitForTmuxPaneReady(
+      target,
+      async () => {
+        const result = await this.runTmux(["display-message", "-p", "-t", tmuxTarget, `#{${TMUX_PROMPT_READY_OPTION}}\t#{pane_dead}`], target, { sensitiveOutput: true });
+        const [promptReady = "", paneDead = "0"] = result.stdout.trimEnd().split("\t");
+        return { promptReady: promptReady.trim(), paneDead: paneDead.trim() === "1" };
+      },
+      async () => (await this.capturePane(target, 80)).data,
+    );
   }
 }

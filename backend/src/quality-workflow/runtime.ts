@@ -25,6 +25,10 @@ export class QualityRuntime {
     const poll = () => { if (!this.running) this.running = Promise.allSettled(this.readers.map(reader => reader.poll())).then(results => { if (results.some(result => result.status === "rejected")) logger.warn("quality.log_read.failed"); }).finally(() => { this.running = undefined; }); };
     poll(); this.timer = setInterval(poll, 30_000); this.timer.unref();
   }
+  async recordKnownTerminals(entries: { terminalSessionId: string; projectId: string | null }[]) {
+    if (!this.store || !entries.length) return;
+    await this.store.recordKnownTerminals(entries).catch(() => undefined);
+  }
   async dispose() { this.stopped = true; if (this.timer) clearInterval(this.timer); await this.running; await this.store?.dispose(); }
 }
 
@@ -33,5 +37,8 @@ export async function createQualityRuntime(resources: import("../bootstrap/resou
   const runtime = await QualityRuntime.create(paths.qualityWorkflowDir, paths.backendLogDir, identity.identity()?.identityId ?? null,
     id => manager.getKnownTerminalProjectId(id), handoff);
   resources.defer("quality-workflow", () => runtime.dispose());
+  await runtime.recordKnownTerminals(
+    manager.listSessions().map(session => ({ terminalSessionId: session.id, projectId: session.projectId ?? null })),
+  );
   return runtime;
 }

@@ -38,6 +38,7 @@ export function createTerminalSessionManagerObserver(deps: {
   getTextAttachmentFiles: () => TerminalTextAttachmentService | null;
   getPrWatchOwner: () => PrWatchService | null;
   getSideChatService: () => SideChatService | null;
+  getQualityRuntime?: () => import("../quality-workflow/runtime").QualityRuntime | null;
   terminalEventService: TerminalEventService;
 }): TerminalSessionManagerObserver {
   const { terminalEventService } = deps;
@@ -107,11 +108,16 @@ export function createTerminalSessionManagerObserver(deps: {
       deps.getTerminalSessionManager().mobilePrompts?.closeTerminal(id);
     },
     onSessionDeleted: async (id) => {
+      const terminalSessionManager = deps.getTerminalSessionManager();
       deps.getPrWatchOwner()?.remove(id);
-      deps.getTerminalSessionManager().mobilePrompts?.closeTerminal(id);
+      terminalSessionManager.mobilePrompts?.closeTerminal(id);
+      const deletedProjectId = terminalSessionManager.getKnownTerminalProjectId(id);
       await Promise.all([
         deps.getTextAttachmentFiles()?.deleted(id),
         deps.getSideChatService()?.deleted(id),
+        deletedProjectId !== undefined
+          ? deps.getQualityRuntime?.()?.recordKnownTerminals([{ terminalSessionId: id, projectId: deletedProjectId }])
+          : undefined,
       ]);
     },
     onBell: ({ terminalSessionId, projectId, count }) => {

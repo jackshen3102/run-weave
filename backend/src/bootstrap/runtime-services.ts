@@ -171,6 +171,7 @@ async function assembleRuntimeServices(
   let textAttachmentFiles: TerminalTextAttachmentService | null = null;
   let prWatchOwner: import("../pr-watch/service").PrWatchService | null = null;
   let sideChatService: SideChatService | null = null;
+  let qualityRuntimeRef: import("../quality-workflow/runtime").QualityRuntime | null = null;
   const terminalSessionManager: TerminalSessionManager = new TerminalSessionManager(
     terminalSessionStore,
     createTerminalSessionManagerObserver({
@@ -179,6 +180,7 @@ async function assembleRuntimeServices(
       getTextAttachmentFiles: () => textAttachmentFiles,
       getPrWatchOwner: () => prWatchOwner,
       getSideChatService: () => sideChatService,
+      getQualityRuntime: () => qualityRuntimeRef,
       terminalEventService,
     }),
   );
@@ -414,6 +416,7 @@ async function assembleRuntimeServices(
     id => terminalSessionManager.getProjectContext(id)?.path ?? terminalSessionManager.getProject(id)?.path);
   resources.defer("session-search", () => sessionSearch.dispose());
   const qualityRuntime = await (await import("../quality-workflow/runtime")).createQualityRuntime(resources, storagePaths, connectionIdentity, terminalSessionManager, { options: { ptyService, runtimeRegistry: terminalRuntimeRegistry, tmuxService, tmuxOutputWatcher, terminalEventService, terminalStateService, activity: terminalActivity }, attachments: textAttachmentDelivery });
+  qualityRuntimeRef = qualityRuntime;
   const devResources = new DevResourcesService();
   resources.defer("dev-resources", () => devResources.dispose());
   const runtimeStatus = new BackendRuntimeStatusService(
