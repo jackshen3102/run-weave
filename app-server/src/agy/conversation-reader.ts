@@ -125,9 +125,12 @@ export class AgyConversationReader {
   async read(
     thread: Thread,
     signal?: AbortSignal,
-    options?: { includeActions?: boolean },
+    options?: { includeActions?: boolean; metricsOnly?: boolean },
   ) {
     if (thread.agent !== "agy") return null;
+    if (options?.metricsOnly === true) {
+      return this.readMetricsOnly(thread, signal);
+    }
     const includeActions = options?.includeActions === true;
     const turns: ConversationTurn[] = [];
     const collectors = new Map<ConversationTurn, TurnActionsCollector>();
@@ -179,7 +182,8 @@ export class AgyConversationReader {
         }
         if (source === "SYSTEM" || type === "SYSTEM_MESSAGE") return;
         const id = readString(record.id) ?? `${thread.threadId}:${index}`;
-        const createdAt = readString(record.timestamp) ?? readString(record.created_at);
+        const createdAt =
+          readString(record.timestamp) ?? readString(record.created_at) ?? undefined;
 
         if (source === "USER_EXPLICIT" && type === "USER_INPUT") {
           if (hasTruncatedContent(record)) contentTruncated = true;
@@ -413,6 +417,141 @@ export class AgyConversationReader {
       ...result,
       partial: result.partial || contentTruncated,
       turns,
+      ...(sessionMetrics ? { sessionMetrics } : {}),
+    };
+  }
+
+  private async readMetricsOnly(thread: Thread, signal?: AbortSignal) {
+    let latestModel: string | undefined;
+    let latestContextTokens: number | undefined;
+    let latestCacheReadTokens: number | undefined;
+    let latestContextWindowLimit: number | undefined;
+    let totalOutputTokens = 0;
+    let hasAnyOutputTokens = false;
+    let hasAnyMetrics = false;
+    let seenTurn = false;
+    let lastTurnStartedAt: string | undefined;
+    let lastTurnSettled = false;
+    let lastTurnCompletedAt: string | undefined;
+    let lastTurnLastResponseAt: string | undefined;
+    let lastTurnHasAssistantMessage = false;
+    let lastTurnLastAssistantCreatedAt: string | undefined;
+
+    const result = await this.sessions.scan(
+      thread.threadId,
+      (record) => {
+        const source = readString(record.source);
+        const type = readString(record.type);
+        if (source === "SYSTEM" || type === "SYSTEM_MESSAGE") return;
+        const createdAt =
+          readString(record.timestamp) ?? readString(record.created_at) ?? undefined;
+
+        if (source === "USER_EXPLICIT" && type === "USER_INPUT") {
+          seenTurn = true;
+          lastTurnStartedAt = createdAt;
+          lastTurnSettled = false;
+          lastTurnCompletedAt = undefined;
+          lastTurnLastResponseAt = undefined;
+          lastTurnHasAssistantMessage = false;
+          lastTurnLastAssistantCreatedAt = undefined;
+          return;
+        }
+
+        if (source !== "MODEL" || type !== "PLANNER_RESPONSE") return;
+        const text = readString(record.content)?.trim();
+        const toolCalls = Array.isArray(record.tool_calls) ? record.tool_calls : [];
+        const model = readString(record.model);
+        const uncachedInputTokens = readNonNegativeInt(record.input_tokens);
+        const cacheReadTokens = readNonNegativeInt(record.cache_read_tokens);
+        const outputTokens = readNonNegativeInt(record.output_tokens);
+        const recordContextLimit = readPositiveInt(
+          record.context_window ?? record.context_window_limit,
+        );
+        const hasRecordMetrics =
+          model !== undefined ||
+          uncachedInputTokens !== undefined ||
+          cacheReadTokens !== undefined ||
+          outputTokens !== undefined;
+        if (!text && toolCalls.length === 0 && !hasRecordMetrics) return;
+        if (!seenTurn) {
+          seenTurn = true;
+          lastTurnStartedAt = createdAt;
+          lastTurnSettled = false;
+          lastTurnCompletedAt = undefined;
+          lastTurnLastResponseAt = undefined;
+          lastTurnHasAssistantMessage = false;
+          lastTurnLastAssistantCreatedAt = undefined;
+        }
+        if (hasRecordMetrics) {
+          hasAnyMetrics = true;
+          if (model) latestModel = model;
+          if (recordContextLimit !== undefined) {
+            latestContextWindowLimit = recordContextLimit;
+          }
+          if (uncachedInputTokens !== undefined || cacheReadTokens !== undefined) {
+            latestContextTokens = (uncachedInputTokens ?? 0) + (cacheReadTokens ?? 0);
+            latestCacheReadTokens = cacheReadTokens ?? 0;
+          }
+          if (outputTokens !== undefined) {
+            totalOutputTokens += outputTokens;
+            hasAnyOutputTokens = true;
+          }
+          if (createdAt) {
+            lastTurnLastResponseAt = createdAt;
+          }
+        }
+        if (!text && toolCalls.length === 0) return;
+        if (toolCalls.length > 0) {
+          lastTurnSettled = false;
+          lastTurnCompletedAt = undefined;
+        } else if (text) {
+          lastTurnSettled = true;
+          lastTurnCompletedAt = createdAt ?? undefined;
+        }
+        if (text) {
+          lastTurnHasAssistantMessage = true;
+          lastTurnLastAssistantCreatedAt = createdAt;
+        }
+      },
+      signal,
+      thread.cwd,
+      { preferCompact: true },
+    );
+    if (!result) return null;
+
+    const completedAt =
+      lastTurnSettled && lastTurnHasAssistantMessage
+        ? (lastTurnCompletedAt ?? lastTurnLastAssistantCreatedAt ?? new Date().toISOString())
+        : undefined;
+    const startMs = parseTimestampMs(lastTurnStartedAt);
+    const endMs = parseTimestampMs(completedAt ?? lastTurnLastResponseAt);
+    const lastTurnElapsedMs =
+      startMs !== null && endMs !== null && endMs >= startMs
+        ? endMs - startMs
+        : undefined;
+
+    const sessionMetrics: ConversationSessionMetrics | undefined = hasAnyMetrics
+      ? {
+          ...(latestModel ? { model: latestModel } : {}),
+          ...(latestContextTokens !== undefined ? { latestContextTokens } : {}),
+          contextWindowLimit:
+            latestContextWindowLimit ??
+            resolveAgyContextWindowLimit(latestModel),
+          cacheHitRatio:
+            latestContextTokens !== undefined &&
+            latestContextTokens > 0 &&
+            latestCacheReadTokens !== undefined
+              ? Number((latestCacheReadTokens / latestContextTokens).toFixed(4))
+              : null,
+          ...(hasAnyOutputTokens ? { totalOutputTokens } : {}),
+          ...(lastTurnElapsedMs !== undefined ? { lastTurnElapsedMs } : {}),
+        }
+      : undefined;
+
+    return {
+      ...result,
+      partial: result.partial,
+      turns: [] as ConversationTurn[],
       ...(sessionMetrics ? { sessionMetrics } : {}),
     };
   }

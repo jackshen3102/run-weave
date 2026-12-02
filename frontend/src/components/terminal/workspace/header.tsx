@@ -356,6 +356,9 @@ export function TerminalWorkspaceHeader({
             compact
             metrics={sessionMetrics.metrics}
             provider={sessionMetrics.provider}
+            threadId={sessionMetrics.threadId}
+            targetLabel={sessionMetrics.targetLabel}
+            onOpenRefresh={sessionMetrics.refresh}
             onHandoff={() => setHandoff(activeSession.terminalSessionId)}
           />
         ) : null}

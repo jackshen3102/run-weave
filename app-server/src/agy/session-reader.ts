@@ -28,8 +28,9 @@ export class AgySessionReader {
     consume: (record: Record<string, unknown>, offset: number, truncated: boolean) => void,
     signal?: AbortSignal,
     expectedCwd?: string | null,
+    options?: { preferCompact?: boolean },
   ) {
-    const source = await this.locate(threadId);
+    const source = await this.locate(threadId, options?.preferCompact === true);
     if (!source) return null;
     await this.validateCwd(source, expectedCwd);
     const signature = sourceSignature(source);
@@ -98,7 +99,7 @@ export class AgySessionReader {
     }
   }
 
-  private async locate(threadId: string): Promise<SessionSource | null> {
+  private async locate(threadId: string, preferCompact = false): Promise<SessionSource | null> {
     if (!SESSION_ID.test(threadId)) return null;
     try {
       if ((await realpath(this.brainRoot)) !== this.brainRoot) throw unsafeSource();
@@ -119,7 +120,7 @@ export class AgySessionReader {
       const logsDir = await lstat(logsPath);
       if (!logsDir.isDirectory() || logsDir.isSymbolicLink()) throw unsafeSource();
 
-      const located = await this.locateTranscriptFile(logsPath);
+      const located = await this.locateTranscriptFile(logsPath, preferCompact);
       if (!located) return null;
       return { ...located, sessionDir, root, logsDir };
     } catch (error) {
@@ -128,8 +129,14 @@ export class AgySessionReader {
     }
   }
 
-  private async locateTranscriptFile(logsPath: string): Promise<{ file: string; stat: Stats } | null> {
-    for (const filename of ["transcript_full.jsonl", "transcript.jsonl"]) {
+  private async locateTranscriptFile(
+    logsPath: string,
+    preferCompact = false,
+  ): Promise<{ file: string; stat: Stats } | null> {
+    const candidates = preferCompact
+      ? (["transcript.jsonl", "transcript_full.jsonl"] as const)
+      : (["transcript_full.jsonl", "transcript.jsonl"] as const);
+    for (const filename of candidates) {
       const file = path.join(logsPath, filename);
       let stat: Stats;
       try {

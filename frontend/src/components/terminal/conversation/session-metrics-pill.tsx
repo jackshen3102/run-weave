@@ -1,4 +1,5 @@
 import type { ConversationSessionMetrics } from "@runweave/shared/terminal/conversation";
+import { useMemoizedFn } from "ahooks";
 import { ArrowLeftRight, Gauge } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover";
 
@@ -21,14 +22,23 @@ export function formatTurnElapsed(elapsedMs: number): string {
 export function ConversationSessionMetricsPill({
   metrics,
   provider,
+  threadId,
+  targetLabel,
   onHandoff,
+  onOpenRefresh,
   compact = false,
 }: {
   metrics?: ConversationSessionMetrics | null;
   provider?: string;
+  threadId?: string | null;
+  targetLabel?: string | null;
   onHandoff?: () => void;
+  onOpenRefresh?: () => void;
   compact?: boolean;
 }) {
+  const handleOpenChange = useMemoizedFn((open: boolean) => {
+    if (open) onOpenRefresh?.();
+  });
   if (!metrics) return null;
   const providerLabel = provider === "codex" ? "Codex" : "AGY";
   const hasAnyValue =
@@ -70,6 +80,11 @@ export function ConversationSessionMetricsPill({
   }
   if (summaryParts.length === 0) return null;
 
+  const shortThreadId = threadId?.trim() ? threadId.trim().slice(0, 8) : null;
+  const targetAnchor = [targetLabel?.trim() || null, shortThreadId]
+    .filter(Boolean)
+    .join(" · ");
+
   return (
     <div
       data-testid={
@@ -78,7 +93,7 @@ export function ConversationSessionMetricsPill({
       data-near-limit={nearLimit ? "true" : "false"}
       className="flex shrink-0 items-center gap-1.5"
     >
-      <Popover>
+      <Popover onOpenChange={handleOpenChange}>
         <PopoverTrigger asChild>
           <button
             type="button"
@@ -103,12 +118,23 @@ export function ConversationSessionMetricsPill({
           className="w-72 border-slate-700 bg-slate-950 p-3 text-xs text-slate-200 shadow-xl"
         >
           <div className="space-y-2">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
-              <span className="font-semibold text-slate-100">{providerLabel} 会话指标</span>
-              {metrics.model ? (
-                <code className="max-w-[150px] truncate text-[10px] text-slate-400">
-                  {metrics.model}
-                </code>
+            <div className="space-y-0.5 border-b border-slate-800 pb-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-slate-100">{providerLabel} 会话指标</span>
+                {metrics.model ? (
+                  <code className="max-w-[150px] truncate text-[10px] text-slate-400">
+                    {metrics.model}
+                  </code>
+                ) : null}
+              </div>
+              {targetAnchor ? (
+                <p
+                  data-testid="session-metrics-target-anchor"
+                  title={threadId ?? undefined}
+                  className="truncate font-mono text-[10px] text-slate-400"
+                >
+                  {targetAnchor}
+                </p>
               ) : null}
             </div>
             <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 tabular-nums">
