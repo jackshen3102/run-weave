@@ -47,17 +47,22 @@ export function buildSanitizedAgyEnv(
   return agyEnv;
 }
 
+export async function resolveAgyExecutable(
+  binary: string,
+  env: NodeJS.ProcessEnv,
+): Promise<string | null> {
+  let resolved = await resolveExecutablePath(binary, env);
+  if (!resolved && binary === "agy") {
+    resolved = await resolveExecutablePath(path.join(os.homedir(), ".local", "bin", "agy"), env);
+  }
+  return resolved && isRegularFileSync(resolved) ? path.resolve(resolved) : null;
+}
+
 export const agyCliRuntimeFacet: CliRuntimeFacet = {
   async resolveLaunchSpec(source, options): Promise<CliLaunchSpec> {
     const config = resolveAgyConfiguration(source);
     let agyEnv = buildSanitizedAgyEnv(source, options);
-    let resolvedPath = await resolveExecutablePath(config.binary, agyEnv);
-    if (!resolvedPath && config.binary === "agy") {
-      const fallback = path.join(os.homedir(), ".local", "bin", "agy");
-      if (isRegularFileSync(fallback)) {
-        resolvedPath = fallback;
-      }
-    }
+    const resolvedPath = await resolveAgyExecutable(config.binary, agyEnv);
     if (resolvedPath) {
       agyEnv = prependPathEntry(agyEnv, path.dirname(resolvedPath));
     }

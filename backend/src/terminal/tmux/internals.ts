@@ -170,6 +170,7 @@ export function truncateAnsiScrollbackToLimit(
 export const InteractivePaneReadyMinWaitMs = 1_000;
 export const InteractivePaneReadyStableMs = 200;
 export const InteractivePaneReadyTimeoutMs = 2_500;
+export const InteractivePaneReadyShellTimeoutMs = 15_000;
 export const DEFAULT_UTF8_LOCALE = "en_US.UTF-8";
 export const TMUX_RUNTIME_OPTION_ARGS = [
   "set-option", "-g", "mouse", "on", ";",

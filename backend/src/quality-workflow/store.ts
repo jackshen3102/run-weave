@@ -25,6 +25,7 @@ export type QualityCommand =
   | { op: "latencyBaselines" } | { op: "latencyWindowComparison"; recentSinceIso: string; baselineSinceIso: string }
   | { op: "eventsByIds"; ids: number[] }
   | { op: "resolveKnownTerminals"; ids: string[] }
+  | { op: "recordKnownTerminals"; entries: { terminalSessionId: string; projectId: string | null }[] }
   | { op: "context"; request: QualityContextRequest }
   | { op: "commit"; request: QualityLedgerCommit } | { op: "offsets" } | { op: "close" } | { op: "ready" };
 export class QualityStore {
@@ -70,6 +71,7 @@ export class QualityStore {
   }
   eventsByIds(ids: number[]) { return this.request<{ events: QualityEvidence[]; expiredCount: number }>({ op: "eventsByIds", ids }); }
   resolveKnownTerminals(ids: string[]) { return this.request<Record<string, string | null>>({ op: "resolveKnownTerminals", ids }); }
+  recordKnownTerminals(entries: { terminalSessionId: string; projectId: string | null }[]) { return this.request<void>({ op: "recordKnownTerminals", entries }); }
   commit(request: QualityLedgerCommit) { return this.request<{ revision: number; replayed: boolean }>({ op: "commit", request }); }
   offsets() { return this.request<Record<string, { identity: string; offset: number; missing?: boolean }>>({ op: "offsets" }); }
   dispose(): Promise<void> { return this.disposal ??= this.close(); }

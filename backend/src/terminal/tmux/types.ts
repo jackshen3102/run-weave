@@ -49,6 +49,7 @@ export const TMUX_AGENT_PREPARE_COMMAND_OPTION =
   "@runweave_agent_prepare_command";
 export const TMUX_MISSING_CWD_OPTION = "@runweave_missing_cwd";
 export const TMUX_FALLBACK_CWD_OPTION = "@runweave_fallback_cwd";
+export const TMUX_PROMPT_READY_OPTION = "@runweave_prompt_ready";
 
 export type TmuxKeySequenceItem =
   | { type: "literal"; value: string; delayAfterMs?: number }

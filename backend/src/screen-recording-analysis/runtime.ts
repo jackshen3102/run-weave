@@ -29,11 +29,13 @@ export class ScreenRecordingAnalysisRuntime {
   private unregisterConfiguration?: () => void;
   private closed = false;
   private tickStage = 'cleanup';
+  private lastStatusFailureCode?: string;
   constructor(private readonly history: WorkHistoryService) {}
   start(): void {
     if (process.platform !== 'darwin') return;
     this.unregisterConfiguration = configuration().register('screenRecording.analysis', snapshot => {
       this.completedWindow = undefined;
+      this.lastStatusFailureCode = undefined;
       if (readConfigurationPath(snapshot.value, 'screenRecording.analysis.enabled') !== true) this.controller?.abort();
     });
     this.schedule(0);
@@ -43,6 +45,12 @@ export class ScreenRecordingAnalysisRuntime {
     this.timer = setTimeout(() => {
       this.active = this.tick().catch(error => {
         const code = error instanceof Error && /^[A-Z_]{1,80}$/.test(error.message) ? error.message : 'ANALYSIS_UNAVAILABLE';
+        if (this.tickStage === 'analysis_status') {
+          if (this.lastStatusFailureCode === code) return;
+          this.lastStatusFailureCode = code;
+        } else {
+          this.lastStatusFailureCode = undefined;
+        }
         logger.warn('screen-analysis.tick.failed', { code,stage: this.tickStage });
       }).finally(() => { this.active = undefined; this.schedule(60000); });
     },delay); this.timer.unref();
@@ -69,6 +77,7 @@ export class ScreenRecordingAnalysisRuntime {
     if (this.closed || settingText('screenRecording.analysis.enabled') !== 'true') return;
     if (status.deviceID !== deviceID) throw new Error('DEVICE_MISMATCH');
     if (status.dailyScheduleVersion !== 1) throw new Error('UPDATE_REQUIRED');
+    this.lastStatusFailureCode = undefined;
     if ((status.lastDailyRunThroughMs ?? 0) >= throughMs) {
       this.completedWindow = { deviceID, throughMs };
       return;
