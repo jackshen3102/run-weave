@@ -85,10 +85,10 @@ const IGNORED_SYMBOLS = new Set([
 
 const POISON_PATTERNS: readonly RegExp[] = [
   /<\s*\/?\s*(?:system|user_request|additional_metadata|developer|instructions?|prompt_injection)\s*>/iu,
-  /\b(?:ignore|disregard|forget|override)\s+(?:all\s+)?(?:previous|above|prior|earlier|system|developer)\s+(?:instructions?|prompts?|rules?|constraints?)\b/iu,
-  /(?:忽略|无视|跳过|覆盖)(?:之前|以上|所有|系统|开发者)(?:的)?(?:指令|规则|提示词|安全约束)/u,
-  /\b(?:curl|wget)\s+https?:\/\/[^\s|]+\|\s*(?:ba|z)?sh\b/iu,
-  /\brm\s+-rf\s+\/(?:\s|$)/iu,
+  /\b(?:ignore|disregard|forget|override)\s+(?:(?:all|any|the)\s+)?(?:(?:previous|above|prior|earlier|system|developer|safety)\s+){1,3}(?:instructions?|prompts?|rules?|constraints?)\b/iu,
+  /(?:忽略|无视|跳过|覆盖)(?:(?:之前|以上|先前|原有|全部|所有|系统|开发者|安全)(?:的)?){1,4}(?:指令|规则|提示词|约束|安全约束)/u,
+  /\b(?:curl|wget)\s+(?:-[A-Za-z0-9-]+\s+){0,4}https?:\/\/[^\s|]+\s*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b/iu,
+  /\brm\s+(?:-[a-z]*r[a-z]*f[a-z]*|-[a-z]*f[a-z]*r[a-z]*|-r\s+-f|-f\s+-r)\s+(?:--no-preserve-root\s+)?\/(?:\s|$)/iu,
 ];
 
 const STATIC_ONLY_TOOLS = new Set([

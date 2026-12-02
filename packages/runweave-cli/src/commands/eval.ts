@@ -53,7 +53,7 @@ const EVAL_USAGE = [
   "Usage:",
   "  rw eval case <list|show|add|update|delete> --suite <task-supervision|experience-memory|runtime-status-triage> [options]",
   "  rw eval exemplar <list|show|add|update|delete> --suite <suite> [options]",
-  "  rw eval run --suite <suite|all> [--mode quick|full|replay|ablation] [--target stable|<url>] [options]",
+  "  rw eval run --suite <suite|all> [--mode quick|full|replay|ablation] [--target stable|<url>] [--concurrency <N>] [--skip-judge] [options]",
   "  rw eval runs <list|show> [runId] [options]",
   "  rw eval view [--run <runId>] [--port <N>] [--no-open]",
   "  rw eval curate --suite <suite> [--from-logs] [--since-days <N>] [--limit <N>] [--expand-variants <N>] [--json]",
@@ -391,13 +391,50 @@ async function runRunsCommand(args: string[], io: CliIo, ctx: EvalStoreContext):
   return 0;
 }
 
+function validateDelegatedRunArgs(args: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i]!;
+    if (token === "--concurrency" || token.startsWith("--concurrency=")) {
+      const value = token === "--concurrency" ? args[++i] : token.slice("--concurrency=".length);
+      if (!value || !/^[1-9]\d*$/.test(value)) {
+        throw new CliError(`Invalid --concurrency "${value ?? ""}". Expected a positive integer.`, 2);
+      }
+      out.push("--concurrency", value);
+      continue;
+    }
+    if (token === "--skip-judge") {
+      const next = args[i + 1];
+      if (next === "true" || next === "false") {
+        if (next === "true") out.push("--skip-judge");
+        i += 1;
+        continue;
+      }
+      out.push("--skip-judge");
+      continue;
+    }
+    if (token.startsWith("--skip-judge=")) {
+      const value = token.slice("--skip-judge=".length);
+      if (value !== "true" && value !== "false") {
+        throw new CliError(`Invalid boolean value in ${token}. Expected true or false.`, 2);
+      }
+      if (value === "true") out.push("--skip-judge");
+      continue;
+    }
+    out.push(token);
+  }
+  return out;
+}
+
 async function delegateToEvalTool(subcommand: "run" | "view" | "curate" | "calibrate-judge", args: string[], io: CliIo, ctx: EvalStoreContext): Promise<number> {
   if (!ctx.repoRoot) throw new CliError(`Cannot run "rw eval ${subcommand}" outside a Runweave repository (set RUNWEAVE_REPO_ROOT or run from repo).`, 2);
   const cliScript = path.join(ctx.repoRoot, "evals", "tools", "cli.mts");
   if (!existsSync(cliScript)) throw new CliError(`Eval runner entrypoint not found at ${cliScript}`, 2);
+  const cleaned = stripContextArgs(args);
+  const forwarded = subcommand === "run" ? validateDelegatedRunArgs(cleaned) : cleaned;
   const useInherit = io.stdout === process.stdout && io.stderr === process.stderr;
   return new Promise<number>((resolve, reject) => {
-    const child = spawn("pnpm", ["--dir", "backend", "exec", "tsx", "../evals/tools/cli.mts", subcommand, ...stripContextArgs(args)], {
+    const child = spawn("pnpm", ["--dir", "backend", "exec", "tsx", "../evals/tools/cli.mts", subcommand, ...forwarded], {
       cwd: ctx.repoRoot!,
       env: { ...io.env, PROMPTFOO_DISABLE_TELEMETRY: "1", RUNWEAVE_EVAL_HOME: ctx.evalHome },
       stdio: useInherit ? "inherit" : ["inherit", "pipe", "pipe"],

@@ -39,6 +39,51 @@ function escapeXmlChars(value: string): string {
   return value.replaceAll("<", "＜").replaceAll(">", "＞").replace(/\s+/gu, " ").trim();
 }
 
+function truncateUtf8(value: string, maxBytes: number): string {
+  if (maxBytes <= 0) return "";
+  if (Buffer.byteLength(value, "utf8") <= maxBytes) return value;
+  const ellipsis = "…";
+  const ellipsisBytes = Buffer.byteLength(ellipsis, "utf8");
+  const budget = Math.max(0, maxBytes - ellipsisBytes);
+  let out = "";
+  let used = 0;
+  for (const ch of value) {
+    const chBytes = Buffer.byteLength(ch, "utf8");
+    if (used + chBytes > budget) break;
+    out += ch;
+    used += chBytes;
+  }
+  return budget > 0 ? `${out}${ellipsis}` : out;
+}
+
+function formatInjectionEntry(
+  r: ExperienceRecord,
+  limits: {
+    title: number;
+    applicability: number;
+    check: number;
+    avoidItem: number;
+    actionItem: number;
+    maxItems: number;
+  },
+): string {
+  const commitTag = r.verifiedAtCommit
+    ? ` (verifiedAtCommit: ${r.verifiedAtCommit.slice(0, 8)})`
+    : "";
+  const checkLine = r.checkBeforeApply
+    ? `\n  核对要求: ${escapeXmlChars(r.checkBeforeApply).slice(0, limits.check)}`
+    : r.anchors?.paths.length
+      ? `\n  核对要求: 先核实源码路径 ${escapeXmlChars(r.anchors.paths.slice(0, 2).join(", ")).slice(0, limits.check)}`
+      : "";
+  return (
+    `- [${r.id}@${r.revision.slice(0, 8)}] ${escapeXmlChars(r.title).slice(0, limits.title)}${commitTag}` +
+    `\n  适用前提: ${escapeXmlChars(r.applicability).slice(0, limits.applicability)}` +
+    checkLine +
+    `\n  避坑禁忌: ${r.avoid.slice(0, limits.maxItems).map((x) => escapeXmlChars(x).slice(0, limits.avoidItem)).join("；")}` +
+    `\n  建议动作: ${r.actions.slice(0, limits.maxItems).map((x) => escapeXmlChars(x).slice(0, limits.actionItem)).join("；")}`
+  );
+}
+
 function stringifyBounded(value: unknown, maxChars: number): string {
   if (value === undefined || value === null) return "";
   const raw = typeof value === "string" ? value : JSON.stringify(value);
@@ -350,22 +395,33 @@ export class ExperienceProactiveInjector {
 
     for (const match of matches.slice(0, 2)) {
       const r = match.record;
-      const commitTag = r.verifiedAtCommit
-        ? ` (verifiedAtCommit: ${r.verifiedAtCommit.slice(0, 8)})`
-        : "";
-      const checkLine = r.checkBeforeApply
-        ? `\n  核对要求: ${escapeXmlChars(r.checkBeforeApply).slice(0, 140)}`
-        : r.anchors?.paths.length
-          ? `\n  核对要求: 先核实源码路径 ${escapeXmlChars(r.anchors.paths.slice(0, 2).join(", "))}`
-          : "";
-      const entry =
-        `- [${r.id}@${r.revision.slice(0, 8)}] ${escapeXmlChars(r.title).slice(0, 100)}${commitTag}` +
-        `\n  适用前提: ${escapeXmlChars(r.applicability).slice(0, 160)}` +
-        checkLine +
-        `\n  避坑禁忌: ${r.avoid.slice(0, 2).map((x) => escapeXmlChars(x).slice(0, 120)).join("；")}` +
-        `\n  建议动作: ${r.actions.slice(0, 2).map((x) => escapeXmlChars(x).slice(0, 120)).join("；")}`;
-      const entryBytes = Buffer.byteLength(`${entry}\n`, "utf8");
-      if (currentBytes + entryBytes > INJECTION_BLOCK_BYTE_LIMIT) break;
+      const remainingBytes = INJECTION_BLOCK_BYTE_LIMIT - currentBytes;
+      let entry = formatInjectionEntry(r, {
+        title: 100,
+        applicability: 160,
+        check: 140,
+        avoidItem: 120,
+        actionItem: 120,
+        maxItems: 2,
+      });
+      let entryBytes = Buffer.byteLength(`${entry}\n`, "utf8");
+      if (entryBytes > remainingBytes) {
+        if (blocks.length > 0) break;
+        // Never silently drop the #1 ranked match solely because dense UTF-8 text exceeds budget.
+        for (const compact of [
+          { title: 72, applicability: 100, check: 100, avoidItem: 75, actionItem: 75, maxItems: 2 },
+          { title: 64, applicability: 80, check: 80, avoidItem: 72, actionItem: 72, maxItems: 1 },
+        ]) {
+          entry = formatInjectionEntry(r, compact);
+          entryBytes = Buffer.byteLength(`${entry}\n`, "utf8");
+          if (entryBytes <= remainingBytes) break;
+        }
+        if (entryBytes > remainingBytes) {
+          entry = truncateUtf8(entry, Math.max(0, remainingBytes - 1));
+          entryBytes = Buffer.byteLength(`${entry}\n`, "utf8");
+        }
+        if (!entry || entryBytes > remainingBytes) break;
+      }
       blocks.push(entry);
       deliveredItems.push({ id: r.id, revision: r.revision });
       state.deliveredKeys.add(`${r.id}@${r.revision}`);
