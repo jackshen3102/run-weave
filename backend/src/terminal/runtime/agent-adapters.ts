@@ -109,6 +109,7 @@ export function buildAgentResumeCommand(thread: {
   threadId: string;
   sessionFile?: string;
   executable?: string;
+  operationId?: string;
   shell?: string;
 }): string {
   const canonical = normalizeAgentProviderId(thread.provider);
@@ -145,12 +146,21 @@ export function buildAgentResumeCommand(thread: {
       throw new Error(
         "Agent resume arguments contain terminal control characters",
       );
-    const command = `& ${parts.map((part) => `'${part.replaceAll("'", "''")}'`).join(" ")}`;
+    const invocation = `& ${parts.map((part) => `'${part.replaceAll("'", "''")}'`).join(" ")}`;
+    const operationEnv = "$env:RUNWEAVE_TERMINAL_AGENT_OPERATION_ID";
+    const command = thread.operationId
+      ? [
+          `& { $previous = ${operationEnv};`,
+          `try { ${operationEnv} = '${thread.operationId.replaceAll("'", "''")}'; ${invocation} }`,
+          `finally { ${operationEnv} = $previous } }`,
+        ].join(" ")
+      : invocation;
     return shell === "cmd"
       ? `powershell.exe -NoProfile -EncodedCommand ${Buffer.from(command, "utf16le").toString("base64")}\n`
       : `${command}\n`;
   }
-  return `${shellQuote(executable)} ${args.map(shellQuote).join(" ")}\n`;
+  const prefix = thread.operationId ? `RUNWEAVE_TERMINAL_AGENT_OPERATION_ID=${shellQuote(thread.operationId)} ` : "";
+  return `${prefix}${shellQuote(executable)} ${args.map(shellQuote).join(" ")}\n`;
 }
 
 function shellQuote(value: string): string {

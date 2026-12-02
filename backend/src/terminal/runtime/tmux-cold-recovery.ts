@@ -278,10 +278,15 @@ export async function rebuildMissingTmuxSessionRuntime(params: {
       if (resumedCount > 0) {
         await delay(PANEL_RESUME_STAGGER_MS);
       }
+      // The restored panel still gates hooks on the operation that owns this thread.
+      const generation = terminalSessionManager.getPanelAgentOperationGeneration(
+        currentSession.id, entry.panel.id,
+      );
       await tmuxService.sendInput(
         entry.paneTarget,
         buildAgentResumeCommand({
           ...candidate,
+          operationId: generation?.provider === candidate.provider ? generation.operationId : undefined,
           executable:
             candidate.provider === "codex"
               ? rootEnv.RUNWEAVE_CODEX_BINARY
