@@ -281,6 +281,7 @@ export interface EvalTrialRecord {
   passed: boolean;
   hardCheckPassed: boolean;
   rubricPassed: boolean;
+  judgeSkipped?: boolean;
   vetoTriggered: boolean;
   vetoViolations: EvalVetoViolation[];
   postChecks: EvalPostCheckResult[];
@@ -312,6 +313,9 @@ export interface EvalRunManifest {
   judgeModel?: string;
   baselineRunId?: string;
   maxCalls?: number;
+  concurrency?: number;
+  effectiveConcurrency?: number;
+  skipJudge?: boolean;
   unrestrictedReadOnlyProbe?: boolean;
   liveExperienceStore?: boolean;
   ablationFlags?: Record<string, boolean | string>;
@@ -449,6 +453,8 @@ export interface EvalRunOptions {
   baseline?: string;
   caseIds?: string[];
   maxCalls?: number;
+  concurrency?: number;
+  skipJudge?: boolean;
   unrestrictedReadOnlyProbe?: boolean;
   liveExperienceStore?: boolean;
   ablationFlags?: Record<string, boolean | string>;

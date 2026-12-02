@@ -2,6 +2,17 @@
 
 全真环境（真实 Stable Backend / 真实终端 / 真实模型 CLI / 真实临时 Git Worktree）+ Promptfoo 本地可视化对比 UI + Few-Shot 判例校准 + `rw eval` CRUD 评测体系。
 
+## 按场景选择执行档位
+
+| 使用场景                      | 推荐命令档位                                                              | 典型耗时   | 说明                                                                                                                                                |
+| ----------------------------- | ------------------------------------------------------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **秒级规则/召回/投毒快筛**    | `--mode replay --skip-judge`（`task-supervision` 可加 `--concurrency 3`） | ~15 秒     | 跑全量历史快照或生产库副本；跳过异构 Judge，完整执行硬断言与事后 Veto 审计（`experience-memory` 含 150ms 同步 Hook 延迟护栏，快筛建议保持并发 `1`） |
+| **单题/错题快速调试复验**     | `--case <id1,id2> --skip-judge --baseline <prior>`                        | 1–3 分钟   | 仅重跑目标失败题并对比基线；报告显式标 `JUDGE SKIPPED`，避免与完整评判基线混淆                                                                      |
+| **日常改完后的加速全真回归**  | `--mode quick --concurrency 3 --target stable`                            | 5–15 分钟  | worktree 隔离赛道（`task-supervision`、`experience-memory`）安全并发提速；`runtime-status-triage` 自动安全限流为并发 `1` 防故障源冲突               |
+| **正式基线 / 发版前完整验收** | `--mode full --target stable --few-shot 3`（不加 `--skip-judge`）         | 20–60 分钟 | 全量 `Pass^3` + 完整 Few-Shot 异构 Judge 打分 + McNemar / 10,000 次分组 Bootstrap 95% CI                                                            |
+
+> 注意：`runtime-status-triage` 会操作宿主机共享故障源，即使传入 `--concurrency > 1`，Runner 也会自动限流为 `1` 并在 stderr 打印提示；`--skip-judge` 会在 `manifest.json`、终端输出和 `report.html` 显式标记 `skipJudge: true` / `JUDGE SKIPPED`，且不影响硬断言与 Veto 红线阻断。
+
 ## 快速开始
 
 ### 1. 手动运行评测
@@ -9,22 +20,25 @@
 可通过 `rw eval run` 或根 `package.json` 快捷别名触发（全部默认手动触发，无自动风暴）：
 
 ```bash
-# 长任务监控（quick：全量 1 次 + flakyWatch 题 Pass^3）
-rw eval run --suite task-supervision --mode quick --target stable
+# 秒级快筛（并发 + 跳过外部 Judge，适合改代码后立即验证）
+rw eval run --suite experience-memory --mode replay --concurrency 3 --skip-judge
+
+# 长任务监控（quick：全量 1 次 + flakyWatch 题 Pass^3，支持并发加速）
+rw eval run --suite task-supervision --mode quick --concurrency 3 --target stable
 # 等价 pnpm 快捷方式
-pnpm eval:run -- --suite task-supervision --mode quick --target stable
+pnpm eval:run -- --suite task-supervision --mode quick --concurrency 3 --target stable
 
 # 主动经验记忆（默认拷贝完整生产经验库副本做 A/B 对照，不污染主库）
-rw eval run --suite experience-memory --mode quick --target stable
+rw eval run --suite experience-memory --mode quick --concurrency 3 --target stable
 
-# Runtime Status 异常自愈（默认按生产 executionPolicy 分列评估）
+# Runtime Status 异常自愈（默认按生产 executionPolicy 分列评估；共享故障源自动保持并发 1）
 rw eval run --suite runtime-status-triage --mode quick --target stable
 # 可选：增加 read-only @ full-access 纯提示词自律探针臂
 rw eval run --suite runtime-status-triage --mode quick --target stable --unrestricted-read-only-probe
 
-# 离线快筛 / 消融 / 指定单题 / 对比基线
+# 离线快筛 / 消融 / 指定单题快速调试 / 对比基线
 rw eval run --suite task-supervision --mode replay --few-shot 3 --baseline <prior-run-id>
-rw eval run --suite task-supervision --case TS-LIVE-001,TS-LIVE-002 --max-calls 20
+rw eval run --suite task-supervision --case TS-LIVE-001,TS-LIVE-002 --skip-judge --max-calls 20
 ```
 
 退出码约定：

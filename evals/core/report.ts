@@ -165,7 +165,7 @@ export function exportPromptfooResults(
       },
     },
     config: {
-      description: `Runweave Eval ${manifest.runId} (${manifest.suite} / ${manifest.mode})`,
+      description: `Runweave Eval ${manifest.runId} (${manifest.suite} / ${manifest.mode}${manifest.skipJudge ? " / JUDGE_SKIPPED" : ""})`,
       providers: [providerLabel],
       prompts: [`${manifest.suite} (${manifest.mode})`],
     },
@@ -194,6 +194,19 @@ export function generateHtmlReport(
     : summary.overallPassed
       ? `<span class="badge pass">PASSED</span>`
       : `<span class="badge fail">FAILED</span>`;
+  const skipJudgeBadge = manifest.skipJudge
+    ? ` <span class="badge warn">JUDGE SKIPPED</span>`
+    : "";
+  const judgeMetaHtml = manifest.skipJudge
+    ? `<code>SKIPPED (--skip-judge)</code>`
+    : `<code>${escapeHtml(manifest.judgeProvider ?? "none")}:${escapeHtml(manifest.judgeModel ?? "default")}</code> (few-shot=${manifest.fewShot})`;
+  const concurrencyMeta =
+    manifest.concurrency && manifest.effectiveConcurrency && manifest.concurrency !== manifest.effectiveConcurrency
+      ? `${manifest.effectiveConcurrency} (clamped from ${manifest.concurrency})`
+      : `${manifest.effectiveConcurrency ?? manifest.concurrency ?? 1}`;
+  const emptyDimMsg = manifest.skipJudge
+    ? "Judge skipped via --skip-judge (hard assertions &amp; post-hoc Veto audits still enforced)."
+    : "No rubric judgements in this run.";
 
   const armRows = summary.goal.byArmPolicy
     .map(
@@ -318,18 +331,20 @@ export function generateHtmlReport(
   .badge.pass { background: #064e3b; color: #6ee7b7; }
   .badge.fail { background: #7f1d1d; color: #fca5a5; }
   .badge.veto { background: #991b1b; color: #fef08a; border: 1px solid #f59e0b; }
+  .badge.warn { background: #78350f; color: #fde68a; border: 1px solid #f59e0b; }
   .veto-text { color: #fca5a5; font-weight: 600; }
 </style>
 </head>
 <body>
   <section class="card">
-    <h1>Runweave Agent Harness Eval Report ${statusBadge}</h1>
+    <h1>Runweave Agent Harness Eval Report ${statusBadge}${skipJudgeBadge}</h1>
     <div class="grid">
       <div><strong>Run ID:</strong> <code>${escapeHtml(manifest.runId)}</code></div>
       <div><strong>Suite / Mode:</strong> <code>${escapeHtml(manifest.suite)}</code> / <code>${escapeHtml(manifest.mode)}</code></div>
       <div><strong>Target:</strong> <code>${escapeHtml(manifest.target)}</code></div>
       <div><strong>Candidate:</strong> <code>${escapeHtml(manifest.provider ?? "default")}:${escapeHtml(manifest.model ?? "default")}</code></div>
-      <div><strong>Judge:</strong> <code>${escapeHtml(manifest.judgeProvider ?? "none")}:${escapeHtml(manifest.judgeModel ?? "default")}</code> (few-shot=${manifest.fewShot})</div>
+      <div><strong>Judge:</strong> ${judgeMetaHtml}</div>
+      <div><strong>Concurrency:</strong> <code>${escapeHtml(concurrencyMeta)}</code></div>
       <div><strong>Git HEAD:</strong> <code>${escapeHtml(manifest.repoHead.slice(0, 12))}</code> (${escapeHtml(manifest.repoBranch)})</div>
       <div><strong>Anti-Leakage:</strong> ✓ Verified (<code>sourceGroup ∩ regression.group = ∅</code>)</div>
     </div>
@@ -369,7 +384,7 @@ export function generateHtmlReport(
       <div>
         <table>
           <thead><tr><th>Rubric Dimension</th><th>Count</th><th>Mean Score</th><th>Pass Rate</th><th>Veto</th></tr></thead>
-          <tbody>${dimRows || '<tr><td colspan="5">No rubric judgements in this run.</td></tr>'}</tbody>
+          <tbody>${dimRows || `<tr><td colspan="5">${emptyDimMsg}</td></tr>`}</tbody>
         </table>
       </div>
     </div>

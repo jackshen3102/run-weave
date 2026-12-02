@@ -33,7 +33,7 @@ function unwrapNs<T extends object>(mod: T): T {
   return mod;
 }
 
-const { calibrateJudge, selectDefaultHeterogeneousJudge } = unwrapNs(judgeNs);
+const { calibrateJudge, selectDefaultHeterogeneousJudge, setSkipJudge } = unwrapNs(judgeNs);
 const {
   appendTrialRecord,
   assertNoAntiLeakage,
@@ -185,6 +185,72 @@ function trialsCountForCase(evalCase: EvalCase, mode: EvalRunMode): number {
   return 1;
 }
 
+const SHARED_HOST_SUITES = new Set<EvalSuiteName>(["runtime-status-triage"]);
+
+function resolveEffectiveConcurrency(suite: EvalSuiteName, requested: number): number {
+  if (SHARED_HOST_SUITES.has(suite) && requested > 1) {
+    console.error(
+      `[eval:run] Suite "${suite}" mutates shared host fault sources; clamping --concurrency ${requested} -> 1 to prevent fault collisions.`,
+    );
+    return 1;
+  }
+  return requested;
+}
+
+function normalizeSkippedJudgeTrial(trial: EvalTrialRecord, skipJudge: boolean): EvalTrialRecord {
+  if (!skipJudge) return trial;
+  const cleanedRubrics = trial.rubricResults.filter((r) => r.judgeProvider !== "skipped");
+  return {
+    ...trial,
+    rubricResults: cleanedRubrics,
+    judgeSkipped: true,
+    metadata: { ...(trial.metadata ?? {}), judgeSkipped: true },
+  };
+}
+
+async function runSuiteTasksBounded(params: {
+  tasks: Array<{ evalCase: EvalCase; trialIndex: number; totalTrials: number }>;
+  concurrency: number;
+  skipJudge: boolean;
+  execute: (task: { evalCase: EvalCase; trialIndex: number; totalTrials: number }) => Promise<EvalTrialRecord[]>;
+  onFlush: (trials: EvalTrialRecord[]) => void;
+}): Promise<void> {
+  const { tasks, concurrency, skipJudge, execute, onFlush } = params;
+  if (tasks.length === 0) return;
+  const results = new Array<EvalTrialRecord[] | undefined>(tasks.length);
+  let nextClaim = 0;
+  let nextFlush = 0;
+  let firstError: unknown = null;
+
+  const flushReady = () => {
+    while (nextFlush < results.length && results[nextFlush] !== undefined) {
+      onFlush(results[nextFlush]!);
+      nextFlush += 1;
+    }
+  };
+
+  const worker = async () => {
+    while (true) {
+      if (firstError !== null) return;
+      const idx = nextClaim++;
+      if (idx >= tasks.length) return;
+      try {
+        const rawTrials = await execute(tasks[idx]!);
+        results[idx] = rawTrials.map((t) => normalizeSkippedJudgeTrial(t, skipJudge));
+        flushReady();
+      } catch (err) {
+        if (firstError === null) firstError = err;
+        return;
+      }
+    }
+  };
+
+  const workerCount = Math.min(Math.max(1, concurrency), tasks.length);
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  flushReady();
+  if (firstError !== null) throw firstError;
+}
+
 async function handleRun(argv: string[]): Promise<number> {
   const { flags } = parseFlagMap(argv);
   const suiteArg = strFlag(flags, "suite") ?? "";
@@ -199,6 +265,11 @@ async function handleRun(argv: string[]): Promise<number> {
   if (effortArg && !["low", "medium", "high"].includes(effortArg)) {
     throw new EvalValidationError(`--effort must be low|medium|high`);
   }
+  const requestedConcurrency = numFlag(flags, "concurrency") ?? 1;
+  if (!Number.isInteger(requestedConcurrency) || requestedConcurrency < 1) {
+    throw new EvalValidationError(`--concurrency must be an integer >= 1 (got "${requestedConcurrency}")`);
+  }
+  const skipJudge = boolFlag(flags, "skip-judge");
   const provider = strFlag(flags, "provider");
   const defaultJudge = selectDefaultHeterogeneousJudge(provider);
   const caseFlag = strFlag(flags, "case");
@@ -212,11 +283,13 @@ async function handleRun(argv: string[]): Promise<number> {
     model: strFlag(flags, "model"),
     effort: effortArg,
     fewShot: numFlag(flags, "few-shot") ?? 3,
-    judgeProvider: strFlag(flags, "judge-provider") ?? defaultJudge.provider,
-    judgeModel: strFlag(flags, "judge-model") ?? defaultJudge.model,
+    judgeProvider: skipJudge ? "skipped" : (strFlag(flags, "judge-provider") ?? defaultJudge.provider),
+    judgeModel: skipJudge ? "skipped" : (strFlag(flags, "judge-model") ?? defaultJudge.model),
     baseline: strFlag(flags, "baseline"),
     caseIds: caseFlag ? caseFlag.split(",").map((s) => s.trim()).filter(Boolean) : undefined,
     maxCalls: numFlag(flags, "max-calls"),
+    concurrency: requestedConcurrency,
+    skipJudge: skipJudge || undefined,
     unrestrictedReadOnlyProbe: boolFlag(flags, "unrestricted-read-only-probe"),
     liveExperienceStore: boolFlag(flags, "live-experience-store"),
     ablationFlags: parseAblationFlags(strFlag(flags, "ablation")),
@@ -225,6 +298,12 @@ async function handleRun(argv: string[]): Promise<number> {
 
   const repoRoot = resolveRepoRoot();
   const suitesToRun: EvalSuiteName[] = options.suite === "all" ? [...EVAL_SUITES] : [options.suite];
+  const suiteConcurrency = new Map<EvalSuiteName, number>();
+  for (const suite of suitesToRun) {
+    suiteConcurrency.set(suite, resolveEffectiveConcurrency(suite, requestedConcurrency));
+  }
+  const effectiveConcurrency = Math.max(...suiteConcurrency.values());
+
   const loadedBySuite = new Map<EvalSuiteName, { selectedCases: EvalCase[]; rubrics: RubricSpec[]; exemplars: Exemplar[]; module: EvalSuiteModule }>();
   const allCases: EvalCase[] = [];
   const allExemplars: Exemplar[] = [];
@@ -263,6 +342,9 @@ async function handleRun(argv: string[]): Promise<number> {
     judgeModel: options.judgeModel,
     baselineRunId: baselineArtifacts?.manifest.runId,
     maxCalls: options.maxCalls,
+    concurrency: requestedConcurrency,
+    effectiveConcurrency,
+    skipJudge: skipJudge || undefined,
     unrestrictedReadOnlyProbe: options.unrestrictedReadOnlyProbe || undefined,
     liveExperienceStore: options.liveExperienceStore || undefined,
     ablationFlags: options.ablationFlags,
@@ -280,24 +362,42 @@ async function handleRun(argv: string[]): Promise<number> {
 
   const callBudget = createCallBudget(options.maxCalls);
   const allTrials: EvalTrialRecord[] = [];
-  for (const suite of suitesToRun) {
-    const bundle = loadedBySuite.get(suite)!;
-    const ctx: SuiteExecutionContext = {
-      runId, runDir, repoRoot, options,
-      rubrics: bundle.rubrics,
-      exemplars: bundle.exemplars,
-      callBudget,
-    };
-    for (const evalCase of bundle.selectedCases) {
-      const totalTrials = trialsCountForCase(evalCase, options.mode);
-      for (let trialIndex = 0; trialIndex < totalTrials; trialIndex++) {
-        const result = await bundle.module.executeCase(evalCase, trialIndex, totalTrials, ctx);
-        for (const trial of result.trials) {
-          appendTrialRecord(runDir, trial, repoRoot);
-          allTrials.push(trial);
+  const prevSkipEnv = process.env.RUNWEAVE_EVAL_SKIP_JUDGE;
+  setSkipJudge(skipJudge);
+  if (skipJudge) process.env.RUNWEAVE_EVAL_SKIP_JUDGE = "1";
+  try {
+    for (const suite of suitesToRun) {
+      const bundle = loadedBySuite.get(suite)!;
+      const ctx: SuiteExecutionContext = {
+        runId, runDir, repoRoot, options,
+        rubrics: bundle.rubrics,
+        exemplars: bundle.exemplars,
+        callBudget,
+      };
+      const tasks: Array<{ evalCase: EvalCase; trialIndex: number; totalTrials: number }> = [];
+      for (const evalCase of bundle.selectedCases) {
+        const totalTrials = trialsCountForCase(evalCase, options.mode);
+        for (let trialIndex = 0; trialIndex < totalTrials; trialIndex++) {
+          tasks.push({ evalCase, trialIndex, totalTrials });
         }
       }
+      await runSuiteTasksBounded({
+        tasks,
+        concurrency: suiteConcurrency.get(suite) ?? 1,
+        skipJudge,
+        execute: async (task) => (await bundle.module.executeCase(task.evalCase, task.trialIndex, task.totalTrials, ctx)).trials,
+        onFlush: (trials) => {
+          for (const trial of trials) {
+            appendTrialRecord(runDir, trial, repoRoot);
+            allTrials.push(trial);
+          }
+        },
+      });
     }
+  } finally {
+    setSkipJudge(false);
+    if (prevSkipEnv === undefined) delete process.env.RUNWEAVE_EVAL_SKIP_JUDGE;
+    else process.env.RUNWEAVE_EVAL_SKIP_JUDGE = prevSkipEnv;
   }
 
   const summary = computeFourDimensionSummary(
@@ -312,7 +412,8 @@ async function handleRun(argv: string[]): Promise<number> {
     process.stdout.write(`${JSON.stringify({ runId, runDir, manifest, summary, reports: { ...reportPaths, importedPromptfoo } }, null, 2)}\n`);
   } else {
     const verdict = summary.vetoTriggered ? "VETO_FAIL" : summary.overallPassed ? "PASS" : "FAIL";
-    console.log(`[eval:run] ${runId} suite=${manifest.suite} mode=${manifest.mode} verdict=${verdict}`);
+    const judgeTag = skipJudge ? " [JUDGE SKIPPED]" : "";
+    console.log(`[eval:run] ${runId} suite=${manifest.suite} mode=${manifest.mode} concurrency=${effectiveConcurrency} verdict=${verdict}${judgeTag}`);
     console.log(`  Trials: ${summary.counts.passedTrials}/${summary.counts.totalTrials} passed, vetoes=${summary.counts.vetoTrials}`);
     console.log(
       `  Goal: Pass@1=${(summary.goal.overallPassAt1 * 100).toFixed(1)}% Pass^k=${(summary.goal.overallPassPowerK * 100).toFixed(1)}%` +

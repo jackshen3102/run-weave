@@ -111,6 +111,7 @@ rw eval run --suite <task-supervision|experience-memory|runtime-status-triage|al
   [--provider codex|agy|claude] [--model <model-id>] [--effort low|medium|high] \
   [--few-shot 0|3] \
   [--judge-provider agy|codex] [--judge-model <model-id>] \
+  [--concurrency <N>] [--skip-judge] \
   [--baseline <prior-run-id-or-dir>] [--case <id1,id2>] [--max-calls <N>] \
   [--unrestricted-read-only-probe] [--live-experience-store] [--ablation k=v] [--json]
 
@@ -127,6 +128,22 @@ rw eval curate --suite <suite> [--from-logs --since-days 14 --limit 20] [--expan
 # 校准异构 Judge（计算 Cohen's Kappa，阈值 >= 0.70）
 rw eval calibrate-judge --suite <suite> --judge-provider <agy|codex> --judge-model <model-id> [--few-shot 0|3] [--json]
 ```
+
+加速与并发选项说明：
+
+- `--concurrency <N>`（正整数，默认 `1`）：在临时 Git worktree 隔离的赛道（`task-supervision`、`experience-memory`）中并发执行多道考题；`runtime-status-triage` 因共享宿主机受控故障源会自动钳制为 `1` 并打印提示。
+- `--skip-judge`：跳过外部异构 Judge 调用以加快本地调试；全部硬断言与事后 Veto 审计仍正常执行，且 `manifest.json` / 报告会显式标记 `skipJudge: true`（不可替代完整带 Judge 的基线验收）。
+
+## 按场景自动选档位
+
+| 使用场景                         | 推荐命令                                                                                            | 预计耗时 | 说明                                                                                           |
+| -------------------------------- | --------------------------------------------------------------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------- |
+| 规则/检索/排序快筛回归           | `rw eval run --suite <suite> --mode replay --concurrency 3 --skip-judge [--baseline <prior>]`       | ~15–30s  | 秒级离线快筛，快速确认无退化                                                                   |
+| 单题/少数题定位与修复复现        | `rw eval run --suite <suite> --case <id1,id2> --target stable --skip-judge [--baseline <prior>]`    | 1–3m     | 全真执行 + 硬断言 + Veto，跳过 Judge 加速迭代                                                  |
+| 核心改动后的常规验收             | `rw eval run --suite <suite> --mode quick --target stable --concurrency 3 [--baseline <prior>]`     | 5–20m    | 全量 1 次 + `flakyWatch` `Pass^3` + 异构 Judge（`runtime-status-triage` 自动 `concurrency=1`） |
+| 发布前完整基线 / 消融 / 模型对比 | `rw eval run --suite <suite\|all> --mode full --target stable --concurrency 3 --baseline <prior>`   | 较长     | 全量 `Pass^3` + 异构 Judge + McNemar / Bootstrap 95% CI                                        |
+| 查阅历史报告与逐题 Diff          | `rw eval runs list --json` / `rw eval runs show <runId> --json` / `rw eval view [--run <runId>]`    | 秒级     | 只读不耗模型                                                                                   |
+| 日志挖题与 Judge 校准            | `rw eval curate --suite <suite> --from-logs --json` / `rw eval calibrate-judge --suite <suite> ...` | 1–5m     | 只读采样 / 验证 Cohen's Kappa ≥ 0.70                                                           |
 
 ## Agent 对话快捷沉淀示例
 

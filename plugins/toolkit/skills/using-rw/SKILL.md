@@ -1,13 +1,9 @@
 ---
 name: using-rw
 description: >-
-  使用 rw 操作 Runweave。需要设置或排查当前浏览器代理、Whistle、泳道、请求头
-  Headers、Profile/Group、CDP 连接、取回下载或请求登录协助，以及管理项目与终端、
-  发送输入、读取历史/快照/交接、读取 rw-knowledge 分享引用、查询健康与认证时使用。
-  右侧 Browser 打不开、断线或隧道不可用，包括云桌面、devbox、SSH 远端时，
-  用 rw browser doctor 诊断、rw browser recover 恢复，再通过 playwright-cli 验证页面。
-  Runweave 上下文中无需用户明确提到 rw 或 CLI；页面交互配合 playwright-cli。
-  不用于普通系统代理、业务流水线泳道配置或泳道图绘制。
+  用 rw 操作 Runweave：浏览器代理/Whistle/泳道/Headers、Profile/Group、CDP、下载、登录协助，
+  项目管理、终端控制/输入/历史/快照/交接、rw-knowledge、健康与认证。右侧 Browser/云桌面/devbox/SSH
+  隧道异常时用 browser doctor/recover 并配合 playwright-cli。无需提及 rw；不用于系统代理或业务泳道图。
 ---
 
 # Runweave CLI with rw
@@ -19,7 +15,7 @@ description: >-
 不把下方示例当作必须全部运行的初始化流程。
 
 | 用户需求                                     | 入口                                                                                      |
-| -------------------------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ---- | ------ | ------------------------------------------------- |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | 开关浏览器代理、切直连、检查 Whistle         | 下方“浏览器代理与泳道”：`browser proxy`                                                   |
 | 给页面设置泳道、PPE、环境请求头、Headers     | 下方“浏览器代理与泳道”：`browser headers`；先确认业务 Header 与域名                       |
 | 连接右侧浏览器、选择 Profile、排查 CDP       | `browser profile resolve`；页面操作继续使用 [playwright-cli](../playwright-cli/SKILL.md)  |
@@ -30,8 +26,7 @@ description: >-
 | 健康与认证查询                               | 下方 Core commands                                                                        |
 | 修改实例配置、排查服务 warning/error         | [runweave-management](../runweave-management/SKILL.md)                                    |
 | 创建或编辑定时任务                           | [scheduled-task](../scheduled-task/SKILL.md)                                              |
-| 沉淀/维护 AI 评测 Case 或 Few-Shot 判例      | `rw eval case                                                                             | exemplar`（支持 `--from-decision`/`--from-run`/`--from-experience`） |
-| 手动触发内置 AI Harness 评测或看对比 UI      | `rw eval run                                                                              | runs                                                                 | view | curate | calibrate-judge`（合同见 `docs/cli/eval-cli.md`） |
+| 沉淀/维护 AI 评测 Case/判例、跑评测或看对比  | [runweave-eval](../runweave-eval/SKILL.md)                                                |
 | 启动、打开、检查或停止 Dev Session           | [runweave-dev-session](../runweave-dev-session/SKILL.md)                                  |
 
 “代理”“泳道”结合对象判断：浏览器请求环境属于这里；系统网络代理、业务流水线参数及流程图不属于这里。

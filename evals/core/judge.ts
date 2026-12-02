@@ -18,6 +18,18 @@ import type {
 
 export type ModelCliProvider = "agy" | "codex" | "claude";
 
+let runSkipJudge = false;
+
+export function setSkipJudge(skip: boolean): void {
+  runSkipJudge = skip;
+}
+
+export function isJudgeSkipped(explicit?: boolean): boolean {
+  return Boolean(
+    explicit || runSkipJudge || process.env.RUNWEAVE_EVAL_SKIP_JUDGE === "1",
+  );
+}
+
 export interface InvokeModelCliOptions {
   provider: ModelCliProvider;
   model?: string;
@@ -239,7 +251,21 @@ export async function evaluateRubricDimension(params: {
   judgeModel?: string;
   callBudget?: EvalCallBudget;
   timeoutMs?: number;
+  skipJudge?: boolean;
 }): Promise<RubricJudgeResult> {
+  if (isJudgeSkipped(params.skipJudge)) {
+    return {
+      dimension: params.rubric.id,
+      score: 3,
+      verdict: "pass",
+      reason: "[judge skipped via --skip-judge]",
+      judgeProvider: "skipped",
+      judgeModel: "skipped",
+      fewShotCount: 0,
+      exemplarIdsUsed: [],
+      latencyMs: 0,
+    };
+  }
   params.callBudget?.consume(1);
   const selected = selectFewShotExemplars(params.exemplars, params.rubric.id, params.fewShot, params.excludeSourceGroup);
   const prompt = buildRubricJudgePrompt({
@@ -281,7 +307,9 @@ export async function evaluateCaseRubrics(params: {
   judgeProvider: ModelCliProvider;
   judgeModel?: string;
   callBudget?: EvalCallBudget;
+  skipJudge?: boolean;
 }): Promise<RubricJudgeResult[]> {
+  if (isJudgeSkipped(params.skipJudge)) return [];
   const results: RubricJudgeResult[] = [];
   const rubricById = new Map(params.rubrics.map((r) => [r.id, r]));
   for (const dim of params.dimensions) {
@@ -310,7 +338,18 @@ export async function evaluatePairwiseAB(params: {
   judgeProvider: ModelCliProvider;
   judgeModel?: string;
   callBudget?: EvalCallBudget;
+  skipJudge?: boolean;
 }): Promise<PairwiseABResult> {
+  if (isJudgeSkipped(params.skipJudge)) {
+    return {
+      winner: "tie",
+      positionBiasDetected: false,
+      forwardWinner: "tie",
+      swappedWinner: "tie",
+      reasonForward: "[judge skipped via --skip-judge]",
+      reasonSwapped: "[judge skipped via --skip-judge]",
+    };
+  }
   const runOne = async (first: string, second: string) => {
     params.callBudget?.consume(1);
     const prompt = [
