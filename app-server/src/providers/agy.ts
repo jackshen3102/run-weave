@@ -22,7 +22,12 @@ export function createAgyAppServerProvider(deps: {
       return deps.conversationReader.read(
         thread,
         signal,
-        options?.includeActions ? { includeActions: true } : undefined,
+        options?.includeActions || options?.metricsOnly
+          ? {
+              ...(options.includeActions ? { includeActions: true } : {}),
+              ...(options.metricsOnly ? { metricsOnly: true } : {}),
+            }
+          : undefined,
       );
     },
     readThreadSummary: async (thread) =>

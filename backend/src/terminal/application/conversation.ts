@@ -67,7 +67,18 @@ async function resolveReadingTarget(manager: TerminalSessionManager, sessionId: 
       } };
     }
   }
-  if (reader && !owner.threadId && !(running && agent === "claude"))
+  const hasActiveAgentIdleThread = Boolean(
+    running &&
+      agent &&
+      owner.lastThreadId &&
+      owner.lastThreadProvider === agent,
+  );
+  if (
+    reader &&
+    !owner.threadId &&
+    !hasActiveAgentIdleThread &&
+    !(running && agent === "claude")
+  )
     return { agent, target: null };
   if (!running || agent !== "claude") return resolveConversationTarget(manager, sessionId, panelId);
   const identity = panel && tmux ? await readClaudeConversationIdentity(session, panel, tmux) : null;
