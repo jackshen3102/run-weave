@@ -194,6 +194,27 @@ export async function refreshReferencedPlans(
   if (start < 0) throw new Error("找不到原始任务起点，请重新核对任务来源。");
   watch.plans = await readPlans(root, watch.goalDefinition ? watch.goalDefinition.plans.map((p) => p.path) : referencedPlans(messages), watch.plans);
 }
+/** Eval-only ablation switch; strictly inert unless RUNWEAVE_EVAL_MODE=1. */
+export function isEvalDeliverablesDisabled(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return (
+    env.RUNWEAVE_EVAL_MODE === "1" &&
+    env.RUNWEAVE_EVAL_DISABLE_DELIVERABLES === "1"
+  );
+}
+
+/** Strips deliverable snapshots only during explicit eval ablation runs. */
+export function applyEvalSupervisionContextAblation(
+  input: SupervisionInput,
+  env: NodeJS.ProcessEnv = process.env,
+): SupervisionInput {
+  if (!isEvalDeliverablesDisabled(env)) return input;
+  const { deliverables: _omitted, ...rest } = input;
+  void _omitted;
+  return { ...rest, deliverables: { items: [], omittedCount: 0 } };
+}
+
 export function buildSupervisionInput(
   watch: TaskWatch,
   content: ConversationContent,
@@ -234,5 +255,5 @@ export function buildSupervisionInput(
     throw new Error(
       "必要上下文超过 180000 字节硬上限；本次未自动继续，监听保持开启。",
     );
-  return input;
+  return applyEvalSupervisionContextAblation(input);
 }

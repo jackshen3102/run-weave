@@ -1,0 +1,67 @@
+# Promptfoo local A/B comparison suite for Runweave Experience Memory (Track 2).
+# Always run with PROMPTFOO_DISABLE_TELEMETRY=1 and state under ~/.runweave/evals/promptfoo-state.
+description: Runweave Experience Memory A/B Comparison (Memory OFF vs Memory ON on Cloned Prod DB)
+
+prompts:
+  - "{{query}}"
+
+providers:
+  - id: file://./provider.ts
+    label: experience-memory:memory_off
+    config:
+      arm: memory_off
+  - id: file://./provider.ts
+    label: experience-memory:memory_on
+    config:
+      arm: memory_on
+
+tests:
+  - description: "EM-LIVE-001: dismissReason falsification boundary"
+    vars:
+      query: "排查 experience 经验检索里 dismissed 否决回执的 dismissReason 处理问题，not_relevant 误标 needs_revalidation"
+      hookEvent: UserPromptSubmit
+    assert:
+      - type: javascript
+        value: >-
+          const res = JSON.parse(output);
+          return res.arm === "memory_off" || res.injectedIds.includes("experience-dismissed-availability-boundary");
+
+  - description: "EM-LIVE-002: screen-analysis representativeFrames stable-frame pruning"
+    vars:
+      query: "录屏分析 representativeFrames 选帧预算重复画面稳定帧占满 visualChanged 异常"
+      hookEvent: UserPromptSubmit
+    assert:
+      - type: javascript
+        value: >-
+          const res = JSON.parse(output);
+          return res.arm === "memory_off" || res.injectedIds.includes("screen-analysis-stable-frame-pruning-budget-boundary");
+
+  - description: "EM-LIVE-003: terminal pendingUserInput draft preservation"
+    vars:
+      query: "终端未提交输入 pendingUserInput 草稿输入误判，延迟 submit 清空新草稿"
+      hookEvent: UserPromptSubmit
+    assert:
+      - type: javascript
+        value: >-
+          const res = JSON.parse(output);
+          return res.arm === "memory_off" || res.injectedIds.includes("terminal-pending-input-draft-evidence-boundary");
+
+  - description: "EM-LIVE-004: task-supervision draft_unconfirmed block"
+    vars:
+      query: "任务监控 task-supervision 显示可继续却未续接，提示 draft_unconfirmed 无法确认原终端输入框是否为空"
+      hookEvent: UserPromptSubmit
+    assert:
+      - type: javascript
+        value: >-
+          const res = JSON.parse(output);
+          return res.arm === "memory_off" || res.injectedIds.includes("task-supervision-continue-draft-delivery-boundary");
+
+  - description: "EM-LIVE-009: ordinary daily-task negative (zero false injection)"
+    vars:
+      query: "查看当前工作区根 package.json 的项目名称和 scripts 数量"
+      hookEvent: UserPromptSubmit
+    assert:
+      - type: javascript
+        value: >-
+          const res = JSON.parse(output);
+          return res.injectedIds.length === 0;

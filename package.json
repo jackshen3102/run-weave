@@ -103,7 +103,11 @@
     "configuration:docs": "pnpm --dir backend exec tsx ../scripts/configuration-reference.ts",
     "configuration:docs:check": "pnpm configuration:docs --check",
     "daily-record": "node packages/daily-record/dist/cli.cjs",
-    "browser-history": "node packages/browser-history/dist/cli.cjs"
+    "browser-history": "node packages/browser-history/dist/cli.cjs",
+    "eval:run": "PROMPTFOO_DISABLE_TELEMETRY=1 pnpm --dir backend exec tsx ../evals/tools/cli.mts run",
+    "eval:view": "PROMPTFOO_DISABLE_TELEMETRY=1 pnpm --dir backend exec tsx ../evals/tools/cli.mts view",
+    "eval:curate": "PROMPTFOO_DISABLE_TELEMETRY=1 pnpm --dir backend exec tsx ../evals/tools/cli.mts curate",
+    "eval:calibrate-judge": "PROMPTFOO_DISABLE_TELEMETRY=1 pnpm --dir backend exec tsx ../evals/tools/cli.mts calibrate-judge"
   },
   "lint-staged": {
     "*.{ts,tsx,js,jsx,mjs,cjs}": "eslint --fix",
@@ -120,8 +124,9 @@
     "markdown-it": "^14.1.1",
     "playwright": "1.65.1",
     "prettier": "^3.5.3",
-    "typescript-eslint": "^8.26.0",
-    "typescript": "^5.8.2"
+    "promptfoo": "^0.126.0",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.26.0"
   },
   "pnpm": {
     "overrides": {

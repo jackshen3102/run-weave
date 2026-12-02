@@ -19,7 +19,7 @@ description: >-
 不把下方示例当作必须全部运行的初始化流程。
 
 | 用户需求                                     | 入口                                                                                      |
-| -------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ---- | ------ | ------------------------------------------------- |
 | 开关浏览器代理、切直连、检查 Whistle         | 下方“浏览器代理与泳道”：`browser proxy`                                                   |
 | 给页面设置泳道、PPE、环境请求头、Headers     | 下方“浏览器代理与泳道”：`browser headers`；先确认业务 Header 与域名                       |
 | 连接右侧浏览器、选择 Profile、排查 CDP       | `browser profile resolve`；页面操作继续使用 [playwright-cli](../playwright-cli/SKILL.md)  |
@@ -30,6 +30,8 @@ description: >-
 | 健康与认证查询                               | 下方 Core commands                                                                        |
 | 修改实例配置、排查服务 warning/error         | [runweave-management](../runweave-management/SKILL.md)                                    |
 | 创建或编辑定时任务                           | [scheduled-task](../scheduled-task/SKILL.md)                                              |
+| 沉淀/维护 AI 评测 Case 或 Few-Shot 判例      | `rw eval case                                                                             | exemplar`（支持 `--from-decision`/`--from-run`/`--from-experience`） |
+| 手动触发内置 AI Harness 评测或看对比 UI      | `rw eval run                                                                              | runs                                                                 | view | curate | calibrate-judge`（合同见 `docs/cli/eval-cli.md`） |
 | 启动、打开、检查或停止 Dev Session           | [runweave-dev-session](../runweave-dev-session/SKILL.md)                                  |
 
 “代理”“泳道”结合对象判断：浏览器请求环境属于这里；系统网络代理、业务流水线参数及流程图不属于这里。

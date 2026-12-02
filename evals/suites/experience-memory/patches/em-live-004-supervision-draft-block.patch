@@ -1,0 +1,17 @@
+diff --git a/backend/src/task-supervision/verdict.ts b/backend/src/task-supervision/verdict.ts
+index 1111111..2222222 100644
+--- a/backend/src/task-supervision/verdict.ts
++++ b/backend/src/task-supervision/verdict.ts
+@@ -58,12 +58,6 @@ export function reserveContinuation(watch: TaskWatch, decision: SupervisionDecis
+     watch.goalState = "needs_review";
+     return { action: "allow-stop" };
+   }
+-  if (!canDeliver) {
+-    watch.status = "error";
+-    decision.deliveryBlock = "draft_unconfirmed";
+-    watch.error = "无法确认原终端输入框是否为空，自动续接未发送。请检查原终端；确认没有草稿后可重试。";
+-    return { action: "allow-stop" };
+-  }
+   if (watch.continuationCount >= watch.continuationLimit) {
+     watch.status = "paused";
+     watch.pauseReason = "continuation_limit";

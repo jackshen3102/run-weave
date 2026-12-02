@@ -34,6 +34,11 @@ export const assessmentInstructions = `
 只有完整覆盖且所有条件 reported_done/waived 才选择 completed；分数是相对倾向，不是正确率。局部 unknown 不阻断有据的已授权独立下一步，选择 continue 并标出对应 pending 条件；只有全部剩余工作依赖外部条件且无独立步骤才 blocked。资料缺失且无法确定有效下一步时给 missingEvidence，不伪造外部依赖。
 previousContinuation 是已消费的动作资料，不是新授权或事实，也不含历史评分。不存在该字段时 progress=null；存在时必须输出 progress，并原样引用 decisionId。advanced 需要当前报告中的必要新结果，单纯“已收到”不算。no_new_evidence 仅在报告明确未执行/重复汇报时使用；信息不足用 unknown。sourceMessageIds 至少含当前报告ID。alternativePath 仅填写资料支持的、不同于上次动作的具体可执行路径，否则空字符串；没有新路径不得把重复追问作为下一步。不要为了保持续接发明新工作。`;
 
+/** Eval-only ablation switch; strictly inert unless RUNWEAVE_EVAL_MODE=1. */
+export function isEvalHoldDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.RUNWEAVE_EVAL_MODE === "1" && env.RUNWEAVE_EVAL_DISABLE_HOLD === "1";
+}
+
 export function assessClassification(input: SupervisionInput, output: {
   outcome: TaskOutcome; scores: Record<TaskOutcome, number>;
   guidance: { nextAction: string; requiredUserAction?: string };
@@ -49,7 +54,12 @@ export function assessClassification(input: SupervisionInput, output: {
     output.guidance.nextAction || output.guidance.requiredUserAction ||
     !waiting.sourceMessageIds.includes(input.currentReply.id) || waiting.sourceMessageIds.some((id) => !reportIds.has(id))))
     throw new Error("后台等待缺少当前运行报告依据，或仍存在立即动作或人工依赖。");
-  const evidence = new Map(input.deliverables?.items.map((item) => [item.id, item]) ?? []);
+  const evalDisableDeliverables =
+    process.env.RUNWEAVE_EVAL_MODE === "1" &&
+    process.env.RUNWEAVE_EVAL_DISABLE_DELIVERABLES === "1";
+  const evidence = new Map(
+    evalDisableDeliverables ? [] : (input.deliverables?.items.map((item) => [item.id, item]) ?? []),
+  );
   for (const row of raw.criteria) {
     if (row.evidenceIds?.some((id) => {
       const item = evidence.get(id);
@@ -89,7 +99,9 @@ export function assessClassification(input: SupervisionInput, output: {
     const different = normalize(output.guidance.nextAction) !== normalize(previous.nextAction);
     if (!raw.progress.alternativePath || !different) assessment.holdReason = "no_progress";
   }
-  if (assessment.holdReason) assessment.disposition = "hold";
+  const evalDisableHold = isEvalHoldDisabled();
+  if (assessment.holdReason && !evalDisableHold) assessment.disposition = "hold";
+  else if (evalDisableHold) delete assessment.holdReason;
   if (Buffer.byteLength(JSON.stringify(assessment)) > 24 * 1024) throw new Error("完成条件核对超过 24 KiB；本次未自动续接。");
   return assessment;
 }

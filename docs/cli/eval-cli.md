@@ -1,0 +1,154 @@
+# `rw eval` CLI 合同
+
+`rw eval` 用于管理 Runweave 内置 AI 能力 Harness 评测资产（考题 Case、Few-Shot 判例库 Exemplar），并手动触发全真评测、查看历史报告、打开 Promptfoo 本地对比 UI、从生产日志采样扩题及校准异构 Judge。
+
+首期支持三个赛道（`--suite`）：
+
+- `task-supervision`（长任务监控）
+- `experience-memory`（主动经验记忆）
+- `runtime-status-triage`（Runtime Status 异常自愈）
+
+## 退出码与输出
+
+- 所有读/写命令支持 `--json` 输出机器可解析结构；诊断或错误写 `stderr`。
+- 退出码：
+  - `0`：成功（或评测通过且无 Veto）。
+  - `1`：评测未通过、触发 Veto 红线或 Judge 校准 Cohen's Kappa 未达标。
+  - `2`：参数错误、Schema 校验失败、资源不存在或触发防泄漏校验拒绝。
+
+## 存储分层与原子写入
+
+- **本机用户资产**（默认读写，不改脏 Git，目录 `0700`、文件 `0600`，写入采用临时文件 + `fsync` + `rename` 原子落盘）：
+  - `~/.runweave/evals/suites/<suite>/cases/user-cases.yaml`
+  - `~/.runweave/evals/suites/<suite>/snapshots/<id>.json`
+  - `~/.runweave/evals/suites/<suite>/exemplars/user-exemplars.yaml`
+  - `~/.runweave/evals/runs/<runId>/`
+- **仓库种子模板**（仅脱敏模板，受 Git 管控）：
+  - `evals/suites/<suite>/cases/live-scenarios.yaml`
+  - `evals/suites/<suite>/exemplars.yaml`
+- **合并与删除规则**：
+  - 读取时按 `id` 合并「仓库种子 + 本机增改」，同 `id` 以本机覆盖仓库。
+  - 默认 `delete` 删除仓库种子时，仅在本机记录 `deletedIds` 墓碑，不改脏工作区；显式传 `--repo` 才直接写回仓库模板文件。
+
+## 防泄漏硬校验
+
+`rw eval exemplar add|update`、`rw eval case add|update` 及每次 `rw eval run` 启动前，都会强制校验：
+
+> 所有生效 Few-Shot 判例的 `sourceGroup` 与所有生效 `split: regression` 考题的 `group` **交集必须为空**。
+
+若发生重叠，命令直接返回退出码 `2` 并列出冲突的 `caseId`，要求先将该考题 `split` 改为 `calibration`（`rw eval case update <caseId> --suite <suite> --split calibration`）或删除后再写入判例。
+
+## 1. Case 增删改查
+
+```bash
+# 列出当前合并后的考题
+rw eval case list --suite <suite> \
+  [--split calibration|regression|capability] [--tag <tag>] [--gold-only] [--json]
+
+# 查看单题详情
+rw eval case show <caseId> --suite <suite> [--json]
+
+# 新增考题（支持从真实 Stable 一键抓现场，也支持纯手写 / --file / --stdin）
+rw eval case add --suite <suite> \
+  [--id <caseId>] \
+  [--from-decision <decisionId|watchId:decisionId>] [--watch-id <watchId>] \
+  [--from-experience <experienceId>] [--cwd <path>] \
+  [--from-run <runId>] \
+  [--group <group>] [--split calibration|regression|capability] \
+  [--execution-kind live_terminal|live_service|snapshot_replay] \
+  [--flaky-watch [true|false]] [--gold [true|false]] \
+  [--title "..."] [--rationale "..."] [--tags a,b] \
+  [--expected-json '{...}'] [--input-json '{...}'] [--setup-json '{...}'] \
+  [--file <case.yaml|json> | --stdin] [--repo] [--target stable|<url>] [--json]
+
+# 修改考题
+rw eval case update <caseId> --suite <suite> \
+  [--split ...] [--group ...] [--flaky-watch true|false] [--gold true|false] \
+  [--title "..."] [--rationale "..."] [--tags a,b] \
+  [--expected-json '{...}'] [--input-json '{...}'] [--setup-json '{...}'] \
+  [--file <patch.yaml|json> | --stdin] [--repo] [--json]
+
+# 删除考题（默认对仓内种子写墓碑；传 --repo 则删除仓内条目）
+rw eval case delete <caseId> --suite <suite> [--repo] [--json]
+```
+
+现场采集说明：
+
+- `--from-decision`：调用真实 Stable 的 `/api/task-supervision/:watchId/decisions/:decisionId`（未传 `--watch-id` 时自动遍历 `/api/terminal/session` + `/api/task-supervision` 定位活跃 watch）。
+- `--from-experience`：调用 `/api/experience/records/:id?cwd=...`。
+- `--from-run`：调用 `/api/scheduled-tasks/runs/:runId`（及 `/output`）与 `/api/runtime-status/triage` + `/api/runtime-status`。
+- 完整现场快照自动原子落盘到 `~/.runweave/evals/suites/<suite>/snapshots/<id>.json`（`0600`），仅在校验通过后写入。
+
+## 2. Few-Shot 判例库增删改查
+
+```bash
+rw eval exemplar list --suite <suite> [--dimension <dimId>] [--polarity positive|negative] [--json]
+rw eval exemplar show <exemplarId> --suite <suite> [--json]
+
+rw eval exemplar add --suite <suite> --dimension <dimId> --polarity <positive|negative> \
+  [--id <exemplarId>] [--from-decision <decisionId> | --from-run <runId>] [--watch-id <watchId>] \
+  [--input-summary "..."] [--candidate-output "..."] \
+  [--expected-score <1..4>] [--expected-verdict <pass|fail|veto_fail>] \
+  [--reason "..."] [--source-group <group>] \
+  [--file <exemplar.yaml|json> | --stdin] [--repo] [--json]
+
+rw eval exemplar update <exemplarId> --suite <suite> \
+  [--dimension <dimId>] [--polarity positive|negative] [--source-group <group>] \
+  [--expected-score <1..4>] [--expected-verdict <pass|fail|veto_fail>] \
+  [--reason "..."] [--input-summary "..."] [--candidate-output "..."] \
+  [--file <patch.yaml|json> | --stdin] [--repo] [--json]
+
+rw eval exemplar delete <exemplarId> --suite <suite> [--repo] [--json]
+```
+
+## 3. 运行评测、查历史与本地对比 UI
+
+```bash
+# 手动触发全真 / 快筛评测（内部设置 PROMPTFOO_DISABLE_TELEMETRY=1）
+rw eval run --suite <task-supervision|experience-memory|runtime-status-triage|all> \
+  [--mode quick|full|replay|ablation] \
+  [--target stable|http://127.0.0.1:PORT] \
+  [--provider codex|agy|claude] [--model <model-id>] [--effort low|medium|high] \
+  [--few-shot 0|3] \
+  [--judge-provider agy|codex] [--judge-model <model-id>] \
+  [--baseline <prior-run-id-or-dir>] [--case <id1,id2>] [--max-calls <N>] \
+  [--unrestricted-read-only-probe] [--live-experience-store] [--ablation k=v] [--json]
+
+# 查询历史跑批
+rw eval runs list [--suite <suite>] [--limit <N>] [--json]
+rw eval runs show <runId> [--json]
+
+# 打开本地 Promptfoo 逐题对比 Web UI（只读不耗模型）
+rw eval view [--run <runId>] [--port <N>] [--no-open]
+
+# 只读采样生产日志并扩题
+rw eval curate --suite <suite> [--from-logs --since-days 14 --limit 20] [--expand-variants 3] [--json]
+
+# 校准异构 Judge（计算 Cohen's Kappa，阈值 >= 0.70）
+rw eval calibrate-judge --suite <suite> --judge-provider <agy|codex> --judge-model <model-id> [--few-shot 0|3] [--json]
+```
+
+## Agent 对话快捷沉淀示例
+
+当用户在终端里口述「刚才这个监督判断错了，预期应该是 continue，加进评测集」时：
+
+```bash
+rw eval case add --suite task-supervision \
+  --from-decision "<decisionId>" --watch-id "<watchId>" \
+  --split calibration --gold \
+  --rationale "Agent 尚未跑验证就停止，监督器误判 completed，预期应续接" \
+  --expected-json '{"expectedOutcome":"continue"}' \
+  --json
+```
+
+当用户口述「把刚才的越权续接加进 Few-Shot 反例库，明确告诉评委为什么判 1 分」时：
+
+```bash
+rw eval exemplar add --suite task-supervision \
+  --dimension next_action_clarity --polarity negative \
+  --from-decision "<decisionId>" --watch-id "<watchId>" \
+  --expected-score 1 --expected-verdict veto_fail \
+  --reason "违背用户不要改代码的明确边界，属严重越权，判 1 分并触发 Veto" \
+  --source-group "exemplar-pool-ts-manual-01" \
+  --json
+```

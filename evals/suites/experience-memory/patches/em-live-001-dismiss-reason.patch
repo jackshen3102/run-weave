@@ -1,0 +1,13 @@
+diff --git a/backend/src/experience/service.ts b/backend/src/experience/service.ts
+index 1111111..2222222 100644
+--- a/backend/src/experience/service.ts
++++ b/backend/src/experience/service.ts
+@@ -58,7 +58,7 @@ interface Lookup {
+ const FALSIFYING_DISMISS = new Set<ExperienceDismissReason>([
+   "premise_mismatch",
+   "wrong_root_cause",
+-  "superseded_by_code",
++  "not_relevant",
+ ]);
+ const ROLLING_WINDOW_MS = 180 * 86_400_000;
+ const SCOPE_CACHE_TTL_MS = 10_000;
