@@ -19,13 +19,10 @@ import { TerminalMarkdownReferenceControls } from "../../markdown/controls";
 import { addMarkdownSourceLineMetadata } from "../../markdown/markdown-reference";
 import {
   cleanupMermaidRenderArtifacts,
-  createMermaidLightboxBlobUrl,
+  handleMermaidActionClick,
   initializeTerminalMermaid,
   renderMermaidCard,
   renderMermaidErrorCard,
-  setMermaidCopyButtonState,
-  toggleMermaidCardScale,
-  toggleMermaidCardSource,
 } from "../../markdown/mermaid";
 import {
   enhanceTopLevelBlockquotes,
@@ -450,86 +447,24 @@ export const TerminalMarkdownPreview = memo(function TerminalMarkdownPreview({
           return;
         }
         const target = event.target;
-        const mermaidActionButton = target.closest("[data-mermaid-action]");
-        if (mermaidActionButton instanceof HTMLButtonElement) {
-          event.preventDefault();
-          event.stopPropagation();
-          const card = mermaidActionButton.closest<HTMLElement>(
-            ".terminal-markdown-mermaid",
-          );
-          if (!card) {
-            return;
-          }
-          const action = mermaidActionButton.dataset.mermaidAction;
-          if (action === "toggle-scale") {
-            toggleMermaidCardScale(card);
-            return;
-          }
-          if (action === "toggle-source") {
-            toggleMermaidCardSource(card);
-            return;
-          }
-          if (action === "zoom") {
-            const lightbox = createMermaidLightboxBlobUrl(card);
-            if (lightbox) {
+        if (
+          handleMermaidActionClick({
+            target,
+            mermaidBlocks: rendered.mermaidBlocks,
+            copyTimers: mermaidCopyTimersRef.current,
+            onZoom: (lightbox) => {
               updateZoomedImage({
                 src: lightbox.src,
                 alt: lightbox.label,
                 assetPath: lightbox.label,
                 revokeOnClose: true,
               });
-            }
-            return;
-          }
-          if (action === "copy") {
-            const index = Number(card.dataset.mermaidIndex);
-            const source = rendered.mermaidBlocks[index];
-            if (!source) {
-              return;
-            }
-            const timers = mermaidCopyTimersRef.current;
-            const existingTimer = timers.get(mermaidActionButton);
-            if (existingTimer !== undefined) {
-              window.clearTimeout(existingTimer);
-              timers.delete(mermaidActionButton);
-            }
-            const writeClipboard = navigator.clipboard?.writeText
-              ? navigator.clipboard.writeText(source)
-              : Promise.reject(new Error("当前环境不支持剪贴板写入"));
-            void writeClipboard
-              .then(() => {
-                if (!mermaidActionButton.isConnected) return;
-                setMermaidCopyButtonState(mermaidActionButton, "copied");
-                setLinkError(null);
-                timers.set(
-                  mermaidActionButton,
-                  window.setTimeout(() => {
-                    timers.delete(mermaidActionButton);
-                    if (mermaidActionButton.isConnected) {
-                      setMermaidCopyButtonState(mermaidActionButton, "idle");
-                    }
-                  }, 1800),
-                );
-              })
-              .catch((error: unknown) => {
-                if (!mermaidActionButton.isConnected) return;
-                setMermaidCopyButtonState(mermaidActionButton, "error");
-                setLinkError(
-                  error instanceof Error
-                    ? error.message
-                    : "复制 Mermaid 源码失败，请重试",
-                );
-                timers.set(
-                  mermaidActionButton,
-                  window.setTimeout(() => {
-                    timers.delete(mermaidActionButton);
-                    if (mermaidActionButton.isConnected) {
-                      setMermaidCopyButtonState(mermaidActionButton, "idle");
-                    }
-                  }, 2400),
-                );
-              });
-          }
+            },
+            onError: setLinkError,
+          })
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
           return;
         }
         const quoteCopyButton = target.closest("[data-quote-copy-button='true']");
