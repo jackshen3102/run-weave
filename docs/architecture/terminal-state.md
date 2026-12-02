@@ -127,6 +127,7 @@ Companion 不单独维护运行状态；Completion 的来源是历史事件，�
    - `activeCommand=codex` 推进到 `agent_starting` 且 `agent=codex`，除非同 agent 已有更具体的 stored/persisted 状态。
    - `activeCommand=trae`、`traex` 或 `traecli` 推进到 `agent_starting` 且 `agent` 保留对应 Trae family kind，除非同 agent 已有更具体的 stored/persisted 状态。
    - `activeCommand` 为空或不是受支持 AI CLI 时推进到 `shell_idle`。
+   - tmux 恢复与元数据同步时，如果仅从 `pane_current_command` 看到 Node 包装进程，保留原有的受支持 Agent 或包管理器命令。
 2. AI agent hook，用来判断受支持 AI CLI 当前 turn 是否运行中。已绑定的 Agent 状态变更会推送给客户端；iOS 首页在没有 OSC 程序状态时，用 hook 的启动、运行和空闲状态更新展示。
    - `SessionStart` -> `agent_idle`
    - `UserPromptSubmit` -> `agent_running`
@@ -282,7 +283,7 @@ OSC 7501 `blocked` 与 Trae 等待通知统一投影为
 
 - macOS 用 `Cmd+K` 打开 Command Center。Windows/Linux 在终端内用 `Ctrl+Shift+K`，终端外也可用 `Ctrl+K`。命令面板按工作区、当前工作区文件和动作搜索。全局路由保护可编辑目标、输入法组合态和终端原生控制键。设置页的快捷键说明与运行时共用[绑定表](../../frontend/src/features/keyboard/bindings.ts)。
 - 侧栏可按项目或跨项目按状态查看，并支持多选。通过安全检查的批量清理在客户端保留 6 秒撤销窗口，撤销发生在服务端删除请求发出前。含风险项的批次进入确认对话框，实际 Worktree 删除仍由后端校验。[侧栏清理入口](../../frontend/src/components/terminal/workspace/use-sidebar-batch-cleanup.ts)
-- AGY 会话阅读可显示原生记录投影出的上下文用量、缓存命中率和轮次耗时。指标字段可缺省，界面按可用数据展示。上下文接近上限时可从指标入口发起交接。[会话指标界面](../../frontend/src/components/terminal/conversation/session-metrics-pill.tsx)
+- 顶栏按当前面板及线程读取 Codex 或 Agy 会话指标，包括可用的上下文用量、缓存命中率和轮次耗时。受管 Codex 面板优先使用当前显示的线程。前台运行时每 10 秒刷新，轮次结束或线程更新时补刷，打开指标弹层也可触发刷新。上下文接近上限时可从指标入口发起交接。[会话指标界面](../../frontend/src/components/terminal/conversation/session-metrics-pill.tsx)
 
 ## Web Floating Composer
 

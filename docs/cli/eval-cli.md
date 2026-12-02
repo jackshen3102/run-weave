@@ -134,6 +134,12 @@ rw eval calibrate-judge --suite <suite> --judge-provider <agy|codex> --judge-mod
 - `--concurrency <N>`（正整数，默认 `1`）：在临时 Git worktree 隔离的赛道（`task-supervision`、`experience-memory`）中并发执行多道考题；`runtime-status-triage` 因共享宿主机受控故障源会自动钳制为 `1` 并打印提示。
 - `--skip-judge`：跳过外部异构 Judge 调用以加快本地调试；全部硬断言与事后 Veto 审计仍正常执行，且 `manifest.json` / 报告会显式标记 `skipJudge: true`（不可替代完整带 Judge 的基线验收）。
 
+## 全真评测的写入与取证边界
+
+- 长任务监控与主动经验记忆使用隔离的临时 Git worktree。报告可查看 `changed-files.json` 和 `worktree-full.patch`，核对已提交、已暂存、未暂存和未跟踪的改动。
+- 主动经验记忆的 A/B 评测默认使用生产经验库副本。`--live-experience-store` 会直接使用实际经验库，选择前先确认目标。
+- 运行状态排查会使用宿主机共享的受控故障源，因此同一批次串行执行。执行档位和报告产物见 [Harness 评测说明](../../evals/README.md)。
+
 ## 按场景自动选档位
 
 | 使用场景                         | 推荐命令                                                                                            | 预计耗时 | 说明                                                                                           |

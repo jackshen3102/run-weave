@@ -227,7 +227,7 @@ iOS 连接旧 Backend 时，新增分支或提交列表路由返回 404 会提�
 Markdown 默认值以 store 为准，不能沿用旧草图中的 Split 默认值。Split 的滚动同步、行引用与选区行为见
 [Markdown renderer](../../frontend/src/components/terminal/preview/renderers/markdown.tsx)。
 
-- Markdown 使用 `markdown-it`，关闭 raw HTML，输出经 DOMPurify 净化；Mermaid 使用 strict 配置，错误局限在对应图块。
+- Markdown 使用 `markdown-it`，关闭 raw HTML，输出经 DOMPurify 净化。Web 文件预览中的 Mermaid 使用 strict 配置和独立深色图面。图块支持切换源码及打开大图，渲染错误局限在对应图块并保留源码。
 - 当前已支持通过鉴权 asset API 读取解析后的本地图片，不使用 `file://`。链接和资源解析统一使用 shared 纯函数合同，
   不能由页面内容绕过项目路径和协议检查。
 - 独立 SVG 使用 [SVG renderer](../../frontend/src/components/terminal/preview/renderers/svg.tsx) 的净化与 sandbox，

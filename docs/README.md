@@ -19,6 +19,7 @@
 | 发起独立代码 Review、读取报告或排查 Reviewer 启动        | [独立代码 Review](./cli/terminal-task-control.md#原生-cli-与终端页面独立代码-review) |
 | 启动、部署、管理 Beta / Dev Session 或接入 ChatGPT MCP | [deployment/README.md](./deployment/README.md)                                                                                                             |
 | 查看运行依赖和根因排查，或查看每日任务与质量异常     | [运行状态](./architecture/runtime-status.md)、[每日异常大盘](./architecture/README.md#系统与跨端) |
+| 管理 AI 评测用例、运行评测与查看对比报告 | [评测 CLI](./cli/eval-cli.md) |
 | 选择质量门禁、日志或运行证据                           | [quality/README.md](./quality/README.md)                                                                                                                   |
 | 编写、查找或执行测试计划                               | [testing/README.md](./testing/README.md)                                                                                                                   |
 | 查找桌面/Web 终端快捷键、侧栏清理和会话指标 | [终端工作台交互](./architecture/terminal-state.md#桌面与-web-工作台交互) |
