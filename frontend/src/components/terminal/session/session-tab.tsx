@@ -1,4 +1,8 @@
 import { useTerminalRuntime } from "../../../features/terminal/queries/provider";
+import {
+  findProviderSnapshot,
+  useAgentProviders,
+} from "../../../features/agent-providers/use-agent-providers";
 import { ContextHandoffDialog } from "./context-handoff-dialog";
 import { useSideChat } from "../../../features/side-chat/use-side-chat";
 import { useMemoizedFn } from "ahooks";
@@ -68,7 +72,8 @@ export function TerminalSessionTab({
   onPanelSplitEnabledChange: (enabled: boolean) => void;
   onToggleDone: (done: boolean) => void;
 }) {
-  const { scope } = useTerminalRuntime();
+  const { apiBase, token, scope } = useTerminalRuntime();
+  const agentProviders = useAgentProviders(apiBase, token, scope);
   const [handoff, setHandoff] = useState(false);
   const projects = useTerminalProjectsQuery().data ?? EMPTY_TERMINAL_PROJECTS;
   const moveTargets = projects.filter((project) => project.projectId !== session.projectId);
@@ -94,8 +99,16 @@ export function TerminalSessionTab({
   const forkState = panelCount <= 1
     ? terminalState ?? activePanel?.terminalState ?? session.terminalState
     : activePanel?.terminalState;
-  const canFork = session.status === "running" &&
-    forkState?.agent === "codex" && forkState.state === "agent_idle";
+  const forkProviderSnapshot = findProviderSnapshot(
+    agentProviders.data,
+    forkState?.agent,
+  );
+  const canFork =
+    session.status === "running" &&
+    forkState?.state === "agent_idle" &&
+    (forkProviderSnapshot
+      ? forkProviderSnapshot.capabilities.fork?.status === "available"
+      : forkState?.agent === "codex");
   const isActive = session.terminalSessionId === activeSessionId;
   const isDone = Boolean(session.doneAt);
   const hasBell = !isActive && Boolean(hasBellMarker);

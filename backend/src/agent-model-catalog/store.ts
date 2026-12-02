@@ -4,6 +4,10 @@ import type {
   AgentCatalogModel,
   AgentModelProvider,
 } from "@runweave/shared/agent-model-catalog";
+import {
+  normalizeAgentProviderId,
+  type AgentProviderId,
+} from "@runweave/shared/agent-providers";
 import { Low } from "lowdb";
 import { JSONFile } from "lowdb/node";
 
@@ -12,9 +16,11 @@ export interface PersistedAgentProviderCatalog {
   provider: AgentModelProvider;
   command: AgentModelProvider;
   version: string | null;
+  binaryPath?: string | null;
   capturedAt: string;
   models: AgentCatalogModel[];
   effectiveAuthSource?: "keychain" | "ssh-token" | null;
+  cachePartitionKey?: string | null;
 }
 
 interface AgentModelStoreData {
@@ -39,25 +45,18 @@ export class AgentModelCatalogStore {
     );
     await database.read();
     const raw = database.data as unknown;
-    database.data = {
-      catalogs: {
-        ...(isRecord(raw) &&
-        isRecord(raw.catalogs) &&
-        isPersistedCatalog(raw.catalogs.codex, "codex")
-          ? { codex: structuredClone(raw.catalogs.codex) }
-          : {}),
-        ...(isRecord(raw) &&
-        isRecord(raw.catalogs) &&
-        isPersistedCatalog(raw.catalogs.traex, "traex")
-          ? { traex: structuredClone(raw.catalogs.traex) }
-          : {}),
-        ...(isRecord(raw) &&
-        isRecord(raw.catalogs) &&
-        isPersistedCatalog(raw.catalogs.agy, "agy")
-          ? { agy: structuredClone(raw.catalogs.agy) }
-          : {}),
-      },
-    };
+    const catalogs: Partial<
+      Record<AgentProviderId, PersistedAgentProviderCatalog>
+    > = {};
+    if (isRecord(raw) && isRecord(raw.catalogs)) {
+      for (const [rawKey, entry] of Object.entries(raw.catalogs)) {
+        const provider = normalizeAgentProviderId(rawKey);
+        if (provider && isPersistedCatalog(entry, provider)) {
+          catalogs[provider] = normalizePersistedCatalog(provider, entry);
+        }
+      }
+    }
+    database.data = { catalogs };
     this.database = database;
   }
 
@@ -65,13 +64,13 @@ export class AgentModelCatalogStore {
     provider: AgentModelProvider,
   ): PersistedAgentProviderCatalog | null {
     const catalog = this.getDatabase().data.catalogs[provider];
-    return catalog ? structuredClone(catalog) : null;
+    return catalog ? normalizePersistedCatalog(provider, catalog) : null;
   }
 
   async saveCatalog(catalog: PersistedAgentProviderCatalog): Promise<void> {
     await this.enqueueWrite(async () => {
       this.getDatabase().data.catalogs[catalog.provider] =
-        structuredClone(catalog);
+        normalizePersistedCatalog(catalog.provider, catalog);
       await this.getDatabase().write();
     });
   }
@@ -114,8 +113,12 @@ function isPersistedCatalog(
   return (
     isRecord(value) &&
     value.schemaVersion === 1 &&
-    value.provider === provider &&
-    value.command === provider &&
+    normalizeAgentProviderId(
+      typeof value.provider === "string" ? value.provider : null,
+    ) === provider &&
+    normalizeAgentProviderId(
+      typeof value.command === "string" ? value.command : null,
+    ) === provider &&
     (value.version === null || typeof value.version === "string") &&
     typeof value.capturedAt === "string" &&
     Number.isFinite(Date.parse(value.capturedAt)) &&
@@ -141,6 +144,36 @@ function isCatalogModel(value: unknown): value is AgentCatalogModel {
     typeof value.supportsFast === "boolean" &&
     typeof value.supportsMax === "boolean"
   );
+}
+
+const AGY_BAKED_EFFORT_SUFFIX = /-(low|medium|high|xhigh|max)$/i;
+
+function normalizePersistedCatalog(
+  provider: AgentProviderId,
+  catalog: PersistedAgentProviderCatalog,
+): PersistedAgentProviderCatalog {
+  const cloned = structuredClone(catalog);
+  cloned.provider = provider;
+  cloned.command = provider;
+  if (provider === "agy") {
+    cloned.models = cloned.models.map((model) => {
+      const match = AGY_BAKED_EFFORT_SUFFIX.exec(model.id);
+      const bakedEffort = match?.[1]?.toLowerCase() ?? null;
+      if (bakedEffort) {
+        return {
+          ...model,
+          defaultReasoningEffort: bakedEffort,
+          reasoningEfforts: [bakedEffort],
+          effortBinding: "baked_in_model_id",
+        };
+      }
+      return {
+        ...model,
+        effortBinding: model.effortBinding ?? "flag",
+      };
+    });
+  }
+  return cloned;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

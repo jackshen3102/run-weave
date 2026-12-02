@@ -15,6 +15,7 @@ import {
 import { useMemoizedFn } from "ahooks";
 import { useEffect, useRef, useState } from "react";
 import type { TerminalPromptSubmitKey } from "@runweave/shared/terminal/input";
+import { useAgentProviders } from "../../../features/agent-providers/use-agent-providers";
 import {
   applyTerminalDraftInput,
   getFloatingComposerQueueKey,
@@ -169,11 +170,13 @@ export function useTerminalFloatingDraftController({
     captureText: textAttachments.captureText,
     onDraftChange: (value) => handleDraftChange(value),
   });
+  const { data: providersSnapshot } = useAgentProviders(apiBase, token);
   const draftMirrorSupported =
     nativeDraftMirrorSupported && !textAttachments.mirrorUnreliable;
   const queueKey = getFloatingComposerQueueKey({
     activeCommand: targetActiveCommand,
     terminalState: targetTerminalState,
+    providersSnapshot,
   });
 
   const handleUserInputData = useMemoizedFn((data: string) => {

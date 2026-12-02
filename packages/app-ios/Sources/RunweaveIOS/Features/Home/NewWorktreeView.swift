@@ -28,7 +28,9 @@ struct NewWorktreeView: View {
         }.textInputAutocapitalization(.never).autocorrectionDisabled()
         Picker("创建后启动", selection: $agent) {
           Text("Shell").tag("none")
-          ForEach(["codex", "claude", "pi", "traex", "agy"], id: \.self) { Text($0).tag($0) }
+          ForEach(session.agentProviders.terminalLaunchProviders) { provider in
+            Text(provider.id).tag(provider.id)
+          }
         }
         if let setup = preview.setup {
           Section("初始化命令 · " + setup.cwd) {

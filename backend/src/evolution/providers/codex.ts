@@ -1,54 +1,72 @@
-import { settingText } from "@runweave/config-node";
-import { runProviderProcess } from "./process-runner";
-import { buildEvolutionMcpConfigArgs } from "./mcp-config";
-import { buildEvolutionRestrictedFeatureArgs } from "./restricted-features";
+import {
+  createDefaultAgentProviderRegistry,
+  HeadlessExecutionService,
+} from "../../agent-providers";
 import type {
   EvolutionProviderAdapter,
   EvolutionProviderRequest,
   EvolutionProviderResult,
 } from "./types";
 
+const EVOLUTION_DISABLED_FEATURES = [
+  "apps",
+  "browser_use",
+  "computer_use",
+  "hooks",
+  "image_generation",
+  "in_app_browser",
+  "memories",
+  "multi_agent",
+  "plugins",
+  "shell_tool",
+  "tool_suggest",
+] as const;
+
 export class CodexEvolutionProvider implements EvolutionProviderAdapter {
   readonly provider = "codex" as const;
 
-  constructor(
-    private readonly binary = settingText("agents.codex.binary")?.trim() || "codex",
-  ) {}
+  constructor(private readonly binary?: string) {}
 
-  run(request: EvolutionProviderRequest): Promise<EvolutionProviderResult> {
-    return runProviderProcess({
-      provider: this.provider,
-      binary: this.binary,
-      args: buildArgs(request),
-      request,
-    });
+  async run(request: EvolutionProviderRequest): Promise<EvolutionProviderResult> {
+    const registry = createDefaultAgentProviderRegistry();
+    try {
+      const service = new HeadlessExecutionService(registry);
+      const res = await service.run(
+        {
+          provider: "codex",
+          prompt: request.prompt,
+          workingDirectory: request.workingDirectory,
+          sandboxPolicy: "read_only",
+          model: request.model,
+          effort: request.effort,
+          outputSchema: {
+            schemaPath: request.outputSchemaPath,
+            mode: request.outputSchemaMode ?? "native",
+          },
+          mcp: request.mcp,
+          isolation: {
+            ephemeral: true,
+            ignoreUserConfig: true,
+            ignoreRules: true,
+            disableFeatures: EVOLUTION_DISABLED_FEATURES,
+          },
+          limits: {
+            maxWallTimeMs: request.maxWallTimeMs,
+            maxOutputBytes: request.maxOutputBytes,
+          },
+          signal: request.signal,
+        },
+        { binaryOverride: this.binary },
+      );
+      return {
+        provider: "codex",
+        durationMs: res.durationMs,
+        events: res.rawEvents,
+        normalizedEvents: res.events,
+        output: res.output,
+      };
+    } finally {
+      await registry.dispose().catch(() => undefined);
+    }
   }
-}
-
-function buildArgs(request: EvolutionProviderRequest): string[] {
-  return [
-    ...buildEvolutionMcpConfigArgs(request),
-    ...buildEvolutionRestrictedFeatureArgs(),
-    "--ask-for-approval",
-    "never",
-    "exec",
-    "--ephemeral",
-    "--ignore-user-config",
-    "--ignore-rules",
-    "--sandbox",
-    "read-only",
-    "--skip-git-repo-check",
-    "--color",
-    "never",
-    "--json",
-    "--cd",
-    request.workingDirectory,
-    ...(request.outputSchemaMode === "prompt"
-      ? []
-      : ["--output-schema", request.outputSchemaPath]),
-    ...(request.model ? ["--model", request.model] : []),
-    ...(request.effort
-      ? ["--config", `model_reasoning_effort=${JSON.stringify(request.effort)}`]
-      : []),
-  ];
 }

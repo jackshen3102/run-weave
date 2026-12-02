@@ -1,45 +1,49 @@
-import { resolveAgyAuthEnvironment } from "@runweave/config-node/agy";
 import type {
   AgentCliHealthEntry,
   AgentCliHealthResponse,
-  AgentCliId,
-  AgentModelProvider,
   AgentModelCatalogsResponse,
+  AgentModelProvider,
   AgentProviderCatalog,
 } from "@runweave/shared/agent-model-catalog";
-import { logger } from "../logging/index";
+import type { AgentProviderId } from "@runweave/shared/agent-providers";
 import {
-  AGENT_CLI_SPECS,
-  detectCliPackageManager,
-  probeCliVersion,
-  resolveExecutablePath,
-} from "./cli-health";
+  createDefaultAgentProviderRegistry,
+  type AgentProviderRegistry,
+  type BackendAgentProvider,
+  type ModelCatalogFacet,
+  type ProviderCatalogProbeResult,
+} from "../agent-providers";
+import { logger } from "../logging/index";
 import {
   AgentModelCatalogStore,
   type PersistedAgentProviderCatalog,
 } from "./store";
-import { probeAgyCatalog } from "./agy";
-import { probeCodexCatalog } from "./codex";
-import { probeTraexCatalog } from "./traex";
-import type { AgentCatalogProbe } from "./types";
 
 const catalogLogger = logger.child({ component: "agent-model-catalog" });
-const PROVIDERS: readonly AgentModelProvider[] = ["codex", "traex", "agy"];
 const CATALOG_FRESH_TTL_MS = 30_000;
 const BACKGROUND_REFRESH_INTERVAL_MS = 30 * 60 * 1000;
-const CLI_VERSION_CACHE_TTL_MS = 60_000;
+
+type CatalogEnabledProvider = BackendAgentProvider & {
+  modelCatalog: ModelCatalogFacet;
+};
 
 export class AgentModelCatalogService {
+  private readonly registry: AgentProviderRegistry;
+  private readonly ownsRegistry: boolean;
   private readonly inFlight = new Map<
     AgentModelProvider,
     Promise<AgentProviderCatalog>
   >();
   private readonly freshUntil = new Map<AgentModelProvider, number>();
-  private readonly missingProviders = new Set<AgentModelProvider>();
-  private readonly cliVersionCache = new Map<
-    AgentCliId,
-    { version: string | null; binaryPath: string | null; expiresAt: number }
+  private readonly lastCatalogResult = new Map<
+    AgentModelProvider,
+    {
+      value: AgentProviderCatalog;
+      partitionKey: string | null;
+      expiresAt: number;
+    }
   >();
+  private readonly missingProviders = new Set<AgentModelProvider>();
   private backgroundTimer: NodeJS.Timeout | null = null;
   private backgroundRun: Promise<void> | null = null;
   private disposed = false;
@@ -47,7 +51,11 @@ export class AgentModelCatalogService {
   constructor(
     private readonly store: AgentModelCatalogStore,
     private readonly env: NodeJS.ProcessEnv = process.env,
-  ) {}
+    registry?: AgentProviderRegistry,
+  ) {
+    this.registry = registry ?? createDefaultAgentProviderRegistry(env);
+    this.ownsRegistry = !registry;
+  }
 
   startBackgroundRefresh(): void {
     if (this.disposed || this.backgroundTimer) return;
@@ -63,33 +71,41 @@ export class AgentModelCatalogService {
       clearInterval(this.backgroundTimer);
       this.backgroundTimer = null;
     }
-    await Promise.allSettled([
+    const cleanups: Promise<unknown>[] = [
       ...this.inFlight.values(),
       ...(this.backgroundRun ? [this.backgroundRun] : []),
-    ]);
+    ];
+    if (this.ownsRegistry) {
+      cleanups.push(this.registry.dispose());
+    }
+    await Promise.allSettled(cleanups);
+  }
+
+  private listCatalogProviders(): CatalogEnabledProvider[] {
+    return this.registry.listWithFacet("modelCatalog");
   }
 
   private runBackgroundSilentRefresh(): Promise<void> {
     if (this.disposed) return Promise.resolve();
     if (this.backgroundRun) return this.backgroundRun;
     const task = (async () => {
-      for (const provider of PROVIDERS) {
+      for (const provider of this.listCatalogProviders()) {
         if (this.disposed) break;
-        if (this.missingProviders.has(provider)) continue;
-        const spec = AGENT_CLI_SPECS.find((item) => item.id === provider);
-        const binary = spec ? spec.resolveBinary(this.env) : provider;
-        const binaryPath = await resolveExecutablePath(binary, this.env);
-        if (!binaryPath) {
-          this.missingProviders.add(provider);
+        if (this.missingProviders.has(provider.id)) continue;
+        const spec = await provider.cliRuntime.resolveLaunchSpec(this.env, {
+          mode: "probe",
+        });
+        if (!spec.resolvedPath) {
+          this.missingProviders.add(provider.id);
           continue;
         }
         if (this.disposed) break;
         try {
-          await this.probeProvider(provider);
+          await this.probeProvider(provider.id);
         } catch (error) {
           catalogLogger.debug("agent.model-catalog.background-refresh-failed", {
-            message: `${provider} silent background catalog refresh failed`,
-            provider,
+            message: `${provider.id} silent background catalog refresh failed`,
+            provider: provider.id,
             failure: summarizeCatalogFailure(error),
           });
         }
@@ -109,77 +125,46 @@ export class AgentModelCatalogService {
     const forceRefresh = options?.forceRefresh === true;
     if (forceRefresh) {
       this.missingProviders.clear();
-      this.cliVersionCache.clear();
+      this.registry.invalidate();
       await this.getCatalogs({ forceProbe: true });
     }
     const now = Date.now();
     const clis = await Promise.all(
-      AGENT_CLI_SPECS.map(async (spec): Promise<AgentCliHealthEntry> => {
-        const command = spec.resolveBinary(this.env);
-        const binaryPath = await resolveExecutablePath(command, this.env);
-        const installed = binaryPath !== null;
-        const isCatalogProvider = PROVIDERS.includes(
-          spec.id as AgentModelProvider,
-        );
-        const providerId = isCatalogProvider
-          ? (spec.id as AgentModelProvider)
+      this.registry.list().map(async (provider): Promise<AgentCliHealthEntry> => {
+        const health = await this.registry.probeHealth(provider.id, {
+          forceProbe: forceRefresh,
+        });
+        const catalogFacet = provider.modelCatalog;
+        const partitionKey = catalogFacet?.getCachePartitionKey?.(this.env) ?? null;
+        const cachedCatalog = catalogFacet
+          ? this.getCompatibleCachedCatalog(provider.id, partitionKey)
           : null;
-        const authMeta = providerId
-          ? this.readProviderAuthMeta(providerId)
-          : null;
-        const cachedCatalog = providerId
-          ? this.getCompatibleCachedCatalog(providerId, authMeta)
-          : null;
-
-        let version: string | null = cachedCatalog?.version ?? null;
-        if (installed && (!version || forceRefresh || !isCatalogProvider)) {
-          const cachedVersion = this.cliVersionCache.get(spec.id);
-          if (
-            !forceRefresh &&
-            cachedVersion &&
-            cachedVersion.binaryPath === binaryPath &&
-            cachedVersion.expiresAt > now
-          ) {
-            version = cachedVersion.version;
-          } else {
-            const probed = await probeCliVersion(binaryPath, this.env);
-            version = probed ?? version;
-            this.cliVersionCache.set(spec.id, {
-              version,
-              binaryPath,
-              expiresAt: Date.now() + CLI_VERSION_CACHE_TTL_MS,
-            });
-          }
-        }
-        if (!installed) {
-          version = null;
-        }
-
-        const { packageManager, upgradeCommand } =
-          await detectCliPackageManager(binaryPath, spec.knownNpmPackages);
         const isFresh =
-          providerId !== null && (this.freshUntil.get(providerId) ?? 0) > now;
-        const catalogSource = providerId
+          Boolean(catalogFacet) && (this.freshUntil.get(provider.id) ?? 0) > now;
+        const catalogSource = catalogFacet
           ? cachedCatalog
             ? isFresh
               ? "fresh"
               : "cache"
             : "none"
           : null;
+        const version = health.installed
+          ? (health.version ?? cachedCatalog?.version ?? null)
+          : null;
 
         return {
-          id: spec.id,
-          label: spec.label,
-          command,
-          installed,
-          binaryPath,
+          id: provider.id,
+          label: provider.manifest.cliLabel,
+          command: health.command,
+          installed: health.installed,
+          binaryPath: health.binaryPath,
           version,
-          packageManager,
-          upgradeCommand,
-          docsUrl: spec.docsUrl,
+          packageManager: health.packageManager,
+          upgradeCommand: health.upgradeCommand,
+          docsUrl: provider.manifest.docsUrl,
           catalogRefreshedAt: cachedCatalog?.capturedAt ?? null,
           catalogSource,
-          modelCount: providerId ? (cachedCatalog?.models.length ?? 0) : null,
+          modelCount: catalogFacet ? (cachedCatalog?.models.length ?? 0) : null,
         };
       }),
     );
@@ -193,6 +178,9 @@ export class AgentModelCatalogService {
 
   async invalidateProvider(provider: AgentModelProvider): Promise<void> {
     this.freshUntil.delete(provider);
+    this.lastCatalogResult.delete(provider);
+    this.missingProviders.delete(provider);
+    this.registry.invalidate(provider);
     if (!this.disposed) {
       await this.store.deleteCatalog(provider);
     }
@@ -201,40 +189,82 @@ export class AgentModelCatalogService {
   async getCatalogs(options?: {
     forceProbe?: boolean;
   }): Promise<AgentModelCatalogsResponse> {
+    const providers = this.listCatalogProviders().map((item) => item.id);
     if (options?.forceProbe) {
-      for (const provider of PROVIDERS) {
+      for (const provider of providers) {
         this.freshUntil.delete(provider);
+        this.lastCatalogResult.delete(provider);
       }
+      const catalogs = await this.probeProviders(providers);
+      return { catalogs };
     }
-    const catalogs = await this.probeProviders(PROVIDERS);
+    const entries = await Promise.all(
+      providers.map(async (provider) => {
+        const hot = this.getFreshCatalogResult(provider);
+        if (hot) {
+          return [provider, hot] as const;
+        }
+        return [
+          provider,
+          await this.getProviderCatalogCachedFirst(provider),
+        ] as const;
+      }),
+    );
     return {
-      catalogs,
+      catalogs: Object.fromEntries(entries) as Partial<
+        Record<AgentModelProvider, AgentProviderCatalog>
+      >,
     };
+  }
+
+  private getFreshCatalogResult(
+    provider: AgentModelProvider,
+  ): AgentProviderCatalog | null {
+    const cached = this.lastCatalogResult.get(provider);
+    if (!cached || cached.expiresAt <= Date.now()) {
+      return null;
+    }
+    const facet = this.registry.get(provider)?.modelCatalog;
+    const partitionKey = facet?.getCachePartitionKey?.(this.env) ?? null;
+    if (partitionKey !== cached.partitionKey) {
+      return null;
+    }
+    return structuredClone(cached.value);
   }
 
   async getProviderCatalogCachedFirst(
     provider: AgentModelProvider,
     options?: { requireFresh?: boolean; forceProbe?: boolean },
   ): Promise<AgentProviderCatalog> {
-    const authMeta = this.readProviderAuthMeta(provider);
+    const entry = this.registry.get(provider);
+    const facet = entry?.modelCatalog;
+    if (!facet) {
+      return this.unsupportedCatalog(provider);
+    }
+    const partitionKey = facet.getCachePartitionKey?.(this.env) ?? null;
+    const meta = facet.getCatalogMetadata?.(this.env) ?? {};
     if (!options?.forceProbe) {
-      const cached = this.getCompatibleCachedCatalog(provider, authMeta);
+      const cached = this.getCompatibleCachedCatalog(provider, partitionKey);
       const isFresh = (this.freshUntil.get(provider) ?? 0) > Date.now();
       if (cached && cached.models.length > 0) {
         if (isFresh) {
-          return this.catalogFromCache(provider, cached, {
-            availability: "available",
-            errorCode: null,
-          }, authMeta);
+          return this.catalogFromCache(
+            provider,
+            cached,
+            { availability: "available", errorCode: null },
+            meta,
+          );
         }
         if (!options?.requireFresh) {
           if (!this.disposed) {
             void this.probeProvider(provider);
           }
-          return this.catalogFromCache(provider, cached, {
-            availability: "available",
-            errorCode: null,
-          }, authMeta);
+          return this.catalogFromCache(
+            provider,
+            cached,
+            { availability: "available", errorCode: null },
+            meta,
+          );
         }
       }
     }
@@ -242,17 +272,16 @@ export class AgentModelCatalogService {
   }
 
   private async probeProviders(
-    providers: readonly AgentModelProvider[],
-  ): Promise<Record<AgentModelProvider, AgentProviderCatalog>> {
+    providers: readonly AgentProviderId[],
+  ): Promise<Partial<Record<AgentModelProvider, AgentProviderCatalog>>> {
     const entries = await Promise.all(
       providers.map(
         async (provider) =>
           [provider, await this.probeProvider(provider)] as const,
       ),
     );
-    return Object.fromEntries(entries) as Record<
-      AgentModelProvider,
-      AgentProviderCatalog
+    return Object.fromEntries(entries) as Partial<
+      Record<AgentModelProvider, AgentProviderCatalog>
     >;
   }
 
@@ -272,36 +301,15 @@ export class AgentModelCatalogService {
     return flight;
   }
 
-  private readProviderAuthMeta(provider: AgentModelProvider): {
-    authMode: "inherit" | "keychain" | "ssh-token" | null;
-    effectiveAuthSource: "keychain" | "ssh-token" | null;
-  } | null {
-    if (provider !== "agy") return null;
-    try {
-      const { authMode, effectiveAuthSource } = resolveAgyAuthEnvironment(
-        this.env,
-      );
-      return { authMode, effectiveAuthSource };
-    } catch {
-      return null;
-    }
-  }
-
   private getCompatibleCachedCatalog(
     provider: AgentModelProvider,
-    authMeta: {
-      authMode: "inherit" | "keychain" | "ssh-token" | null;
-      effectiveAuthSource: "keychain" | "ssh-token" | null;
-    } | null,
+    partitionKey: string | null,
   ): PersistedAgentProviderCatalog | null {
     const cached = this.disposed ? null : this.store.getCatalog(provider);
     if (!cached) return null;
-    if (
-      provider === "agy" &&
-      authMeta?.effectiveAuthSource &&
-      cached.effectiveAuthSource &&
-      cached.effectiveAuthSource !== authMeta.effectiveAuthSource
-    ) {
+    const cachedPartition =
+      cached.cachePartitionKey ?? cached.effectiveAuthSource ?? null;
+    if (partitionKey && cachedPartition && cachedPartition !== partitionKey) {
       return null;
     }
     return cached;
@@ -310,22 +318,29 @@ export class AgentModelCatalogService {
   private async runProbeProvider(
     provider: AgentModelProvider,
   ): Promise<AgentProviderCatalog> {
-    const authMeta = this.readProviderAuthMeta(provider);
+    const entry = this.registry.get(provider);
+    const facet = entry?.modelCatalog;
+    if (!entry || !facet) {
+      return this.unsupportedCatalog(provider);
+    }
+    const partitionKey = facet.getCachePartitionKey?.(this.env) ?? null;
+    const meta = facet.getCatalogMetadata?.(this.env) ?? {};
     try {
-      const result =
-        provider === "codex"
-          ? await probeCodexCatalog(this.env)
-          : provider === "agy"
-            ? await probeAgyCatalog(this.env)
-            : await probeTraexCatalog(this.env);
+      const result = await facet.probeCatalog(
+        this.registry.createProbeContext({ env: this.env }),
+      );
       const effectiveAuthSource =
-        result.effectiveAuthSource ?? authMeta?.effectiveAuthSource ?? null;
-      const authMode = result.authMode ?? authMeta?.authMode ?? null;
+        result.effectiveAuthSource ?? meta.effectiveAuthSource ?? null;
+      const authMode = result.authMode ?? meta.authMode ?? null;
+      const effectivePartition = partitionKey ?? effectiveAuthSource ?? null;
+      const providerMeta = result.providerMeta ?? meta.providerMeta;
       const previous = this.disposed ? null : this.store.getCatalog(provider);
       const unchanged =
         previous !== null &&
         previous.version === result.version &&
-        (previous.effectiveAuthSource ?? null) === effectiveAuthSource &&
+        (previous.binaryPath ?? null) === (result.binaryPath ?? null) &&
+        (previous.cachePartitionKey ?? previous.effectiveAuthSource ?? null) ===
+          effectivePartition &&
         JSON.stringify(previous.models) === JSON.stringify(result.models);
       const capturedAt = unchanged
         ? previous.capturedAt
@@ -336,82 +351,94 @@ export class AgentModelCatalogService {
           provider,
           command: provider,
           version: result.version,
+          binaryPath: result.binaryPath ?? null,
           capturedAt,
           models: result.models,
           ...(effectiveAuthSource ? { effectiveAuthSource } : {}),
+          ...(effectivePartition ? { cachePartitionKey: effectivePartition } : {}),
         };
         await this.store.saveCatalog(persisted);
       }
       this.freshUntil.set(provider, Date.now() + CATALOG_FRESH_TTL_MS);
       this.missingProviders.delete(provider);
       this.logWarnings(provider, result);
-      return {
+      const freshCatalog: AgentProviderCatalog = {
         provider,
         command: provider,
         availability: "available",
         source: "fresh",
         version: result.version,
+        binaryPath: result.binaryPath ?? null,
         capturedAt,
         models: structuredClone(result.models),
         errorCode: null,
-        ...(provider === "agy"
+        ...(authMode !== null || effectiveAuthSource !== null
           ? { authMode, effectiveAuthSource }
           : {}),
+        ...(providerMeta ? { providerMeta } : {}),
       };
+      if (!this.disposed) {
+        this.lastCatalogResult.set(provider, {
+          value: structuredClone(freshCatalog),
+          partitionKey,
+          expiresAt: Date.now() + CATALOG_FRESH_TTL_MS,
+        });
+      }
+      return freshCatalog;
     } catch (error) {
-      const cached = this.getCompatibleCachedCatalog(provider, authMeta);
+      const cached = this.getCompatibleCachedCatalog(provider, partitionKey);
       const cliMissing = isCommandMissing(error);
       catalogLogger.warn("agent.model-catalog.probe-failed", {
         message: `${provider} model catalog probe failed`,
         provider,
         errorCode: cliMissing ? "cli_missing" : "catalog_unavailable",
-        ...(authMeta
-          ? {
-              authMode: authMeta.authMode,
-              effectiveAuthSource: authMeta.effectiveAuthSource,
-            }
-          : {}),
+        ...(meta.providerMeta ? { providerMeta: meta.providerMeta } : {}),
         failure: summarizeCatalogFailure(error),
       });
-      if (cliMissing) {
-        this.missingProviders.add(provider);
-        return this.catalogFromCache(
-          provider,
-          cached,
-          {
-            availability: "unavailable",
-            errorCode: "cli_missing",
-          },
-          authMeta,
-        );
+      const fallbackCatalog: AgentProviderCatalog = cliMissing
+        ? (() => {
+            this.missingProviders.add(provider);
+            return this.catalogFromCache(
+              provider,
+              cached,
+              { availability: "unavailable", errorCode: "cli_missing" },
+              meta,
+            );
+          })()
+        : cached
+          ? this.catalogFromCache(
+              provider,
+              cached,
+              { availability: "available", errorCode: "catalog_unavailable" },
+              meta,
+            )
+          : {
+              provider,
+              command: provider,
+              availability: "unavailable",
+              source: "none",
+              version: null,
+              binaryPath: null,
+              capturedAt: null,
+              models: [],
+              errorCode: "catalog_unavailable",
+              ...(meta.authMode !== undefined ||
+              meta.effectiveAuthSource !== undefined
+                ? {
+                    authMode: meta.authMode ?? null,
+                    effectiveAuthSource: meta.effectiveAuthSource ?? null,
+                  }
+                : {}),
+              ...(meta.providerMeta ? { providerMeta: meta.providerMeta } : {}),
+            };
+      if (!this.disposed) {
+        this.lastCatalogResult.set(provider, {
+          value: structuredClone(fallbackCatalog),
+          partitionKey,
+          expiresAt: Date.now() + CATALOG_FRESH_TTL_MS,
+        });
       }
-      if (cached) {
-        return this.catalogFromCache(
-          provider,
-          cached,
-          {
-            availability: "available",
-            errorCode: "catalog_unavailable",
-          },
-          authMeta,
-        );
-      }
-      return {
-        provider,
-        command: provider,
-        availability: "unavailable",
-        source: "none",
-        version: null,
-        capturedAt: null,
-        models: [],
-        errorCode: "catalog_unavailable",
-        ...(provider === "agy" && authMeta
-          ? {
-              authMode: authMeta.authMode,
-              effectiveAuthSource: authMeta.effectiveAuthSource,
-            }
-          : {}),
-      };
+      return fallbackCatalog;
     }
   }
 
@@ -419,10 +446,11 @@ export class AgentModelCatalogService {
     provider: AgentModelProvider,
     cached: PersistedAgentProviderCatalog | null,
     state: Pick<AgentProviderCatalog, "availability" | "errorCode">,
-    authMeta?: {
-      authMode: "inherit" | "keychain" | "ssh-token" | null;
-      effectiveAuthSource: "keychain" | "ssh-token" | null;
-    } | null,
+    meta?: {
+      authMode?: "inherit" | "keychain" | "ssh-token" | null;
+      effectiveAuthSource?: "keychain" | "ssh-token" | null;
+      providerMeta?: Record<string, string | null>;
+    },
   ): AgentProviderCatalog {
     return {
       provider,
@@ -430,21 +458,38 @@ export class AgentModelCatalogService {
       availability: state.availability,
       source: cached ? "cache" : "none",
       version: cached?.version ?? null,
+      binaryPath: cached?.binaryPath ?? null,
       capturedAt: cached?.capturedAt ?? null,
       models: structuredClone(cached?.models ?? []),
       errorCode: state.errorCode,
-      ...(provider === "agy" && authMeta
+      ...(meta &&
+      (meta.authMode !== undefined || meta.effectiveAuthSource !== undefined)
         ? {
-            authMode: authMeta.authMode,
-            effectiveAuthSource: authMeta.effectiveAuthSource,
+            authMode: meta.authMode ?? null,
+            effectiveAuthSource: meta.effectiveAuthSource ?? null,
           }
         : {}),
+      ...(meta?.providerMeta ? { providerMeta: meta.providerMeta } : {}),
+    };
+  }
+
+  private unsupportedCatalog(provider: AgentModelProvider): AgentProviderCatalog {
+    return {
+      provider,
+      command: provider,
+      availability: "unavailable",
+      source: "none",
+      version: null,
+      binaryPath: null,
+      capturedAt: null,
+      models: [],
+      errorCode: "catalog_unavailable",
     };
   }
 
   private logWarnings(
     provider: AgentModelProvider,
-    result: AgentCatalogProbe,
+    result: ProviderCatalogProbeResult,
   ): void {
     for (const warning of result.warnings) {
       catalogLogger.warn("agent.model-catalog.entry-dropped", {

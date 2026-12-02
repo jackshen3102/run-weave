@@ -203,7 +203,7 @@ struct HomeTerminalRow: View, Equatable {
         }
       } label: { Label("Fork Thread", systemImage: "arrow.triangle.branch") }
         .disabled(!session.canEditTerminal(terminal.id) || terminal.status != "running"
-          || terminal.terminalState.agent != "codex" || terminal.terminalState.state != "agent_idle")
+          || !session.agentProviders.canFork(terminal.terminalState.agent) || terminal.terminalState.state != "agent_idle")
         .accessibilityIdentifier("terminal-fork-codex")
       Button {
         UIPasteboard.general.string = terminal.id

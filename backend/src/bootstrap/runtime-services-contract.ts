@@ -75,6 +75,7 @@ export interface RuntimeServices extends DeviceMonitoringRuntime {
   terminalQuickInputStore: LowDbTerminalQuickInputStore;
   terminalQuickInputService: TerminalQuickInputService;
   terminalStateService: TerminalStateService;
+  agentProviderRegistry: import("../agent-providers").AgentProviderRegistry;
   agentModelCatalogStore: AgentModelCatalogStore;
   agentModelCatalogService: import("../agent-model-catalog/service").AgentModelCatalogService;
   agentProfilesService: import("../agent-profiles/service").AgentProfilesService;

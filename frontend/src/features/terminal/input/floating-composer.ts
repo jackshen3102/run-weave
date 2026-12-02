@@ -1,19 +1,34 @@
+import {
+  AGENT_PROVIDER_MANIFEST_LIST,
+  AGENT_PROVIDER_MANIFESTS,
+  listAllAgentCommandNames,
+  normalizeAgentProviderId,
+  type AgentProviderManifest,
+  type AgentProvidersResponse,
+  type AgentQueueSubmitKey,
+} from "@runweave/shared/agent-providers";
 import type { TerminalState, TerminalStateValue } from "@runweave/shared/terminal/state";
+import { getLatestAgentProvidersSnapshot } from "../../../services/agent-providers";
 import type { ClientMode } from "../../client-mode";
 import type { TerminalPromptSubmitKey } from "@runweave/shared/terminal/input";
 
 export const TERMINAL_FLOATING_COMPOSER_SHOW_ROWS = 8;
 export const TERMINAL_FLOATING_COMPOSER_HIDE_ROWS = 2;
 
-const SUPPORTED_AGENT_COMMANDS = new Set([
-  "codex",
-  "trae",
-  "traex",
-  "pi",
-  "traecli",
-  "claude",
-  "agy",
-]);
+const SUPPORTED_AGENT_COMMANDS = new Set(
+  AGENT_PROVIDER_MANIFEST_LIST.flatMap((manifest) =>
+    listAllAgentCommandNames(manifest.id),
+  ),
+);
+
+const QUEUE_SUBMIT_KEY_TO_TERMINAL_KEY: Record<
+  AgentQueueSubmitKey,
+  Exclude<TerminalPromptSubmitKey, "Enter">
+> = {
+  tab: "Tab",
+  alt_enter: "M-Enter",
+  alt_m: "M-m",
+};
 
 const SUPPORTED_TERMINAL_AGENT_STATES = new Set<TerminalStateValue>([
   "agent_starting",
@@ -57,9 +72,33 @@ function commandBasename(command: string | null): string | null {
   return basename || null;
 }
 
+function resolveManifestForAgent(
+  agent: string | null | undefined,
+  providersSnapshot?: AgentProvidersResponse | null,
+): AgentProviderManifest | null {
+  if (!agent) return null;
+  const normalized = agent.trim().toLowerCase();
+  const canonical = normalizeAgentProviderId(normalized);
+  const snapshot = providersSnapshot ?? getLatestAgentProvidersSnapshot();
+  if (snapshot?.providers.length) {
+    const matched = snapshot.providers.find((entry) => {
+      const manifest = entry.manifest;
+      return (
+        manifest.id === canonical ||
+        manifest.id === normalized ||
+        manifest.defaultBinary.toLowerCase() === normalized ||
+        manifest.aliases.some((alias) => alias.toLowerCase() === normalized)
+      );
+    });
+    if (matched) return matched.manifest;
+  }
+  return canonical ? AGENT_PROVIDER_MANIFESTS[canonical] : null;
+}
+
 export function getFloatingComposerQueueKey(params: {
   activeCommand: string | null;
   terminalState?: TerminalState;
+  providersSnapshot?: AgentProvidersResponse | null;
 }): Exclude<TerminalPromptSubmitKey, "Enter"> | null {
   const stateAgent =
     params.terminalState &&
@@ -69,11 +108,9 @@ export function getFloatingComposerQueueKey(params: {
   const agent =
     commandBasename(params.activeCommand) ??
     (params.activeCommand === null ? stateAgent : null);
-  if (agent === "pi") return "M-Enter";
-  if (agent === "agy") return "M-m";
-  if (agent && ["codex", "trae", "traex", "traecli"].includes(agent))
-    return "Tab";
-  return null;
+  const manifest = resolveManifestForAgent(agent, params.providersSnapshot);
+  const queueKey = manifest?.terminalInteraction.queueSubmitKey ?? null;
+  return queueKey ? QUEUE_SUBMIT_KEY_TO_TERMINAL_KEY[queueKey] : null;
 }
 
 function isNonEditingTerminalControlInput(data: string): boolean {

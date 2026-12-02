@@ -1,8 +1,12 @@
+import { listProfileEligibleAgentProviders } from "../agent-providers";
+
 /** Shared validation metadata used by the validator and generated reference. */
 export const CONFIGURATION_ENUMS: Readonly<Record<string, readonly string[]>> = {
   "backend.taskSupervision.effort": ["low", "medium", "high", "xhigh", "max", "ultra"],
   "agents.agy.authMode": ["inherit", "keychain", "ssh-token"],
-  "agents.profiles[].provider": ["codex", "agy"],
+  get "agents.profiles[].provider"() {
+    return listProfileEligibleAgentProviders();
+  },
   "backend.tunnelAuth.scope": ["all", "forwarded"],
   "storage.activityKeyStorage": ["system", "file"],
   "appServer.discovery": ["auto", "explicit", "disabled"],
@@ -12,7 +16,9 @@ export const CONFIGURATION_ENUMS: Readonly<Record<string, readonly string[]>> = 
   "services.feishu.role": ["standalone", "hub", "node"],
   "services.feishu.legacyWebhook.transport": ["app", "webhook"],
   "runtimeStatusTriage.mode": ["read-only", "safe-remediate"],
-  "knowledge.experience.provider": ["auto", "agy", "codex"],
+  get "knowledge.experience.provider"() {
+    return ["auto", ...listProfileEligibleAgentProviders()];
+  },
 };
 export const CONFIGURATION_CREDENTIAL_GROUPS: Readonly<Record<string, readonly string[]>> = {
   "backend.auth": ["username", "password", "jwtSecret"],

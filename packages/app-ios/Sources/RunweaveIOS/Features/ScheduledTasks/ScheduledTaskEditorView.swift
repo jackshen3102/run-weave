@@ -40,7 +40,8 @@ struct ScheduledTaskEditorView: View {
   }
   private var provider: ScheduledCapabilities.Provider? { model.capabilities?.providers.first { $0.provider == draft.provider } }
   private var models: [ScheduledModelSettings.Model] {
-    let catalog = catalogs?.catalogs[draft.provider == "trae" ? "traex" : draft.provider]
+    let key = session.agentProviders.normalizeProviderID(draft.provider) ?? draft.provider
+    let catalog = catalogs?.catalogs[key]
     return catalog?.availability == "available" ? catalog?.models ?? [] : []
   }
   private var selectedModel: ScheduledModelSettings.Model? { models.first { $0.id == draft.model } }
@@ -147,7 +148,7 @@ struct ScheduledTaskEditorView: View {
       TextField("名称", text: $draft.name).disabled(uncertain).accessibilityIdentifier("scheduled-name").clarityMask()
       Picker("Agent", selection: $draft.provider) {
         ForEach(model.capabilities?.providers ?? []) { item in
-          Text(item.provider + (item.available ? "" : "（不可用）")).tag(item.provider).disabled(!item.available)
+          Text(session.agentProviders.displayName(for: item.provider) + (item.available ? "" : "（不可用）")).tag(item.provider).disabled(!item.available)
         }
       }.disabled(uncertain).onChange(of: draft.provider) { _ in draft.model = nil; draft.effort = nil; draft.executionPolicy = "sandbox"; draft.continuationPolicy = ScheduledContinuationPolicy(mode: "off") }
       Toggle("启用任务", isOn: $enabled).disabled(uncertain)

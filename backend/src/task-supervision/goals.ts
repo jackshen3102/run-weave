@@ -255,15 +255,16 @@ messages 是选取并回读的原始消息；previousGoal 的源消息被固定�
 sourceMessageIds 只引用所给真实消息（包含人工修订的真实记录），至少包含一个支持任务的用户消息。plans 引用也必须来自所给消息。reason 简短解释目标如何承接/变化，不写执行指令。keep 必须有 previousGoal；输出所有字段，无约束用空字符串，无计划用空数组。
 input=${JSON.stringify(evidence)}`,
     });
-    if (
-      result.events.some((event) => {
-        const item = (event as { item?: { type?: string } })?.item;
-        return (
-          item &&
-          !["agent_message", "reasoning", "error"].includes(item.type ?? "")
-        );
-      })
-    )
+    const hasForbiddenToolCall = result.normalizedEvents
+      ? result.normalizedEvents.some((event) => event.kind === "tool_call")
+      : result.events.some((event) => {
+          const item = (event as { item?: { type?: string } })?.item;
+          return (
+            item &&
+            !["agent_message", "reasoning", "error"].includes(item.type ?? "")
+          );
+        });
+    if (hasForbiddenToolCall)
       throw new Error("目标整理进程出现非判断行为，已拒绝结果。");
     const output = evidence.regenerate
       ? {

@@ -152,13 +152,14 @@ CLI 探测成功不等同当前会话就绪，未验证的 Claude 操作保持�
 来源 Agent 可发起并读取结果，独立 Reviewer 执行审查。快照隔离、持久报告与安全回传见
 [Review 合同](../cli/terminal-task-control.md#原生-cli-与终端页面独立代码-review)。
 
-| 任务                       | 文档                                                                                                                                                                                     |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 定时任务与按需恢复普通终端 | [Web 与 Backend 接入边界](../../frontend/docs/scheduled-tasks.md)、[后台续接与回复](../cli/scheduled-task-cli.md#后台续接与人工回复)、[运行配置](../deployment/overview.md#定时任务运行) |
-| 快捷指令后台运行           | [定时任务接入边界](../../frontend/docs/scheduled-tasks.md)、[验收计划](../testing/background-commands/core.testplan.yaml)                                                                |
-| 原生 Agent 历史关键词搜索  | [会话搜索合同](../cli/session-search.md)                                                                                                                                                 |
-| 普通会话项目经验           | [检索与证据回执](../cli/experience-cli.md)                                                                                                                                               |
-| Agent Self-Evolution       | [agent-self-evolution.md](./agent-self-evolution.md)                                                                                                                                     |
+| 任务                        | 文档                                                                                                                                                                                     |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 统一本地 CLI Agent Provider | [agent-providers.md](./agent-providers.md)                                                                                                                                               |
+| 定时任务与按需恢复普通终端  | [Web 与 Backend 接入边界](../../frontend/docs/scheduled-tasks.md)、[后台续接与回复](../cli/scheduled-task-cli.md#后台续接与人工回复)、[运行配置](../deployment/overview.md#定时任务运行) |
+| 快捷指令后台运行            | [定时任务接入边界](../../frontend/docs/scheduled-tasks.md)、[验收计划](../testing/background-commands/core.testplan.yaml)                                                                |
+| 原生 Agent 历史关键词搜索   | [会话搜索合同](../cli/session-search.md)                                                                                                                                                 |
+| 普通会话项目经验            | [检索与证据回执](../cli/experience-cli.md)                                                                                                                                               |
+| Agent Self-Evolution        | [agent-self-evolution.md](./agent-self-evolution.md)                                                                                                                                     |
 
 会话搜索由 Backend 持有原生记录的 SQLite/FTS5 派生索引，Web、Electron、iOS、CLI 和 MCP 共用该索引。
 `packages/agent-history-node` 提供原生格式解析与完整行读取，供会话搜索和日报复用；

@@ -1,3 +1,5 @@
+import type { NormalizedHeadlessEvent } from "../../agent-providers";
+
 export type EvolutionProviderName = "codex" | "trae" | "agy";
 
 export interface EvolutionProviderRequest {
@@ -21,6 +23,7 @@ export interface EvolutionProviderResult {
   provider: EvolutionProviderName;
   durationMs: number;
   events: unknown[];
+  normalizedEvents?: NormalizedHeadlessEvent[];
   output: unknown;
 }
 

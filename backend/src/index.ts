@@ -43,6 +43,7 @@ import { createDiagnosticLogsRouter } from "./routes/diagnostics/logs";
 import { createAgentModelCatalogRouter } from "./routes/agent-model-catalog";
 import { createAgentProfilesRouter } from "./routes/agent-profiles";
 import { createAgentCapabilitiesRouter } from "./routes/agent-capabilities";
+import { createAgentProvidersRouter } from "./routes/agent-providers";
 import { createRaceRouter } from "./routes/race";
 import { registerActivityRoutes } from "./routes/activity/registration";
 import { createTerminalStateRouter } from "./routes/terminal/state";
@@ -282,6 +283,7 @@ function createHttpApp(
   );
   app.use("/api/agent-profiles", requireAuth, createAgentProfilesRouter(services.agentProfilesService));
   app.use("/api/agent-capabilities", requireAuth, createAgentCapabilitiesRouter(services.agentCapabilitiesService));
+  app.use("/api/agent-providers", requireAuth, createAgentProvidersRouter({ registry: services.agentProviderRegistry, capabilitiesService: services.agentCapabilitiesService, modelCatalogService: services.agentModelCatalogService }));
   app.use("/api/race", requireAuth, createRaceRouter(services.raceService));
   app.use("/api/session-search", requireAuth, createSessionSearchRouter(services.sessionSearch));
   app.use("/api/side-chats", requireTunnelAuth, requireAuth, createSideChatRouter(services.sideChatService));

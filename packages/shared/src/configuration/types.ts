@@ -1,3 +1,5 @@
+import type { AgentProviderId } from "../agent-providers";
+
 export type ConfigurationValue = null | boolean | number | string | ConfigurationValue[] | ConfigurationObject;
 export interface ConfigurationObject { [key: string]: ConfigurationValue }
 export interface EnvironmentIdentity { kind: "stable" | "dev"; instanceId: string }
@@ -46,7 +48,7 @@ export interface ConfigurationLocation { line: number; column: number }
 export interface ConfigurationField {
   /** Combines a model field and its effort field into one editor. */
   modelSelection?: {
-    provider: "codex";
+    provider: AgentProviderId | { fromField: string };
     effortPath: string;
     label: string;
     allowedEfforts?: readonly string[];

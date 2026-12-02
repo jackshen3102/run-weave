@@ -338,6 +338,62 @@
     "reason": "Forward native authentication context with the configured Claude directory to read-only version/auth probes, not to model execution."
   },
   {
+    "file": "backend/src/agent-providers/headless/service.ts",
+    "kind": "file-io",
+    "expression": "writeFile(schemaPath)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "Write temporary JSON Schema file with 0600 permissions for headless CLI structured output execution."
+  },
+  {
+    "file": "backend/src/agent-providers/probe-runner.ts",
+    "kind": "environment",
+    "expression": "sourceEnv.PATHEXT",
+    "count": 1,
+    "category": "system",
+    "reason": "Resolve executable file extensions on Windows while scanning PATH for installed Agent CLI binaries."
+  },
+  {
+    "file": "backend/src/agent-providers/probe-runner.ts",
+    "kind": "environment",
+    "expression": "sourceEnv[pathKey]",
+    "count": 1,
+    "category": "system",
+    "reason": "Inspect PATH entries from caller environment to locate installed Agent CLI executables."
+  },
+  {
+    "file": "backend/src/agent-providers/probe-runner.ts",
+    "kind": "file-io",
+    "expression": "readFileSync(manifestPath)",
+    "count": 1,
+    "category": "external-protocol",
+    "reason": "Inspect @openai/codex npm package manifest on Windows to resolve the native codex.exe binary directly."
+  },
+  {
+    "file": "backend/src/agent-providers/providers/codex/control-rpc.ts",
+    "kind": "environment-forward",
+    "expression": "...sourceEnv",
+    "count": 1,
+    "category": "external-protocol",
+    "reason": "Forward host runtime environment with resolved binary PATH prefix to singleton codex app-server metadata RPC."
+  },
+  {
+    "file": "backend/src/agent-providers/providers/traex/control-rpc.ts",
+    "kind": "environment-forward",
+    "expression": "...sourceEnv",
+    "count": 1,
+    "category": "external-protocol",
+    "reason": "Forward host runtime environment with resolved binary PATH prefix to singleton traex app-server metadata RPC."
+  },
+  {
+    "file": "backend/src/agent-providers/providers/codex/cli-runtime.ts",
+    "kind": "file-io",
+    "expression": "readFile(target)",
+    "count": 1,
+    "category": "external-protocol",
+    "reason": "对目录范围和大小受限的 Toolkit 包文件计算指纹，核对已安装副本。"
+  },
+  {
     "file": "backend/src/agent-toolchain/service.ts",
     "kind": "environment",
     "expression": "process.env.CODEX_HOME",
@@ -2027,7 +2083,7 @@
     "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；writeFileSync(path.join(hookDir, \".zshrc\"))"
   },
   {
-    "file": "backend/src/terminal/runtime/terminal-agent-model-readback.ts",
+    "file": "backend/src/agent-providers/providers/agy/terminal.ts",
     "kind": "file-io",
     "expression": "readFile(path.join(configDirectory, \"settings.json\"))",
     "count": 1,
@@ -2035,7 +2091,7 @@
     "reason": "Read agy native settings.json as fallback for model/effort in live terminal settings."
   },
   {
-    "file": "backend/src/terminal/runtime/terminal-agent-model-readback.ts",
+    "file": "backend/src/agent-providers/providers/agy/terminal.ts",
     "kind": "file-io",
     "expression": "readFile(path.join(directory, \".runweave-agy-meta.json\"))",
     "count": 1,
@@ -2043,7 +2099,7 @@
     "reason": "Read agy session metadata to determine active model for live terminal settings readback."
   },
   {
-    "file": "backend/src/terminal/runtime/terminal-agent-model-readback.ts",
+    "file": "backend/src/agent-providers/providers/agy/terminal.ts",
     "kind": "file-io",
     "expression": "readFile(path.join(directory, \".system_generated\", \"logs\", \"transcript.jsonl\"))",
     "count": 1,

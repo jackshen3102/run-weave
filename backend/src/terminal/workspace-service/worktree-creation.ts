@@ -1,5 +1,10 @@
 import { toProjectContextPayload } from "../application/payloads";
 import { realpath } from "node:fs/promises";
+import type { AgentProfileProvider } from "@runweave/shared/agent-profiles";
+import {
+  AGENT_PROVIDER_MANIFESTS,
+  isAgentProviderId,
+} from "@runweave/shared/agent-providers";
 import type {
   CreateWorktreeContextRequest,
   CreateWorktreeContextResponse,
@@ -146,13 +151,19 @@ export class WorktreeCreationService {
         if (!this.options.agentProfilesService) {
           throw new WorktreeProvisionError("Agent profile service unavailable", 503);
         }
-        if (request.launchAgent && request.launchAgent !== "codex" && request.launchAgent !== "agy") {
+        const launchAgentProfileEligible =
+          Boolean(request.launchAgent) &&
+          isAgentProviderId(request.launchAgent) &&
+          AGENT_PROVIDER_MANIFESTS[request.launchAgent].profileEligible;
+        if (request.launchAgent && !launchAgentProfileEligible) {
           throw new WorktreeProvisionError("launchAgent conflicts with launchProfileId", 400);
         }
         try {
           const selection = await this.options.agentProfilesService.resolveExecutionSelection({
             profileId: request.launchProfileId,
-            provider: request.launchAgent === "codex" || request.launchAgent === "agy" ? request.launchAgent : undefined,
+            provider: launchAgentProfileEligible
+              ? (request.launchAgent as AgentProfileProvider)
+              : undefined,
           });
           resolvedAgent = selection.provider;
           launchSpec = { model: selection.model, reasoningEffort: selection.reasoningEffort };

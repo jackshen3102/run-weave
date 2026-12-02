@@ -6,6 +6,10 @@ import { WorktreeProvisionError } from "../../../terminal/workspace-service/work
 import { WorktreeRecycleService } from "../../../terminal/workspace-service/worktree-recycle";
 import type { PtyService } from "../../../terminal/runtime/pty-service";
 import type { Router } from "express";
+import {
+  isAgentProviderId,
+  type AgentProviderId,
+} from "@runweave/shared/agent-providers";
 import type {
   TerminalProjectContextBranchStatus,
 } from "@runweave/shared/terminal/project-context";
@@ -76,12 +80,19 @@ export function registerTerminalProjectContextRoutes(
     terminalSessionManager,
     options ?? {},
   );
+  const launchAgentSchema = z
+    .string()
+    .refine(
+      (value): value is "none" | AgentProviderId =>
+        value === "none" || isAgentProviderId(value),
+      { message: "Invalid launchAgent" },
+    );
   const creationSchema = z.object({
     operationId: z.string().uuid(), name: z.string().transform(value => value.normalize("NFC")).pipe(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u)),
     branch: z.string().min(1).max(255).optional(), baseRef: z.string().max(512).optional(),
     checkoutExistingBranch: z.boolean().optional(), runSetup: z.boolean().optional(),
     approvedSetupRevision: z.string().regex(/^[0-9a-f]{64}$/u).optional(),
-    launchAgent: z.enum(["none", "codex", "claude", "pi", "traex", "agy"]).optional(),
+    launchAgent: launchAgentSchema.optional(),
     launchProfileId: z.string().trim().min(1).max(80).optional(),
   }).strict().refine(value => value.checkoutExistingBranch === true || Boolean(value.baseRef?.trim()), {
     message: "baseRef is required when creating a new branch",
@@ -103,7 +114,7 @@ export function registerTerminalProjectContextRoutes(
     closeIdleTerminals: z.boolean().optional(),
     runSetup: z.boolean().optional(),
     approvedSetupRevision: z.string().regex(/^[0-9a-f]{64}$/u).optional(),
-    launchAgent: z.enum(["none", "codex", "claude", "pi", "traex", "agy"]).optional(),
+    launchAgent: launchAgentSchema.optional(),
     launchProfileId: z.string().trim().min(1).max(80).optional(),
   }).strict();
   const creationError = (res: import("express").Response, error: unknown) => {

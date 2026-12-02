@@ -1,3 +1,8 @@
+import {
+  AGENT_PROVIDER_MANIFEST_LIST,
+  listAllAgentCommandNames,
+} from "@runweave/shared/agent-providers";
+
 interface TerminalSessionNameContext {
   alias?: string | null;
   cwd?: string;
@@ -5,13 +10,11 @@ interface TerminalSessionNameContext {
 }
 
 const INTERACTIVE_SHELL_COMMANDS = new Set(["bash", "fish", "sh", "zsh"]);
-const DISPLAY_AGENT_COMMANDS = new Set([
-  "claude",
-  "codex",
-  "trae",
-  "traecli",
-  "traex", "pi", "agy",
-]);
+const DISPLAY_AGENT_COMMANDS = new Set(
+  AGENT_PROVIDER_MANIFEST_LIST.flatMap((manifest) =>
+    listAllAgentCommandNames(manifest.id),
+  ),
+);
 
 function basename(value: string | undefined): string | null {
   const normalized = value?.trim().replace(/[\\/]+$/, "");

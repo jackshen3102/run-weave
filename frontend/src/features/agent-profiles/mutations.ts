@@ -1,5 +1,9 @@
 import type { AgentModelCatalogsResponse } from "@runweave/shared/agent-model-catalog";
 import {
+  listProfileEligibleAgentProviders,
+  type AgentProvidersResponse,
+} from "@runweave/shared/agent-providers";
+import {
   AGENT_PROFILE_ID_PATTERN,
   AGENT_PROFILE_LABEL_MAX_LENGTH,
   AGENT_PROFILE_NOTES_MAX_LENGTH,
@@ -13,6 +17,7 @@ import type {
   PublicConfigurationStatus,
 } from "@runweave/shared/configuration";
 import { getAgentModelCatalogs } from "../../services/agent-model-catalog";
+import { getLatestAgentProvidersSnapshot } from "../../services/agent-providers";
 import { requestConfiguration } from "../../services/configuration";
 
 const catalogCacheByApiBase = new Map<string, AgentModelCatalogsResponse>();
@@ -101,6 +106,7 @@ export function validateAgentProfileDraft(
   draft: ConfiguredAgentProfile,
   existingIds: Set<string>,
   originalId?: string | null,
+  providersSnapshot?: AgentProvidersResponse | null,
 ): string | null {
   const id = draft.id.trim();
   const label = draft.label.trim();
@@ -115,8 +121,15 @@ export function validateAgentProfileDraft(
   if (label.length > AGENT_PROFILE_LABEL_MAX_LENGTH) {
     return `展示名称不能超过 ${AGENT_PROFILE_LABEL_MAX_LENGTH} 个字符。`;
   }
-  if (draft.provider !== "agy" && draft.provider !== "codex") {
-    return "请选择支持的 Provider（agy 或 codex）。";
+  const activeSnapshot = providersSnapshot ?? getLatestAgentProvidersSnapshot();
+  const eligibleProviders: readonly string[] = activeSnapshot?.providers.length
+    ? activeSnapshot.providers
+        .map((entry) => entry.manifest)
+        .filter((manifest) => manifest.profileEligible)
+        .map((manifest) => manifest.id)
+    : listProfileEligibleAgentProviders();
+  if (!eligibleProviders.includes(draft.provider)) {
+    return `请选择支持的 Provider（${eligibleProviders.join(" / ")}）。`;
   }
   if (draft.notes && [...draft.notes].length > AGENT_PROFILE_NOTES_MAX_LENGTH) {
     return `适用场景说明不能超过 ${AGENT_PROFILE_NOTES_MAX_LENGTH} 个字符。`;

@@ -112,7 +112,9 @@ struct ContextHandoffSheet: View {
                   agent = next
                 }
               ),
-              options: ["codex", "claude", "pi", "traex", "agy"].map { .init(id: $0, name: $0) }
+              options: session.agentProviders.terminalLaunchProviders.map {
+                .init(id: $0.id, name: "\($0.displayName) (\($0.id))")
+              }
             )
             if effectivePlacement == "new_terminal", preview.targetProjects.count > 1 {
               HandoffChoiceField(

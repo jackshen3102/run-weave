@@ -1,25 +1,18 @@
+import {
+  AGENT_PROVIDER_MANIFEST_LIST,
+  listAllAgentCommandNames,
+  normalizeAgentProviderId,
+} from "@runweave/shared/agent-providers";
 import type { TerminalCompletionEvent } from "@runweave/shared/terminal/completion";
 
 export const AI_COMPLETION_ACTIVE_COMMAND_GRACE_MS = 30_000;
 export const AGENT_ACTIVITY_STARTING_MAX_AGE_MS = 5 * 60_000;
 
-const allowedActiveCommandsBySource: Partial<
-  Record<TerminalCompletionEvent["source"], ReadonlySet<string>>
-> = {
-  pi: new Set(["pi"]),
-  codex: new Set(["codex"]),
-  claude: new Set(["claude"]),
-  trae: new Set(["trae"]),
-  traecli: new Set(["traecli"]),
-  traex: new Set(["traex"]),
-  agy: new Set(["agy"]),
-};
-
-const legacyAllowedActiveCommandsBySource: Partial<
-  Record<TerminalCompletionEvent["source"], ReadonlySet<string>>
-> = {
-  trae: new Set(["traex", "traecli"]),
-};
+const KNOWN_AGENT_COMMANDS: ReadonlySet<string> = new Set(
+  AGENT_PROVIDER_MANIFEST_LIST.flatMap((manifest) =>
+    listAllAgentCommandNames(manifest.id),
+  ),
+);
 
 export interface RecentAgentActivityRecord {
   terminalSessionId: string;
@@ -121,18 +114,10 @@ export function getCompletionSourceForCommand(
   command: string | null,
 ): TerminalCompletionEvent["source"] | null {
   const normalized = getExecutableCommandName(command);
-  if (!normalized) {
+  if (!normalized || !KNOWN_AGENT_COMMANDS.has(normalized)) {
     return null;
   }
-
-  for (const [source, commands] of Object.entries(
-    allowedActiveCommandsBySource,
-  )) {
-    if (commands.has(normalized)) {
-      return source as TerminalCompletionEvent["source"];
-    }
-  }
-  return null;
+  return normalized as TerminalCompletionEvent["source"];
 }
 
 export function isCompletionSourceAllowedForCommand(
@@ -143,9 +128,14 @@ export function isCompletionSourceAllowedForCommand(
   if (!normalized) {
     return false;
   }
+  if (normalized === source && KNOWN_AGENT_COMMANDS.has(normalized)) {
+    return true;
+  }
+  const canonicalSource = normalizeAgentProviderId(source);
+  const canonicalCommand = normalizeAgentProviderId(normalized);
   return (
-    allowedActiveCommandsBySource[source]?.has(normalized) ||
-    legacyAllowedActiveCommandsBySource[source]?.has(normalized) ||
-    false
+    canonicalSource !== null &&
+    canonicalCommand === canonicalSource &&
+    source === "trae"
   );
 }

@@ -9,6 +9,7 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { ConfigurationFieldDetails } from "./field-status";
 import type { AgentModelCatalogsResponse } from "@runweave/shared/agent-model-catalog";
+import { normalizeAgentProviderId } from "@runweave/shared/agent-providers";
 import { getAgentModelCatalogs } from "../../services/agent-model-catalog";
 import { ConfigurationModelSetting } from "./model-setting";
 
@@ -88,6 +89,14 @@ export function ConfigurationPanel({ apiBase, token, embedded = false, onAuthExp
           if (field.modelSelection && effortField) {
             const effortChanged = Object.hasOwn(draft, effortField.path);
             const effort = effortChanged ? draft[effortField.path] : status.values[effortField.path];
+            const resolvedProvider = typeof field.modelSelection.provider === "string"
+              ? field.modelSelection.provider
+              : (() => {
+                const rawProvider = Object.hasOwn(draft, field.modelSelection.provider.fromField)
+                  ? draft[field.modelSelection.provider.fromField]
+                  : status.values[field.modelSelection.provider.fromField];
+                return typeof rawProvider === "string" ? normalizeAgentProviderId(rawProvider) : null;
+              })();
             return <div key={field.path} className="flex flex-col gap-2 border-b border-border/60 pb-3">
               <p className="text-sm">{field.modelSelection.label}</p>
               <p className="text-xs text-muted-foreground">{field.description}</p>
@@ -96,7 +105,7 @@ export function ConfigurationPanel({ apiBase, token, embedded = false, onAuthExp
                 return state ? <div key={item.path}><p className="text-xs">{item.path === field.path ? "模型" : "推理强度"}</p><ConfigurationFieldDetails field={item} status={state} changed={changed || effortChanged} /></div> : null;
               })}
               {!fieldState && <p className="text-xs text-muted-foreground">{consumer ? states[consumer.state] : "状态未知"}{consumer?.appliedRevision != null ? ` · 生效版本 ${consumer.appliedRevision}` : ""}</p>}
-              <ConfigurationModelSetting field={field} model={typeof value === "string" ? value : ""} effort={typeof effort === "string" ? effort : ""} defaultEffort={"value" in effortField.default && typeof effortField.default.value === "string" ? effortField.default.value : ""} catalog={catalogs?.catalogs[field.modelSelection.provider]} loading={catalogLoading} disabled={busy} onRetry={() => void loadCatalogs()} onChange={(model, nextEffort) => setDraft(current => ({ ...current, [field.path]: model, [effortField.path]: nextEffort }))} />
+              <ConfigurationModelSetting field={field} model={typeof value === "string" ? value : ""} effort={typeof effort === "string" ? effort : ""} defaultEffort={"value" in effortField.default && typeof effortField.default.value === "string" ? effortField.default.value : ""} catalog={resolvedProvider ? catalogs?.catalogs[resolvedProvider] : undefined} loading={catalogLoading} disabled={busy} onRetry={() => void loadCatalogs()} onChange={(model, nextEffort) => setDraft(current => ({ ...current, [field.path]: model, [effortField.path]: nextEffort }))} />
             </div>;
           }
           return <div key={field.path} className="space-y-1 border-b border-border/60 pb-3">

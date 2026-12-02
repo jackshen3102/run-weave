@@ -1,3 +1,5 @@
+import { normalizeAgentProviderId } from "@runweave/shared/agent-providers";
+import type { AgyConversationReader } from "../agy/conversation-reader.js";
 import type { AgyQuotaService } from "../agy/quota.js";
 import type { CodexQuotaService } from "../codex/quota.js";
 import { emptyAgyQuota } from "@runweave/shared/app-server/agy-quota";
@@ -8,6 +10,12 @@ import type { ThreadPreviewReader } from "../agents/thread-previews.js";
 import type { ConversationReader } from "../agents/conversation-reader.js";
 import type { ClaudeConversationReader } from "../claude/conversation-reader.js";
 import { ConversationReadError } from "../agents/conversation-source.js";
+import { createAgyAppServerProvider } from "../providers/agy.js";
+import { createClaudeAppServerProvider } from "../providers/claude.js";
+import { createCodexAppServerProvider } from "../providers/codex.js";
+import { createPiAppServerProvider } from "../providers/pi.js";
+import { AppServerProviderRegistry } from "../providers/registry.js";
+import { createTraexAppServerProvider } from "../providers/traex.js";
 import type { AppServerConversationQuery } from "@runweave/shared/terminal/conversation";
 import express from "express";
 import { z } from "zod";
@@ -101,16 +109,8 @@ const eventRequestSchema = z
     if (value.kind === "agent.completion") {
       const payload = value.payload as Record<string, unknown>;
       if (
-        ![
-          "claude",
-          "codex",
-          "trae",
-          "traecli",
-          "traex",
-          "pi",
-          "agy",
-          "unknown",
-        ].includes(String(payload.source))
+        String(payload.source) !== "unknown" &&
+        normalizeAgentProviderId(String(payload.source)) === null
       ) {
         context.addIssue({
           code: z.ZodIssueCode.custom,
@@ -147,11 +147,36 @@ export function createHttpApp(options: {
   threadPreviews?: ThreadPreviewReader;
   conversations?: ConversationReader;
   claudeConversationReader?: ClaudeConversationReader;
+  agyConversationReader?: AgyConversationReader;
+  providerRegistry?: AppServerProviderRegistry;
   getRuntimeStatusReport: () => RuntimeStatusReport;
 }): express.Express {
+  const piSessionReader = options.piSessionReader ?? new PiSessionReader();
+  const providerRegistry =
+    options.providerRegistry ??
+    new AppServerProviderRegistry([
+      createCodexAppServerProvider({
+        threadDetailReader: options.codexThreadDetailReader,
+        quotaService: options.codexQuota,
+      }),
+      createAgyAppServerProvider({
+        conversationReader: options.agyConversationReader,
+        quotaService: options.agyQuota,
+      }),
+      createTraexAppServerProvider({
+        lifecycleReader: options.traeLifecycleReader,
+      }),
+      createClaudeAppServerProvider({
+        conversationReader: options.claudeConversationReader,
+      }),
+      createPiAppServerProvider({
+        sessionReader: piSessionReader,
+      }),
+    ]);
   const threadReader = createThreadReaders({
     ...options,
-    piSessionReader: options.piSessionReader ?? new PiSessionReader(),
+    piSessionReader,
+    registry: providerRegistry,
   });
   const app = express();
   app.use(express.json({ limit: "1mb" }));
@@ -187,15 +212,30 @@ export function createHttpApp(options: {
 
   app.use(requireBearerToken(options.token));
 
+  app.get("/providers/:provider/quota", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (req.query.refresh !== undefined && req.query.refresh !== "1") {
+      res.status(400).json({ message: "Invalid refresh query" });
+      return;
+    }
+    const adapter = providerRegistry.resolve(req.params.provider);
+    if (!adapter?.readQuota) {
+      res.status(404).json({ message: "Provider quota unsupported" });
+      return;
+    }
+    res.json(await adapter.readQuota(req.query.refresh === "1"));
+  });
+
   app.get("/codex/quota", async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     if (req.query.refresh !== undefined && req.query.refresh !== "1") {
       res.status(400).json({ message: "Invalid refresh query" });
       return;
     }
-    res.json(options.codexQuota
-      ? await options.codexQuota.read(req.query.refresh === "1")
-      : emptyCodexQuota("unsupported"));
+    res.json(
+      (await providerRegistry.get("codex")?.readQuota?.(req.query.refresh === "1")) ??
+        emptyCodexQuota("unsupported"),
+    );
   });
 
   app.get("/agy/quota", async (req, res) => {
@@ -204,9 +244,10 @@ export function createHttpApp(options: {
       res.status(400).json({ message: "Invalid refresh query" });
       return;
     }
-    res.json(options.agyQuota
-      ? await options.agyQuota.read(req.query.refresh === "1")
-      : emptyAgyQuota("unsupported"));
+    res.json(
+      (await providerRegistry.get("agy")?.readQuota?.(req.query.refresh === "1")) ??
+        emptyAgyQuota("unsupported"),
+    );
   });
 
   app.get("/runtime-status", (_req, res) => {
@@ -506,16 +547,7 @@ function readOptionalString(value: unknown): string | null {
 }
 
 function isAgentKind(value: string): value is AppServerAgentKind {
-  return (
-    value === "claude" ||
-    value === "codex" ||
-    value === "trae" ||
-    value === "traecli" ||
-    value === "pi" ||
-    value === "traex" ||
-    value === "agy" ||
-    value === "unknown"
-  );
+  return value === "unknown" || normalizeAgentProviderId(value) !== null;
 }
 
 function isRunStatus(value: string): value is AppServerAgentRunStatus {

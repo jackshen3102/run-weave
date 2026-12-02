@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useMemoizedFn, useDebounce } from "ahooks";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import {
+  AGENT_PROVIDER_MANIFESTS,
+  normalizeAgentProviderId,
+} from "@runweave/shared/agent-providers";
 import type {
   CreateScheduledTaskRequest,
   ScheduledTask,
@@ -223,22 +227,22 @@ export function TaskEditor({
                 }))
               }
             >
-              {capabilities.providers.map((item) => (
-                <option
-                  key={item.provider}
-                  value={item.provider}
-                  disabled={!item.available}
-                >
-                  {item.provider === "trae"
-                    ? "TraeX"
-                    : item.provider === "codex"
-                      ? "Codex"
-                      : item.provider === "agy"
-                        ? "AGY"
-                        : "Pi"}
-                  {item.available ? "" : ` · ${item.reason ?? "暂不可用"}`}
-                </option>
-              ))}
+              {capabilities.providers.map((item) => {
+                const canonical = normalizeAgentProviderId(item.provider);
+                const label = canonical
+                  ? AGENT_PROVIDER_MANIFESTS[canonical].displayName
+                  : item.provider;
+                return (
+                  <option
+                    key={item.provider}
+                    value={item.provider}
+                    disabled={!item.available}
+                  >
+                    {label}
+                    {item.available ? "" : ` · ${item.reason ?? "暂不可用"}`}
+                  </option>
+                );
+              })}
             </select>
           </label>
           {!provider?.available ? (

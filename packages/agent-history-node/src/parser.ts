@@ -1,3 +1,7 @@
+import {
+  normalizeAgentProviderId,
+  type AgentProviderId,
+} from "@runweave/shared/agent-providers";
 import type { NativeRecordLocation, SessionSearchKind, SessionSearchOrigin, SessionSearchProvider } from "@runweave/shared/session-search";
 
 type Row = Record<string, unknown>;
@@ -260,9 +264,27 @@ function agyRow(row: Row, state: NativeSessionState, location: NativeRecordLocat
   return { records: [] };
 }
 
-export function parseNativeRow(provider: SessionSearchProvider, row: Row, state: NativeSessionState, location: NativeRecordLocation): NativeParseResult {
-  if (provider === "codex") return codexRow(row, state, location);
-  if (provider === "pi") return piRow(row, state, location);
-  if (provider === "agy") return agyRow(row, state, location);
-  return claudeRow(row, state, location);
+export type NativeHistoryRowParser = (
+  row: Row,
+  state: NativeSessionState,
+  location: NativeRecordLocation,
+) => NativeParseResult;
+
+const NATIVE_HISTORY_ROW_PARSERS = new Map<AgentProviderId, NativeHistoryRowParser>([
+  ["codex", codexRow],
+  ["traex", codexRow],
+  ["pi", piRow],
+  ["agy", agyRow],
+  ["claude", claudeRow],
+]);
+
+export function parseNativeRow(
+  provider: SessionSearchProvider,
+  row: Row,
+  state: NativeSessionState,
+  location: NativeRecordLocation,
+): NativeParseResult {
+  const canonical = normalizeAgentProviderId(provider) ?? "claude";
+  const parser = NATIVE_HISTORY_ROW_PARSERS.get(canonical) ?? claudeRow;
+  return parser(row, state, location);
 }

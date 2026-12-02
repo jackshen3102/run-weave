@@ -1,4 +1,5 @@
 import { Check } from "lucide-react";
+import { normalizeAgentProviderId } from "@runweave/shared/agent-providers";
 import type { CreateScheduledTaskRequest } from "@runweave/shared/scheduled-tasks";
 import { Button } from "../../components/ui/button";
 import { useScheduledModelSettings } from "./queries";
@@ -15,10 +16,10 @@ export function TaskModelSettings({
   onChange: (model: string, effort: string) => void;
 }) {
   const settings = useScheduledModelSettings();
-  const catalog =
-    provider === "pi"
-      ? undefined
-      : settings.data?.catalogs[provider === "trae" ? "traex" : provider];
+  const canonicalProvider = normalizeAgentProviderId(provider);
+  const catalog = canonicalProvider
+    ? settings.data?.catalogs[canonicalProvider]
+    : undefined;
   const available = catalog?.availability === "available";
   const models = available ? catalog.models : [];
   const selected = models.find((item) => item.id === model);

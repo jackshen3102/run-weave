@@ -1,4 +1,6 @@
 import { Router, type Response } from "express";
+import { isAgentProviderId } from "@runweave/shared/agent-providers";
+import type { TerminalAgentPreparationAgent } from "@runweave/shared/terminal/agent-preparation";
 import { z } from "zod";
 import type { SendTerminalInterruptRequest, SendTerminalInputRequest, TerminalInputMode } from "@runweave/shared/terminal/input";
 import type { PrepareTerminalAgentRequest, RecoverTerminalAgentRequest } from "@runweave/shared/terminal/agent-preparation";
@@ -80,7 +82,13 @@ const resizeTerminalPanelSchema = z
 
 const prepareTerminalAgentSchema = z
   .object({
-    agent: z.enum(["codex", "traex", "pi", "agy"]),
+    agent: z
+      .string()
+      .refine(
+        (value): value is TerminalAgentPreparationAgent =>
+          isAgentProviderId(value) && value !== "claude",
+        { message: "Invalid agent" },
+      ),
     prompt: z.string().trim().min(1).max(8_000),
     panelId: z.string().trim().min(1).optional(),
     cwd: z.string().trim().min(1).optional(),

@@ -1,5 +1,9 @@
 import path from "node:path";
 import {
+  AGENT_PROVIDER_MANIFESTS,
+  isAgentProviderId,
+} from "@runweave/shared/agent-providers";
+import {
   AGENT_PROFILES_MAX_COUNT, AGENT_PROFILE_ID_PATTERN, AGENT_PROFILE_LABEL_MAX_LENGTH, AGENT_PROFILE_NOTES_MAX_LENGTH,
 } from "@runweave/shared/agent-profiles";
 import {
@@ -11,7 +15,7 @@ import { ConfigurationError } from "./errors";
 import { assertOwnedPath } from "./context";
 
 const patterns = CONFIGURATION_FIELDS.map((field) => ({ field, segments: field.path.replace(/\[\]/g, ".#").split(".") }));
-export const BACKEND_CORE_CONFIGURATION_DOMAINS = ["backend.server", "backend.auth", "backend.tunnelAuth", "storage", "terminal", "logging", "agents.codex", "agents.traex", "agents.claude", "agents.agy", "agents.profiles", "agents.defaults"] as const;
+export const BACKEND_CORE_CONFIGURATION_DOMAINS = ["backend.server", "backend.auth", "backend.tunnelAuth", "storage", "terminal", "logging", "agents.codex", "agents.traex", "agents.claude", "agents.agy", "agents.pi", "agents.profiles", "agents.defaults"] as const;
 function segmentMatches(pattern: string, value: string): boolean {
   return pattern === value || /^<[^>]+>$/.test(pattern) && value.length > 0 || pattern === "#" && /^\d+$/.test(value);
 }
@@ -169,7 +173,10 @@ export function validateDomains(value: ConfigurationFile, context: EnvironmentCo
         if (typeof item.label !== "string" || !item.label.trim() || item.label.trim().length > AGENT_PROFILE_LABEL_MAX_LENGTH || hasControlChars(item.label)) {
           pushUniqueIssue(`${prefix}.label`, "CONFIG_FIELD_VALUE_INVALID");
         }
-        if (item.provider !== "codex" && item.provider !== "agy") {
+        if (
+          !isAgentProviderId(item.provider) ||
+          !AGENT_PROVIDER_MANIFESTS[item.provider].profileEligible
+        ) {
           pushUniqueIssue(`${prefix}.provider`, "CONFIG_FIELD_ENUM_INVALID");
         }
         for (const optionalKey of ["model", "reasoningEffort"] as const) {
