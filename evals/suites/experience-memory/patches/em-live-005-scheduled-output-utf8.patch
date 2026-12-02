@@ -1,0 +1,22 @@
+diff --git a/backend/src/scheduled-tasks/storage/output.ts b/backend/src/scheduled-tasks/storage/output.ts
+index 1111111..2222222 100644
+--- a/backend/src/scheduled-tasks/storage/output.ts
++++ b/backend/src/scheduled-tasks/storage/output.ts
+@@ -15,7 +15,7 @@ export function appendScheduledOutput(
+     .transaction(() => {
+       const run = requireRun(database, runId);
+       const end = outputBytes(database, runId) + content.byteLength;
+-      if (end > maxBytes) return false;
++      if (end > maxBytes + 1024) return false;
+       if (content.byteLength) {
+         database
+           .prepare(
+@@ -25,7 +25,7 @@ export function appendScheduledOutput(
+       }
+       database
+         .prepare("UPDATE scheduled_runs SET payload_json = ? WHERE id = ?")
+-        .run(JSON.stringify({ ...run, outputCursor: String(end) }), runId);
++        .run(JSON.stringify({ ...run, outputCursor: String(content.byteLength) }), runId);
+       return true;
+     })
+     .immediate();

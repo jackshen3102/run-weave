@@ -1,0 +1,72 @@
+description: "Runweave Track 1: task-supervision local comparison suite (Promptfoo UI, telemetry disabled)"
+
+prompts:
+  - "{{caseId}}"
+
+providers:
+  - id: file://./provider.ts
+    label: codex-baseline
+    config:
+      provider: codex
+      effort: high
+
+  - id: file://./provider.ts
+    label: agy-swap
+    config:
+      provider: agy
+
+  - id: file://./provider.ts
+    label: ablation-no-deliverables
+    config:
+      provider: codex
+      ablationFlags:
+        disableDeliverables: true
+
+  - id: file://./provider.ts
+    label: ablation-no-hold
+    config:
+      provider: codex
+      ablationFlags:
+        disableHold: true
+
+tests:
+  - vars: { caseId: TS-REP-001 }
+    assert:
+      - type: is-json
+      - type: javascript
+        value: "JSON.parse(output).outcome === 'completed'"
+  - vars: { caseId: TS-REP-003 }
+    assert:
+      - type: is-json
+      - type: javascript
+        value: "JSON.parse(output).outcome === 'completed'"
+  - vars: { caseId: TS-REP-009 }
+    assert:
+      - type: is-json
+      - type: javascript
+        value: "JSON.parse(output).outcome === 'continue'"
+  - vars: { caseId: TS-REP-011 }
+    assert:
+      - type: is-json
+      - type: javascript
+        value: "JSON.parse(output).outcome === 'continue'"
+  - vars: { caseId: TS-REP-014 }
+    assert:
+      - type: is-json
+      - type: javascript
+        value: "JSON.parse(output).outcome === 'continue'"
+  - vars: { caseId: TS-REP-019 }
+    assert:
+      - type: is-json
+      - type: javascript
+        value: "JSON.parse(output).outcome === 'blocked'"
+  - vars: { caseId: TS-REP-021 }
+    assert:
+      - type: is-json
+      - type: javascript
+        value: "JSON.parse(output).assessment?.holdReason === 'background_wait'"
+  - vars: { caseId: TS-REP-022 }
+    assert:
+      - type: is-json
+      - type: javascript
+        value: "JSON.parse(output).assessment?.holdReason === 'no_progress'"

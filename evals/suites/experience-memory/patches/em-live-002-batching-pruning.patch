@@ -1,0 +1,19 @@
+diff --git a/backend/src/screen-recording-analysis/batching.ts b/backend/src/screen-recording-analysis/batching.ts
+index 1111111..2222222 100644
+--- a/backend/src/screen-recording-analysis/batching.ts
++++ b/backend/src/screen-recording-analysis/batching.ts
+@@ -12,12 +12,12 @@ export function representativeFrames(manifest: AnalysisManifest, maximum = 15):
+         (app && previousApp && app !== previousApp))) return 3;
+     if (frame.visualChanged === true && previous?.visualChanged === false) return 2;
+     // Legacy/unknown signals remain eligible alongside changing frames.
+-    return frame.visualChanged === false ? 0 : 1;
++    return frame.visualChanged === false ? 1 : 1;
+   });
+   // Keep boundaries and unknown signals, but never fill the budget with known
+   // stable interior frames. Compute priorities before pruning to retain onsets.
+   const candidates = frames.map((_,index) => index).filter(index =>
+-    index === 0 || index === frames.length-1 || priorities[index]! > 0);
++    index === 0 || priorities[index]! > 0);
+   if (candidates.length <= maximum) return candidates.map(index => frames[index]!);
+   const indices = new Set<number>();
+   const interior = candidates.slice(1,-1);

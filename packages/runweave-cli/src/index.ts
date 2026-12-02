@@ -25,6 +25,7 @@ import { runStatusCommand } from "./commands/status.js";
 import { runConfigCommand } from "./commands/config.js";
 import { runAgentProfileCommand } from "./commands/agent-profile.js";
 import { runResearchMcpCommand } from "./commands/research-mcp.js";
+import { runEvalCommand } from "./commands/eval.js";
 
 export async function runCli(
   argv: string[],
@@ -128,6 +129,9 @@ export async function runCli(
       await runKnowledgeCommand(subcommand, args, io);
       return 0;
     }
+    if (group === "eval") {
+      return await runEvalCommand(subcommand, args, io);
+    }
     if (group === "evolution") {
       await runEvolutionCommand(subcommand, args, io);
       return 0;
@@ -155,7 +159,7 @@ export async function runCli(
       return 0;
     }
     io.stderr.write(
-      "Usage: rw [--version|version] | rw health [options] | rw status [options] | rw <server|config|agent-profile|session-search|quality|activity|app|app-server|research-mcp|auth|browser|evolution|experience|knowledge|feishu|project|quick-input|scheduled-task|screen-recording|terminal> <command> [options]\n",
+      "Usage: rw [--version|version] | rw health [options] | rw status [options] | rw <server|config|agent-profile|session-search|quality|activity|app|app-server|research-mcp|auth|browser|eval|evolution|experience|knowledge|feishu|project|quick-input|scheduled-task|screen-recording|terminal> <command> [options]\n",
     );
     return 2;
   } catch (error) {

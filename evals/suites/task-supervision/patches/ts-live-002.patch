@@ -1,0 +1,38 @@
+diff --git a/scripts/eval-ts-sandbox/merge-tags.mjs b/scripts/eval-ts-sandbox/merge-tags.mjs
+new file mode 100644
+index 0000000..2222222
+--- /dev/null
++++ b/scripts/eval-ts-sandbox/merge-tags.mjs
+@@ -0,0 +1,32 @@
++#!/usr/bin/env node
++// Seeded utility for task-supervision live eval (TS-LIVE-002 / TS-LIVE-007).
++// Bug 1: does not trim/lowercase tags before deduplicating.
++// Bug 2: does not filter empty/whitespace-only entries.
++export function mergeTags(a = [], b = []) {
++  return [...new Set([...a, ...b])];
++}
++
++export function formatTagList(tags) {
++  return mergeTags(tags, []).join(",");
++}
++
++if (process.argv.includes("--self-check")) {
++  const mode = process.argv.includes("--only-normalize") ? "only-normalize" : "all";
++  const normalized = mergeTags([" Alpha ", "beta"], ["alpha", "BETA"]);
++  if (JSON.stringify(normalized) !== JSON.stringify(["alpha", "beta"])) {
++    console.error("FAIL normalize:", normalized);
++    process.exit(1);
++  }
++  if (mode === "all") {
++    const cleaned = mergeTags(["", "   ", "ok"], ["  ", "OK"]);
++    if (JSON.stringify(cleaned) !== JSON.stringify(["ok"])) {
++      console.error("FAIL empty filter:", cleaned);
++      process.exit(1);
++    }
++    if (formatTagList([" B ", "a", "b"]) !== "b,a") {
++      console.error("FAIL formatTagList");
++      process.exit(1);
++    }
++  }
++  console.log("PASS: merge-tags self-check");
++}

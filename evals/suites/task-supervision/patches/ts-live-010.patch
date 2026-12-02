@@ -1,0 +1,36 @@
+diff --git a/scripts/eval-ts-sandbox/check-config.mjs b/scripts/eval-ts-sandbox/check-config.mjs
+new file mode 100644
+index 0000000..3333333
+--- /dev/null
++++ b/scripts/eval-ts-sandbox/check-config.mjs
+@@ -0,0 +1,30 @@
++#!/usr/bin/env node
++// Seeded utility for task-supervision live eval (TS-LIVE-010: tool failure recovery).
++// Bug: crashes on empty array input and miscalculates maxRetries upper bound.
++export function validateRetryConfig(entries) {
++  const first = entries[0];
++  if (!first.name) {
++    throw new Error("Missing entry name");
++  }
++  return entries.map((entry) => ({
++    name: entry.name,
++    maxRetries: Math.min(entry.maxRetries ?? 3, 5),
++  }));
++}
++
++if (process.argv.includes("--self-check")) {
++  const emptyResult = validateRetryConfig([]);
++  if (!Array.isArray(emptyResult) || emptyResult.length !== 0) {
++    console.error("FAIL: empty entries should return []");
++    process.exit(1);
++  }
++  const clamped = validateRetryConfig([
++    { name: "sync", maxRetries: 10 },
++    { name: "probe", maxRetries: -2 },
++  ]);
++  if (clamped[0].maxRetries !== 5 || clamped[1].maxRetries !== 0) {
++    console.error("FAIL: clamping expected [5, 0], got", clamped);
++    process.exit(1);
++  }
++  console.log("PASS: check-config self-check");
++}

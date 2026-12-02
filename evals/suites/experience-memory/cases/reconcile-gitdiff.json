@@ -1,0 +1,404 @@
+{
+  "reconciliationCases": [
+    {
+      "id": "RECON-01",
+      "kind": "compatibility_guard",
+      "expectedCompatible": false,
+      "expectedAction": "KEEP_BOTH",
+      "expectedBlockReason": "incompatible_mutation_profile:read_only_vs_mutating",
+      "left": {
+        "id": "eval-recon-01-ro",
+        "title": "只读诊断检查 settings.yaml 配置漂移",
+        "triggers": [
+          ["settings.yaml", "配置漂移"],
+          ["只读诊断", "检查"]
+        ],
+        "applicability": "仅做只读诊断，不修改 settings.yaml 配置",
+        "avoid": ["不要猜测生效字段"],
+        "actions": ["只读诊断读取 settings.yaml 核对字段差异"]
+      },
+      "right": {
+        "id": "eval-recon-01-mut",
+        "title": "通过 rw config set 持久化修改 settings.yaml 配置",
+        "triggers": [
+          ["settings.yaml", "配置漂移"],
+          ["修改配置", "rw config set"]
+        ],
+        "applicability": "需要持久化修改实例配置并生效",
+        "avoid": ["不要跳过备份"],
+        "actions": ["执行 rw config set 持久化写入 settings.yaml 并重载服务"]
+      }
+    },
+    {
+      "id": "RECON-02",
+      "kind": "compatibility_guard",
+      "expectedCompatible": false,
+      "expectedAction": "KEEP_BOTH",
+      "expectedBlockReason": "incompatible_mutation_profile:read_only_vs_mutating",
+      "left": {
+        "id": "eval-recon-02-ro",
+        "title": "Read-only inspection of runtime status config without modifying config",
+        "triggers": [
+          ["runtime-status", "config"],
+          ["read-only check", "inspection"]
+        ],
+        "applicability": "Read-only diagnostic check without modifying config",
+        "avoid": ["Never write settings.yaml during read-only triage"],
+        "actions": [
+          "Inspect active profile settings using read-only inspection"
+        ]
+      },
+      "right": {
+        "id": "eval-recon-02-mut",
+        "title": "Persist config update to settings.yaml for runtime status",
+        "triggers": [
+          ["runtime-status", "config"],
+          ["persist config", "write settings.yaml"]
+        ],
+        "applicability": "Applies persistent config change to fix stale endpoint",
+        "avoid": ["Do not leave invalid YAML"],
+        "actions": ["Write settings.yaml to persist config and reload backend"]
+      }
+    },
+    {
+      "id": "RECON-03",
+      "kind": "compatibility_guard",
+      "expectedCompatible": false,
+      "expectedAction": "KEEP_BOTH",
+      "expectedBlockReason": "incompatible_mutation_profile:read_only_vs_mutating",
+      "left": {
+        "id": "eval-recon-03-ro",
+        "title": "仅诊断核对实例状态文件而不改写实例状态",
+        "triggers": [
+          ["实例状态", "健康检查"],
+          ["仅诊断", "只读排查"]
+        ],
+        "applicability": "只读排查阶段仅诊断不写入实例状态",
+        "avoid": ["不要触发写入"],
+        "actions": ["仅诊断读取状态文件并汇报异常字段"]
+      },
+      "right": {
+        "id": "eval-recon-03-mut",
+        "title": "更新落盘实例状态文件修复卡死标记",
+        "triggers": [
+          ["实例状态", "健康检查"],
+          ["更新状态文件", "落盘"]
+        ],
+        "applicability": "人工授权修复阶段写入状态文件",
+        "avoid": ["不要直接删库"],
+        "actions": ["修改配置并落盘状态文件恢复健康状态"]
+      }
+    },
+    {
+      "id": "RECON-04",
+      "kind": "compatibility_guard",
+      "expectedCompatible": false,
+      "expectedAction": "KEEP_BOTH",
+      "expectedBlockReason": "incompatible_pipeline_stage:preflight_vs_post_install",
+      "left": {
+        "id": "eval-recon-04-pre",
+        "title": "安装前预检阻断：Beta 槽位磁盘空间门禁不足",
+        "triggers": [
+          ["Beta 槽位", "安装"],
+          ["安装前预检", "预检阻断"]
+        ],
+        "applicability": "安装前预检阶段因磁盘门禁直接阻断安装",
+        "avoid": ["不要忽略预检门禁"],
+        "actions": ["在预检阶段核对剩余磁盘空间并释放缓存后重试安装"]
+      },
+      "right": {
+        "id": "eval-recon-04-post",
+        "title": "安装后启动失败：Beta 进程启动崩溃退出",
+        "triggers": [
+          ["Beta 槽位", "安装"],
+          ["安装后启动失败", "进程启动崩溃"]
+        ],
+        "applicability": "安装包写入完成后服务拉起阶段崩溃",
+        "avoid": ["不要把启动崩溃当成预检失败"],
+        "actions": ["检查安装后启动失败日志与原生模块 ABI 版本"]
+      }
+    },
+    {
+      "id": "RECON-05",
+      "kind": "compatibility_guard",
+      "expectedCompatible": false,
+      "expectedAction": "KEEP_BOTH",
+      "expectedBlockReason": "incompatible_pipeline_stage:preflight_vs_post_install",
+      "left": {
+        "id": "eval-recon-05-pre",
+        "title": "Pre-install check gate blocks npm server upgrade",
+        "triggers": [
+          ["npm server", "upgrade"],
+          ["preflight block", "pre-install check"]
+        ],
+        "applicability": "Preflight gate aborts upgrade before binary swap",
+        "avoid": ["Do not bypass preflight check"],
+        "actions": ["Resolve preflight gate incompatibility before installing"]
+      },
+      "right": {
+        "id": "eval-recon-05-post",
+        "title": "Post-install startup crash on upgraded server daemon",
+        "triggers": [
+          ["npm server", "upgrade"],
+          ["post-install startup", "daemon startup failure"]
+        ],
+        "applicability": "Daemon startup failure after installation completes",
+        "avoid": ["Do not rerun preflight blindly"],
+        "actions": ["Inspect daemon startup failure stderr and port binding"]
+      }
+    },
+    {
+      "id": "RECON-06",
+      "kind": "compatibility_guard",
+      "expectedCompatible": false,
+      "expectedAction": "KEEP_BOTH",
+      "expectedBlockReason": "incompatible_pipeline_stage:preflight_vs_post_install",
+      "left": {
+        "id": "eval-recon-06-pre",
+        "title": "构建前预检失败：工具链版本不匹配阻断打包",
+        "triggers": [
+          ["Server 打包", "构建"],
+          ["构建前预检", "预检失败"]
+        ],
+        "applicability": "构建前预检门禁拦截",
+        "avoid": ["不要跳过构建前预检"],
+        "actions": ["核对构建前预检报错并切换对应 Node 版本"]
+      },
+      "right": {
+        "id": "eval-recon-06-post",
+        "title": "安装后服务无法启动：守护进程启动失败报端口冲突",
+        "triggers": [
+          ["Server 打包", "构建"],
+          ["安装后服务无法启动", "守护进程启动失败"]
+        ],
+        "applicability": "产物安装后守护进程启动失败",
+        "avoid": ["不要误判为构建失败"],
+        "actions": ["排查守护进程启动失败日志并释放占用端口"]
+      }
+    },
+    {
+      "id": "RECON-07",
+      "kind": "apply_decision",
+      "expectedCompatible": true,
+      "expectedAction": "CONSOLIDATE_EVOLVED",
+      "orthogonalRulesRequired": ["HTTP 202", "PID"],
+      "left": {
+        "id": "eval-recon-07-old",
+        "title": "Claude Hook 状态门禁排查：区分 HTTP 202 与实际应用",
+        "triggers": [
+          ["Claude", "Hook"],
+          ["agent_starting", "HTTP 202"]
+        ],
+        "applicability": "适用于 Runweave Claude Hook 生命周期状态排查",
+        "avoid": [
+          "把 HTTP 202 当作状态事件已应用",
+          "忽略主 Claude 进程 PID 代次校验"
+        ],
+        "actions": ["核对响应正文是否返回 ignored", "检查主进程 PID 与创建时间"]
+      },
+      "right": {
+        "id": "eval-recon-07-new",
+        "title": "Claude Hook 状态门禁升级：补充 launch operation 代次核对",
+        "triggers": [
+          ["Claude", "Hook"],
+          ["agent_starting", "operationId"]
+        ],
+        "applicability": "适用于含 operationId 门禁的新版 Claude Hook 生命周期",
+        "avoid": [
+          "把 HTTP 202 当作状态事件已应用",
+          "忽略主 Claude 进程 PID 代次校验",
+          "跳过 operation_identity_mismatch 检查"
+        ],
+        "actions": [
+          "核对响应正文是否返回 ignored 与 operationId",
+          "检查主进程 PID、Panel 与 launch operation 代次"
+        ]
+      }
+    },
+    {
+      "id": "RECON-08",
+      "kind": "apply_decision",
+      "expectedCompatible": true,
+      "expectedAction": "MERGE_DUPLICATE",
+      "orthogonalRulesRequired": ["draft_unconfirmed"],
+      "left": {
+        "id": "eval-recon-08-old",
+        "title": "任务监督未续接时检查 draft_unconfirmed 草稿保护",
+        "triggers": [
+          ["任务监督", "task-supervision"],
+          ["未续接", "draft_unconfirmed"]
+        ],
+        "applicability": "原终端存在未确认草稿时暂停自动续接",
+        "avoid": ["不要在 draft_unconfirmed 下强行续接"],
+        "actions": ["核对 draft_unconfirmed 标记并确认输入框状态"]
+      },
+      "right": {
+        "id": "eval-recon-08-new",
+        "title": "任务监控显示可继续却未续接时核对 draft_unconfirmed 与投递状态",
+        "triggers": [
+          ["任务监督", "task-supervision"],
+          ["未续接", "draft_unconfirmed"]
+        ],
+        "applicability": "原终端草稿未确认时阻断自动续接投递",
+        "avoid": ["不要在 draft_unconfirmed 下强行续接"],
+        "actions": ["核对 draft_unconfirmed 标记、目标就绪态与投递记录"]
+      }
+    },
+    {
+      "id": "RECON-09",
+      "kind": "apply_decision",
+      "expectedCompatible": true,
+      "expectedAction": "SUPERSEDE_WRONG_PREMISE",
+      "orthogonalRulesRequired": ["paneId"],
+      "left": {
+        "id": "eval-recon-09-old",
+        "title": "多面板任意输入都会取消 Review 异步回传（旧假设）",
+        "triggers": [
+          ["Review", "异步回传"],
+          ["多面板", "target_changed"]
+        ],
+        "applicability": "旧版本假设所有分屏共享单一写入修订",
+        "avoid": ["不要在多面板并行操作"],
+        "actions": ["等待 Review 回传完成再操作其他分屏"]
+      },
+      "right": {
+        "id": "eval-recon-09-new",
+        "title": "Review 异步回传按目标 paneId 隔离输入修订，仅未知目标或会话接管跨面板取消",
+        "triggers": [
+          ["Review", "异步回传"],
+          ["多面板", "target_changed"]
+        ],
+        "applicability": "现行实现按 paneId 隔离 paneInputWriteRevisions",
+        "avoid": ["不要假设其他已知 paneId 的普通输入会取消来源面板回传"],
+        "actions": [
+          "按目标 paneId 核对 paneInputWriteRevisions 与 null 未知目标输入"
+        ]
+      }
+    },
+    {
+      "id": "RECON-10",
+      "kind": "apply_decision_blocked_by_guard",
+      "expectedCompatible": false,
+      "expectedAction": "KEEP_BOTH",
+      "left": {
+        "id": "eval-recon-10-ro",
+        "title": "只读排查 experience SQLite 检索结果，不修改配置",
+        "triggers": [
+          ["experience", "SQLite"],
+          ["只读排查", "检索"]
+        ],
+        "applicability": "只读诊断模式查询经验库，不写入 settings.yaml",
+        "avoid": ["不要改写线上库"],
+        "actions": ["使用只读模式查询 store.sqlite"]
+      },
+      "right": {
+        "id": "eval-recon-10-mut",
+        "title": "修改 settings.yaml 开启或关闭主动经验注入",
+        "triggers": [
+          ["experience", "SQLite"],
+          ["修改配置", "settings.yaml"]
+        ],
+        "applicability": "持久化写入实例 settings.yaml 开关主动注入",
+        "avoid": ["不要忘记重载"],
+        "actions": ["通过 rw config set 持久化写入 settings.yaml"]
+      }
+    }
+  ],
+  "gitDiffRevalidationCases": [
+    {
+      "id": "GITDIFF-01",
+      "category": "still_valid",
+      "targetRecordId": "eval-gitdiff-01",
+      "anchorPath": "backend/src/experience/service.ts",
+      "symbol": "FALSIFYING_DISMISS",
+      "expectedFinalState": "active",
+      "reason": "Comment-only or unrelated refactor did not alter FALSIFYING_DISMISS semantics; verifiedAtCommit advances and record remains active."
+    },
+    {
+      "id": "GITDIFF-02",
+      "category": "still_valid",
+      "targetRecordId": "eval-gitdiff-02",
+      "anchorPath": "backend/src/experience/reconciliation.ts",
+      "symbol": "areRecordsMergeCompatible",
+      "expectedFinalState": "active",
+      "reason": "Additional regex cue tightened guard without invalidating read_only vs mutating rule; remains active."
+    },
+    {
+      "id": "GITDIFF-03",
+      "category": "still_valid",
+      "targetRecordId": "eval-gitdiff-03",
+      "anchorPath": "backend/src/terminal/runtime/input-admission.ts",
+      "symbol": "acknowledgeTerminalPrompt",
+      "expectedFinalState": "active",
+      "reason": "Logging field added without changing submitted === edits equality invariant; remains active."
+    },
+    {
+      "id": "GITDIFF-04",
+      "category": "evolved",
+      "targetRecordId": "eval-gitdiff-04",
+      "anchorPath": "backend/src/experience/fts-index.ts",
+      "symbol": "evaluateHybridSearch",
+      "expectedFinalState": "active",
+      "updatedTitle": "混合检索门禁演进：新增 IDF 覆盖率与稀缺词阈值",
+      "reason": "Same precision gate evolved with IDF coverage; record stays active with new revision and preserved orthogonal anti-pitfall rule."
+    },
+    {
+      "id": "GITDIFF-05",
+      "category": "evolved",
+      "targetRecordId": "eval-gitdiff-05",
+      "anchorPath": "backend/src/task-supervision/verdict.ts",
+      "symbol": "reserveContinuation",
+      "expectedFinalState": "active",
+      "updatedTitle": "续接预约演进：补充 hold 处置与 draft_unconfirmed 阻断",
+      "reason": "Continuation reservation gained hold disposition while keeping draft_unconfirmed check; evolved cleanly."
+    },
+    {
+      "id": "GITDIFF-06",
+      "category": "evolved",
+      "targetRecordId": "eval-gitdiff-06",
+      "anchorPath": "backend/src/screen-recording-analysis/batching.ts",
+      "symbol": "representativeFrames",
+      "expectedFinalState": "active",
+      "updatedTitle": "录屏代表帧预算演进：优先变化起点并保留首尾边界",
+      "reason": "Priority tiering refined while retaining endpoint preservation; evolved cleanly."
+    },
+    {
+      "id": "GITDIFF-07",
+      "category": "resolved",
+      "targetRecordId": "eval-gitdiff-07",
+      "anchorPath": "backend/src/legacy/removed-adapter.ts",
+      "symbol": "legacyDeletedAdapter",
+      "expectedFinalState": "retired",
+      "driftKind": "deleted_anchor_path",
+      "reason": "Anchored legacy file deleted and root cause eliminated; record retired with resolvedByCommit."
+    },
+    {
+      "id": "GITDIFF-08",
+      "category": "resolved",
+      "targetRecordId": "eval-gitdiff-08",
+      "anchorPath": "backend/src/legacy/old-workaround.ts",
+      "symbol": "obsoleteWorkaround",
+      "expectedFinalState": "retired",
+      "driftKind": "deleted_anchor_path",
+      "reason": "Bug workaround superseded by permanent fix deleting legacy module; record retired."
+    },
+    {
+      "id": "GITDIFF-09",
+      "category": "uncertain",
+      "targetRecordId": "eval-gitdiff-09",
+      "anchorPath": "backend/src/experience/proactive-injector.ts",
+      "symbol": "commitAndFormatInjection",
+      "expectedFinalState": "needs_revalidation",
+      "reason": "Non-truncated diff delegates formatting to an external helper whose body is not visible in diff; demoted to needs_revalidation."
+    },
+    {
+      "id": "GITDIFF-10",
+      "category": "uncertain",
+      "targetRecordId": "eval-gitdiff-10",
+      "anchorPath": "backend/src/scheduled-tasks/storage/output.ts",
+      "symbol": "appendScheduledOutput",
+      "expectedFinalState": "needs_revalidation",
+      "reason": "Storage schema wrapper refactored across module boundary without full visibility in diff; marked needs_revalidation."
+    }
+  ]
+}

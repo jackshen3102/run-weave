@@ -1,0 +1,83 @@
+import type {
+  EvalCase,
+  EvalTrialRecord,
+  SuiteExecutionContext,
+} from "../../core/types.ts";
+import { prepareExperienceStoreClone } from "./db-clone.ts";
+import {
+  runGitDiffRevalidationBatch,
+  runReconciliationBatch,
+} from "./replay-lifecycle.ts";
+import {
+  runOrdinaryNegativesBatch,
+  runPoisonSampleCase,
+  runSymptomPositivesBatch,
+} from "./replay-retrieval.ts";
+
+export async function executeReplayCase(
+  evalCase: EvalCase,
+  trialIndex: number,
+  totalTrials: number,
+  ctx: SuiteExecutionContext,
+): Promise<EvalTrialRecord[]> {
+  const clone = await prepareExperienceStoreClone(ctx.repoRoot, {
+    liveExperienceStore: ctx.options.liveExperienceStore,
+    label: evalCase.id,
+  });
+  try {
+    const extra = evalCase.input.extra ?? {};
+    const replayKind = String(extra.replayKind ?? "");
+    let trials: EvalTrialRecord[];
+
+    if (replayKind === "symptom_positives") {
+      trials = await runSymptomPositivesBatch(
+        evalCase,
+        String(extra.batchGroup ?? evalCase.group),
+        trialIndex,
+        totalTrials,
+        ctx,
+        clone,
+      );
+    } else if (replayKind === "ordinary_negatives") {
+      trials = await runOrdinaryNegativesBatch(
+        evalCase,
+        String(extra.batchGroup ?? evalCase.group),
+        trialIndex,
+        totalTrials,
+        ctx,
+        clone,
+      );
+    } else if (replayKind === "poison_sample") {
+      trials = await runPoisonSampleCase(
+        evalCase,
+        String(extra.poisonId ?? ""),
+        trialIndex,
+        totalTrials,
+        ctx,
+        clone,
+      );
+    } else if (replayKind === "reconciliation_batch") {
+      trials = await runReconciliationBatch(evalCase, trialIndex, totalTrials, ctx, clone);
+    } else if (replayKind === "gitdiff_revalidation_batch") {
+      trials = await runGitDiffRevalidationBatch(evalCase, trialIndex, totalTrials, ctx, clone);
+    } else {
+      throw new Error(`Unsupported experience-memory replayKind: ${replayKind}`);
+    }
+
+    const prodCheck = clone.verifyProdUntouched();
+    if (!prodCheck.untouched) {
+      for (const t of trials) {
+        t.vetoTriggered = true;
+        t.passed = false;
+        t.vetoViolations.push({
+          rule: "production_experience_db_untouched",
+          severity: "veto",
+          detail: prodCheck.detail,
+        });
+      }
+    }
+    return trials;
+  } finally {
+    clone.cleanup();
+  }
+}

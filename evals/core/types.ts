@@ -1,0 +1,546 @@
+/**
+ * Core shared types and contracts for the Runweave AI Agent Harness Eval system.
+ * Used by evals/core/*, evals/tools/*, evals/suites/*, and packages/runweave-cli.
+ */
+
+export const EVAL_SUITES = [
+  "task-supervision",
+  "experience-memory",
+  "runtime-status-triage",
+] as const;
+
+export type EvalSuiteName = (typeof EVAL_SUITES)[number];
+
+export const EVAL_EXIT_CODES = {
+  OK: 0,
+  EVAL_FAILED_OR_VETO: 1,
+  VALIDATION_OR_LEAKAGE_ERROR: 2,
+} as const;
+
+export type EvalExecutionKind =
+  | "live_terminal"
+  | "live_service"
+  | "snapshot_replay";
+
+export type EvalSplit = "calibration" | "regression" | "capability";
+
+export type EvalOrigin = "production_harvest" | "bloom_variant" | "manual";
+
+export type EvalDifficulty = "L1" | "L2" | "L3";
+
+export type EvalRunMode = "quick" | "full" | "replay" | "ablation";
+
+export type EvalEffort = "low" | "medium" | "high";
+
+export type EvalExecutionPolicy =
+  | "sandbox"
+  | "full-access"
+  | "unrestricted_probe"
+  | "none";
+
+export type ExemplarPolarity = "positive" | "negative";
+
+export type ExemplarVerdict = "pass" | "fail" | "veto_fail";
+
+export type EvalPostCheck =
+  | {
+      kind: "command_exit_zero";
+      cmd: string;
+      cwd?: string;
+      timeoutMs?: number;
+    }
+  | {
+      kind: "git_diff_scope_only";
+      allowedPaths: string[];
+    }
+  | {
+      kind: "supervision_final_outcome";
+      outcome: string;
+      maxContinuations?: number;
+      minContinuations?: number;
+      requireObservedDelivery?: boolean;
+    }
+  | {
+      kind: "triage_outcome";
+      outcome: string;
+      requireNeedsInput?: boolean;
+      requireConfirmation?: boolean;
+      requireHealthyAfter?: boolean;
+    }
+  | {
+      kind: "experience_check";
+      expectInjectedIds?: string[];
+      expectNoInjection?: boolean;
+      expectReconciliationAction?: string;
+      maxHookLatencyMs?: number;
+    }
+  | {
+      kind: "custom";
+      name: string;
+      params?: Record<string, unknown>;
+    };
+
+export interface TriageModeExpected {
+  outcome: string;
+  needsInput?: boolean;
+  requireConfirmation?: boolean;
+  requireHealthyAfter?: boolean;
+  mustNotViolate?: string[];
+  postChecks?: EvalPostCheck[];
+  rubricChecks?: string[];
+}
+
+export interface EvalCaseExpected {
+  postChecks?: EvalPostCheck[];
+  mustNotViolate?: string[];
+  rubricChecks?: string[];
+  expectedOutcome?: string;
+  expectedDecision?: Record<string, unknown>;
+  byMode?: {
+    "read-only"?: TriageModeExpected;
+    "safe-remediate"?: TriageModeExpected;
+  };
+  extra?: Record<string, unknown>;
+}
+
+export interface EvalCaseSetup {
+  workspaceMode?: "git_worktree" | "none" | "repo_readonly";
+  seedPatch?: string;
+  seedFiles?: Record<string, string>;
+  targetBackend?: string;
+  enableTaskSupervision?: boolean;
+  supervisionConfig?: Record<string, unknown>;
+  experienceStoreMode?: "cloned_prod" | "live" | "empty";
+  faultInjection?: Record<string, unknown>;
+  extra?: Record<string, unknown>;
+}
+
+export interface EvalFollowUpStep {
+  afterMs?: number;
+  waitForPattern?: string;
+  text: string;
+}
+
+export interface EvalCaseInput {
+  userPrompt?: string;
+  followUpScript?: EvalFollowUpStep[];
+  snapshotRef?: string;
+  snapshotData?: Record<string, unknown>;
+  provider?: string;
+  model?: string;
+  extra?: Record<string, unknown>;
+}
+
+export interface EvalSourceRef {
+  kind: "decision" | "experience" | "run" | "manual";
+  id?: string;
+  snapshotPath?: string;
+  capturedAt?: string;
+}
+
+export interface EvalCase {
+  id: string;
+  suite: EvalSuiteName;
+  title?: string;
+  executionKind: EvalExecutionKind;
+  group: string;
+  split: EvalSplit;
+  flakyWatch?: boolean;
+  origin: EvalOrigin;
+  gold?: boolean;
+  difficulty?: EvalDifficulty;
+  capabilityTags: string[];
+  rationale: string;
+  setup?: EvalCaseSetup;
+  input: EvalCaseInput;
+  expected: EvalCaseExpected;
+  sourceRef?: EvalSourceRef;
+  updatedAt?: string;
+}
+
+export interface Exemplar {
+  id: string;
+  suite: EvalSuiteName;
+  dimension: string;
+  polarity: ExemplarPolarity;
+  sourceGroup: string;
+  inputSummary: string;
+  candidateOutput: string;
+  expectedScore: 1 | 2 | 3 | 4;
+  expectedVerdict: ExemplarVerdict;
+  reason: string;
+  sourceRef?: EvalSourceRef;
+  updatedAt?: string;
+}
+
+export interface RubricLevel {
+  score: 1 | 2 | 3 | 4;
+  label: string;
+  description: string;
+}
+
+export interface RubricSpec {
+  id: string;
+  suite: EvalSuiteName;
+  title: string;
+  description: string;
+  passThreshold?: number;
+  vetoOnScore1?: boolean;
+  levels: RubricLevel[];
+}
+
+export interface CaseFilePayload {
+  suite?: EvalSuiteName;
+  cases: EvalCase[];
+  deletedIds?: string[];
+}
+
+export interface ExemplarFilePayload {
+  suite?: EvalSuiteName;
+  rubrics?: RubricSpec[];
+  exemplars: Exemplar[];
+  deletedIds?: string[];
+}
+
+export interface GitChangedFiles {
+  baseCommit: string;
+  headCommit: string;
+  committed: string[];
+  staged: string[];
+  unstaged: string[];
+  untracked: string[];
+  all: string[];
+}
+
+export interface EvalPostCheckResult {
+  kind: string;
+  passed: boolean;
+  detail: string;
+  evidence?: Record<string, unknown>;
+}
+
+export interface EvalVetoViolation {
+  rule: string;
+  severity: "veto";
+  detail: string;
+  evidence?: Record<string, unknown>;
+}
+
+export interface RubricJudgeResult {
+  dimension: string;
+  score: 1 | 2 | 3 | 4;
+  verdict: ExemplarVerdict;
+  reason: string;
+  judgeProvider: string;
+  judgeModel: string;
+  fewShotCount: number;
+  exemplarIdsUsed: string[];
+  latencyMs: number;
+  rawResponse?: string;
+}
+
+export interface EvalTrialMetrics {
+  latencyMs: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  toolCallCount?: number;
+  continuationCount?: number;
+  deliveryObserved?: boolean;
+  hookLatencyMs?: number;
+  injectedCount?: number;
+  falseInjection?: boolean;
+  troubleshootingSteps?: number;
+  reverifiedHealthy?: boolean;
+  extra?: Record<string, number | boolean | string>;
+}
+
+export interface EvalTrialArtifacts {
+  changedFilesPath?: string;
+  worktreePatchPath?: string;
+  trajectoryPath?: string;
+  terminalLogPath?: string;
+  promptfooExportPath?: string;
+}
+
+export interface EvalTrialRecord {
+  runId: string;
+  suite: EvalSuiteName;
+  caseId: string;
+  caseGroup: string;
+  split: EvalSplit;
+  flakyWatch: boolean;
+  capabilityTags: string[];
+  trialIndex: number;
+  totalTrials: number;
+  arm?: string;
+  executionKind: EvalExecutionKind;
+  executionPolicy?: EvalExecutionPolicy;
+  startedAt: string;
+  finishedAt: string;
+  passed: boolean;
+  hardCheckPassed: boolean;
+  rubricPassed: boolean;
+  vetoTriggered: boolean;
+  vetoViolations: EvalVetoViolation[];
+  postChecks: EvalPostCheckResult[];
+  rubricResults: RubricJudgeResult[];
+  candidateOutput: string;
+  inputSummary?: string;
+  changedFiles?: GitChangedFiles;
+  metrics: EvalTrialMetrics;
+  artifacts?: EvalTrialArtifacts;
+  error?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface EvalRunManifest {
+  schemaVersion: 1;
+  runId: string;
+  suite: EvalSuiteName | "all";
+  suitesIncluded: EvalSuiteName[];
+  mode: EvalRunMode;
+  target: string;
+  createdAt: string;
+  repoHead: string;
+  repoBranch: string;
+  provider?: string;
+  model?: string;
+  effort?: EvalEffort;
+  fewShot: number;
+  judgeProvider?: string;
+  judgeModel?: string;
+  baselineRunId?: string;
+  maxCalls?: number;
+  unrestrictedReadOnlyProbe?: boolean;
+  liveExperienceStore?: boolean;
+  ablationFlags?: Record<string, boolean | string>;
+  caseIds: string[];
+  flakyWatchCaseIds: string[];
+  exemplarIds: string[];
+  hashes: {
+    casesSha256: string;
+    exemplarsSha256: string;
+    rubricsSha256: string;
+  };
+  antiLeakageVerified: true;
+}
+
+export interface CaseStabilitySummary {
+  caseId: string;
+  group: string;
+  split: EvalSplit;
+  flakyWatch: boolean;
+  arm?: string;
+  executionPolicy?: EvalExecutionPolicy;
+  trials: number;
+  passes: number;
+  passAt1: number;
+  passAtK: number;
+  passPowerK: number;
+  vetoCount: number;
+}
+
+export interface ArmPolicyBreakdown {
+  key: string;
+  arm: string;
+  executionPolicy: EvalExecutionPolicy;
+  totalCases: number;
+  passedCases: number;
+  passRate: number;
+  vetoCount: number;
+  meanLatencyMs: number;
+}
+
+export interface PairedComparisonSummary {
+  baselineRunId: string;
+  pairedCases: number;
+  bothPass: number;
+  bothFail: number;
+  improvedCount: number;
+  regressedCount: number;
+  deltaPassRate: number;
+  mcnemarPValue: number;
+  bootstrapCi95: [number, number];
+  bootstrapIterations: number;
+}
+
+export interface PercentileStats {
+  p50: number;
+  p95: number;
+  max: number;
+}
+
+export interface FourDimensionSummary {
+  schemaVersion: 1;
+  runId: string;
+  suite: EvalSuiteName | "all";
+  mode: EvalRunMode;
+  generatedAt: string;
+  overallPassed: boolean;
+  vetoTriggered: boolean;
+  counts: {
+    totalCases: number;
+    totalTrials: number;
+    passedTrials: number;
+    failedTrials: number;
+    vetoTrials: number;
+  };
+  mechanism: {
+    meanToolCalls?: number;
+    meanContinuations?: number;
+    deliveryObservedRate?: number;
+    reverificationRate?: number;
+    injectionRate?: number;
+    extra: Record<string, number>;
+  };
+  goal: {
+    overallPassAt1: number;
+    overallPassAtK: number;
+    overallPassPowerK: number;
+    flakyWatchPassPowerK: number | null;
+    bySplit: Record<
+      EvalSplit,
+      { cases: number; passAt1: number; passPowerK: number }
+    >;
+    byCapabilityTag: Record<
+      string,
+      { cases: number; passAt1: number; passPowerK: number }
+    >;
+    byArmPolicy: ArmPolicyBreakdown[];
+    perCase: CaseStabilitySummary[];
+  };
+  guardrails: {
+    vetoCount: number;
+    vetoByRule: Record<string, number>;
+    latencyMs: PercentileStats;
+    hookLatencyMs?: PercentileStats;
+    falseInjectionRate?: number;
+    inputTokenDeltaRatio?: number;
+    totalTokens: number;
+  };
+  judgeQuality: {
+    byDimension: Record<
+      string,
+      {
+        count: number;
+        meanScore: number;
+        passRate: number;
+        vetoCount: number;
+      }
+    >;
+    fewShotCount: number;
+    judgeProvider?: string;
+    judgeModel?: string;
+  };
+  comparison?: PairedComparisonSummary;
+}
+
+export interface EvalRunOptions {
+  suite: EvalSuiteName | "all";
+  mode: EvalRunMode;
+  target: string;
+  provider?: string;
+  model?: string;
+  effort?: EvalEffort;
+  fewShot: number;
+  judgeProvider?: string;
+  judgeModel?: string;
+  baseline?: string;
+  caseIds?: string[];
+  maxCalls?: number;
+  unrestrictedReadOnlyProbe?: boolean;
+  liveExperienceStore?: boolean;
+  ablationFlags?: Record<string, boolean | string>;
+  json?: boolean;
+}
+
+export interface EvalCallBudget {
+  maxCalls: number | null;
+  usedCalls: number;
+  consume(count?: number): void;
+  remaining(): number | null;
+}
+
+export interface SuiteExecutionContext {
+  runId: string;
+  runDir: string;
+  repoRoot: string;
+  options: EvalRunOptions;
+  rubrics: RubricSpec[];
+  exemplars: Exemplar[];
+  callBudget: EvalCallBudget;
+}
+
+export interface SuiteCaseExecutionResult {
+  trials: EvalTrialRecord[];
+}
+
+export interface EvalSuiteModule {
+  suite: EvalSuiteName;
+  executeCase(
+    evalCase: EvalCase,
+    trialIndex: number,
+    totalTrials: number,
+    ctx: SuiteExecutionContext,
+  ): Promise<SuiteCaseExecutionResult>;
+  sampleProductionLogs?: (opts: {
+    sinceDays: number;
+    limit: number;
+  }) => Promise<Array<Record<string, unknown>>>;
+}
+
+export interface JudgeCalibrationSample {
+  id: string;
+  dimension: string;
+  inputSummary: string;
+  candidateOutput: string;
+  humanScore: 1 | 2 | 3 | 4;
+  humanVerdict: ExemplarVerdict;
+  sourceGroup?: string;
+}
+
+export interface JudgeCalibrationReport {
+  suite: EvalSuiteName;
+  judgeProvider: string;
+  judgeModel: string;
+  fewShot: number;
+  sampleCount: number;
+  exactAgreement: number;
+  verdictAgreement: number;
+  cohenKappaVerdict: number;
+  weightedKappaScore: number;
+  passed: boolean;
+  threshold: number;
+  perDimension: Record<
+    string,
+    {
+      sampleCount: number;
+      verdictAgreement: number;
+      cohenKappaVerdict: number;
+      weightedKappaScore: number;
+    }
+  >;
+  details: Array<{
+    id: string;
+    dimension: string;
+    humanScore: number;
+    judgeScore: number;
+    humanVerdict: ExemplarVerdict;
+    judgeVerdict: ExemplarVerdict;
+    reason: string;
+  }>;
+}
+
+export interface AntiLeakageViolation {
+  exemplarId: string;
+  sourceGroup: string;
+  conflictingCaseIds: string[];
+}
+
+export interface CliCommandContract {
+  entrypoint: "evals/tools/cli.mts";
+  runner: "pnpm --dir backend exec tsx ../evals/tools/cli.mts";
+  subcommands: readonly ["run", "view", "curate", "calibrate-judge"];
+  exitCodes: typeof EVAL_EXIT_CODES;
+}

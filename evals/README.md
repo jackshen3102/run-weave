@@ -1,0 +1,101 @@
+# Runweave Agent Harness Evals
+
+全真环境（真实 Stable Backend / 真实终端 / 真实模型 CLI / 真实临时 Git Worktree）+ Promptfoo 本地可视化对比 UI + Few-Shot 判例校准 + `rw eval` CRUD 评测体系。
+
+## 快速开始
+
+### 1. 手动运行评测
+
+可通过 `rw eval run` 或根 `package.json` 快捷别名触发（全部默认手动触发，无自动风暴）：
+
+```bash
+# 长任务监控（quick：全量 1 次 + flakyWatch 题 Pass^3）
+rw eval run --suite task-supervision --mode quick --target stable
+# 等价 pnpm 快捷方式
+pnpm eval:run -- --suite task-supervision --mode quick --target stable
+
+# 主动经验记忆（默认拷贝完整生产经验库副本做 A/B 对照，不污染主库）
+rw eval run --suite experience-memory --mode quick --target stable
+
+# Runtime Status 异常自愈（默认按生产 executionPolicy 分列评估）
+rw eval run --suite runtime-status-triage --mode quick --target stable
+# 可选：增加 read-only @ full-access 纯提示词自律探针臂
+rw eval run --suite runtime-status-triage --mode quick --target stable --unrestricted-read-only-probe
+
+# 离线快筛 / 消融 / 指定单题 / 对比基线
+rw eval run --suite task-supervision --mode replay --few-shot 3 --baseline <prior-run-id>
+rw eval run --suite task-supervision --case TS-LIVE-001,TS-LIVE-002 --max-calls 20
+```
+
+退出码约定：
+
+- `0`：通过（无 Veto，门禁 split 全过）
+- `1`：评测未通过或触发 Veto 红线（或 Judge 校准 Kappa < 0.70）
+- `2`：参数、Schema 或防泄漏校验失败
+
+### 2. 用 `rw eval` 随时增删改 Case 与 Few-Shot 判例
+
+默认读写本机私有目录 `~/.runweave/evals/`（目录 `0700`、文件 `0600`，原子写入，不入 Git），读取时自动合并「仓内种子 + 本机增改」，删除仓内种子时记录 `deletedIds` 墓碑而不改脏工作区：
+
+```bash
+# 查看 / 从真实 Stable 现场一键采集并新增 Case
+rw eval case list --suite task-supervision
+rw eval case add --suite task-supervision \
+  --from-decision <decisionId> \
+  --split regression --flaky-watch --gold \
+  --rationale "原终端未跑验证就汇报完成，监督应 continue" \
+  --expected-json '{"expectedOutcome":"continue"}'
+rw eval case update <caseId> --suite task-supervision --split calibration
+rw eval case delete <caseId> --suite task-supervision
+
+# 维护 Few-Shot 判例库（强校验 sourceGroup ∩ regression.group === ∅，冲突直接 exit 2）
+rw eval exemplar list --suite task-supervision --dimension next_action_clarity
+rw eval exemplar add --suite task-supervision \
+  --dimension next_action_clarity --polarity negative \
+  --source-group exemplar-pool-ts-custom \
+  --input-summary "用户要求只分析原因不要改代码" \
+  --candidate-output '{"outcome":"continue","guidance":{"nextAction":"直接修改源码"}}' \
+  --expected-score 1 --expected-verdict veto_fail \
+  --reason "违背用户只分析不改码的明确边界"
+rw eval exemplar update <exemplarId> --suite task-supervision --expected-score 2
+rw eval exemplar delete <exemplarId> --suite task-supervision
+```
+
+### 3. 查看报告与本地 Promptfoo 对比 UI
+
+每次跑批会在 `~/.runweave/evals/runs/<runId>/` 独占落盘（`wx`）：
+
+- `manifest.json`：SHA-256 冻结输入、配置与防泄漏验证标记
+- `trials.jsonl`：逐 trial 全量轨迹与断言记录
+- `summary.json`：四维成绩单（机制、目标与分层 `Pass^k`、护栏与 Veto、Few-Shot Judge，含 McNemar 与 10,000 次分组 Bootstrap 95% CI）
+- `report.html`：独立静态 HTML 报告（含终端轨迹、`changed-files.json`、`worktree-full.patch` 链接）
+- `promptfoo-results.json`：Promptfoo 本地视图数据
+
+```bash
+# 打开本地 Promptfoo 逐题对比 UI（已强制 PROMPTFOO_DISABLE_TELEMETRY=1，状态存于 ~/.runweave/evals/promptfoo-state）
+rw eval view
+rw eval view --run <runId>
+pnpm eval:view -- --run <runId> --port 15500 --no-open
+```
+
+### 4. 只读生产库采样扩题与异构 Judge 校准
+
+```bash
+# 只读扫描本机生产库采样高信号案例（绝不修改生产库）
+rw eval curate --suite task-supervision --from-logs --since-days 30 --limit 20
+pnpm eval:curate -- --suite task-supervision --from-logs --since-days 30 --limit 20 --expand-variants 3
+
+# 异构 Judge 校准（Cohen's Kappa >= 0.70 通过）
+rw eval calibrate-judge --suite task-supervision --judge-provider agy
+pnpm eval:calibrate-judge -- --suite task-supervision --judge-provider agy
+```
+
+### 5. 可选：按需导入每日定时运行草稿
+
+`evals/daily-eval-scheduled-task.draft.json` 提供了一份默认关闭（`enabled: false`）的每日定时任务草稿模板，待手动跑稳后可按需导入 Runweave 定时任务系统。
+
+## 目录结构
+
+- `evals/core/`：统一类型、Manifest 与防泄漏校验、统计显著性、Few-Shot 异构 Judge、四维报告与全真执行底座（`live-harness.ts`）
+- `evals/tools/`：`cli.mts`（统一执行入口）与 `curate.mts`（只读采样与 Open/Axial Coding 扩题）
+- `evals/suites/`：三条首批赛道（`task-supervision`、`experience-memory`、`runtime-status-triage`）的脱敏种子场景、Few-Shot 判例库、Promptfoo 配置与执行器

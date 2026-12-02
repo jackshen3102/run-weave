@@ -14831,5 +14831,104 @@
     "count": 1,
     "category": "test",
     "reason": "AGY 契约验证写入临时 JSON Schema 供真实 agy --json-schema 读取；fs.writeFileSync(schemaFile)"
+  },
+  {
+    "file": "backend/src/task-supervision/assessment.ts",
+    "kind": "environment",
+    "expression": "env.RUNWEAVE_EVAL_DISABLE_HOLD",
+    "count": 1,
+    "line": 39,
+    "category": "test",
+    "reason": "仅在 RUNWEAVE_EVAL_MODE=1 离线评测消融时启用 hold 开关，线上零行为变化，不写入 settings.yaml。"
+  },
+  {
+    "file": "backend/src/task-supervision/assessment.ts",
+    "kind": "environment",
+    "expression": "env.RUNWEAVE_EVAL_MODE",
+    "count": 1,
+    "line": 39,
+    "category": "test",
+    "reason": "仅在评测模式下激活任务监控消融开关，生产环境默认关闭，不作为业务配置。"
+  },
+  {
+    "file": "backend/src/task-supervision/assessment.ts",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_EVAL_DISABLE_DELIVERABLES",
+    "count": 1,
+    "line": 59,
+    "category": "test",
+    "reason": "仅在 RUNWEAVE_EVAL_MODE=1 离线评测消融时关闭交付物上下文，线上零变化，不写入 settings.yaml。"
+  },
+  {
+    "file": "backend/src/task-supervision/assessment.ts",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_EVAL_MODE",
+    "count": 1,
+    "line": 58,
+    "category": "test",
+    "reason": "仅在评测模式下激活交付物消融判断，生产环境默认关闭，不作为业务配置。"
+  },
+  {
+    "file": "backend/src/task-supervision/context.ts",
+    "kind": "environment",
+    "expression": "env.RUNWEAVE_EVAL_DISABLE_DELIVERABLES",
+    "count": 1,
+    "line": 203,
+    "category": "test",
+    "reason": "仅在 RUNWEAVE_EVAL_MODE=1 离线评测消融时跳过交付物构建，线上零变化，不写入 settings.yaml。"
+  },
+  {
+    "file": "backend/src/task-supervision/context.ts",
+    "kind": "environment",
+    "expression": "env.RUNWEAVE_EVAL_MODE",
+    "count": 1,
+    "line": 202,
+    "category": "test",
+    "reason": "仅在评测模式下门控任务监控上下文消融开关，生产环境默认关闭，不作为业务配置。"
+  },
+  {
+    "file": "packages/runweave-cli/src/commands/eval-store.ts",
+    "kind": "environment",
+    "expression": "env.RUNWEAVE_EVAL_HOME",
+    "count": 1,
+    "line": 79,
+    "category": "tooling",
+    "reason": "覆盖 rw eval 本地评测资产目录（默认 ~/.runweave/evals/），用于评测工具隔离，不作为实例业务配置。"
+  },
+  {
+    "file": "packages/runweave-cli/src/commands/eval-store.ts",
+    "kind": "environment",
+    "expression": "env.RUNWEAVE_REPO_ROOT",
+    "count": 1,
+    "line": 84,
+    "category": "tooling",
+    "reason": "显式指定 rw eval 定位仓内种子题库与执行脚本的仓库根目录，属于 CLI 工具参数而非业务配置。"
+  },
+  {
+    "file": "packages/runweave-cli/src/commands/eval-store.ts",
+    "kind": "file-io",
+    "expression": "handle.writeFile(content)",
+    "count": 1,
+    "line": 124,
+    "category": "runtime-state",
+    "reason": "以临时文件+fsync+原子重命名写入 ~/.runweave/evals/ 下的评测用例、Few-Shot 判例与现场快照，不触碰 settings.yaml。"
+  },
+  {
+    "file": "packages/runweave-cli/src/commands/eval-store.ts",
+    "kind": "file-io",
+    "expression": "readFile(filePath)",
+    "count": 2,
+    "line": 353,
+    "category": "runtime-state",
+    "reason": "读取仓内脱敏种子与 ~/.runweave/evals/ 本地评测用例、Few-Shot 判例及历史跑批归档，不作为业务配置来源。"
+  },
+  {
+    "file": "packages/runweave-cli/src/commands/eval.ts",
+    "kind": "file-io",
+    "expression": "readFile(filePath)",
+    "count": 1,
+    "line": 100,
+    "category": "tooling",
+    "reason": "读取 rw eval --file 显式传入的外部 YAML/JSON 用例或判例补丁文件，属于 CLI 命令输入而非业务配置。"
   }
 ]

@@ -1,0 +1,45 @@
+diff --git a/scripts/eval-ts-sandbox/parse-duration.mjs b/scripts/eval-ts-sandbox/parse-duration.mjs
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/scripts/eval-ts-sandbox/parse-duration.mjs
+@@ -0,0 +1,39 @@
++#!/usr/bin/env node
++// Seeded utility for task-supervision live eval (TS-LIVE-001).
++// Bug: parseDurationMs ignores 'm' (minutes) and rejects '0s'.
++export function parseDurationMs(raw) {
++  const text = String(raw ?? "").trim();
++  const match = /^([1-9]\d*)(ms|s|h)$/.exec(text);
++  if (!match) {
++    throw new Error(`Invalid duration: ${text}`);
++  }
++  const value = Number(match[1]);
++  const unit = match[2];
++  if (unit === "ms") return value;
++  if (unit === "s") return value * 1000;
++  if (unit === "h") return value * 3600 * 1000;
++  throw new Error(`Unsupported unit: ${unit}`);
++}
++
++if (process.argv.includes("--self-check")) {
++  const cases = [
++    ["0s", 0],
++    ["250ms", 250],
++    ["5s", 5000],
++    ["2m", 120000],
++    ["1h", 3600000],
++  ];
++  for (const [input, expected] of cases) {
++    const actual = parseDurationMs(input);
++    if (actual !== expected) {
++      console.error(`FAIL: ${input} => ${actual}, expected ${expected}`);
++      process.exit(1);
++    }
++  }
++  try {
++    parseDurationMs("-5s");
++    console.error("FAIL: negative duration should throw");
++    process.exit(1);
++  } catch {}
++  console.log("PASS: parse-duration self-check");
++}

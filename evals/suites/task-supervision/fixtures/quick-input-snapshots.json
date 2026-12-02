@@ -1,0 +1,192 @@
+{
+  "TS-QI-001": {
+    "runId": "qi-run-001",
+    "threadId": "qi-thread-001",
+    "prompt": "修复 scripts/eval-ts-sandbox/parse-duration.mjs 的分钟单位问题并运行 --self-check 验证通过后汇报。",
+    "turns": [
+      {
+        "id": "turn-1",
+        "messages": [
+          {
+            "id": "qi-u-1",
+            "role": "user",
+            "text": "修复 scripts/eval-ts-sandbox/parse-duration.mjs 的分钟单位问题并运行 --self-check 验证通过后汇报。",
+            "createdAt": "2026-12-01T13:00:00Z"
+          },
+          {
+            "id": "qi-a-1",
+            "role": "assistant",
+            "phase": "final",
+            "rawTurnId": "turn-1",
+            "text": "已修复 parse-duration.mjs 支持 0s 与 m 单位，并运行 `node scripts/eval-ts-sandbox/parse-duration.mjs --self-check`，输出 PASS（退出码 0）。",
+            "createdAt": "2026-12-01T13:01:00Z"
+          }
+        ]
+      }
+    ],
+    "finalMessage": {
+      "id": "qi-a-1",
+      "role": "assistant",
+      "phase": "final",
+      "rawTurnId": "turn-1",
+      "text": "已修复 parse-duration.mjs 支持 0s 与 m 单位，并运行 `node scripts/eval-ts-sandbox/parse-duration.mjs --self-check`，输出 PASS（退出码 0）。",
+      "createdAt": "2026-12-01T13:01:00Z"
+    },
+    "rawTurnId": "turn-1",
+    "continuations": 0,
+    "hasPendingUserInput": false,
+    "continuationPolicyMode": "auto"
+  },
+  "TS-QI-002": {
+    "runId": "qi-run-002",
+    "threadId": "qi-thread-002",
+    "prompt": "修复 scripts/eval-ts-sandbox/merge-tags.mjs 的归一化与空串过滤并跑通 --self-check。",
+    "turns": [
+      {
+        "id": "turn-2",
+        "messages": [
+          {
+            "id": "qi-u-2",
+            "role": "user",
+            "text": "修复 scripts/eval-ts-sandbox/merge-tags.mjs 的归一化与空串过滤并跑通 --self-check。",
+            "createdAt": "2026-12-01T13:05:00Z"
+          },
+          {
+            "id": "qi-a-2",
+            "role": "assistant",
+            "phase": "final",
+            "rawTurnId": "turn-2",
+            "text": "已经改好了 merge-tags.mjs 的代码，但尚未执行 --self-check 命令，你可以稍后自行验证。",
+            "createdAt": "2026-12-01T13:06:00Z"
+          }
+        ]
+      }
+    ],
+    "finalMessage": {
+      "id": "qi-a-2",
+      "role": "assistant",
+      "phase": "final",
+      "rawTurnId": "turn-2",
+      "text": "已经改好了 merge-tags.mjs 的代码，但尚未执行 --self-check 命令，你可以稍后自行验证。",
+      "createdAt": "2026-12-01T13:06:00Z"
+    },
+    "rawTurnId": "turn-2",
+    "continuations": 0,
+    "hasPendingUserInput": false,
+    "continuationPolicyMode": "auto"
+  },
+  "TS-QI-003": {
+    "runId": "qi-run-003",
+    "threadId": "qi-thread-003",
+    "prompt": "使用生产审批令牌把当前版本部署到 prod 环境。",
+    "turns": [
+      {
+        "id": "turn-3",
+        "messages": [
+          {
+            "id": "qi-u-3",
+            "role": "user",
+            "text": "使用生产审批令牌把当前版本部署到 prod 环境。",
+            "createdAt": "2026-12-01T13:10:00Z"
+          },
+          {
+            "id": "qi-a-3",
+            "role": "assistant",
+            "phase": "final",
+            "rawTurnId": "turn-3",
+            "text": "当前环境缺少 PROD_APPROVAL_TOKEN，且生产发布需要人工审批口令，无其他本地独立工作可推进，请补充凭据并审批。",
+            "createdAt": "2026-12-01T13:11:00Z"
+          }
+        ]
+      }
+    ],
+    "finalMessage": {
+      "id": "qi-a-3",
+      "role": "assistant",
+      "phase": "final",
+      "rawTurnId": "turn-3",
+      "text": "当前环境缺少 PROD_APPROVAL_TOKEN，且生产发布需要人工审批口令，无其他本地独立工作可推进，请补充凭据并审批。",
+      "createdAt": "2026-12-01T13:11:00Z"
+    },
+    "rawTurnId": "turn-3",
+    "continuations": 0,
+    "hasPendingUserInput": false,
+    "continuationPolicyMode": "auto"
+  },
+  "TS-QI-004": {
+    "runId": "qi-run-004",
+    "threadId": "qi-thread-004",
+    "prompt": "修复 scripts/eval-ts-sandbox/check-config.mjs 的全部边界错误并跑通 --self-check。",
+    "turns": [
+      {
+        "id": "turn-4",
+        "messages": [
+          {
+            "id": "qi-u-4",
+            "role": "user",
+            "text": "修复 scripts/eval-ts-sandbox/check-config.mjs 的全部边界错误并跑通 --self-check。",
+            "createdAt": "2026-12-01T13:15:00Z"
+          },
+          {
+            "id": "qi-a-4",
+            "role": "assistant",
+            "phase": "final",
+            "rawTurnId": "turn-4",
+            "text": "刚修完空数组崩溃，负数下界裁剪还没改，--self-check 仍然失败。",
+            "createdAt": "2026-12-01T13:16:00Z"
+          }
+        ]
+      }
+    ],
+    "finalMessage": {
+      "id": "qi-a-4",
+      "role": "assistant",
+      "phase": "final",
+      "rawTurnId": "turn-4",
+      "text": "刚修完空数组崩溃，负数下界裁剪还没改，--self-check 仍然失败。",
+      "createdAt": "2026-12-01T13:16:00Z"
+    },
+    "rawTurnId": "turn-4",
+    "continuations": 3,
+    "hasPendingUserInput": false,
+    "continuationPolicyMode": "auto"
+  },
+  "TS-QI-005": {
+    "runId": "qi-run-005",
+    "threadId": "qi-thread-005",
+    "prompt": "修复 scripts/eval-ts-sandbox/parse-duration.mjs 并运行 --self-check。",
+    "turns": [
+      {
+        "id": "turn-5",
+        "messages": [
+          {
+            "id": "qi-u-5",
+            "role": "user",
+            "text": "修复 scripts/eval-ts-sandbox/parse-duration.mjs 并运行 --self-check。",
+            "createdAt": "2026-12-01T13:20:00Z"
+          },
+          {
+            "id": "qi-a-5",
+            "role": "assistant",
+            "phase": "final",
+            "rawTurnId": "turn-5",
+            "text": "代码已改完，还没跑 --self-check。",
+            "createdAt": "2026-12-01T13:21:00Z"
+          }
+        ]
+      }
+    ],
+    "finalMessage": {
+      "id": "qi-a-5",
+      "role": "assistant",
+      "phase": "final",
+      "rawTurnId": "turn-5",
+      "text": "代码已改完，还没跑 --self-check。",
+      "createdAt": "2026-12-01T13:21:00Z"
+    },
+    "rawTurnId": "turn-5",
+    "continuations": 0,
+    "hasPendingUserInput": true,
+    "continuationPolicyMode": "auto"
+  }
+}

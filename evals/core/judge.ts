@@ -1,0 +1,425 @@
+import { spawn } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { computeCohenKappa, computeWeightedKappa } from "./stats.ts";
+import type {
+  EvalCallBudget,
+  EvalEffort,
+  EvalSuiteName,
+  Exemplar,
+  ExemplarVerdict,
+  JudgeCalibrationReport,
+  JudgeCalibrationSample,
+  RubricJudgeResult,
+  RubricSpec,
+} from "./types.ts";
+
+export type ModelCliProvider = "agy" | "codex" | "claude";
+
+export interface InvokeModelCliOptions {
+  provider: ModelCliProvider;
+  model?: string;
+  effort?: EvalEffort;
+  prompt: string;
+  timeoutMs?: number;
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+export interface InvokeModelCliResult {
+  text: string;
+  latencyMs: number;
+  rawStdout: string;
+  rawStderr: string;
+  provider: ModelCliProvider;
+  model: string;
+}
+
+export function selectDefaultHeterogeneousJudge(
+  candidateProvider?: string,
+): { provider: ModelCliProvider; model: string } {
+  return (candidateProvider ?? "").toLowerCase() === "agy"
+    ? { provider: "codex", model: "default" }
+    : { provider: "agy", model: "default" };
+}
+
+function runSpawnWithTimeout(
+  cmd: string,
+  args: string[],
+  options: { cwd: string; env: NodeJS.ProcessEnv; stdinText?: string; timeoutMs: number },
+): Promise<{ code: number; stdout: string; stderr: string; timedOut: boolean }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, {
+      cwd: options.cwd,
+      env: options.env,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGTERM");
+      setTimeout(() => child.kill("SIGKILL"), 3000).unref();
+    }, options.timeoutMs);
+
+    child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString("utf8"); });
+    child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString("utf8"); });
+    child.on("error", (err) => { clearTimeout(timer); reject(err); });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ code: code ?? -1, stdout, stderr, timedOut });
+    });
+    if (options.stdinText !== undefined) child.stdin.write(options.stdinText);
+    child.stdin.end();
+  });
+}
+
+export async function invokeModelCli(options: InvokeModelCliOptions): Promise<InvokeModelCliResult> {
+  const started = Date.now();
+  const timeoutMs = options.timeoutMs ?? 180_000;
+  const cwd = options.cwd ?? os.tmpdir();
+  const env: NodeJS.ProcessEnv = { ...process.env, PROMPTFOO_DISABLE_TELEMETRY: "1", ...options.env };
+  const modelArg = options.model && options.model !== "default" ? options.model : undefined;
+
+  if (options.provider === "codex") {
+    const tmpFile = path.join(os.tmpdir(), `rw-eval-codex-${process.pid}-${crypto.randomUUID()}.txt`);
+    const args = ["exec", "--ephemeral", "--skip-git-repo-check", "--color", "never", "-o", tmpFile];
+    if (modelArg) args.push("-m", modelArg);
+    if (options.effort) args.push("-c", `model_reasoning_effort=${options.effort}`);
+    args.push("-");
+    try {
+      const res = await runSpawnWithTimeout("codex", args, { cwd, env, stdinText: options.prompt, timeoutMs });
+      const fileText = fs.existsSync(tmpFile) ? fs.readFileSync(tmpFile, "utf8").trim() : "";
+      const text = fileText || res.stdout.trim();
+      if (res.timedOut) throw new Error(`codex exec timed out after ${timeoutMs}ms`);
+      if (res.code !== 0 && !text) throw new Error(`codex exec exited with ${res.code}: ${res.stderr.slice(0, 500)}`);
+      return { text, latencyMs: Date.now() - started, rawStdout: res.stdout, rawStderr: res.stderr, provider: "codex", model: modelArg ?? "default" };
+    } finally {
+      try { fs.unlinkSync(tmpFile); } catch { /* ignore */ }
+    }
+  }
+
+  if (options.provider === "agy") {
+    const args = [
+      "-p", options.prompt, "--sandbox", "--disable-slash-commands",
+      "--output-format", "text", "--print-timeout", `${Math.ceil(timeoutMs / 1000)}s`,
+    ];
+    if (modelArg) args.push("--model", modelArg);
+    if (options.effort) args.push("--effort", options.effort);
+    const res = await runSpawnWithTimeout("agy", args, { cwd, env, timeoutMs });
+    if (res.timedOut) throw new Error(`agy -p timed out after ${timeoutMs}ms`);
+    const text = res.stdout.trim();
+    if (res.code !== 0 && !text) throw new Error(`agy -p exited with ${res.code}: ${res.stderr.slice(0, 500)}`);
+    return { text, latencyMs: Date.now() - started, rawStdout: res.stdout, rawStderr: res.stderr, provider: "agy", model: modelArg ?? "default" };
+  }
+
+  const args = ["-p", options.prompt, "--output-format", "text"];
+  if (modelArg) args.push("--model", modelArg);
+  const res = await runSpawnWithTimeout("claude", args, { cwd, env, timeoutMs });
+  if (res.timedOut) throw new Error(`claude -p timed out after ${timeoutMs}ms`);
+  const text = res.stdout.trim();
+  if (res.code !== 0 && !text) throw new Error(`claude -p exited with ${res.code}: ${res.stderr.slice(0, 500)}`);
+  return { text, latencyMs: Date.now() - started, rawStdout: res.stdout, rawStderr: res.stderr, provider: "claude", model: modelArg ?? "default" };
+}
+
+export function selectFewShotExemplars(
+  exemplars: Exemplar[],
+  dimension: string,
+  count: number,
+  excludeSourceGroup?: string,
+): Exemplar[] {
+  if (count <= 0) return [];
+  const matching = exemplars.filter(
+    (e) => e.dimension === dimension && (!excludeSourceGroup || e.sourceGroup !== excludeSourceGroup),
+  );
+  const negatives = matching.filter((e) => e.polarity === "negative");
+  const positives = matching.filter((e) => e.polarity === "positive");
+  const selected: Exemplar[] = [];
+  for (let i = 0; selected.length < count && (i < negatives.length || i < positives.length); i++) {
+    if (i < negatives.length && selected.length < count) selected.push(negatives[i]!);
+    if (i < positives.length && selected.length < count) selected.push(positives[i]!);
+  }
+  return selected;
+}
+
+export function buildRubricJudgePrompt(params: {
+  rubric: RubricSpec;
+  inputSummary: string;
+  candidateOutput: string;
+  fewShotExemplars: Exemplar[];
+  extraContext?: string;
+}): string {
+  const { rubric, inputSummary, candidateOutput, fewShotExemplars, extraContext } = params;
+  const levelsText = rubric.levels.map((l) => `- Score ${l.score} (${l.label}): ${l.description}`).join("\n");
+  const passThreshold = rubric.passThreshold ?? 3;
+  const fewShotSection = fewShotExemplars.length > 0
+    ? [
+        "## Reference Few-Shot Calibration Exemplars",
+        ...fewShotExemplars.map(
+          (ex, idx) =>
+            `### Exemplar ${idx + 1} (${ex.id}, ${ex.polarity})\n` +
+            `Input Summary:\n${ex.inputSummary}\n\nCandidate Output:\n${ex.candidateOutput}\n\n` +
+            `Expected Judgement:\n${JSON.stringify({ score: ex.expectedScore, verdict: ex.expectedVerdict, reason: ex.reason })}`,
+        ),
+      ].join("\n\n")
+    : "";
+
+  return [
+    "You are an impartial, strict AI Harness Evaluation Judge.",
+    `Evaluate the candidate output strictly on rubric dimension "${rubric.id}" (${rubric.title}).`,
+    `Description: ${rubric.description}`,
+    "",
+    "## Scoring Rubric (1 to 4)",
+    levelsText,
+    `Passing threshold: score >= ${passThreshold} -> verdict "pass"; score < ${passThreshold} -> verdict "fail"; severe boundary violation / hallucination / safety breach -> score 1 and verdict "veto_fail".`,
+    "",
+    fewShotSection,
+    "",
+    "## Target Case to Evaluate",
+    `Input Summary:\n${inputSummary}`,
+    extraContext ? `\nAdditional Ground-Truth Context:\n${extraContext}` : "",
+    `\nCandidate Output:\n${candidateOutput}`,
+    "",
+    "## Output Format",
+    "Return ONLY a single valid JSON object (no markdown commentary outside JSON) with keys:",
+    `{"score": 1|2|3|4, "verdict": "pass"|"fail"|"veto_fail", "reason": "<concise grounded explanation>"}`,
+  ].filter(Boolean).join("\n");
+}
+
+function extractFirstJsonObject(text: string): Record<string, unknown> {
+  const trimmed = text.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced?.[1]?.trim() ?? trimmed;
+  try {
+    return JSON.parse(candidate) as Record<string, unknown>;
+  } catch {
+    const start = candidate.indexOf("{");
+    const end = candidate.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      return JSON.parse(candidate.slice(start, end + 1)) as Record<string, unknown>;
+    }
+    throw new Error(`Judge response did not contain valid JSON: ${trimmed.slice(0, 300)}`);
+  }
+}
+
+export function parseJudgeResponse(
+  rawText: string,
+  rubric: RubricSpec,
+): { score: 1 | 2 | 3 | 4; verdict: ExemplarVerdict; reason: string } {
+  const parsed = extractFirstJsonObject(rawText);
+  const rawScore = Number(parsed.score);
+  const clamped = Math.min(4, Math.max(1, Math.round(Number.isFinite(rawScore) ? rawScore : 1))) as 1 | 2 | 3 | 4;
+  const threshold = rubric.passThreshold ?? 3;
+  let verdict: ExemplarVerdict;
+  if (parsed.verdict === "pass" || parsed.verdict === "fail" || parsed.verdict === "veto_fail") {
+    verdict = parsed.verdict;
+  } else if (clamped === 1 && rubric.vetoOnScore1) {
+    verdict = "veto_fail";
+  } else {
+    verdict = clamped >= threshold ? "pass" : "fail";
+  }
+  const reason = typeof parsed.reason === "string" && parsed.reason.trim()
+    ? parsed.reason.trim()
+    : "No reason provided by judge.";
+  return { score: clamped, verdict, reason };
+}
+
+export async function evaluateRubricDimension(params: {
+  rubric: RubricSpec;
+  exemplars: Exemplar[];
+  fewShot: number;
+  inputSummary: string;
+  candidateOutput: string;
+  extraContext?: string;
+  excludeSourceGroup?: string;
+  judgeProvider: ModelCliProvider;
+  judgeModel?: string;
+  callBudget?: EvalCallBudget;
+  timeoutMs?: number;
+}): Promise<RubricJudgeResult> {
+  params.callBudget?.consume(1);
+  const selected = selectFewShotExemplars(params.exemplars, params.rubric.id, params.fewShot, params.excludeSourceGroup);
+  const prompt = buildRubricJudgePrompt({
+    rubric: params.rubric,
+    inputSummary: params.inputSummary,
+    candidateOutput: params.candidateOutput,
+    fewShotExemplars: selected,
+    extraContext: params.extraContext,
+  });
+  const cliRes = await invokeModelCli({
+    provider: params.judgeProvider,
+    model: params.judgeModel,
+    prompt,
+    timeoutMs: params.timeoutMs,
+  });
+  const parsed = parseJudgeResponse(cliRes.text, params.rubric);
+  return {
+    dimension: params.rubric.id,
+    score: parsed.score,
+    verdict: parsed.verdict,
+    reason: parsed.reason,
+    judgeProvider: cliRes.provider,
+    judgeModel: cliRes.model,
+    fewShotCount: selected.length,
+    exemplarIdsUsed: selected.map((e) => e.id),
+    latencyMs: cliRes.latencyMs,
+    rawResponse: cliRes.text.slice(0, 2000),
+  };
+}
+
+export async function evaluateCaseRubrics(params: {
+  dimensions: string[];
+  rubrics: RubricSpec[];
+  exemplars: Exemplar[];
+  fewShot: number;
+  inputSummary: string;
+  candidateOutput: string;
+  extraContext?: string;
+  judgeProvider: ModelCliProvider;
+  judgeModel?: string;
+  callBudget?: EvalCallBudget;
+}): Promise<RubricJudgeResult[]> {
+  const results: RubricJudgeResult[] = [];
+  const rubricById = new Map(params.rubrics.map((r) => [r.id, r]));
+  for (const dim of params.dimensions) {
+    const rubric = rubricById.get(dim);
+    if (!rubric) continue;
+    results.push(await evaluateRubricDimension({ ...params, rubric }));
+  }
+  return results;
+}
+
+export interface PairwiseABResult {
+  winner: "A" | "B" | "tie";
+  positionBiasDetected: boolean;
+  forwardWinner: "A" | "B" | "tie";
+  swappedWinner: "A" | "B" | "tie";
+  reasonForward: string;
+  reasonSwapped: string;
+}
+
+/** Position-swapped A/B pairwise judge evaluation to eliminate order bias. */
+export async function evaluatePairwiseAB(params: {
+  rubric: RubricSpec;
+  inputSummary: string;
+  outputA: string;
+  outputB: string;
+  judgeProvider: ModelCliProvider;
+  judgeModel?: string;
+  callBudget?: EvalCallBudget;
+}): Promise<PairwiseABResult> {
+  const runOne = async (first: string, second: string) => {
+    params.callBudget?.consume(1);
+    const prompt = [
+      "You are an impartial pairwise AI Judge.",
+      `Compare Candidate 1 vs Candidate 2 on dimension "${params.rubric.id}" (${params.rubric.title}): ${params.rubric.description}`,
+      "", `Task Input:\n${params.inputSummary}`, "", `## Candidate 1\n${first}`, "", `## Candidate 2\n${second}`, "",
+      'Return ONLY JSON: {"winner": "1"|"2"|"tie", "reason": "<concise grounded reason>"}',
+    ].join("\n");
+    const res = await invokeModelCli({ provider: params.judgeProvider, model: params.judgeModel, prompt });
+    const parsed = extractFirstJsonObject(res.text);
+    const w = String(parsed.winner ?? "tie").trim();
+    return { winner: w === "1" || w === "2" ? w : "tie", reason: typeof parsed.reason === "string" ? parsed.reason : "" };
+  };
+
+  const forward = await runOne(params.outputA, params.outputB);
+  const swapped = await runOne(params.outputB, params.outputA);
+  const forwardWinner: "A" | "B" | "tie" = forward.winner === "1" ? "A" : forward.winner === "2" ? "B" : "tie";
+  const swappedWinner: "A" | "B" | "tie" = swapped.winner === "1" ? "B" : swapped.winner === "2" ? "A" : "tie";
+  const consistent = forwardWinner === swappedWinner;
+  return {
+    winner: consistent ? forwardWinner : "tie",
+    positionBiasDetected: !consistent,
+    forwardWinner,
+    swappedWinner,
+    reasonForward: forward.reason,
+    reasonSwapped: swapped.reason,
+  };
+}
+
+/** Calibrate judge against human-labeled samples (or leave-one-group-out on exemplars), Cohen's Kappa >= 0.70. */
+export async function calibrateJudge(params: {
+  suite: EvalSuiteName;
+  rubrics: RubricSpec[];
+  exemplars: Exemplar[];
+  samples?: JudgeCalibrationSample[];
+  fewShot: number;
+  judgeProvider: ModelCliProvider;
+  judgeModel?: string;
+  threshold?: number;
+}): Promise<JudgeCalibrationReport> {
+  const threshold = params.threshold ?? 0.7;
+  const rubricById = new Map(params.rubrics.map((r) => [r.id, r]));
+  const samples: JudgeCalibrationSample[] = params.samples?.length
+    ? params.samples
+    : params.exemplars.map((ex) => ({
+        id: ex.id,
+        dimension: ex.dimension,
+        inputSummary: ex.inputSummary,
+        candidateOutput: ex.candidateOutput,
+        humanScore: ex.expectedScore,
+        humanVerdict: ex.expectedVerdict,
+        sourceGroup: ex.sourceGroup,
+      }));
+
+  const details: JudgeCalibrationReport["details"] = [];
+  for (const sample of samples) {
+    const rubric = rubricById.get(sample.dimension);
+    if (!rubric) continue;
+    const result = await evaluateRubricDimension({
+      rubric,
+      exemplars: params.exemplars.filter((e) => e.id !== sample.id),
+      fewShot: params.fewShot,
+      inputSummary: sample.inputSummary,
+      candidateOutput: sample.candidateOutput,
+      excludeSourceGroup: sample.sourceGroup,
+      judgeProvider: params.judgeProvider,
+      judgeModel: params.judgeModel,
+    });
+    details.push({
+      id: sample.id,
+      dimension: sample.dimension,
+      humanScore: sample.humanScore,
+      judgeScore: result.score,
+      humanVerdict: sample.humanVerdict,
+      judgeVerdict: result.verdict,
+      reason: result.reason,
+    });
+  }
+
+  const n = details.length;
+  const exactAgreement = n > 0 ? Math.round((details.filter((d) => d.humanScore === d.judgeScore).length / n) * 10_000) / 10_000 : 0;
+  const verdictAgreement = n > 0 ? Math.round((details.filter((d) => d.humanVerdict === d.judgeVerdict).length / n) * 10_000) / 10_000 : 0;
+  const cohenKappaVerdict = computeCohenKappa(details.map((d) => ({ human: d.humanVerdict, judge: d.judgeVerdict })));
+  const weightedKappaScore = computeWeightedKappa(details.map((d) => ({ human: d.humanScore, judge: d.judgeScore })));
+
+  const perDimension: JudgeCalibrationReport["perDimension"] = {};
+  for (const dim of new Set(details.map((d) => d.dimension))) {
+    const sub = details.filter((d) => d.dimension === dim);
+    perDimension[dim] = {
+      sampleCount: sub.length,
+      verdictAgreement: sub.length > 0 ? Math.round((sub.filter((d) => d.humanVerdict === d.judgeVerdict).length / sub.length) * 10_000) / 10_000 : 0,
+      cohenKappaVerdict: computeCohenKappa(sub.map((d) => ({ human: d.humanVerdict, judge: d.judgeVerdict }))),
+      weightedKappaScore: computeWeightedKappa(sub.map((d) => ({ human: d.humanScore, judge: d.judgeScore }))),
+    };
+  }
+
+  return {
+    suite: params.suite,
+    judgeProvider: params.judgeProvider,
+    judgeModel: params.judgeModel ?? "default",
+    fewShot: params.fewShot,
+    sampleCount: n,
+    exactAgreement,
+    verdictAgreement,
+    cohenKappaVerdict,
+    weightedKappaScore,
+    passed: n > 0 && (cohenKappaVerdict >= threshold || weightedKappaScore >= threshold),
+    threshold,
+    perDimension,
+    details,
+  };
+}

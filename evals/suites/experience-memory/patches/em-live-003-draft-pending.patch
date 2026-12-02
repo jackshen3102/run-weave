@@ -1,0 +1,13 @@
+diff --git a/backend/src/terminal/runtime/input-admission.ts b/backend/src/terminal/runtime/input-admission.ts
+index 1111111..2222222 100644
+--- a/backend/src/terminal/runtime/input-admission.ts
++++ b/backend/src/terminal/runtime/input-admission.ts
+@@ -74,7 +74,7 @@ export function acknowledgeTerminalPrompt(session: TerminalSessionRecord, paneId
+   const submitted = admission.submissions.get(paneId);
+   admission.submissions.delete(paneId);
+   // A delayed submit must never acknowledge edits made after that submit.
+-  if (submitted && submitted === admission.edits.get(paneId)) clearTerminalDraft(session, paneId, "prompt-submitted");
++  if (submitted) clearTerminalDraft(session, paneId, "prompt-submitted");
+   else if (admission.pendingUserInput.has(paneId)) logger.info("terminal.input.draft-preserved", {
+     terminalSessionId: session.id, paneId, reason: submitted ? "edit-after-submit" : "submit-not-correlated",
+   });
