@@ -1,3 +1,4 @@
+import { getCommandBasename, shouldKeepNodeWrappedActiveCommand } from "../tmux/node-wrapped-command";
 import { randomUUID } from "node:crypto";
 import type { TerminalState } from "@runweave/shared/terminal-protocol";
 import type {
@@ -202,52 +203,11 @@ export function isEnvironmentAssignmentOnlyActiveCommand(
   );
 }
 
-function getCommandBasename(activeCommand: string | null): string | null {
-  let normalized = activeCommand?.trim();
-  if (!normalized) {
-    return null;
-  }
-  if (
-    normalized.length >= 2 &&
-    ((normalized.startsWith("'") && normalized.endsWith("'")) ||
-      (normalized.startsWith('"') && normalized.endsWith('"')))
-  ) {
-    normalized = normalized.slice(1, -1);
-  }
-  return normalized.split(/[\\/]/).at(-1) ?? normalized;
-}
-
-const NODE_WRAPPED_ACTIVE_COMMANDS = new Set([
-  "agy",
-  "claude",
-  "codex",
-  "npm",
-  "npx",
-  "pnpm",
-  "trae",
-  "traecli",
-  "traex", "pi",
-  "yarn",
-]);
-
 function isInteractiveShellActiveCommand(
   activeCommand: string | null,
 ): boolean {
   const basename = getCommandBasename(activeCommand);
   return Boolean(basename && ["bash", "zsh", "sh", "fish"].includes(basename));
-}
-
-function shouldKeepNodeWrappedActiveCommand(
-  existingActiveCommand: string | null,
-  pane: TmuxPaneInfo,
-): boolean {
-  return (
-    pane.activeCommandSource === "pane_current_command" &&
-    getCommandBasename(pane.activeCommand) === "node" &&
-    NODE_WRAPPED_ACTIVE_COMMANDS.has(
-      getCommandBasename(existingActiveCommand) ?? "",
-    )
-  );
 }
 
 function terminalStatesEqual(

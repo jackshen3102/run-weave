@@ -12,7 +12,7 @@ import {
   sendEvent,
   TMUX_METADATA_SYNC_DELAY_MS,
 } from "./terminal-server-connection-helpers";
-import { shouldKeepExistingActiveCommand } from "./terminal-metadata-policy";
+import { shouldKeepNodeWrappedActiveCommand } from "../terminal/tmux/node-wrapped-command";
 
 const terminalWsLogger = logger.child({ component: "terminal-ws" });
 const TMUX_ACTIVE_COMMAND_RESYNC_DELAY_MS = 1_000;
@@ -262,10 +262,9 @@ export function createTerminalMetadataSyncController({
         if (metadata) {
           const currentSession =
             terminalSessionManager.getSession(terminalSessionId);
-          const publishableMetadata = shouldKeepExistingActiveCommand(
+          const publishableMetadata = shouldKeepNodeWrappedActiveCommand(
             currentSession?.activeCommand ?? null,
-            metadata.activeCommand,
-            metadata.activeCommandSource,
+            metadata,
           )
             ? {
                 ...metadata,
