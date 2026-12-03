@@ -110,6 +110,12 @@ const schemas = {
       scope: z.literal("terminal"),
     })
     .strict(),
+  deliverNow: z
+    .object({
+      confirmPotentialDuplicate: z.boolean().optional(),
+      replyTo: replyLocatorSchema.optional(),
+    })
+    .strict(),
 };
 
 function failure(res: Response, error: unknown): void {
@@ -201,6 +207,51 @@ export function registerTerminalTaskRoutes(
     res.setHeader("Cache-Control", "no-store");
     try {
       res.json(await service.observe(req.params.taskId, query.data.afterTurnId));
+    } catch (error) {
+      failure(res, error);
+    }
+  });
+
+  router.get("/tasks/:taskId/dispatches/:dispatchId/receipt", async (req, res) => {
+    if (!service) {
+      res.status(503).json({ message: "Terminal task service unavailable" });
+      return;
+    }
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      res.json(
+        await service.getDispatchReceiptDetail(
+          req.params.taskId,
+          req.params.dispatchId,
+        ),
+      );
+    } catch (error) {
+      failure(res, error);
+    }
+  });
+
+  router.post("/tasks/:taskId/dispatches/:dispatchId/deliver-now", async (req, res) => {
+    const parsed = schemas.deliverNow.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({
+        code: "invalid_request",
+        message: "Invalid deliver-now request",
+        errors: parsed.error.flatten(),
+      });
+      return;
+    }
+    if (!service) {
+      res.status(503).json({ message: "Terminal task service unavailable" });
+      return;
+    }
+    try {
+      res.json(
+        await service.deliverDispatchNow(
+          req.params.taskId,
+          req.params.dispatchId,
+          parsed.data,
+        ),
+      );
     } catch (error) {
       failure(res, error);
     }

@@ -9,11 +9,15 @@ import {
   AlertDialogTitle,
 } from "../../ui/alert-dialog";
 import { DiagnosticLogEntry } from "../../diagnostic-log-entry";
+import { StatusNotice } from "../../status-notice";
 import { TerminalHistoryDrawer } from "../session/history-drawer";
 import { TerminalProjectDialog } from "../session/project-dialog";
 import { TerminalSessionAliasDialog } from "../session/session-tab";
+import { SubtaskLaunchDialog } from "../subtasks/launch-dialog";
+import { TerminalSessionCloseDialog } from "../subtasks/session-close-dialog";
 import { TerminalStatusLookupDialog } from "./status-lookup-dialog";
 import { useShallow } from "zustand/react/shallow";
+import { useSubtaskUiStore } from "../../../features/terminal/state/subtask-ui-store";
 import { useTerminalWorkspaceStore } from "../../../features/terminal/state/workspace-store";
 import {
   EMPTY_TERMINAL_PROJECTS,
@@ -64,6 +68,8 @@ export function TerminalWorkspaceOverlays({
     historyTerminalSessionId,
     historyTerminalPanelId,
     aliasTargetSessionId,
+    subtaskLaunchTargetSessionId,
+    sessionPendingClose,
     diagnosticLogOpen,
     statusLookupOpen,
     panelWorkspaceBySessionId,
@@ -73,6 +79,7 @@ export function TerminalWorkspaceOverlays({
     setHistoryTerminalSessionId,
     setHistoryTerminalPanelId,
     closeSessionAlias,
+    closeSubtaskLaunch,
     setDiagnosticLogOpen,
     setStatusLookupOpen,
   } = useTerminalWorkspaceStore(
@@ -88,6 +95,8 @@ export function TerminalWorkspaceOverlays({
       historyTerminalSessionId: state.historyTerminalSessionId,
       historyTerminalPanelId: state.historyTerminalPanelId,
       aliasTargetSessionId: state.aliasTargetSessionId,
+      subtaskLaunchTargetSessionId: state.subtaskLaunchTargetSessionId,
+      sessionPendingClose: state.sessionPendingClose,
       diagnosticLogOpen: state.diagnosticLogOpen,
       statusLookupOpen: state.statusLookupOpen,
       panelWorkspaceBySessionId: state.panelWorkspaceBySessionId,
@@ -97,8 +106,15 @@ export function TerminalWorkspaceOverlays({
       setHistoryTerminalSessionId: state.setHistoryTerminalSessionId,
       setHistoryTerminalPanelId: state.setHistoryTerminalPanelId,
       closeSessionAlias: state.closeSessionAlias,
+      closeSubtaskLaunch: state.closeSubtaskLaunch,
       setDiagnosticLogOpen: state.setDiagnosticLogOpen,
       setStatusLookupOpen: state.setStatusLookupOpen,
+    })),
+  );
+  const { subtaskNotice, clearSubtaskNotice } = useSubtaskUiStore(
+    useShallow((state) => ({
+      subtaskNotice: state.notice,
+      clearSubtaskNotice: state.clearNotice,
     })),
   );
   const loading =
@@ -145,6 +161,24 @@ export function TerminalWorkspaceOverlays({
     sessions.find(
       (session) => session.terminalSessionId === aliasTargetSessionId,
     ) ?? null;
+  const subtaskLaunchTarget =
+    sessions.find(
+      (session) => session.terminalSessionId === subtaskLaunchTargetSessionId,
+    ) ?? null;
+  const subtaskLaunchPanelId = subtaskLaunchTarget
+    ? (activePanelIdBySessionId[subtaskLaunchTarget.terminalSessionId] ??
+      panelWorkspaceBySessionId[subtaskLaunchTarget.terminalSessionId]
+        ?.activePanelId ??
+      subtaskLaunchTarget.activePanelId ??
+      null)
+    : null;
+  const pendingCloseSession = sessionPendingClose
+    ? (sessions.find(
+        (session) =>
+          session.terminalSessionId === sessionPendingClose.terminalSessionId,
+      ) ?? null)
+    : null;
+
   return (
     <>
       <TerminalProjectDialog
@@ -225,6 +259,45 @@ export function TerminalWorkspaceOverlays({
           activeSessionId={activeSession?.terminalSessionId ?? null}
           activePanelId={activeStatusLookupPanelId}
         />
+      ) : null}
+      {!isMobileMonitor ? (
+        <SubtaskLaunchDialog
+          open={subtaskLaunchTarget !== null}
+          session={subtaskLaunchTarget}
+          activePanelId={subtaskLaunchPanelId}
+          onClose={closeSubtaskLaunch}
+        />
+      ) : null}
+      {!isMobileMonitor ? (
+        <TerminalSessionCloseDialog
+          pendingClose={sessionPendingClose}
+          session={pendingCloseSession}
+        />
+      ) : null}
+      {!isMobileMonitor && subtaskNotice ? (
+        <StatusNotice
+          kind="subtask"
+          noticeKey={subtaskNotice.id}
+          role={subtaskNotice.tone === "error" || subtaskNotice.tone === "warning" ? "alert" : "status"}
+          onDismiss={clearSubtaskNotice}
+          className={[
+            "rounded-lg border px-3.5 py-2.5 text-xs shadow-xl backdrop-blur",
+            subtaskNotice.tone === "error"
+              ? "border-rose-700 bg-rose-950/95 text-rose-100"
+              : subtaskNotice.tone === "warning"
+                ? "border-amber-600/80 bg-amber-950/95 text-amber-100"
+                : subtaskNotice.tone === "success"
+                  ? "border-emerald-700/80 bg-slate-950/95 text-emerald-100"
+                  : "border-slate-700 bg-slate-950/95 text-slate-100",
+          ].join(" ")}
+        >
+          <div className="font-medium">{subtaskNotice.title}</div>
+          {subtaskNotice.message ? (
+            <div className="mt-0.5 text-[11px] opacity-85">
+              {subtaskNotice.message}
+            </div>
+          ) : null}
+        </StatusNotice>
       ) : null}
       <AlertDialog
         open={projectPendingDeletion !== null}

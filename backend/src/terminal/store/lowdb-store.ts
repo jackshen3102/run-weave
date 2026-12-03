@@ -278,6 +278,22 @@ export class LowDbTerminalSessionStore
     });
   }
 
+  async clearSessionSource(terminalSessionId: string): Promise<void> {
+    await this.enqueueWrite(async () => {
+      const database = this.getDatabase();
+      const session = database.data.sessions.find((c) => c.id === terminalSessionId);
+      if (!session || session.source === undefined) return;
+      const sessions = database.data.sessions.map((record) => {
+        if (record !== session) return record;
+        const nextRecord = { ...record };
+        delete nextRecord.source;
+        return nextRecord;
+      });
+      await database.adapter.write({ ...database.data, sessions });
+      database.data.sessions = sessions;
+    });
+  }
+
   async setSessionPinned(
     terminalSessionId: string,
     pinned: boolean,

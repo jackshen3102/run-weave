@@ -341,7 +341,9 @@ interface HeaderCommandCenterRegistrationOptions {
   activeSessionId: string | null;
   canStartCodeReview: boolean;
   reviewAgain: boolean;
+  canDispatchSubtask: boolean;
   onStartCodeReview: () => void;
+  onOpenSubtaskLaunch: () => void;
   onOpenContextHandoff: () => void;
 }
 
@@ -359,7 +361,9 @@ export function useHeaderCommandCenterRegistration(
     activeSessionId,
     canStartCodeReview,
     reviewAgain,
+    canDispatchSubtask,
     onStartCodeReview,
+    onOpenSubtaskLaunch,
     onOpenContextHandoff,
   } = options;
   const capabilities = useMemo(
@@ -372,7 +376,9 @@ export function useHeaderCommandCenterRegistration(
             hasActiveSession: Boolean(activeSessionId),
             canStartCodeReview,
             reviewAgain,
+            canDispatchSubtask,
             onStartCodeReview,
+            onOpenSubtaskLaunch,
             onOpenContextHandoff,
           }
         : null,
@@ -381,9 +387,11 @@ export function useHeaderCommandCenterRegistration(
       activeProjectName,
       activeProjectPath,
       activeSessionId,
+      canDispatchSubtask,
       canStartCodeReview,
       isWorkspaceRoute,
       onOpenContextHandoff,
+      onOpenSubtaskLaunch,
       onStartCodeReview,
       reviewAgain,
     ],

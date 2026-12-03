@@ -28,7 +28,7 @@ const utf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true, fatal: false });
 
 export const MAX_TASK_RESULT_DELIVERY_BYTES = 24 * 1024;
 const MAX_SUMMARY_FIELD_BYTES = 16 * 1024;
-const MAX_RECEIPT_ACTIONS_DIGEST_BYTES = 4 * 1024;
+export const MAX_RECEIPT_ACTIONS_DIGEST_BYTES = 4 * 1024;
 const NEEDS_DECISION_HEADING_RE = /^(?:#{1,6}\s+)?\[NEEDS_DECISION\][ \t]*$/m;
 
 export const SHARED_WORKSPACE_GIT_COUNT_NOTE =
@@ -53,7 +53,7 @@ function truncateUtf8Bytes(value: string, maxBytes: number): string {
   return utf8Decoder.decode(encoded.subarray(0, end));
 }
 
-function safePathSegment(raw: string): string {
+export function safePathSegment(raw: string): string {
   if (
     raw.length > 0 &&
     raw.length <= 100 &&
@@ -393,6 +393,7 @@ export function formatTaskResultDeliveryText(input: {
   dispatchId: string;
   summary: TaskDispatchReceiptSummary;
   fullTurnActions: ConversationTurnActions;
+  finalReply?: string | null;
 }): string {
   const { task, dispatchId, summary, fullTurnActions } = input;
   const headerLines = [
@@ -443,6 +444,7 @@ export function formatTaskResultDeliveryText(input: {
   ].join("\n");
 
   const rawBody =
+    input.finalReply?.trim() ||
     summary.finalSummary?.trim() ||
     (summary.error
       ? `子任务未正常完成（${summary.outcome}）：${summary.error.message}`
@@ -554,6 +556,7 @@ export async function buildAndPersistTaskReceipt(input: {
     dispatchId: input.dispatch.dispatchId,
     summary,
     fullTurnActions,
+    finalReply,
   });
 
   return { summary, deliveryText };

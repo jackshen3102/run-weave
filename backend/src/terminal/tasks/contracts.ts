@@ -1,4 +1,9 @@
-import type { TerminalTask, TerminalTaskErrorCode } from "@runweave/shared/terminal/task";
+import type {
+  DeliverTaskDispatchNowRequest,
+  DeliverTaskDispatchNowResponse,
+  TerminalTask,
+  TerminalTaskErrorCode,
+} from "@runweave/shared/terminal/task";
 import type { BoundSourceReply } from "../source-reply";
 
 export class TerminalTaskError extends Error {
@@ -27,6 +32,7 @@ export interface TaskSourceDeliveryHook {
     reply: BoundSourceReply,
   ): void;
   clearDispatchBinding(taskId: string, dispatchId: string): void;
+  clearTaskBindings(taskId: string): void;
   cancelIdleRecycle(taskId: string): void;
   getProjectedIdleRecycleAt(taskId: string): string | null | undefined;
   onChildHumanControl(taskId: string): void;
@@ -37,4 +43,9 @@ export interface TaskSourceDeliveryHook {
     options?: { persist?: boolean },
   ): boolean;
   reconcileAllBoundRepliesSync(): void;
+  deliverDispatchNow(
+    taskId: string,
+    dispatchId: string,
+    request: DeliverTaskDispatchNowRequest,
+  ): Promise<DeliverTaskDispatchNowResponse>;
 }

@@ -1,0 +1,113 @@
+version: 1
+name: 同工作区子任务桌面 Web 交互验收（Phase 1b）
+description: >
+  同工作区子任务桌面 Web 交互与手动投递增强（Phase 1b）的待实现验收合同，不表示能力已上线或已通过验收。
+  验证桌面快捷派发子任务弹窗（含受控子终端禁用保护）、父 Tab 右侧轻折叠角标与 Popover 切换/展开及拖拽排序不乱序、
+  WS terminal_task_changed 实时刷新且不引发后端自触发风暴、父终端忙碌时顶部状态条实时显示「待送入」并在空闲后自动送达一次后消失、
+  manual_only 回执详情展示与手动 deliver-now 忽略旧 parent_had_input 注入及 delivery_unknown 二次确认、本地忽略仅隐藏已读派发、
+  关闭带存活子终端父 Tab 的统一确认弹窗与 expectedChildren 快照校验防误杀（409 child_subtasks_changed 原地刷新确认、解绑保留清 session.source 转 human 停回收、一并关闭标注 human 子终端），
+  以及侧栏批量清理风险标记与无参 DELETE 保持 Phase 1a 兼容。每条用例使用自有隔离 Backend、临时 Git 仓库与真实桌面 Web 浏览器页面。
+
+cases:
+  - id: TASKWEB-001
+    name: 桌面快捷派发弹窗创建同工作区子任务且受控子终端与 Reviewer 终端禁用入口
+    required: true
+    description: >
+      验证用户可在桌面 Web 头部菜单、父 Tab 右键菜单或命令面板打开快捷派发弹窗，选择已有 Agent 预设或裸 codex/agy 与模型/思考强度提交后，
+      非阻塞创建 deliverToSource 子任务且焦点保持在父终端；在受控子终端与 Reviewer 终端中快捷派发入口明确禁用。
+    preconditions:
+      - 隔离 Backend 与桌面 Web 前端已就绪，临时 Git 仓库内存在一个运行中的父终端，已配置至少一个 codex 或 agy Agent 预设。
+    steps:
+      - 在父终端中通过头部 More actions 菜单（或 Tab 右键菜单 / 命令面板）打开「派发子任务」弹窗，填写职责目标、任务说明并选择目标 Agent 预设（或 codex/agy 模型配置）后提交。
+      - 确认弹窗在提交成功后关闭、左下角出现 StatusNotice 提示、当前激活 Tab 仍保持为父终端不抢焦点，且无需手动刷新页面即可通过 WS 事件在父 Tab 右侧看到子任务折叠角标实时更新。
+      - 切换到该子终端并检查头部菜单与右键菜单；确认「派发子任务」入口处于禁用状态且带有禁止在子终端内套娃的提示文案。
+
+  - id: TASKWEB-002
+    name: 父 Tab 默认折叠 deliverToSource 子终端、Popover 切换与展开及折叠态拖拽排序不乱序
+    required: true
+    description: >
+      验证仅 deliverToSource 子任务默认折叠进父 Tab 右侧角标（不折叠 code-review/context-handoff/agent-fork），
+      点击角标弹出 Popover 可切换至子终端（临时在 Tab 栏显隐激活子 Tab，不被踢回父 Tab）或一键展开全部到 Tab 栏，且在折叠态拖拽父 Tab 排序不会导致后端顺序错乱。
+    preconditions:
+      - 隔离 Backend 同一项目下存在两个普通主终端 P1 与 P2，P1 名下挂有两个存活的 deliverToSource 子任务终端 C1、C2 以及一个独立的 code-review（或 context-handoff）终端 R1。
+    steps:
+      - 在桌面 Web 查看该项目 Tab 栏；确认 C1、C2 默认折叠不占主 Tab 栏，P1 右侧显示包含子任务数量的角标，而 R1 与 P2 保持为顶级可见 Tab。
+      - 点击 P1 右侧角标打开 Popover 并点击 C1；确认页面稳定切换到 C1 终端（不被踢回 P1），Tab 栏在 P1 右侧临时显示 C1 激活态标签，头部 TerminalSourceLink 可一键跳回 P1。
+      - 切回 P1 并确认 C1 自动收起，在 Popover 内点击「展开全部到 Tab 栏」确认 C1、C2 展开显示；再次收起恢复折叠态，拖动 P1 与 P2 交换顺序并刷新页面，确认 P1 携 C1、C2 块顺序与 P2 相对位置一致无错乱。
+
+  - id: TASKWEB-003
+    name: 父终端顶部紧凑状态条实时呈现 manual_only 回执、查看完整详情并点击「立即送入」
+    required: true
+    description: >
+      验证派发绑定后父终端有新输入导致子任务回执转为 manual_only（parent_had_input）时，父终端顶部紧凑状态条实时出现，
+      用户可查看磁盘持久化的完整回执详情，父终端忙碌时点击「立即送入」返回清晰提示不改状态，父终端空闲后点击「立即送入」忽略旧 parent_had_input 直接注入父终端并收敛为 delivered。
+    preconditions:
+      - 隔离 Backend 存在运行中的父终端与一个已完成并因 parent_had_input 落盘回执且处于 manual_only 状态的 deliverToSource 子任务。
+    steps:
+      - 在桌面 Web 切到该父终端，确认顶部状态条（紧邻 CodeReviewStatus 区域）自动显示该条需手动查看的回执提醒；点击「查看回执」打开详情弹窗，核对 Git 快照、动作摘要、完整末轮回复与复制按钮均正常。
+      - 在父终端正处于 agent_running 时点击「立即送入」，确认前端提示父终端正在运行需等待空闲（后端返回 409 parent_busy）且该派发保持 manual_only 不丢失。
+      - 待父终端回到 agent_idle 后再次点击「立即送入」；确认后端返回 200、父终端收到带 [runweave-task-result:*] 头部标记的完整回执、派发状态更新为 delivered 且顶部状态条自动消失。
+
+  - id: TASKWEB-004
+    name: 状态条「忽略」仅隐藏当前已读派发且 delivery_unknown 执行二次确认才允许重复送入
+    required: true
+    description: >
+      验证点击「忽略」仅在本地隐藏指定 manual_only 派发提醒而不修改后端任务状态，后续新一轮或新子任务回执仍正常提醒；
+      对于 manualReason=delivery_unknown 的派发，后端默认拦截并返回 409 duplicate_delivery_confirmation_required，前端经二次确认后携 confirmPotentialDuplicate=true 才允许补发。
+    preconditions:
+      - 隔离 Backend 存在一个父终端及两条带已落盘回执的 manual_only 派发，其中一条为 parent_had_input，另一条为 delivery_unknown（模拟上次投递结果不确定）。
+    steps:
+      - 对 parent_had_input 条目点击「忽略」，确认顶部状态条不再展示该条目且刷新页面后仍保持隐藏，但查询后端任务接口与打开父 Tab 折叠 Popover 仍可见该条 manual_only 回执记录；随后从同父终端产生一条新一轮 manual_only 回执，确认顶部状态条立即重新出现。
+      - 对 delivery_unknown 条目直接调用 POST .../deliver-now（不传 confirmPotentialDuplicate）确认后端返回 409 duplicate_delivery_confirmation_required；在前端状态条点击该条目的「立即送入」，确认先弹出防重复注入二次确认弹窗，确认后方携 confirmPotentialDuplicate=true 写入父终端并收敛为 delivered。
+
+  - id: TASKWEB-005
+    name: 关闭带存活子终端的父 Tab 选「解绑保留」清除 session.source 并切 human 停止闲置回收
+    required: true
+    description: >
+      验证点击带存活 deliverToSource 子终端的父 Tab 关闭按钮时弹出统一确认弹窗（若同时存在活跃旁聊则合并在同一弹窗提示），
+      选择「解绑保留为独立终端」后仅关闭父终端，子终端清除 session.source 成为独立顶级 Tab，任务转为 deliverToSource=false 且 control=human 不被闲置回收误删。
+    preconditions:
+      - 隔离 Backend 已配置短闲置回收阈值（如 1 分钟），存在一个带活跃旁聊且名下挂有存活 deliverToSource 子终端 C1 的父终端 P1。
+    steps:
+      - 在桌面 Web 点击 P1 Tab 的关闭按钮，确认仅弹出一个合并提示旁聊与子终端处置的统一确认弹窗，不出现双弹窗叠加冲突。
+      - 选择「解绑保留子终端（仅关闭父终端）」（触发 POST /api/terminal/session/<P1>/close，childSubtasks=unbind 且携带已锁定 expectedChildren）；确认 P1 被删除，C1 立即出现在主 Tab 栏作为独立顶级 Tab，切入 C1 确认头部不再显示原父终端 TerminalSourceLink。
+      - 查询 C1 对应任务状态并等待超过闲置回收阈值；确认任务 deliverToSource 为 false、control 为 human（controlReason=parent_detached），未送达回执为 manual_only（parent_deleted）且 C1 未被闲置回收定时器删除。
+
+  - id: TASKWEB-006
+    name: 关闭带存活子终端的父 Tab 校验 expectedChildren 快照防误杀并执行一并关闭且 DELETE 保持兼容
+    required: true
+    description: >
+      验证父 Tab 关闭确认弹窗提交所见子终端 ID 与接管状态快照 expectedChildren，若确认前新增子终端或接管状态切换，
+      后端返回 409 child_subtasks_changed 不删任何终端且前端刷新清单重新确认；确认后一并关闭全部已核验子终端与父终端，
+      同时验证原生 DELETE /api/terminal/session/:id 保持 Phase 1a 默认不杀子终端的向后兼容行为。
+    preconditions:
+      - 隔离 Backend 存在两个父终端 P1 与 P2；P1 名下初始有两个存活且均为 control=supervisor 的 deliverToSource 子终端 C1、C2，P2 名下有一个运行中的 deliverToSource 子终端。
+    steps:
+      - 在桌面 Web 点击 P1 Tab 关闭按钮打开统一确认弹窗（此时弹窗显示 C1、C2 两个 supervisor 子终端）；在点击确认前，向 P1 新建第 3 个子终端 C3（并将 C2 人工敲键切为 control=human）。
+      - 在旧快照弹窗上点击「一并关闭」确认（触发 POST /api/terminal/session/<P1>/close）；确认后端返回 409 child_subtasks_changed 且 P1、C1、C2、C3 均未被删除，弹窗保持打开并刷新为包含 C1、C2、C3 与「含 1 个已被人工接管的子终端」的警示清单。
+      - 核对刷新后的最新清单后再次点击「一并关闭」确认；验证 P1 及 C1、C2、C3 均已从终端列表与后端会话中删除。
+      - 对 P2 通过原生 DELETE /api/terminal/session/<P2>（或 rw terminal delete）执行删除；确认 P2 的子任务 tmux 终端未被连带强杀仍继续存活，且其派发收敛为 manual_only（parent_deleted），与 Phase 1a 契约一致。
+
+  - id: TASKWEB-007
+    name: 侧栏批量清理将含存活子任务的父终端标为有风险且新浮层不遮挡原生 Browser 视图
+    required: true
+    description: >
+      验证侧栏批量清理安全评估将名下仍有存活 deliverToSource 子终端的父终端标为有风险（不默认静默勾选）；
+      同时验证父 Tab 折叠 Popover、快捷派发弹窗、回执详情弹窗与统一关闭确认弹窗均通过统一浮层协调让位右侧 Browser 视图。
+    preconditions:
+      - 隔离 Backend 与桌面端（开启右侧 Browser 视图）已就绪，存在一个名下有存活 deliverToSource 子终端的空闲父终端。
+    steps:
+      - 在侧栏进入批量清理选择模式查看该空闲父终端；确认其被 evaluateTerminalCleanupSafety 标为不安全（提示名下有存活子任务终端）且未被「全选安全项」自动勾选。
+      - 在右侧 Browser 视图打开状态下，依次打开父 Tab 折叠 Popover、快捷派发弹窗、回执详情弹窗与父 Tab 关闭确认弹窗；确认每个浮层均完整可见、交互点击正常不被原生 Browser 遮挡，关闭后 Browser 视图正常恢复。
+
+  - id: TASKWEB-008
+    name: 父终端忙碌期间子任务完成在顶部状态条实时显示「待送入」，空闲后自动送达一次且提示消失
+    required: true
+    description: >
+      验证子任务完成本轮时若父终端仍处于忙碌运行态（agent_running）且无新人工输入，桌面 Web 父终端顶部紧凑状态条通过 terminal_task_changed
+      实时显示「待送入」（sourceDelivery.state=pending）；当父终端结束当前轮次回到 agent_idle 后，回执自动准确送达父终端一次且状态条随之消失。
+    preconditions:
+      - 隔离 Backend 与桌面 Web 前端已就绪，临时 Git 仓库内存在一个运行中的父终端，已从该父终端发起一个 deliverToSource 子任务且绑定后父终端无任何新人工输入。
+    steps:
+      - 保持父终端在当前运行轮次内持续忙碌（agent_running），同时等待子任务先完成本轮回到 agent_idle；观察桌面 Web 父终端界面，确认无需手动刷新页面，顶部紧凑状态条即实时出现并显示「待送入」（无 manual_only 专属的「忽略」按钮），展开详情可见已落盘回执且后端派发状态为 pending。
+      - 保持父终端无新人工输入，等待父终端当前忙碌轮次结束回到 agent_idle；检查父终端对话记录与任务状态，确认后台自动将带 [runweave-task-result:*] 头部标记的回执精确送达父终端 1 次（无重复注入），派发收敛为 delivered，且顶部「待送入」状态条自动消失。

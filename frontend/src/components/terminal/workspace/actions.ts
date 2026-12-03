@@ -3,6 +3,7 @@ import { resolveNewTerminalRuntimePreference } from "../../../features/terminal/
 import type { ClientMode } from "../../../features/client-mode";
 import { HttpError } from "../../../services/http";
 import {
+  closeTerminalSessionWithChildren,
   createTerminalProject,
   createTerminalSession,
   deleteTerminalProject,
@@ -12,6 +13,13 @@ import {
   updateTerminalSession,
   updateTerminalProject,
 } from "../../../services/terminal/index";
+import type { TerminalSessionListItem } from "@runweave/shared/terminal/session";
+import { terminalQueryKeys } from "../../../features/terminal/queries/keys";
+import {
+  fetchTerminalSubtasks,
+  selectLiveChildSubtaskSnapshots,
+} from "../../../features/terminal/queries/tasks";
+import { parseChangedChildrenFromDetails } from "../subtasks/session-close-dialog";
 import { useShallow } from "zustand/react/shallow";
 import { useTerminalWorkspaceStore } from "../../../features/terminal/state/workspace-store";
 import {
@@ -121,9 +129,92 @@ export function useTerminalWorkspaceActions({
     async (terminalSessionId: string): Promise<void> => {
       setLoading(true);
       try {
-        await deleteTerminalSession(apiBase, token, terminalSessionId);
+        if (clientMode === "mobile") {
+          await deleteTerminalSession(apiBase, token, terminalSessionId);
+        } else {
+          try {
+            await closeTerminalSessionWithChildren(
+              apiBase,
+              token,
+              terminalSessionId,
+              {
+                childSubtasks: "unbind",
+                expectedChildren: [],
+              },
+            );
+          } catch (error) {
+            if (error instanceof HttpError) {
+              if (error.status === 409 && error.code === "child_subtasks_changed") {
+                const latestChildren =
+                  parseChangedChildrenFromDetails(error.details) ?? [];
+                useTerminalWorkspaceStore.getState().setSessionPendingClose({
+                  terminalSessionId,
+                  hasActiveSideChat: false,
+                  children: latestChildren,
+                  changeWarning: null,
+                });
+                void queryClient.invalidateQueries({
+                  queryKey: terminalQueryKeys.tasks(scope),
+                });
+                void queryClient.invalidateQueries({
+                  queryKey: terminalQueryKeys.sessions(scope),
+                });
+                setRequestError(null);
+                return;
+              }
+              if (
+                (error.status === 404 && error.code !== "session_not_found") ||
+                error.status === 405 ||
+                error.status === 501 ||
+                (error.status === 503 && error.code === "terminal_task_unavailable")
+              ) {
+                const [liveTasks] = await Promise.all([
+                  fetchTerminalSubtasks(queryClient, scope, apiBase, token),
+                  loadSessions(),
+                ]);
+                const latestSessions =
+                  queryClient.getQueryData<TerminalSessionListItem[]>(
+                    terminalQueryKeys.sessions(scope),
+                  ) ?? sessions;
+                const liveChildren = selectLiveChildSubtaskSnapshots(
+                  liveTasks,
+                  latestSessions,
+                  terminalSessionId,
+                );
+                if (liveChildren.length > 0) {
+                  useTerminalWorkspaceStore.getState().setSessionPendingClose({
+                    terminalSessionId,
+                    hasActiveSideChat: false,
+                    children: liveChildren,
+                    changeWarning: null,
+                  });
+                  setRequestError(null);
+                  return;
+                }
+                try {
+                  await deleteTerminalSession(apiBase, token, terminalSessionId);
+                } catch (fallbackError) {
+                  if (!(fallbackError instanceof HttpError && fallbackError.status === 404)) {
+                    throw fallbackError;
+                  }
+                }
+              } else if (error.status === 404 && error.code === "session_not_found") {
+                setRequestError(null);
+                await loadSessions();
+                return;
+              } else {
+                throw error;
+              }
+            } else {
+              throw error;
+            }
+          }
+        }
         setRequestError(null);
         await loadSessions();
+        void queryClient.invalidateQueries({
+          queryKey: terminalQueryKeys.tasks(scope),
+        });
       } catch (error) {
         if (error instanceof HttpError && error.status === 401) {
           onAuthExpired?.();
@@ -319,25 +410,38 @@ export function useTerminalWorkspaceActions({
   );
 
   const handleSessionReorder = useMemoizedFn(
-    (fromIndex: number, toIndex: number) => {
-      if (!activeProjectId) {
+    (orderedIds: string[]) => {
+      if (!activeProjectId || orderedIds.length === 0) {
         return;
       }
       updateTerminalSessions(queryClient, scope, (current) => {
         const projectSessions = current.filter(
           (s) => s.projectId === activeProjectId,
         );
-        const reordered = [...projectSessions];
-        const [moved] = reordered.splice(fromIndex, 1);
-        if (moved) {
-          reordered.splice(toIndex, 0, moved);
+        const byId = new Map(
+          projectSessions.map((session) => [session.terminalSessionId, session]),
+        );
+        const reordered: typeof projectSessions = [];
+        const seen = new Set<string>();
+        for (const id of orderedIds) {
+          const match = byId.get(id);
+          if (match && !seen.has(id)) {
+            reordered.push(match);
+            seen.add(id);
+          }
         }
-        const orderedIds = reordered.map((s) => s.terminalSessionId);
+        for (const session of projectSessions) {
+          if (!seen.has(session.terminalSessionId)) {
+            reordered.push(session);
+            seen.add(session.terminalSessionId);
+          }
+        }
+        const finalOrderedIds = reordered.map((s) => s.terminalSessionId);
         void reorderTerminalSessions(
           apiBase,
           token,
           activeProjectId,
-          orderedIds,
+          finalOrderedIds,
         ).catch(() => {
           void loadSessions().catch(() => {
             // Query state reports a failed rollback refresh without rejecting globally.

@@ -1,6 +1,8 @@
 import { configuration } from "@runweave/config-node";
 import { TERMINAL_TASK_CONFIG_DOMAIN } from "@runweave/shared/configuration";
 import type {
+  DeliverTaskDispatchNowRequest,
+  DeliverTaskDispatchNowResponse,
   TaskSourceDeliveryManualReason,
   TerminalTask,
 } from "@runweave/shared/terminal/task";
@@ -10,8 +12,9 @@ import type { TerminalSessionCreationOptions } from "../application/create-sessi
 import type { TerminalSessionManager } from "../manager/manager";
 import { observeTerminalSubmittedInput } from "../runtime/input-admission";
 import type { BoundSourceReply } from "../source-reply";
-import type { TaskSourceDeliveryHook } from "./contracts";
+import { type TaskSourceDeliveryHook, TerminalTaskError } from "./contracts";
 import { TerminalTaskIdleRecycler } from "./idle-recycle";
+import { executeDeliverDispatchNow } from "./manual-delivery";
 import type { TerminalTaskService } from "./service";
 import {
   advanceInFlightDispatch,
@@ -76,7 +79,10 @@ export class TerminalTaskSourceDeliveryService implements TaskSourceDeliveryHook
     if (this.started || this.closing) return;
     this.started = true;
     this.unlistenEvents =
-      this.options.terminalEventService?.subscribe(() => this.wake()) ?? null;
+      this.options.terminalEventService?.subscribe((event) => {
+        if (event.kind === "terminal_task_changed") return;
+        this.wake();
+      }) ?? null;
     this.unlistenSubmittedInput = observeTerminalSubmittedInput(() =>
       this.wake(),
     );
@@ -230,7 +236,11 @@ export class TerminalTaskSourceDeliveryService implements TaskSourceDeliveryHook
 
     if (changed && options?.persist !== false) {
       void this.tasks
-        .mutateTask(task.taskId, () => ({ changed: true, result: undefined }))
+        .mutateTask(
+          task.taskId,
+          () => ({ changed: true, result: undefined }),
+          "delivery_changed",
+        )
         .catch(() => undefined);
     }
     return changed;
@@ -239,10 +249,14 @@ export class TerminalTaskSourceDeliveryService implements TaskSourceDeliveryHook
   private async reconcileTaskBoundReplies(
     taskId: string,
   ): Promise<TerminalTask | undefined> {
-    await this.tasks.mutateTask(taskId, (live) => ({
-      changed: this.reconcileTaskBoundRepliesSync(live, { persist: false }),
-      result: undefined,
-    }));
+    await this.tasks.mutateTask(
+      taskId,
+      (live) => ({
+        changed: this.reconcileTaskBoundRepliesSync(live, { persist: false }),
+        result: undefined,
+      }),
+      "delivery_changed",
+    );
     return this.store.tasks.get(taskId);
   }
 
@@ -442,7 +456,7 @@ export class TerminalTaskSourceDeliveryService implements TaskSourceDeliveryHook
           }
         }
         return { changed, result: undefined };
-      });
+      }, "delivery_changed");
       return;
     }
 
@@ -474,5 +488,45 @@ export class TerminalTaskSourceDeliveryService implements TaskSourceDeliveryHook
 
     const finalTask = this.store.tasks.get(taskId);
     if (finalTask) this.idleRecycler.syncForTask(finalTask);
+  }
+
+  private enqueueExclusive<T>(work: () => Promise<T>): Promise<T> {
+    if (this.closing) {
+      return Promise.reject(
+        new TerminalTaskError(
+          503,
+          "service_closed",
+          "Task source delivery service is closing",
+        ),
+      );
+    }
+    const result = this.tail.catch(() => undefined).then(work);
+    this.tail = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  deliverDispatchNow(
+    taskId: string,
+    dispatchId: string,
+    request: DeliverTaskDispatchNowRequest,
+  ): Promise<DeliverTaskDispatchNowResponse> {
+    return this.enqueueExclusive(() =>
+      executeDeliverDispatchNow(
+        {
+          store: this.store,
+          tasks: this.tasks,
+          manager: this.manager,
+          options: this.options,
+          idleRecycler: this.idleRecycler,
+          clearDispatchBinding: (tid, did) => this.clearDispatchBinding(tid, did),
+        },
+        taskId,
+        dispatchId,
+        request,
+      ),
+    );
   }
 }

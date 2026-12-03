@@ -59,6 +59,23 @@ export function buildCommandCenterActionItems(
       });
     }
 
+    if (capabilities.onOpenSubtaskLaunch && capabilities.hasActiveSession) {
+      actions.push({
+        id: "action:dispatch-subtask",
+        kind: "action",
+        title: "派发同工作区子任务",
+        subtitle: capabilities.canDispatchSubtask
+          ? "在当前工作区启动自动回传子终端"
+          : "当前终端不支持派发子任务（子任务或 Review 终端不可套娃）",
+        keywords: ["subtask", "delegate", "task", "子任务", "派发"],
+        icon: "git-branch",
+        group: "workspace",
+        disabled: !capabilities.canDispatchSubtask,
+        takesFocus: true,
+        run: () => capabilities.onOpenSubtaskLaunch?.(),
+      });
+    }
+
     if (capabilities.onCreateWorktree && capabilities.canCreateWorktree) {
       actions.push({
         id: "action:new-worktree",

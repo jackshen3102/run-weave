@@ -31,4 +31,5 @@ export * from "./events";
 export * from "./panels";
 export * from "./projects";
 export * from "./sessions";
+export * from "./tasks";
 export * from "./workspace-services";

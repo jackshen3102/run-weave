@@ -255,6 +255,21 @@ export class TerminalManagerSessionRuntime extends TerminalManagerAgentActivityR
     return session;
   }
 
+  async clearSessionSource(
+    terminalSessionId: string,
+  ): Promise<TerminalSessionRecord | undefined> {
+    const session = this.sessions.get(terminalSessionId);
+    if (!session) {
+      return undefined;
+    }
+    if (session.source === undefined) {
+      return session;
+    }
+    await this.sessionStore.clearSessionSource(terminalSessionId);
+    delete session.source;
+    return session;
+  }
+
   async setSessionPinned(
     terminalSessionId: string,
     pinned: boolean,

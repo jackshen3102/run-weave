@@ -3,7 +3,15 @@ import type { TerminalPanelWorkspace } from "@runweave/shared/terminal/panel";
 import type { TerminalProjectListItem } from "@runweave/shared/terminal/project";
 import type { TerminalSessionListItem } from "@runweave/shared/terminal/session";
 import type { TerminalState } from "@runweave/shared/terminal/state";
+import type { CloseTerminalSessionChildSummary } from "@runweave/shared/terminal/task";
 import { resolveTerminalParentProjectId } from "@runweave/shared/terminal/project-context";
+
+export interface SessionPendingCloseState {
+  terminalSessionId: string;
+  hasActiveSideChat: boolean;
+  children: CloseTerminalSessionChildSummary[];
+  changeWarning?: string | null;
+}
 
 export type TerminalWorkspaceProjectDialogMode = "create" | "edit" | null;
 
@@ -39,6 +47,8 @@ interface TerminalWorkspaceState {
   historyTerminalPanelId: string | null;
   historyDrawerOpen: boolean;
   aliasTargetSessionId: string | null;
+  subtaskLaunchTargetSessionId: string | null;
+  sessionPendingClose: SessionPendingCloseState | null;
   diagnosticLogOpen: boolean;
   statusLookupOpen: boolean;
 }
@@ -86,6 +96,11 @@ interface TerminalWorkspaceActions {
   setHistoryDrawerOpen: (next: StateUpdater<boolean>) => void;
   openSessionAlias: (terminalSessionId: string) => void;
   closeSessionAlias: () => void;
+  openSubtaskLaunch: (terminalSessionId: string) => void;
+  closeSubtaskLaunch: () => void;
+  setSessionPendingClose: (
+    next: StateUpdater<SessionPendingCloseState | null>,
+  ) => void;
   setDiagnosticLogOpen: (next: StateUpdater<boolean>) => void;
   setStatusLookupOpen: (next: StateUpdater<boolean>) => void;
   selectActiveSession: (terminalSessionId: string | null) => void;
@@ -188,6 +203,8 @@ const initialState: TerminalWorkspaceState = {
   historyTerminalPanelId: null,
   historyDrawerOpen: false,
   aliasTargetSessionId: null,
+  subtaskLaunchTargetSessionId: null,
+  sessionPendingClose: null,
   diagnosticLogOpen: false,
   statusLookupOpen: false,
 };
@@ -346,6 +363,13 @@ export const useTerminalWorkspaceStore = create<TerminalWorkspaceStore>(
     openSessionAlias: (terminalSessionId) =>
       set({ aliasTargetSessionId: terminalSessionId }),
     closeSessionAlias: () => set({ aliasTargetSessionId: null }),
+    openSubtaskLaunch: (terminalSessionId) =>
+      set({ subtaskLaunchTargetSessionId: terminalSessionId }),
+    closeSubtaskLaunch: () => set({ subtaskLaunchTargetSessionId: null }),
+    setSessionPendingClose: (next) =>
+      set((state) => ({
+        sessionPendingClose: resolveNext(next, state.sessionPendingClose),
+      })),
     setDiagnosticLogOpen: (next) =>
       set((state) => ({
         diagnosticLogOpen: resolveNext(next, state.diagnosticLogOpen),

@@ -86,7 +86,7 @@ export async function recordReceiptForDispatch(ctx: SourceDeliveryStepContext, i
       liveDispatch.sourceDelivery = { ...prev, state: "pending", receipt: summary };
     }
     return { changed: true, result: undefined };
-  });
+  }, "delivery_changed");
 }
 
 export async function advanceQueuedInitialDispatch(
@@ -166,7 +166,7 @@ export async function advanceInFlightDispatch(
       if (!d?.sourceDelivery || (d.sourceDelivery.state !== "not_ready" && d.sourceDelivery.state !== "pending")) return { changed: false, result: undefined };
       d.sourceDelivery = { ...d.sourceDelivery, state: "manual_only", manualReason: "interrupted_or_closed" };
       return { changed: true, result: undefined };
-    });
+    }, "delivery_changed");
     return;
   }
 
@@ -181,7 +181,7 @@ export async function advanceInFlightDispatch(
           if (!d?.sourceDelivery || d.sourceDelivery.state === "manual_only") return { changed: false, result: undefined };
           d.sourceDelivery = { ...d.sourceDelivery, state: "manual_only", manualReason: "interrupted_or_closed" };
           return { changed: true, result: undefined };
-        });
+        }, "delivery_changed");
         return;
       }
       const assistantMsgs = turn.messages.filter((m) => m.role === "assistant" && m.text.trim().length > 0);
@@ -232,7 +232,7 @@ async function markDispatchManual(ctx: SourceDeliveryStepContext, taskId: string
     if (!d?.sourceDelivery || d.sourceDelivery.state === "manual_only") return { changed: false, result: undefined };
     d.sourceDelivery = { ...d.sourceDelivery, state: "manual_only", manualReason, ...(clearAttempt ? { attemptedAt: null } : {}) };
     return { changed: true, result: undefined };
-  });
+  }, "delivery_changed");
 }
 
 export async function deliverPendingReceipt(
@@ -267,7 +267,7 @@ export async function deliverPendingReceipt(
       if (live.control !== "supervisor" || !d?.sourceDelivery || d.sourceDelivery.state !== "pending") return { changed: false, result: { ok: false, receipt: null } };
       d.sourceDelivery = { ...d.sourceDelivery, state: "writing", attemptedAt: new Date().toISOString() };
       return { changed: true, result: { ok: true, receipt: d.sourceDelivery.receipt ?? null } };
-    });
+    }, "delivery_changed");
     if (!writingCheck?.ok) return;
 
     const receipt = writingCheck.receipt ?? dispatch.sourceDelivery?.receipt ?? null;
@@ -289,7 +289,7 @@ export async function deliverPendingReceipt(
             if (!d?.sourceDelivery || d.sourceDelivery.state !== "writing") return { changed: false, result: undefined };
             d.sourceDelivery = { ...d.sourceDelivery, state: "pending", attemptedAt: null };
             return { changed: true, result: undefined };
-          });
+          }, "delivery_changed");
           return;
         }
         await markDispatchManual(ctx, task.taskId, dispatch.dispatchId, reasonForNonReady(writeOutcome.reason), true);
@@ -301,7 +301,7 @@ export async function deliverPendingReceipt(
         if (!d?.sourceDelivery) return { changed: false, result: undefined };
         d.sourceDelivery = { ...d.sourceDelivery, state: "delivered", manualReason: null, deliveredAt: new Date().toISOString() };
         return { changed: true, result: undefined };
-      });
+      }, "delivery_changed");
     } catch {
       await markDispatchManual(ctx, task.taskId, dispatch.dispatchId, "delivery_unknown");
     }

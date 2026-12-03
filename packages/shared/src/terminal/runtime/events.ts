@@ -111,6 +111,13 @@ export interface TerminalPanelInputSentEventPayload {
   workspace: TerminalPanelWorkspace;
 }
 
+export interface TerminalTaskChangedEventPayload {
+  taskId: string;
+  sourceTerminalSessionId: string | null;
+  terminalSessionId: string | null;
+  reason: "created" | "updated" | "delivery_changed" | "detached" | "deleted";
+}
+
 export type TerminalEventKind =
   | "completion"
   | "project_created"
@@ -128,7 +135,8 @@ export type TerminalEventKind =
   | "terminal_panel_updated"
   | "terminal_panel_deleted"
   | "terminal_panel_focused"
-  | "terminal_panel_input_sent";
+  | "terminal_panel_input_sent"
+  | "terminal_task_changed";
 
 interface TerminalEventEnvelopeBase {
   id: string;
@@ -230,6 +238,12 @@ export type TerminalEventEnvelope =
       kind: "terminal_panel_input_sent";
       terminalSessionId: string;
       payload: TerminalPanelInputSentEventPayload;
+    })
+  | (TerminalEventEnvelopeBase & {
+      kind: "terminal_task_changed";
+      terminalSessionId: string | null;
+      projectId: string | null;
+      payload: TerminalTaskChangedEventPayload;
     });
 
 export interface TerminalCompletionEventListResponse {
