@@ -2195,6 +2195,14 @@
     "reason": "读取终端会话状态文件，用于启动校验、损坏归档和状态快照。"
   },
   {
+    "file": "backend/src/terminal/tasks/receipt-reader.ts",
+    "kind": "file-io",
+    "expression": "readFile(resolvedFilePath)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取任务产物目录内已校验路径的子任务回执，供查看详情和手动送入结果。"
+  },
+  {
     "file": "backend/src/terminal/tasks/receipt.ts",
     "kind": "environment-forward",
     "expression": "...process.env",

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { deviceStorage } from "../../device-storage";
 
 const STORAGE_KEY = "runweave.terminal.subtask-ui.v1";
 const MAX_DISMISSED_KEYS = 400;
@@ -10,7 +11,7 @@ interface PersistedSubtaskUiState {
 
 function readPersistedState(): PersistedSubtaskUiState {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = deviceStorage.getItem(STORAGE_KEY);
     if (!raw) {
       return { expandedParentIds: {}, dismissedReceiptKeys: {} };
     }
@@ -51,7 +52,7 @@ function readPersistedState(): PersistedSubtaskUiState {
 
 function writePersistedState(state: PersistedSubtaskUiState): void {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    deviceStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
     // Ignore storage quota or privacy-mode failures.
   }

@@ -9,6 +9,7 @@ const localKeys = new Set([
   "runweave.terminal.sidecar.tabs.v1",
   "runweave.terminal.conversation.positions.v1", "runweave.branch-updates.positions.v1",
   "runweave.terminal.preview.drafts.v1", "viewer.desktop-companion.failure-seen.v1",
+  "runweave.terminal.subtask-ui.v1",
   "viewer.terminal.perfLogs", "suiji.accounts.v1", "suiji.endpoint.v1",
   "viewer.remote-project-bindings.v1", "viewer.terminal.worktree-rail-group-mode.v1", "theme",
   "runweave:resource-mac-notifications",
