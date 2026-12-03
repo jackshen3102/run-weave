@@ -5,26 +5,27 @@
 
 ## 从哪里开始
 
-| 你要做什么                                             | 下一步                                                                                                                                                     |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 先理解代码目录、运行时和依赖方向                       | [architecture/README.md](./architecture/README.md)                                                                                                         |
-| 修改官网、快速开始、静态托管与 SEO                    | [官网工程与部署指南](../packages/website/README.md)                                                                                                       |
-| 查看重要架构选择及其取舍背景                           | [adr/README.md](./adr/README.md)                                                                                                                           |
-| 管理定时任务、后台执行与终端恢复                       | [接入边界](../frontend/docs/scheduled-tasks.md)、[CLI、按需运行与后台续接](./cli/scheduled-task-cli.md)、[运行配置](./deployment/overview.md#定时任务运行) |
-| 查看终端程序状态、手动完成标记与 OSC 7501 验收       | [终端状态](./architecture/terminal-state.md#osc-7501-程序状态)、[手动完成标记](./architecture/terminal-state.md#手动完成标记)、[验收入口](./testing/README.md#osc-7501-终端状态验收) |
-| 查看随记浏览来源、采集和验收                            | [独立浏览](./architecture/suiji.md#独立浏览) |
-| 查找 tmux / Windows 压力验收与取证预算 | [终端压力验收合同](./testing/README.md#终端压力验收合同) |
-| 查看 Claude Code 正文、生命周期、通知与验收边界        | [配置与能力](./cli/configuration.md#claude-code-原生引用与能力)、[验收入口](./testing/README.md#claude-code-集成验收)                                      |
-| 使用或修改 `rw` CLI、会话搜索、终端快照分享             | [CLI 文档](./cli/README.md) |
-| 发起独立代码 Review、读取报告或排查 Reviewer 启动        | [独立代码 Review](./cli/terminal-task-control.md#原生-cli-与终端页面独立代码-review) |
-| 启动、部署、管理 Beta / Dev Session 或接入 ChatGPT MCP | [deployment/README.md](./deployment/README.md)                                                                                                             |
-| 查看运行依赖和根因排查，或查看每日任务与质量异常     | [运行状态](./architecture/runtime-status.md)、[每日异常大盘](./architecture/README.md#系统与跨端) |
-| 管理 AI 评测用例、运行评测与查看对比报告 | [评测 CLI](./cli/eval-cli.md) |
-| 选择质量门禁、日志或运行证据                           | [quality/README.md](./quality/README.md)                                                                                                                   |
-| 编写、查找或执行测试计划                               | [testing/README.md](./testing/README.md)                                                                                                                   |
-| 查找桌面/Web 终端快捷键、侧栏清理和会话指标 | [终端工作台交互](./architecture/terminal-state.md#桌面与-web-工作台交互) |
-| 查找随记自动待办的派发和交付边界 | [随记自动待办](./architecture/suiji.md#自动执行待办) |
-| 查看历史架构流程或交互原型                             | [历史产物](#历史产物冻结)                                                                                                                                  |
+| 你要做什么                                             | 下一步                                                                                                                                                                               |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 先理解代码目录、运行时和依赖方向                       | [architecture/README.md](./architecture/README.md)                                                                                                                                   |
+| 修改官网、快速开始、静态托管与 SEO                     | [官网工程与部署指南](../packages/website/README.md)                                                                                                                                  |
+| 查看重要架构选择及其取舍背景                           | [adr/README.md](./adr/README.md)                                                                                                                                                     |
+| 管理定时任务、后台执行与终端恢复                       | [接入边界](../frontend/docs/scheduled-tasks.md)、[CLI、按需运行与后台续接](./cli/scheduled-task-cli.md)、[运行配置](./deployment/overview.md#定时任务运行)                           |
+| 查看终端程序状态、手动完成标记与 OSC 7501 验收         | [终端状态](./architecture/terminal-state.md#osc-7501-程序状态)、[手动完成标记](./architecture/terminal-state.md#手动完成标记)、[验收入口](./testing/README.md#osc-7501-终端状态验收) |
+| 查看随记浏览来源、采集和验收                           | [独立浏览](./architecture/suiji.md#独立浏览)                                                                                                                                         |
+| 查找 tmux / Windows 压力验收与取证预算                 | [终端压力验收合同](./testing/README.md#终端压力验收合同)                                                                                                                             |
+| 查看 Claude Code 正文、生命周期、通知与验收边界        | [配置与能力](./cli/configuration.md#claude-code-原生引用与能力)、[验收入口](./testing/README.md#claude-code-集成验收)                                                                |
+| 使用或修改 `rw` CLI、会话搜索、终端快照分享            | [CLI 文档](./cli/README.md)                                                                                                                                                          |
+| 在同一工作区派发子任务、处理回执或关闭父终端           | [子任务操作](./cli/terminal-task-control.md#桌面与-web-子任务操作)                                                                                                                   |
+| 发起独立代码 Review、读取报告或排查 Reviewer 启动      | [独立代码 Review](./cli/terminal-task-control.md#原生-cli-与终端页面独立代码-review)                                                                                                 |
+| 启动、部署、管理 Beta / Dev Session 或接入 ChatGPT MCP | [deployment/README.md](./deployment/README.md)                                                                                                                                       |
+| 查看运行依赖和根因排查，或查看每日任务与质量异常       | [运行状态](./architecture/runtime-status.md)、[每日异常大盘](./architecture/README.md#系统与跨端)                                                                                    |
+| 管理 AI 评测用例、运行评测与查看对比报告               | [评测 CLI](./cli/eval-cli.md)                                                                                                                                                        |
+| 选择质量门禁、日志或运行证据                           | [quality/README.md](./quality/README.md)                                                                                                                                             |
+| 编写、查找或执行测试计划                               | [testing/README.md](./testing/README.md)                                                                                                                                             |
+| 查找桌面/Web 终端快捷键、侧栏清理和会话指标            | [终端工作台交互](./architecture/terminal-state.md#桌面与-web-工作台交互)                                                                                                             |
+| 查找随记自动待办的派发和交付边界                       | [随记自动待办](./architecture/suiji.md#自动执行待办)                                                                                                                                 |
+| 查看历史架构流程或交互原型                             | [历史产物](#历史产物冻结)                                                                                                                                                            |
 
 改动某个运行时或包前，读取目标目录下的 `AGENTS.md`。
 

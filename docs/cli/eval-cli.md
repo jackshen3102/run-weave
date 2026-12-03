@@ -2,11 +2,15 @@
 
 `rw eval` 用于管理 Runweave 内置 AI 能力 Harness 评测资产（考题 Case、Few-Shot 判例库 Exemplar），并手动触发全真评测、查看历史报告、打开 Promptfoo 本地对比 UI、从生产日志采样扩题及校准异构 Judge。
 
-首期支持三个赛道（`--suite`）：
+Case 与 Exemplar 管理支持三个赛道（`--suite`）：
 
 - `task-supervision`（长任务监控）
 - `experience-memory`（主动经验记忆）
 - `runtime-status-triage`（Runtime Status 异常自愈）
+
+`terminal-state` 提供独立的运行入口。`rw eval run --suite terminal-state` 默认运行回放，
+`--mode quick|full` 须连接隔离 Dev Session。`--suite all` 仍只运行上述三个赛道。
+运行参数、结果查询及门禁见[终端状态评测](../testing/README.md#终端状态防劣化与全真评测)。
 
 ## 退出码与输出
 

@@ -87,7 +87,9 @@ HTML 原型不能替代原生验证。实际行为按[验收合同](../testing/t
 Web/Electron 阅读工具已打开时，切换终端或 panel 会跟随当前选择读取对应会话，保留 Sidecar
 的打开状态、宽度与布局；没有选中终端时显示选择提示，不自动关闭或继续展示旧目标正文。
 原生 iOS 使用全屏阅读页，返回时保留原终端 controller 和草稿。两端仅在打开、阅读目标切换
-及手动刷新时读取一次，不订阅进度、不轮询、不新增正文缓存或备份；历史范围取决于当前源记录。
+及手动刷新时读取正文，不轮询正文或新增正文缓存与备份。历史范围取决于当前源记录。
+iOS 的「复制提问」或「复制回复」复制单条消息原文。「选择文本」打开只读原文，可跨同一消息的
+Markdown 块连续选取。会话统计与上下文交接见[原生 iOS 会话指标](./terminal-state.md#原生-ios-会话指标)。
 
 链路为客户端 → `GET /api/terminal/session/:id/conversation` → App Server 的
 `GET /threads/:threadId/conversation`。共享合同见
