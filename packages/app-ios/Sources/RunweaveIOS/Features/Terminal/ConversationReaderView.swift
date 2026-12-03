@@ -17,6 +17,7 @@ struct ConversationReaderView: View {
   @State private var browserPresentationID = UUID()
   @State private var visible = false
   @State private var fileLink: FileLink?
+  @State private var selectionMessage: TerminalConversation.Message?
 
   private struct FileLink: Identifiable {
     let id = UUID()
@@ -67,6 +68,7 @@ struct ConversationReaderView: View {
                         anchor.capture(); anchor.persist()
                         return .systemAction
                       })
+                    ConversationCopyActions(message: message) { selectionMessage = message }
                   }
                   .frame(maxWidth: .infinity, alignment: .leading)
                   .padding(message.role == "user" ? 16 : 0)
@@ -107,6 +109,13 @@ struct ConversationReaderView: View {
         }
       }
     }.navigationViewStyle(.stack).tint(TerminalAppearance.accent).clarityMask()
+      .sheet(item: $selectionMessage) { message in
+        NavigationView {
+          ConversationSelectableText(text: message.text)
+            .navigationTitle("选择文本").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { selectionMessage = nil } } }
+        }.navigationViewStyle(.stack).clarityMask()
+      }
       .sheet(item: $fileLink) { link in
         TerminalFilePreview(session: session, terminalID: terminalID, projectID: projectID,
           source: .link(link.reference, panelID: link.panelID), close: { fileLink = nil }, model: changes)
@@ -146,13 +155,14 @@ struct ConversationReaderView: View {
     guard let source = session.browserSource else { return }
     let visible = $visible
     let fileLink = $fileLink
+    let selectionMessage = $selectionMessage
     let terminalID = terminalID
     browser.registerHostPresentation(id: browserPresentationID, source: source, hostID: ObjectIdentifier(controller)) {
       [weak session, weak controller, weak browser] in
       guard let session, let controller, let browser else { return false }
       return visible.wrappedValue && session.browserSource == source
         && session.terminal?.id == terminalID && session.terminalController === controller
-        && browser.state != .presented && !browser.hasPrompt && fileLink.wrappedValue == nil
+        && browser.state != .presented && !browser.hasPrompt && fileLink.wrappedValue == nil && selectionMessage.wrappedValue == nil
     }
   }
   private var emptyText: String {
