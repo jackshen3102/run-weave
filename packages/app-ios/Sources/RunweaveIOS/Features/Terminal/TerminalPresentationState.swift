@@ -10,6 +10,8 @@ struct TerminalPresentationSnapshot: Equatable {
   let cwd: String?
   let status: String?
   let state: TerminalState?
+  let programStatus: TerminalProgramStatus?
+  let displayStatus: String?
   let conversationKey: String?
   let conversationRevision: String?
   let turnID: String?
@@ -26,6 +28,7 @@ struct TerminalPresentationSnapshot: Equatable {
     title = terminal?.title; alias = terminal?.alias
     projectID = terminal?.projectId; projectName = record.project?.name
     cwd = terminal?.cwd; status = terminal?.status; state = terminal?.terminalState
+    programStatus = terminal?.programStatus; displayStatus = terminal?.displayStatus
     conversationKey = terminal?.conversationKey; conversationRevision = terminal?.conversationRevision
     turnID = terminal?.conversationPreview?.turnId
     completionRevision = terminal?.completionRevision

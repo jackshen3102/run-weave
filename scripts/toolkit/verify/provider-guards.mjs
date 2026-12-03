@@ -173,7 +173,12 @@ async function verifyDelayedCrossProviderHookGuard() {
     listPanels: () => [panel],
     getRecentAgentActivity: () => null,
     hasPanelAgentOperationGeneration: () => false,
-    updatePanelTerminalState: async (...args) => mutations.push(args),
+    stateCoordinator: {
+      setPanelTerminalState: async ({ panelId, terminalState, operationId }) => {
+        mutations.push([panelId, terminalState, operationId]);
+        return { sessionState: terminalState };
+      },
+    },
     updateSessionLastThread: async (...args) => mutations.push(args),
     updatePanelLastThread: async (...args) => mutations.push(args),
     updateSessionThreadId: async (...args) => mutations.push(args),
@@ -235,7 +240,13 @@ async function verifyTmuxPaneFallbackUniqueness() {
       listPanels: () => panels,
       getRecentAgentActivity: () => null,
       hasPanelAgentOperationGeneration: () => false,
-      updatePanelTerminalState: async (...args) => mutations.push(args),
+      stateCoordinator: {
+        setPanelTerminalState: async ({ terminalSessionId, panelId, terminalState, operationId }) => {
+          mutations.push([panelId, terminalState, operationId]);
+          mutations.push([terminalSessionId, terminalState]);
+          return { sessionState: terminalState };
+        },
+      },
     };
     const terminalStateService = {
       getCurrent: () => session.terminalState,

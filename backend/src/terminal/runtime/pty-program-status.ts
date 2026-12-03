@@ -3,6 +3,11 @@ import path from "node:path";
 import { ProgramStatusStream, resolveProgramStatus, updateProgramStatusRecords, type ProgramStatusReport } from "@runweave/shared/terminal/program-status";
 import type { TerminalSessionManager } from "../manager/manager";
 import type { PtyRuntime } from "./pty-service";
+import {
+  projectionsEqualForTrace,
+  recordSessionStateTrace,
+  snapshotTraceProjectionForManager,
+} from "../state/terminal-state-trace";
 
 /** Only the native foreground Codex, on this particular PTY, owns its reports. */
 function findForegroundCodex(tty: string): string | undefined {
@@ -45,7 +50,7 @@ export function createPtyProgramStatus(manager: TerminalSessionManager, sessionI
     timer = undefined;
     owner = undefined;
     records.clear();
-    manager.setSessionProgramStatus(sessionId);
+    manager.stateCoordinator?.setSessionProgramStatus(sessionId);
   }
 
   return {
@@ -62,8 +67,25 @@ export function createPtyProgramStatus(manager: TerminalSessionManager, sessionI
       }, 500).unref();
       if (!manager.getSession(sessionId)?.oscProgramStatus) records.clear();
       for (const report of reports) {
+        const previousProjection = snapshotTraceProjectionForManager(manager, sessionId);
         updateProgramStatusRecords(records, report);
-        manager.setSessionProgramStatus(sessionId, resolveProgramStatus(records));
+        manager.stateCoordinator?.setSessionProgramStatus(sessionId, resolveProgramStatus(records));
+        const nextProjection = snapshotTraceProjectionForManager(manager, sessionId);
+        const changed = !projectionsEqualForTrace(previousProjection, nextProjection);
+        recordSessionStateTrace({
+          manager,
+          terminalSessionId: sessionId,
+          input: {
+            kind: "osc_program_status",
+            panelId: null,
+            report,
+          },
+          env: { nowMs: Date.now() },
+          outcome: changed ? "applied" : "noop",
+          previousProjection,
+          nextProjection,
+          emittedEventKinds: changed ? ["terminal_panel_updated"] : [],
+        });
       }
       return output;
     },

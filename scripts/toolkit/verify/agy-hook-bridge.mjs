@@ -142,7 +142,13 @@ function createFixtureHarness(session, panel) {
     getPanelAgentOperationGeneration: () => null,
     getRecentAgentActivity: () => null,
     upsertPanel: async (next) => Object.assign(panel, next),
-    updatePanelTerminalState: async (_id, next) => { panel.terminalState = next; },
+    stateCoordinator: {
+      setPanelTerminalState: async ({ terminalState }) => {
+        panel.terminalState = terminalState;
+        session.terminalState = terminalState;
+        return { panel, sessionState: terminalState };
+      },
+    },
     updatePanelThreadId: async (_id, threadId, provider) => {
       panel.threadId = threadId ?? undefined;
       panel.threadProvider = provider ?? undefined;

@@ -19,6 +19,7 @@ import { handleAgentLifecycleEvent } from "./handlers/agent-lifecycle";
 import { isEventOwnedByThisBackend } from "./ownership";
 import { startAppServerRuntimeStatusSource } from "./runtime-status-source";
 import { StartingPanelStateReconciler } from "./starting-panel-reconciler";
+import { CodexRunningRolloutReconciler } from "./codex-running-rollout-reconciler";
 import { syncExistingTmuxSessionEnvironments } from "../terminal/tmux/session-environment-sync";
 
 const APP_SERVER_AGENT_EVENT_CONSUMER_ID = "backend:agent-events";
@@ -51,6 +52,7 @@ export async function initializeAppServerEventIntegration(
   const discoveryEnv = { ...process.env };
   const abort = new AbortController();
   const panelReconciler = new StartingPanelStateReconciler(services);
+  const codexRolloutReconciler = new CodexRunningRolloutReconciler(services);
 
   const syncTerminalConnection = async (): Promise<void> => {
     if (stopped) return;
@@ -95,6 +97,9 @@ export async function initializeAppServerEventIntegration(
     });
   };
   const reconcile = async (): Promise<void> => {
+    // Always run local authoritative Codex rollout reconciliation for running
+    // panels whose Stop hook was lost, even if App Server is temporarily offline.
+    await codexRolloutReconciler.poll(abort.signal);
     // A connected stream needs no discovery polling. A disconnected stream
     // retains its cursor while we look for a replacement singleton address.
     if (runtime.eventConsumer?.getStatusSnapshot().state === "connected") {

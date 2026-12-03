@@ -326,11 +326,15 @@ async function reconcileReattachedIdleState(params: {
       !currentPanel.codexContext.displayedRunning;
     since ??= Date.now();
     if (contextIdle || Date.now() - since >= 2_000) {
-      await ctx.manager.updatePanelTerminalState(
-        ctx.panelId,
-        { state: "agent_idle", agent: "codex" },
-        ctx.operationId,
-      );
+      if (currentPanel) {
+        await ctx.manager.stateCoordinator?.setPanelTerminalState({
+          terminalSessionId: currentPanel.terminalSessionId,
+          panelId: ctx.panelId,
+          terminalState: { state: "agent_idle", agent: "codex" },
+          reason: "agent_hook",
+          operationId: ctx.operationId,
+        });
+      }
       currentPanel = ctx.manager.getPanel(ctx.panelId);
     }
     return { currentPanel, reattachedCompletedSince: since };

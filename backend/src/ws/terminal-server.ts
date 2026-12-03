@@ -505,13 +505,10 @@ export function attachTerminalWebSocketServer(
         const exitedSession =
           terminalSessionManager.getSession(terminalSessionId);
         if (exitedSession) {
-          options?.terminalStateService?.setShellActiveCommand(
+          terminalSessionManager.stateCoordinator?.syncSessionFromMetadata(
             terminalSessionId,
             exitedSession,
-            {
-              projectId: exitedSession.projectId,
-              reason: "exit",
-            },
+            "exit",
           );
         }
         sendStatusEvent(socket, "exited", event.exitCode);

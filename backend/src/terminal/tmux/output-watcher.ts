@@ -30,6 +30,7 @@ import {
 import { TmuxOutputPoller } from "./output-poller";
 import { TmuxOutputWatcherOperations } from "./output-watcher-operations";
 import { beginTerminalInput } from "../runtime/input-admission";
+import { recordOscTraceIfChanged, snapshotTraceProjectionForManager } from "../state/terminal-state-trace";
 
 interface TmuxOutputWatcherOptions {
   onPaneObservation?: (sessionId: string, paneId: string) => Promise<void>;
@@ -590,9 +591,8 @@ export class TmuxOutputWatcher {
     watched.outputBuffer = createScrollbackBuffer("", this.maxTransportBytes);
     watched.programStatusStream = new ProgramStatusStream();
     watched.programStatusRecords.clear();
-    const panel = this.terminalSessionManager.listPanels(watched.terminalSessionId)
-      .find(item => item.tmuxPaneId === watched.target.paneId);
-    if (panel) this.terminalSessionManager.setPanelProgramStatus(panel.id);
+    const panel = this.terminalSessionManager.listPanels(watched.terminalSessionId).find(item => item.tmuxPaneId === watched.target.paneId);
+    if (panel) { const prev = snapshotTraceProjectionForManager(this.terminalSessionManager, watched.terminalSessionId); this.terminalSessionManager.stateCoordinator?.setPanelProgramStatus(watched.terminalSessionId, panel.id); recordOscTraceIfChanged(this.terminalSessionManager, watched.terminalSessionId, panel.id, { state: "clear", id: "" }, prev); }
   }
 
 }

@@ -1,0 +1,154 @@
+version: 1
+name: 终端状态防劣化与全真场景评测验收
+description: >
+  验证全输入源脱敏轨迹（input + env + decision）与按实例隔离的周期/退出落盘追溯、只读实时诊断与白名单冻结、
+  录制/回放观测端口驱动的 TS 与 Swift 双真源回放、隔离 Dev Session 独立留出集基于按 Agent 外部物理真值盲标验收，
+  以及全真活体多 Agent 生命周期、Multi-Agent/Subagent 隔离、故障恢复与 Web/iOS 双端实时一致性。
+
+cases:
+  - id: TSE-001
+    name: 全输入源三元组轨迹只读可查、实例目录隔离且重启后可追溯
+    required: true
+    description: >
+      验证 GET /api/terminal/session/:id/state?explain=1&trace=1 覆盖 agent_hook、metadata_sync、
+      osc_program_status 与 lifecycle_control 四类输入及其决策时 env 观测快照，严格脱敏，
+      快照落盘在当前实例数据目录而非写死共享路径，且隔离 Backend 重启后仍可追溯历史轨迹槽。
+    preconditions:
+      - 已在隔离 Dev Session 启动含 Phase 1 改动的 Backend，并开启至少一个运行中的 tmux 终端会话。
+    steps:
+      - 在该终端先后触发普通命令同步、带敏感标记的受支持 Agent 启动、OSC 状态报告与一次非法代次 Hook，请求 state?explain=1&trace=1 并检查实例数据目录下的 terminal-state-trace-snapshot.json，随后重启该隔离 Backend 并重新获取 fresh 端点再次查询。
+      - 确认 trace 按序覆盖四类输入与对应 env/decision，不含参数全文、Token、prompt 正文或真实路径，快照文件位于隔离实例数据目录且权限为 0600、不污染 Stable 目录，重启后仍可读出重启前落盘的历史槽。
+
+  - id: TSE-002
+    name: 实时体检只读区分结构项与启发式预警并支持完整白名单脱敏冻结
+    required: true
+    description: >
+      验证 capture-state-badcase.mts --audit-live 只读巡检 A1–A9 并分层报告结构违例与时间启发式预警
+      （远端 target 自动跳过本机 tmux 核对），--capture 同步冻结 inputs[]、env、wsEvents[] 与外部真值且清洗敏感展示字段。
+    preconditions:
+      - 已准备好本机隔离 Backend 与至少一个运行中的真实 tmux 终端会话。
+    steps:
+      - 分别执行 pnpm terminal:audit-state -- --target <url> --json 与 pnpm terminal:capture-state -- --target <url> --capture <terminalSessionId> --out /tmp/tse-002-sample.json。
+      - 确认 --audit-live 不改变目标会话状态并清晰分层输出结构项与预警项；/tmp/tse-002-sample.json 权限为 0600，同时包含 backendReplay.inputs[]（含 env）、clientReplay.wsEvents[] 与外部真值，且不含真实 cwd、alias、preview、title、subtitle 或 Token。
+
+  - id: TSE-003
+    name: 现行缺陷修复、唯一协调器类型收窄与 sessionProjection 闭包顺序生效
+    required: true
+    description: >
+      验证 PR 3a–3c 落地后，Staged Launch "." 泄漏、多 Pane activeCommand 错判与 home-overview 旁路覆写彻底消除，
+      所有可改变投影的事件均按闭包规则下发带单调 revision 的 sessionProjection，且旧 revision 乱序事件被客户端丢弃。
+    preconditions:
+      - 已在隔离 Dev Session 启动含 PR 3a–3c 改动的 Backend，并具备真实 Codex 或 AGY CLI。
+    steps:
+      - 在单 Panel 与双 Panel tmux 会话中启动目标 Agent 并完成一轮交互与退出，全程订阅 /ws/terminal-events、核对四接口与 sessionProjection.revision 单调递增，并执行 pnpm terminal:audit-state -- --target <url> --strict-structural。
+      - 确认单 Panel 下 session.activeCommand 与 panel.activeCommand 一致且不为 "." 或 "node"，metadata 变更与会话退出均伴随携带更新 revision 的 sessionProjection 事件，四接口在 STATE_PARITY_FIELDS 上完全一致，--strict-structural 退出码为 0。
+
+  - id: TSE-004
+    name: 固定双层真实轨迹语料在 TS 与 Swift 真源上 100% 通过且 expectedFail 归零
+    required: true
+    description: >
+      验证 scripts/verify/terminal/fixtures/terminal-state/corpus.json（至少 40 条覆盖 C1–C9）经录制/回放观测端口驱动的
+      TS/Backend/Web 真源回放器与 PR 3c 后 swiftc -O -parse-as-library 直编的 iOS 真源回放器执行全部 100% 通过，
+      同时验证 pnpm agents:build 同步与 pnpm toolkit:verify-hooks 行为校验通过。
+    preconditions:
+      - 当前工作区已完成 Phase 2 与 PR 3a–3d 交付，且本机具备 node/pnpm 与 swiftc 工具链。
+    steps:
+      - 依次执行 pnpm terminal:verify-state、pnpm toolkit:verify-hooks，以及包含 TerminalStateProjection.swift 的 swiftc -O -parse-as-library 编译命令并运行 /tmp/runweave-verify-state-swift --mode all scripts/verify/terminal/fixtures/terminal-state/corpus.json。
+      - 确认全部命令以退出码 0 结束，语料不少于 40 条覆盖 C1–C9 且 expectedFail 为 0，TS 与 Swift 在新协议（含乱序旧 revision 丢弃）及旧 Backend 兼容回退双路径的 STATE_PARITY_FIELDS 上均 100% 通过，仓库无任何新增单元测试文件。
+
+  - id: TSE-005
+    name: 隔离 Dev Session 独立留出集按 Agent 外部物理真值盲标双 100%
+    required: true
+    description: >
+      验证通过独立生成脚本在隔离 Dev Session 采录的未重叠留出集（至少 10 个真实会话、至少 80 次状态迁移）
+      由独立只读评审者仅依据按 Agent 外部物理真值完成盲标后（无证据时刻标 unlabelable），
+      在容忍时间窗内同时达到 ground_truth_correctness_rate = 100% 与 cross_surface_consistency_rate = 100%。
+    preconditions:
+      - 已在隔离 Dev Session 运行待验收分支代码，且具备真实 Codex、AGY CLI 与独立留出场景生成脚本 generate-state-holdout.mts。
+    steps:
+      - 在隔离 Dev Session 执行 generate-state-holdout.mts 生成 holdout-corpus.json 与 holdout-external-facts.json（tmux/ps 进程树、Codex rollout、AGY 原生记录与操作时间戳），由独立只读子 Agent 或人工仅依据外部真值包完成盲标，再分别运行 verify-state-corpus.mts --holdout 与 verify-state-corpus.swift --holdout。
+      - 确认留出会话不少于 10、状态迁移不少于 80 次，不可标注项已显式标 unlabelable 而非偷看系统输出，报告显示可标注项 ground_truth_correctness_rate 与 STATE_PARITY_FIELDS cross_surface_consistency_rate 均为 100% 且退出码为 0。
+
+  - id: TSE-006
+    name: 核心全真活体多 Agent 生命周期评测与 Veto 红线门禁
+    required: true
+    description: >
+      验证在隔离 Dev Session 上运行核心活体矩阵（S1 Codex、S2 AGY、S4 多 Pane 与 S3 可用探针）时，
+      全生命周期状态迁移、OSC 7501 叠加与清除、Ctrl+C 中断及退出归位均与外部物理事实一致，无 Veto 违例。
+    preconditions:
+      - 已通过 $toolkit:runweave-dev-session 启动隔离 Dev Session，且本机可正常运行真实 Codex 与 AGY CLI。
+    steps:
+      - 对隔离 Dev Session 执行 pnpm terminal:eval-state-live -- --target http://127.0.0.1:<port> --mode full --scenarios S1-codex-full-cycle,S2-agy-full-cycle,S3-other-agents-probe,S4-multipane-isolation。
+      - 确认 S1、S2、S4 全部通过且 S1/S2 达到 Pass^3，不可用的 S3 项显式标 skipped_unavailable 而非伪造 pass，summary.json 中四条 Veto 红线全部为 0%。
+
+  - id: TSE-007
+    name: 隔离 Backend 重启后真实 Agent 状态与租约热恢复
+    required: true
+    description: >
+      验证运行中的真实 Agent 终端在隔离 Backend 优雅重启前后保持 tmux 存活、活动租约与 Agent 身份不丢失，
+      重连后不误退为 shell_idle 或卡死在 agent_starting，重启前落盘 trace 可查且新输入正常驱动状态迁移。
+    preconditions:
+      - 已启动隔离 Dev Session，并在其中开启一个真实运行中且已建立线程身份的 Agent tmux 终端。
+    steps:
+      - 执行活体场景 S5a-backend-restart-recovery：记录重启前四接口白名单状态与 WS 投影，优雅重启隔离 Backend 进程并重新获取 fresh 端点与事件流连接，核对恢复后状态与重启前 trace 后再发起一轮新输入。
+      - 确认重启后状态与真实前台 Agent 一致、无漂移违例，新输入能正常推进 agent_running 并最终收敛为 agent_idle。
+
+  - id: TSE-008
+    name: tmux 会话丢失后冷恢复保留 operationId 且后续 Hook 正常接管
+    required: true
+    description: >
+      验证强杀隔离终端的 tmux session 并经 backend/src/terminal/runtime/tmux-cold-recovery.ts 触发冷恢复后，
+      重建启动命令保留有效 operationId，后续真实 Agent Hook 不被 operation_identity_mismatch 静默拒收。
+    preconditions:
+      - 已启动隔离 Dev Session，并在其中开启一个已绑定 threadId 与 operationId 的真实 Agent tmux 终端。
+    steps:
+      - 执行活体场景 S5b-tmux-cold-recovery：执行真实 tmux kill-session 破坏底层会话，触发 Runweave 冷恢复并等待 Agent 就绪后提交一轮新输入，检查 state?explain=1&trace=1。
+      - 确认 trace 中恢复后的 SessionStart、UserPromptSubmit 与 Stop 均被 applied，无 operation_identity_mismatch 拒收，状态完整收敛回 agent_idle。
+
+  - id: TSE-009
+    name: 隔离环境受控丢弃单次 Stop Hook 时由原生 rollout 对账在 SLA 内自动收敛
+    required: true
+    description: >
+      验证在隔离 Dev Session 中通过双环境变量门控的一次性故障注入点丢弃单次 Codex Stop Hook 后，
+      经 app-server 监听/AgentThreadStatusReconciler 或 Backend 本地 rollout 对账在 35 秒内将残留 agent_running 校正为 agent_idle。
+    preconditions:
+      - 已启动带隔离 App Server 的 Dev Session，并配置 RUNWEAVE_DEV_SESSION_ID 与 RUNWEAVE_EVAL_DROP_NEXT_STOP_HOOK_FILE 隔离控制文件。
+    steps:
+      - 执行活体场景 S5c-hook-loss-reconciliation：向真实 Codex 终端发送短任务触发一次性丢弃 Stop Hook，持续订阅 /ws/terminal-events 与查询 state?explain=1&trace=1 直至状态收敛，再发起新任务。
+      - 确认一次性控制文件被自动删除，终端在 35 秒内经原生 rollout 终态证据收敛为 agent_idle 且四接口一致，随后新任务正常进入 agent_running。
+
+  - id: TSE-010
+    name: Web 与原生 iOS 端对同一真实多 Agent 终端状态实时一致展示
+    required: true
+    description: >
+      验证真实 Codex 与 AGY 终端在执行、等待与完成切换期间，Web 端与原生 iOS 模拟器端通过 sessionProjection
+      无需手动刷新即可同步展示一致的运行态、停止入口与完成/待处理徽标。
+    preconditions:
+      - 已启动隔离 Dev Session，Web 桌面页已通过 $toolkit:playwright-cli 附着，原生 iOS 模拟器已通过 $toolkit:agent-device 连接同一隔离 Backend。
+    steps:
+      - 分别在真实 Codex 与 AGY 终端发起一轮短任务并观察开始、运行、完成与退出回 shell 四个节点，使用 $toolkit:playwright-cli 检查 Web 端 Tab shimmer、状态卡与 Stop 入口，同时使用 $toolkit:agent-device 检查 iOS 首页列表与终端页状态及 Stop 入口。
+      - 确认四个节点下 Web 与 iOS 展示完全同步且与 Backend state?explain=1 在 STATE_PARITY_FIELDS 上一致，无卡死在 Running/Starting 或误显 Stop 的情况。
+
+  - id: TSE-011
+    name: Codex 原生 Multi-Agent 与 Subagent 并发期间父终端状态隔离与收口
+    required: true
+    description: >
+      验证在隔离 Dev Session 中真实 Codex 触发原生并行 Subagent 时，评测器先依据外部证据确认子 Agent 确实拉起
+      （未拉起显式记 inconclusive），且子 Agent 生命周期不劫持父 threadId、不提前把父终端打成 agent_idle，父轮次结束后清理残留 OSC 子记录。
+    preconditions:
+      - 已通过 $toolkit:runweave-dev-session 启动隔离 Dev Session，且本机真实 Codex CLI 支持原生子 Agent 委派。
+    steps:
+      - 执行活体场景 S7-codex-multi-agent-live：向真实 Codex 终端下发并行委派 2 个只读子 Agent 汇总结果的任务，核验外部子 Agent 启动证据并全程订阅 /ws/terminal-events 与检查 state?explain=1&trace=1。
+      - 确认外部证据证明子 Agent 确实拉起（未拉起时记 inconclusive 并触发受控重试），子 Agent 活动与结束期间父终端稳定维持 agent_running、threadId 锁定主线程且无误发 completion；全部汇总完成后父终端准确收敛为 agent_idle，无残留 OSC 子记录，Veto 违例为 0%。
+
+  - id: TSE-012
+    name: AGY 原生 Subagent 等待唤醒与同 Worktree 跨终端委派状态隔离
+    required: true
+    description: >
+      验证真实 AGY 在并行调用 Subagent 进入 fullyIdle=false 挂起等待期间父终端保持 agent_running 且不被子对话劫持
+      （先核验 .system_generated/subagents/ 落盘，未拉起记 inconclusive），以及同 Worktree 跨终端委派中父子终端状态与退出回收完全隔离。
+    preconditions:
+      - 已通过 $toolkit:runweave-dev-session 启动隔离 Dev Session，且本机真实 AGY CLI 与同 Worktree 终端委派能力可用。
+    steps:
+      - 执行活体场景 S8-agy-multi-agent-and-delegation-live：先在真实 AGY 终端运行并行 2 个只读子 Agent 的任务并核对 subagents/ 外部证据与 fullyIdle=false 至 fullyIdle=true 全过程，再通过同 Worktree 委派拉起子终端执行回传直至子终端回收退出。
+      - 确认 AGY 等待子 Agent 期间父终端不误变 agent_idle、conversationId 不被子 Agent 或 Swarm 覆盖、汇总完成后才收敛 agent_idle；同 Worktree 委派期间父子终端四接口与 WS 增量在 STATE_PARITY_FIELDS 上完全独立、子终端完成或退出不改写父终端状态，Veto 违例为 0%。

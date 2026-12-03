@@ -6,20 +6,24 @@ import {
 } from "./agent-hook-mobile-prompts";
 import { recordAgyHookContext, withAgyHookQueue } from "./agy-hook-lifecycle";
 import { recordClaudeHookContext, withClaudeHookQueue } from "./claude-hook-lifecycle";
-import { isAgyAgentContext, type AgyAgentContext } from "@runweave/shared/terminal/agy-agent";
-import { isClaudeAgentContext, type ClaudeAgentContext } from "@runweave/shared/terminal/claude-agent";
+import { isAgyAgentContext } from "@runweave/shared/terminal/agy-agent";
+import { isClaudeAgentContext } from "@runweave/shared/terminal/claude-agent";
 import { resolveHookPanel } from "./resolve-hook-panel";
 import { codexHookBelongsToPrimary } from "../runtime/codex-context";
-import { isPiAgentContext, isNewerPiContext, type PiAgentContext } from "@runweave/shared/terminal/pi-agent";
+import { readCodexRolloutSessionMeta } from "../runtime/codex-rollout-meta";
+import { isPiAgentContext, isNewerPiContext } from "@runweave/shared/terminal/pi-agent";
 import { isDeepStrictEqual } from "node:util";
+import type { TerminalState } from "@runweave/shared/terminal/state";
 import type {
-  AgentHookIgnoreReason,
-  AgentHookStateEvent,
-} from "@runweave/shared/terminal/events";
-import type {
-  TerminalAgentKind,
-  TerminalState,
-} from "@runweave/shared/terminal/state";
+  ProcessTerminalAgentHookContext,
+  ProcessTerminalAgentHookInput,
+  ProcessTerminalAgentHookResult,
+} from "./agent-hook-types";
+export type {
+  ProcessTerminalAgentHookContext,
+  ProcessTerminalAgentHookInput,
+  ProcessTerminalAgentHookResult,
+} from "./agent-hook-types";
 import { logger } from "../../logging/index";
 import {
   AI_COMPLETION_ACTIVE_COMMAND_GRACE_MS,
@@ -36,66 +40,13 @@ import {
 import { acknowledgeTerminalPrompt } from "../runtime/input-admission";
 import { persistNodeWrapperAgentIdentity } from "./node-wrapper-agent-identity";
 import { RUNWEAVE_TASK_RESULT_PREFIX } from "@runweave/shared/terminal/task";
+import type { TerminalStateTraceEnvSnapshot } from "@runweave/shared/terminal/events";
+import type { TerminalStateObservationPort } from "../state/observation-port";
+import { hashTraceIdentifier, recordAgentHookTraceResult, snapshotTraceProjectionForManager } from "../state/terminal-state-trace";
 
 const agentHookProcessorLogger = logger.child({
   component: "terminal-agent-hook",
 });
-
-export interface ProcessTerminalAgentHookInput {
-  agy?: AgyAgentContext;
-  claude?: ClaudeAgentContext;
-  pi?: PiAgentContext;
-  terminalSessionId: string;
-  operationId?: string | null;
-  agent: TerminalAgentKind;
-  hookEvent: AgentHookStateEvent;
-  toolUseId?: string | null;
-  toolName?: string | null;
-  query?: string | null;
-  activityEventId?: string;
-  threadId?: string | null;
-  panelId?: string | null;
-  tmuxPaneId?: string | null;
-  commandName?: string | null;
-}
-
-interface ProcessTerminalAgentHookContext {
-  currentThreadIdentityMatched?: boolean;
-  lifecycleObservation?: boolean;
-  codexNativeTurn?: { phase: "start" | "end"; turnId: string };
-}
-
-export type ProcessTerminalAgentHookResult =
-  | {
-      status: "not_found";
-      terminalSessionId: string;
-    }
-  | {
-      status: "exited";
-      terminalSessionId: string;
-      terminalState: TerminalState;
-    }
-  | {
-      status: "ignored";
-      terminalSessionId: string;
-      agent: TerminalAgentKind;
-      hookEvent: AgentHookStateEvent;
-      activeCommand: string | null;
-      terminalState: TerminalState;
-      panelId: string | null;
-      ignoreReason: AgentHookIgnoreReason;
-      /** Another transport accepted this exact Pi event; only Activity may replay it. */
-      activityReplayAllowed?: boolean;
-    }
-  | {
-      status: "recorded";
-      terminalSessionId: string;
-      agent: TerminalAgentKind;
-      hookEvent: AgentHookStateEvent;
-      terminalState: TerminalState;
-      panelId: string | null;
-      agyMidTurnInvocation?: boolean;
-    };
 
 export async function processTerminalAgentHook(
   ...args: Parameters<typeof processTerminalAgentHookUnlocked>
@@ -113,9 +64,33 @@ async function processTerminalAgentHookUnlocked(
   options: {
     terminalSessionManager: TerminalSessionManager;
     terminalStateService: TerminalStateService;
+    observationPort?: TerminalStateObservationPort;
   },
   input: ProcessTerminalAgentHookInput,
   context: ProcessTerminalAgentHookContext = {},
+): Promise<ProcessTerminalAgentHookResult> {
+  const nowMs = options.observationPort?.nowMs?.() ?? Date.now();
+  const previousProjection = snapshotTraceProjectionForManager(options.terminalSessionManager, input.terminalSessionId);
+  const traceEnv: TerminalStateTraceEnvSnapshot = {
+    nowMs,
+    ...(context.codexNativeTurn ? { codexRolloutMeta: { isSubagent: false, nativeTurnPhase: context.codexNativeTurn.phase, turnIdHash: hashTraceIdentifier(context.codexNativeTurn.turnId) } } : {}),
+  };
+  let reasonDetail: "subagent_filtered" | "agy_waiting_subagents" | "osc_child_cleared" | null = null;
+  const result = await processTerminalAgentHookCore(options, input, context, traceEnv, (d) => { reasonDetail = d; });
+  recordAgentHookTraceResult({ manager: options.terminalSessionManager, input, traceEnv, reasonDetail, previousProjection, result });
+  return result;
+}
+
+async function processTerminalAgentHookCore(
+  options: {
+    terminalSessionManager: TerminalSessionManager;
+    terminalStateService: TerminalStateService;
+    observationPort?: TerminalStateObservationPort;
+  },
+  input: ProcessTerminalAgentHookInput,
+  context: ProcessTerminalAgentHookContext = {},
+  traceEnv: TerminalStateTraceEnvSnapshot = { nowMs: Date.now() },
+  setReasonDetail?: (detail: "subagent_filtered" | "agy_waiting_subagents" | "osc_child_cleared" | null) => void,
 ): Promise<ProcessTerminalAgentHookResult> {
   let session = options.terminalSessionManager.getSession(
     input.terminalSessionId,
@@ -155,12 +130,11 @@ async function processTerminalAgentHookUnlocked(
     };
   }
 
-  const panelResolution = resolveHookPanel(
-    options.terminalSessionManager,
-    session.id,
-    input.panelId ?? null,
-    input.tmuxPaneId ?? null,
-  );
+  const panelResolution = resolveHookPanel(options.terminalSessionManager, session.id, input.panelId ?? null, input.tmuxPaneId ?? null);
+  traceEnv.paneLookup = {
+    resolvedPanelId: panelResolution.ok ? (panelResolution.panel?.id ?? null) : null,
+    runningPanelCount: options.terminalSessionManager.listPanels(session.id).filter((c) => c.status === "running").length,
+  };
   if (!panelResolution.ok) {
     return {
       status: "ignored",
@@ -177,6 +151,19 @@ async function processTerminalAgentHookUnlocked(
     };
   }
   const panel = panelResolution.panel;
+  if (input.agent === "codex") {
+    const codexThreadId = input.threadId?.trim() || null;
+    const rolloutMeta = input.subagentHint?.isSubagent
+      ? { isSubagent: true, parentThreadId: input.subagentHint.parentThreadId ?? null }
+      : options.observationPort?.readCodexRolloutMeta && codexThreadId
+        ? options.observationPort.readCodexRolloutMeta(codexThreadId)
+        : codexThreadId ? await readCodexRolloutSessionMeta(codexThreadId) : null;
+    if (rolloutMeta?.isSubagent) {
+      traceEnv.codexRolloutMeta = { ...traceEnv.codexRolloutMeta, isSubagent: true, parentThreadIdHash: hashTraceIdentifier(rolloutMeta.parentThreadId ?? null) };
+      setReasonDetail?.("subagent_filtered");
+      return { status: "ignored", terminalSessionId: session.id, agent: input.agent, hookEvent: input.hookEvent, activeCommand: panel?.activeCommand ?? session.activeCommand, terminalState: options.terminalStateService.getCurrent(session.id, session), panelId: panel?.id ?? null, ignoreReason: "codex_context_mismatch" };
+    }
+  }
   if (panel && input.agent === "codex" &&
       !(await codexHookBelongsToPrimary(panel, input.threadId, input.hookEvent === "SessionStart", session))) {
     return {
@@ -313,13 +300,16 @@ async function processTerminalAgentHookUnlocked(
     (recentAgentActivity.operationId === null
       ? !operationGenerationTracked
       : recentAgentActivity.operationId === input.operationId) &&
-    Date.now() - recentAgentActivity.clearedAt <=
+    (options.observationPort?.nowMs?.() ?? Date.now()) - recentAgentActivity.clearedAt <=
       AI_COMPLETION_ACTIVE_COMMAND_GRACE_MS;
   const currentTargetState =
     panel?.terminalState ??
     options.terminalStateService.getCurrent(session.id, session);
+  const activeRunningStopMatchesThread =
+    input.hookEvent === "Stop" && currentTargetState.state === "agent_running" && currentTargetState.agent === effectiveAgent &&
+    Boolean(hookThreadId && currentThreadOwner.threadId === hookThreadId && (currentThreadOwner.threadProvider ?? "codex") === effectiveAgent);
   const canFallbackToCurrentStateAgent =
-    input.hookEvent !== "Stop" && currentTargetState.agent === effectiveAgent;
+    (input.hookEvent !== "Stop" && currentTargetState.agent === effectiveAgent) || activeRunningStopMatchesThread;
 
   if (
     input.hookEvent !== "SessionStart" &&
@@ -356,8 +346,11 @@ async function processTerminalAgentHookUnlocked(
   let stateHookEvent = input.hookEvent;
   let agyAlreadyRunning = false;
   if (input.agent === "agy" && isAgyAgentContext(input.agy)) {
-    const result = await recordAgyHookContext(options.terminalSessionManager, session, panel ?? null, input.agy);
+    const result = await recordAgyHookContext(options.terminalSessionManager, session, panel ?? null, input.agy, options.observationPort);
+    traceEnv.agyHierarchy = { isSubagent: result.hierarchy.isSubagent, depth: result.hierarchy.depth, rootIdHash: hashTraceIdentifier(result.hierarchy.rootConversationId), source: result.hierarchy.source };
+    traceEnv.processGenerationValid = result.accepted;
     if (!result.accepted) {
+      if (result.subagentFiltered) setReasonDetail?.("subagent_filtered");
       return {
         status: "ignored", terminalSessionId: session.id, agent: input.agent,
         hookEvent: input.hookEvent, activeCommand: targetActiveCommand,
@@ -366,6 +359,7 @@ async function processTerminalAgentHookUnlocked(
       };
     }
     agyAlreadyRunning = result.alreadyRunning;
+    if (input.agy.event === "stop" && input.agy.fullyIdle === false) setReasonDetail?.("agy_waiting_subagents");
     if (panel) {
       const pending = panel.pendingAgyQuestion;
       if (input.hookEvent === "ToolRequested" && input.toolName === "ask_question") {
@@ -393,6 +387,7 @@ async function processTerminalAgentHookUnlocked(
   }
   if (input.agent === "claude" && isClaudeAgentContext(input.claude)) {
     const result = await recordClaudeHookContext(options.terminalSessionManager, session, panel ?? null, input.claude);
+    traceEnv.processGenerationValid = result.accepted;
     if (!result.accepted) {
       return { status: "ignored", terminalSessionId: session.id, agent: input.agent,
         hookEvent: input.hookEvent, activeCommand: targetActiveCommand,
@@ -484,6 +479,7 @@ async function processTerminalAgentHookUnlocked(
   }
 
   let terminalState: TerminalState;
+  const coordinator = options.terminalSessionManager.stateCoordinator;
   if (panel) {
     if (input.hookEvent === "SessionStart" && operationIdentityMatched) {
       // Bind the verified launch before a Node wrapper or synchronous hook is
@@ -499,60 +495,68 @@ async function processTerminalAgentHookUnlocked(
       effectiveAgent,
       stateHookEvent,
     );
-    await options.terminalSessionManager.updatePanelTerminalState(
-      panel.id,
-      panelTerminalState,
-      input.operationId,
-    );
+    let clearOsc = false;
     if (effectiveAgent === "codex") {
       if (input.hookEvent === "UserPromptSubmit") {
         delete panel.oscNativeTurnEndedAt;
         if (panel.oscProgramStatus && ["idle", "done", "error"].includes(panel.oscProgramStatus.state)) {
-          options.terminalSessionManager.setPanelProgramStatus(panel.id);
+          clearOsc = true;
         }
       } else if (verifiedCodexTurnEnd && panel.codexNativeTurn === activeCodexTurn) {
         delete panel.codexNativeTurn;
         if (panel.oscProgramStatus?.state === "working" || panel.oscProgramStatus?.state === "blocked") {
-          panel.oscNativeTurnEndedAt = Date.now();
+          clearOsc = true;
+          delete panel.oscNativeTurnEndedAt;
+          setReasonDetail?.("osc_child_cleared");
         }
       }
     }
-    terminalState = aggregatePanelTerminalState(
-      options.terminalSessionManager.listPanels(session.id),
-    );
-    options.terminalStateService.setAggregatedPanelAgentHookState(
-      session.id,
-      terminalState,
-      session.projectId,
-    );
-  } else {
-    terminalState = options.terminalStateService.handleAgentHook(
-      session.id,
-      effectiveAgent,
-      stateHookEvent,
-      {
-        projectId: session.projectId,
+    if (coordinator) {
+      terminalState = (await coordinator.setPanelTerminalState({
+        terminalSessionId: session.id,
+        panelId: panel.id,
+        terminalState: panelTerminalState,
         reason: "agent_hook",
-      },
-    );
-    if (effectiveAgent === "codex" && session.runtimeKind === "pty") {
+        operationId: input.operationId,
+        clearOsc,
+      })).sessionState;
+    } else {
+      terminalState = aggregatePanelTerminalState(
+        options.terminalSessionManager.listPanels(session.id),
+      );
+    }
+  } else {
+    const nextState = resolveAgentHookTerminalState(effectiveAgent, stateHookEvent);
+    const clearOsc = effectiveAgent === "codex" && session.runtimeKind === "pty" &&
+      input.hookEvent === "UserPromptSubmit" &&
+      Boolean(session.oscProgramStatus && ["idle", "done", "error"].includes(session.oscProgramStatus.state));
+    if (coordinator) {
+      terminalState = (await coordinator.setSessionTerminalState({
+        terminalSessionId: session.id,
+        terminalState: nextState,
+        reason: "agent_hook",
+        clearOsc,
+      })).sessionState;
+    } else {
+      terminalState = options.terminalStateService.handleAgentHook(
+        session.id,
+        effectiveAgent,
+        stateHookEvent,
+        { projectId: session.projectId, reason: "agent_hook" },
+      );
+    }
+    if (effectiveAgent === "codex" && session.runtimeKind === "pty" && verifiedCodexTurnEnd && session.codexNativeTurn === activeCodexTurn) {
       const status = session.oscProgramStatus;
-      if (input.hookEvent === "UserPromptSubmit") {
-        if (status?.state === "idle" || status?.state === "done" || status?.state === "error") {
-          options.terminalSessionManager.setSessionProgramStatus(session.id);
-        }
-      } else if (verifiedCodexTurnEnd && session.codexNativeTurn === activeCodexTurn) {
-        delete session.codexNativeTurn;
-        if (status?.state === "working" || status?.state === "blocked") {
-          const { terminalSessionManager, terminalStateService } = options;
-          const target = session;
-          setTimeout(() => {
-            if (terminalSessionManager.getSession(target.id)?.oscProgramStatus === status &&
-              terminalStateService.getCurrent(target.id, target).state === "agent_idle") {
-              terminalSessionManager.setSessionProgramStatus(target.id);
-            }
-          }, 750).unref();
-        }
+      delete session.codexNativeTurn;
+      if (status?.state === "working" || status?.state === "blocked") {
+        const { terminalSessionManager, terminalStateService } = options;
+        const target = session;
+        setTimeout(() => {
+          if (terminalSessionManager.getSession(target.id)?.oscProgramStatus === status &&
+            terminalStateService.getCurrent(target.id, target).state === "agent_idle") {
+            terminalSessionManager.stateCoordinator?.setSessionProgramStatus(target.id);
+          }
+        }, 750).unref();
       }
     }
   }

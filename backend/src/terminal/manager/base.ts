@@ -30,6 +30,8 @@ import {
 } from "../completion/source-gate";
 import { WorktreeProjectRegistry } from "../workspace-service/worktree-project-registry";
 import type { TerminalBellScanner } from "../runtime/bell-scanner";
+import type { TerminalStateCoordinator } from "../state/terminal-state-coordinator";
+import type { TerminalStateTraceRecorder } from "../state/terminal-state-trace";
 
 export interface TerminalSessionManagerObserver {
   onCompletionAcknowledged?: (session: TerminalSessionRecord) => void;
@@ -64,6 +66,8 @@ export type TerminalPanelMutationListener = (
 export abstract class TerminalManagerBase {
   mobileReplies?: TerminalMobileReplies;
   mobilePrompts?: TerminalMobilePrompts;
+  stateTraceRecorder?: TerminalStateTraceRecorder;
+  stateCoordinator?: TerminalStateCoordinator;
   readonly feishuNotifications: TerminalFeishuPolicy;
   protected readonly projects = new Map<string, TerminalProjectRecord>();
   protected readonly projectContexts = new WorktreeProjectRegistry();

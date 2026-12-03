@@ -9,6 +9,7 @@ import type {
   WorktreeGovernanceItem,
 } from "@runweave/shared/terminal/project-context";
 import type { TerminalSessionListItem } from "@runweave/shared/terminal/session";
+import { resolveSessionWorkingAndBlocked } from "@runweave/shared/terminal/state-projection";
 import type { TerminalState } from "@runweave/shared/terminal/state";
 import {
   makeSidebarSelectionKey,
@@ -76,44 +77,25 @@ export function resolveSessionActionState(
     session,
     panelWorkspaceBySessionId,
   );
-  if (programStatus?.state === "blocked") {
-    if (programStatus.kind === "permission") {
-      return { kind: "blocked", badgeLabel: "待确认", detailLabel: "待确认权限" };
-    }
-    if (programStatus.kind === "question") {
-      return { kind: "blocked", badgeLabel: "待回答", detailLabel: "待回答提问" };
-    }
-    if (programStatus.kind === "auth") {
-      return { kind: "blocked", badgeLabel: "需认证", detailLabel: "需认证授权" };
-    }
-    return { kind: "blocked", badgeLabel: "待确认", detailLabel: "等待人工接管" };
-  }
-  if (programStatus?.state === "error") {
-    return { kind: "error", badgeLabel: "出错", detailLabel: "执行异常" };
-  }
-
-  if (session.status !== "running") return null;
   const slot = attentionSlotsBySessionId?.[session.terminalSessionId];
-  if (!slot) return null;
-  // Live panel workspaces update immediately over WS; do not let a lagged OSC
-  // attention poll override a freshly cleared OSC program status.
-  if (
-    slot.source.evidence.startsWith("osc7501:") &&
-    panelWorkspaceBySessionId?.[session.terminalSessionId]
-  ) {
-    return null;
-  }
-  if (slot.state === "needs_action" || slot.state === "blocked") {
-    if (slot.actionKind === "permission") {
+  const view = resolveSessionWorkingAndBlocked(
+    session.status,
+    session.terminalState,
+    programStatus,
+    slot,
+    Boolean(panelWorkspaceBySessionId?.[session.terminalSessionId]),
+  );
+  if (view.blocked) {
+    if (view.blockedKind === "permission") {
       return { kind: "blocked", badgeLabel: "待确认", detailLabel: "待确认权限" };
     }
-    if (slot.actionKind === "question") {
+    if (view.blockedKind === "question") {
       return { kind: "blocked", badgeLabel: "待回答", detailLabel: "待回答提问" };
     }
-    if (slot.actionKind === "auth") {
+    if (view.blockedKind === "auth") {
       return { kind: "blocked", badgeLabel: "需认证", detailLabel: "需认证授权" };
     }
-    if (slot.actionKind === "pr_attention") {
+    if (view.blockedKind === "pr_attention") {
       return {
         kind: "blocked",
         badgeLabel: "PR 待处理",
@@ -122,7 +104,7 @@ export function resolveSessionActionState(
     }
     return { kind: "blocked", badgeLabel: "待确认", detailLabel: "等待人工接管" };
   }
-  if (slot.state === "failed") {
+  if (view.error) {
     return { kind: "error", badgeLabel: "出错", detailLabel: "执行异常" };
   }
   return null;
@@ -151,17 +133,13 @@ export function isSessionRunning(
     session,
     panelWorkspaceBySessionId,
   );
-  if (programStatus?.source === "osc") {
-    return (
-      programStatus.state === "working" || programStatus.state === "starting"
-    );
-  }
   const terminalState =
     terminalStateBySessionId[session.terminalSessionId] ?? session.terminalState;
-  return (
-    terminalState?.state === "agent_running" ||
-    terminalState?.state === "agent_starting"
-  );
+  return resolveSessionWorkingAndBlocked(
+    session.status,
+    terminalState,
+    programStatus,
+  ).working;
 }
 
 export function getNeedsActionLabel(

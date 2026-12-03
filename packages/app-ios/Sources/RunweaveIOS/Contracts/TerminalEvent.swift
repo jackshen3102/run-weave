@@ -15,6 +15,8 @@ struct TerminalEvent: Decodable {
   struct Payload: Decodable {
     let next: Change?
     let previous: Change?
+    let reason: String?
+    let sessionProjection: TerminalSessionStateProjection?
     let completionRevision: Int?
     let acknowledgedCompletionRevision: Int?
     let doneAt: String?

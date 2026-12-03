@@ -15,29 +15,52 @@ export function getCommandBasename(activeCommand: string | null): string | null 
   return normalized.split(/[\\/]/).filter(Boolean).at(-1) ?? normalized;
 }
 
-const NODE_WRAPPED_ACTIVE_COMMANDS = new Set([
+const SUPPORTED_AGENT_ACTIVE_COMMANDS = new Set([
   "agy",
   "claude",
   "codex",
-  "npm",
-  "npx",
-  "pnpm",
   "trae",
   "traecli",
   "traex",
   "pi",
+]);
+
+const NODE_WRAPPED_ACTIVE_COMMANDS = new Set([
+  ...SUPPORTED_AGENT_ACTIVE_COMMANDS,
+  "npm",
+  "npx",
+  "pnpm",
   "yarn",
 ]);
+
+const STAGED_LAUNCH_WRAPPER_COMMANDS = new Set([".", "source", "env"]);
+
+export function isWrapperActiveCommand(activeCommand: string | null): boolean {
+  const basename = getCommandBasename(activeCommand);
+  return Boolean(
+    basename &&
+      (basename === "node" || STAGED_LAUNCH_WRAPPER_COMMANDS.has(basename)),
+  );
+}
 
 export function shouldKeepNodeWrappedActiveCommand(
   existingActiveCommand: string | null,
   pane: Pick<TmuxPaneMetadata, "activeCommand" | "activeCommandSource">,
 ): boolean {
+  const existingBase = getCommandBasename(existingActiveCommand) ?? "";
+  const incomingBase = getCommandBasename(pane.activeCommand);
+  if (!existingBase || !incomingBase) {
+    return false;
+  }
+  if (
+    STAGED_LAUNCH_WRAPPER_COMMANDS.has(incomingBase) &&
+    SUPPORTED_AGENT_ACTIVE_COMMANDS.has(existingBase)
+  ) {
+    return true;
+  }
   return (
     pane.activeCommandSource === "pane_current_command" &&
-    getCommandBasename(pane.activeCommand) === "node" &&
-    NODE_WRAPPED_ACTIVE_COMMANDS.has(
-      getCommandBasename(existingActiveCommand) ?? "",
-    )
+    incomingBase === "node" &&
+    NODE_WRAPPED_ACTIVE_COMMANDS.has(existingBase)
   );
 }

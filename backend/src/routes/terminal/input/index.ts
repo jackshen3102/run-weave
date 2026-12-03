@@ -102,20 +102,20 @@ async function reconcileInterruptAgentState(params: {
 
   const terminalState = { state: "agent_idle", agent: params.agent } as const;
   if (params.panel) {
-    await params.terminalSessionManager.updatePanelTerminalState(
-      params.panel.id,
+    await params.terminalSessionManager.stateCoordinator?.setPanelTerminalState({
+      terminalSessionId: params.terminalSessionId,
+      panelId: params.panel.id,
       terminalState,
-    );
+      reason: "interrupt",
+      clearOsc: true,
+    });
   } else {
-    params.terminalStateService.handleAgentHook(
-      params.terminalSessionId,
-      params.agent,
-      "Stop",
-      {
-        projectId: params.projectId,
-        reason: "interrupt",
-      },
-    );
+    await params.terminalSessionManager.stateCoordinator?.setSessionTerminalState({
+      terminalSessionId: params.terminalSessionId,
+      terminalState,
+      reason: "interrupt",
+      clearOsc: true,
+    });
   }
   aiDiagnosticLog("terminal interrupt reconciled agent state", {
     terminalSessionId: params.terminalSessionId,

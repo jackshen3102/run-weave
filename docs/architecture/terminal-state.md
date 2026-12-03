@@ -7,7 +7,14 @@ Runweave 用后端维护的 `TerminalState` 表达终端里的 AI CLI 当前产�
 `TerminalState` 只包含 UI 和外部 agent 需要的最小事实：
 
 ```ts
-export type TerminalAgentKind = "codex" | "claude" | "trae" | "traex" | "pi" | "traecli" | "agy";
+export type TerminalAgentKind =
+  | "codex"
+  | "claude"
+  | "trae"
+  | "traex"
+  | "pi"
+  | "traecli"
+  | "agy";
 
 export type TerminalStateValue =
   | "shell_idle"
@@ -114,11 +121,28 @@ PTY 将 Codex 作为新终端的初始进程直接启动。Windows 使用 npm �
 
 已经发送原生启动命令但未确认结果时，Backend 保留新终端并在错误详情返回它的 ID；客户端刷新列表供用户检查。超时、断线或 App 进入后台均不自动重放分叉请求。用户在等待期间切换连接、项目或终端时，迟到结果不得抢占新的界面上下文。
 
-## 状态来源
+## 状态来源与唯一写协调器
+
+Backend 通过唯一状态协调器 [TerminalStateCoordinator](../../backend/src/terminal/state/terminal-state-coordinator.ts)
+收口全部面板与会话级 `TerminalState` 和 OSC 7501 写入入口；底层写入受限于
+[TerminalStateMutationPort](../../backend/src/terminal/state/mutation-port.ts)，并由
+`scripts/architecture/import-graph.mjs` 禁止 `bootstrap/` 与 `terminal/state/` 以外模块直接导入。
+
+Backend 与 Web 共用纯投影合同 [@runweave/shared/terminal/state-projection](../../packages/shared/src/terminal/runtime/state-projection.ts)，
+在可改变投影的 5 类 WS 事件（`terminal_state_changed`、`terminal_panel_created`、`terminal_panel_updated`、
+`terminal_panel_deleted`、`terminal_session_metadata_changed`）及会话退出事件中携带带单调递增 `revision` 的可选
+`sessionProjection`。Web 与原生 iOS（[TerminalStateProjection.swift](../../packages/app-ios/Sources/RunweaveIOS/Contracts/TerminalStateProjection.swift)）
+仅当 `incoming.revision > currentProjectionRevision` 时原子替换状态投影，丢弃断线 catchup 或乱序旧投影，并在对接旧 Backend 时保留 session 级兼容回退。
 
 Terminal 列表、状态 API、App Home 与 Attention 的 working 判断共用
-[有效状态投影](../../backend/src/terminal/application/terminal-state-projection.ts)：有 running Panel 时
-聚合 Panel 状态，否则读取 `TerminalStateService` 当前值，再回退持久 Session。投影只读，不回写存储。
+[有效状态投影](../../backend/src/terminal/application/terminal-state-projection.ts)：已退出会话恒为 `shell_idle`；
+有 running Panel 时按 `agent_running > agent_starting > agent_idle > shell_idle`、`focused` 优先再按 `panelId` 字典序稳定聚合；
+否则读取 `TerminalStateService` 当前值再回退持久 Session。App Home 不再用 `readCodexThreadSnapshot` 旁路覆写 `terminalState`/`displayStatus`，也不再仅凭 `session.activeCommand` 推断活跃 Agent；Staged Launch 包装命令（`.`、`source`、`env`）与 `node` 包装进程均不覆写已绑定受支持 Agent 的 `activeCommand`。
+
+对停留超过 15 秒且未收到 App Server `agent.lifecycle` 的 `agent_running` Codex 面板，Backend 侧
+[CodexRunningRolloutReconciler](../../backend/src/app-server/codex-running-rollout-reconciler.ts)
+周期读取同一 thread 原生 rollout 文件，仅在确认不早于本轮的 `task_complete` / `turn_aborted` 时写回 `agent_idle`（不以独立 RPC `idle` 猜测）。
+Codex 同进程子 Agent 在 Backend 通过 [codex-rollout-meta](../../backend/src/terminal/runtime/codex-rollout-meta.ts) 权威拦截并在 Hook Bridge 前置剪枝；AGY 层级解析覆盖 DB/FS/反向主面板核验与 Swarm worker 过滤；父轮次结束或用户中断同步清理残留子 Agent OSC 7501 记录。
 Companion 不单独维护运行状态；Completion 的来源是历史事件，不能用当前 Panel 的 Agent 身份替代。
 
 后端 `TerminalStateService` 的主状态来源只有两类：
@@ -196,7 +220,7 @@ GET /api/terminal/session/:terminalSessionId/state?explain=1
 }
 ```
 
-携带 `explain=1` 时额外返回只读诊断字段 `explain`（见 [terminal-state-explain](../../backend/src/terminal/application/terminal-state-explain.ts) 与共享合同 `@runweave/shared/terminal/events`）：包含 `sessionStatus`、`winningSource`（`session_exited | panel_aggregation | state_service | persisted_fallback`）、各面板脱敏信号 `panels[]`（`activeCommand` 命令名、`terminalState`、`agentLease`、`oscProgramStatus`、`pendingPermissionRequest`、`pendingQuestion`、`piWaitState`）以及 `attention`（`activeSlot` 与被更高优先级或新鲜度压制的 `suppressedCandidates`）。诊断投影无副作用，不暴露命令参数全文或用户对话正文。
+携带 `explain=1` 时额外返回只读诊断字段 `explain`（见 [terminal-state-explain](../../backend/src/terminal/application/terminal-state-explain.ts) 与共享合同 `@runweave/shared/terminal/events`）：包含 `sessionStatus`、`winningSource`（`session_exited | panel_aggregation | state_service | persisted_fallback`）、各面板脱敏信号 `panels[]`（`activeCommand` 命令名、`terminalState`、`agentLease`、`oscProgramStatus`、`pendingPermissionRequest`、`pendingQuestion`、`piWaitState`）以及 `attention`（`activeSlot` 与被更高优先级或新鲜度压制的 `suppressedCandidates`）。追加 `trace=1` 时额外返回脱敏三元组过程轨迹 `explain.trace[]`（`input`、`env`、`decision` 与前后 `sessionProjection`，每会话 100 条环形缓冲，按当前实例 `terminal-session-store.json` 同目录 30 秒防抖周期与退出原子落盘 `terminal-state-trace-snapshot.json`，`0600`、≤ 2 MiB，启动载入历史槽）。诊断投影无副作用，不暴露命令参数全文或用户对话正文。
 
 内部 hook 写入接口：
 

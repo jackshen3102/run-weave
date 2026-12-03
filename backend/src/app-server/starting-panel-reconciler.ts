@@ -11,6 +11,10 @@ import type {
 import type { AppServerClient } from "./client";
 import { toPanelListItem } from "../terminal/application/payloads";
 import { recordPanelEvent } from "../terminal/application/panel-metadata";
+import {
+  recordSessionStateTrace,
+  snapshotTraceProjectionForManager,
+} from "../terminal/state/terminal-state-trace";
 
 const INTERVAL_MS = 30_000;
 const MAX_PANELS_PER_ROUND = 8;
@@ -106,24 +110,26 @@ export class StartingPanelStateReconciler {
 
         // No await between the identity/version check and the panel update.
         // Do not replay hooks: that would also alter thread metadata and attention.
-        await manager.updatePanelTerminalState(panel.id, {
-          state: thread.status === "idle" ? "agent_idle" : "agent_running",
-          agent,
+        const previousProjection = snapshotTraceProjectionForManager(
+          manager,
+          session.id,
+        );
+        const targetState =
+          thread.status === "idle" ? "agent_idle" : "agent_running";
+        const coordinated = await manager.stateCoordinator?.setPanelTerminalState({
+          terminalSessionId: session.id,
+          panelId: panel.id,
+          terminalState: { state: targetState, agent },
+          reason: "agent_hook",
         });
         if (
           manager.getSession(session.id) !== session ||
           session.status !== "running"
         )
           continue;
-        const aggregate = aggregatePanelTerminalState(
-          manager.listPanels(session.id),
-        );
-        this.services.terminalStateService.setAggregatedPanelAgentHookState(
-          session.id,
-          aggregate,
-          session.projectId,
-        );
-        await manager.updateSessionTerminalState(session.id, aggregate);
+        const aggregate =
+          coordinated?.sessionState ??
+          aggregatePanelTerminalState(manager.listPanels(session.id));
         recordPanelEvent(
           manager,
           this.services.terminalEventService,
@@ -136,6 +142,22 @@ export class StartingPanelStateReconciler {
             ),
           },
         );
+        recordSessionStateTrace({
+          manager,
+          terminalSessionId: session.id,
+          input: {
+            kind: "lifecycle_control",
+            action: "starting_reconcile",
+            panelId: panel.id,
+            agent,
+            targetState,
+          },
+          env: { nowMs: Date.now() },
+          outcome: "applied",
+          previousProjection,
+          fallbackNextTerminalState: aggregate,
+          emittedEventKinds: ["terminal_state_changed", "terminal_panel_updated"],
+        });
         logger.info("terminal.panel-state.reconciled", {
           component: "terminal",
           message: "Reconciled starting panel from its current thread",

@@ -13,18 +13,19 @@ import { TerminalManagerSessionRuntime } from "./session-runtime";
 import type { TerminalReplySnapshot } from "../store/store";
 
 export class TerminalManagerPanelOperations extends TerminalManagerSessionRuntime {
-  setPanelProgramStatus(panelId: string, status?: Pick<TerminalProgramStatus, "state" | "kind">): void {
+  __mutatePanelProgramStatusInternal(panelId: string, status?: Pick<TerminalProgramStatus, "state" | "kind">): boolean {
     const panel = this.panels.get(panelId);
     const session = panel && this.getSession(panel.terminalSessionId);
-    if (!panel || !session || panel.status !== "running" || session.status !== "running") return;
+    if (!panel || !session || panel.status !== "running" || session.status !== "running") return false;
     const previous = panel.oscProgramStatus;
-    if (previous?.state === status?.state && previous?.kind === status?.kind) return;
+    if (previous?.state === status?.state && previous?.kind === status?.kind) return false;
     if (status) {
       panel.oscProgramStatus = { ...status, source: "osc", observedAt: new Date().toISOString() };
     } else {
       delete panel.oscProgramStatus;
     }
     this.observer.onPanelProgramStatusChanged?.(session, panel);
+    return true;
   }
 
   async updateLatestReply(
@@ -331,7 +332,7 @@ export class TerminalManagerPanelOperations extends TerminalManagerSessionRuntim
     return false;
   }
 
-  async updatePanelTerminalState(
+  async __mutatePanelTerminalStateInternal(
     panelId: string,
     terminalState: TerminalState,
     operationId?: string | null,

@@ -21,6 +21,7 @@ import type { TmuxService } from "../../terminal/tmux/service";
 import type { TerminalActivityDependencies } from "../../terminal/runtime/activity-events";
 import type { ActivityEventInput } from "@runweave/shared/activity";
 import crypto from "node:crypto";
+import { existsSync, unlinkSync } from "node:fs";
 import { processTerminalAgentHook } from "../../terminal/application/agent-hook-processor";
 import type { TerminalQuestionNotifications } from "../../terminal/questions/notifications";
 import type { TerminalQuestionsService } from "../../terminal/questions/service";
@@ -128,19 +129,27 @@ export function createTerminalStateRouter(options: {
     );
     const includeExplain =
       req.query.explain === "1" || req.query.explain === "true";
+    const includeTrace =
+      req.query.trace === "1" || req.query.trace === "true";
 
-    const payload: TerminalStateResponse = includeExplain
-      ? {
-          terminalState,
-          explain: buildTerminalStateExplain({
-            terminalSessionManager: options.terminalSessionManager,
-            terminalStateService: options.terminalStateService,
-            attentionService: options.attentionService,
-            terminalQuestionsService: options.terminalQuestionsService,
-            session,
-          }),
-        }
-      : { terminalState };
+    if (includeTrace && (req.query.flush === "1" || req.query.flush === "true")) {
+      await options.terminalSessionManager.stateTraceRecorder?.flush(true);
+    }
+
+    const payload: TerminalStateResponse =
+      includeExplain || includeTrace
+        ? {
+            terminalState,
+            explain: buildTerminalStateExplain({
+              terminalSessionManager: options.terminalSessionManager,
+              terminalStateService: options.terminalStateService,
+              attentionService: options.attentionService,
+              terminalQuestionsService: options.terminalQuestionsService,
+              session,
+              includeTrace,
+            }),
+          }
+        : { terminalState };
     res.json(payload);
   });
 
@@ -314,6 +323,41 @@ export function createInternalTerminalAgentHookRouter(options: {
         ...(experienceInjection ? { experienceInjection } : {}),
       } satisfies AgentHookStateResponse);
       return;
+    }
+
+    // Isolated Dev Session one-shot S5c Stop hook drop fault injection (zero production path).
+    const evalDropStopFile = process.env.RUNWEAVE_EVAL_DROP_NEXT_STOP_HOOK_FILE;
+    if (
+      parsed.data.hookEvent === "Stop" &&
+      process.env.RUNWEAVE_DEV_SESSION_ID &&
+      evalDropStopFile &&
+      existsSync(evalDropStopFile)
+    ) {
+      try {
+        unlinkSync(evalDropStopFile);
+        terminalStateLogger.info("terminal-state.hook.eval-dropped-stop", {
+          message: "Dropped single Stop hook for isolated Dev Session S5c evaluation",
+          terminalSessionId: parsed.data.terminalSessionId,
+          agent: parsed.data.agent,
+        });
+        const session = options.terminalSessionManager.getSession(
+          parsed.data.terminalSessionId,
+        );
+        res.status(202).json({
+          terminalState: session
+            ? resolveEffectiveTerminalState(
+                options.terminalSessionManager,
+                options.terminalStateService,
+                session,
+              )
+            : { state: "shell_idle", agent: null },
+          disposition: "ignored",
+          ignoreReason: "inactive_agent",
+        } satisfies AgentHookStateResponse);
+        return;
+      } catch {
+        // Already consumed concurrently; proceed normally.
+      }
     }
 
     const result = await processTerminalAgentHook(options, parsed.data);

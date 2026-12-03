@@ -19,6 +19,8 @@ export interface AgyConversationHierarchy {
   isSubagent: boolean;
   parentConversationId: string | null;
   rootConversationId: string;
+  depth?: number;
+  source?: "db" | "fs" | "reverse_panel" | "none";
 }
 
 function openReadonlySqlite(file: string): Database.Database | null {
@@ -110,7 +112,7 @@ function findFsParentConversationId(
       }
     }
     candidates.sort((a, b) => a.orderTime - b.orderTime);
-    for (const { msgPath } of candidates.slice(0, 50)) {
+    for (const { msgPath } of candidates.slice(0, 500)) {
       let parsed: unknown;
       try {
         parsed = JSON.parse(readFileSync(msgPath, "utf8"));
@@ -163,6 +165,8 @@ export function resolveAgyConversationHierarchy(
     isSubagent: false,
     parentConversationId: null,
     rootConversationId: normalized,
+    depth: 0,
+    source: "none",
   };
   if (!UUID_PATTERN.test(normalized)) return fallback;
 
@@ -184,10 +188,16 @@ export function resolveAgyConversationHierarchy(
     if (db) {
       try {
         summaryQuery = db.prepare(
-          "SELECT parent_conversation_id, nesting_depth FROM conversation_summaries WHERE conversation_id = ?",
+          "SELECT parent_conversation_id, nesting_depth, source, group_id FROM conversation_summaries WHERE conversation_id = ?",
         );
       } catch {
-        summaryQuery = null;
+        try {
+          summaryQuery = db.prepare(
+            "SELECT parent_conversation_id, nesting_depth FROM conversation_summaries WHERE conversation_id = ?",
+          );
+        } catch {
+          summaryQuery = null;
+        }
       }
       try {
         parentTableQuery = db.prepare(
@@ -200,13 +210,18 @@ export function resolveAgyConversationHierarchy(
     const lookupParent = (
       id: string,
       hintParentId?: string,
-    ): { parentId: string | null; isSubagent: boolean } => {
+    ): { parentId: string | null; isSubagent: boolean; source: "db" | "fs" | "reverse_panel" | "none" } => {
+      if (hintParentId && hasSubagentRegistration(brainDirectory, hintParentId, id)) {
+        return { parentId: hintParentId, isSubagent: true, source: "reverse_panel" };
+      }
       if (summaryQuery) {
         try {
           const row = summaryQuery.get(id) as
             | {
                 parent_conversation_id?: unknown;
                 nesting_depth?: unknown;
+                source?: unknown;
+                group_id?: unknown;
               }
             | undefined;
           if (row) {
@@ -220,12 +235,17 @@ export function resolveAgyConversationHierarchy(
                 : null;
             const depth =
               typeof row.nesting_depth === "number" ? row.nesting_depth : 0;
-            if (parentId || depth > 0) {
+            const rowSource =
+              typeof row.source === "string" ? row.source.trim().toLowerCase() : "";
+            const isSwarmWorker =
+              rowSource.includes("swarm") || rowSource.includes("subagent");
+            if (parentId || depth > 0 || isSwarmWorker) {
               return {
                 parentId:
                   parentId ??
                   findFsParentConversationId(brainDirectory, id, hintParentId),
                 isSubagent: true,
+                source: "db",
               };
             }
           }
@@ -241,7 +261,7 @@ export function resolveAgyConversationHierarchy(
           const rawParent =
             typeof row?.parent_id === "string" ? row.parent_id.trim() : "";
           if (rawParent && rawParent !== id && UUID_PATTERN.test(rawParent)) {
-            return { parentId: rawParent, isSubagent: true };
+            return { parentId: rawParent, isSubagent: true, source: "db" };
           }
         } catch {
           // Fall back to filesystem check.
@@ -252,7 +272,11 @@ export function resolveAgyConversationHierarchy(
         id,
         hintParentId,
       );
-      return { parentId: fsParent, isSubagent: Boolean(fsParent) };
+      return {
+        parentId: fsParent,
+        isSubagent: Boolean(fsParent),
+        source: fsParent ? "fs" : "none",
+      };
     };
 
     const first = lookupParent(normalized, normalizedCandidateParent);
@@ -275,6 +299,8 @@ export function resolveAgyConversationHierarchy(
       isSubagent: true,
       parentConversationId: first.parentId,
       rootConversationId: current,
+      depth: Math.max(1, steps),
+      source: first.source,
     };
   } finally {
     try {

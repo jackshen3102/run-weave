@@ -1,15 +1,12 @@
 import type { AppHomeOverviewResponse, AppHomeOverviewSession } from "@runweave/shared/terminal/session";
 import type { TerminalState } from "@runweave/shared/terminal/state";
+import { deriveDisplayStatus } from "@runweave/shared/terminal/state-projection";
 import { Router } from "express";
 import { z } from "zod";
 import { BranchUpdatesTargetChangedError, HomeBranchStatusService } from "../../terminal/git/home-branch-status";
 import path from "node:path";
 import { logger } from "../../logging/index";
 import type { TerminalSessionManager } from "../../terminal/manager/manager";
-import {
-  readCodexThreadSnapshot,
-  type CodexThreadStatusType,
-} from "../../terminal/runtime/codex-thread-snapshot";
 import {
   getTerminalSessionAgent,
   type TerminalStateService,
@@ -29,18 +26,57 @@ type DisplayStatusPayload = Pick<
   AppHomeOverviewSession,
   "displayStatus" | "displayStatusLabel" | "terminalState"
 >;
-type CodexThreadOverviewSnapshot = {
-  preview: string | null;
-  statusType: CodexThreadStatusType | null;
-};
 
 function resolveThreadIdentity(
+  terminalSessionManager: TerminalSessionManager,
   session: TerminalSession,
-): { provider: NonNullable<TerminalSession["threadProvider"]>; id: string } | null {
-  const activeAgent = getTerminalSessionAgent(session);
+  effectiveState: TerminalState,
+): {
+  provider: NonNullable<TerminalSession["threadProvider"]>;
+  id: string;
+  preview?: string;
+} | null {
+  const activeAgent = effectiveState.agent ?? getTerminalSessionAgent(session);
+  if (!activeAgent) {
+    return null;
+  }
+  const runningPanels = terminalSessionManager
+    .listPanels(session.id)
+    .filter((panel) => panel.status === "running");
+  const activePanelId =
+    terminalSessionManager.getPanelWorkspace(session.id)?.activePanelId ?? null;
+  const matchingPanels = runningPanels
+    .filter(
+      (panel) =>
+        (panel.terminalState?.agent ?? getTerminalSessionAgent(panel)) ===
+        activeAgent,
+    )
+    .sort((left, right) => {
+      const leftFocused = left.id === activePanelId ? 1 : 0;
+      const rightFocused = right.id === activePanelId ? 1 : 0;
+      if (leftFocused !== rightFocused) return rightFocused - leftFocused;
+      return left.id.localeCompare(right.id);
+    });
+  for (const panel of matchingPanels) {
+    if (panel.threadId) {
+      const provider = panel.threadProvider ?? "codex";
+      if (provider === activeAgent) {
+        return { provider, id: panel.threadId, preview: panel.preview };
+      }
+    }
+    if (panel.lastThreadId && panel.lastThreadProvider === activeAgent) {
+      return {
+        provider: panel.lastThreadProvider,
+        id: panel.lastThreadId,
+        preview: panel.preview,
+      };
+    }
+  }
   if (session.threadId) {
     const provider = session.threadProvider ?? "codex";
-    return provider === activeAgent ? { provider, id: session.threadId } : null;
+    return provider === activeAgent
+      ? { provider, id: session.threadId, preview: session.preview }
+      : null;
   }
   if (
     session.lastThreadId &&
@@ -50,6 +86,7 @@ function resolveThreadIdentity(
     return {
       provider: session.lastThreadProvider,
       id: session.lastThreadId,
+      preview: session.preview,
     };
   }
   return null;
@@ -62,233 +99,68 @@ function basename(value: string): string {
   return path.basename(normalized) || normalized || value;
 }
 
-function buildSessionTitle(session: TerminalSession): string {
+function buildSessionTitle(
+  session: TerminalSession,
+  effectiveState: TerminalState,
+): string {
   const alias = session.alias?.trim();
   if (alias) {
     return alias;
   }
 
-  const agent = getTerminalSessionAgent(session);
+  const agent = effectiveState.agent ?? getTerminalSessionAgent(session);
   const commandLabel =
     agent ?? session.activeCommand?.trim() ?? basename(session.command);
   const directoryLabel = basename(session.cwd);
   return directoryLabel ? `${commandLabel} · ${directoryLabel}` : commandLabel;
 }
 
-function resolveEffectivePreview(
-  session: TerminalSession,
-  codexThreadSnapshot?: CodexThreadOverviewSnapshot | null,
-): string | undefined {
-  if (codexThreadSnapshot) {
-    return codexThreadSnapshot.preview ?? undefined;
-  }
-
-  if (!resolveThreadIdentity(session)) {
-    return undefined;
-  }
-
-  return session.preview?.trim() || undefined;
-}
-
-function resolveEffectiveThreadId(
-  session: TerminalSession,
-): string | undefined {
-  return resolveThreadIdentity(session)?.id;
-}
-
 function buildDisplayStatus(
   session: TerminalSession,
   terminalState: TerminalState,
-  codexThreadSnapshot?: CodexThreadOverviewSnapshot | null,
 ): DisplayStatusPayload {
-  if (session.status === "exited") {
-    return {
-      displayStatus: "exited",
-      displayStatusLabel: "Exited",
-      terminalState,
-    };
-  }
-
-  const codexDisplayStatus = buildCodexDisplayStatus(
-    session,
-    codexThreadSnapshot,
-  );
-  if (codexDisplayStatus) {
-    return codexDisplayStatus;
-  }
-
-  if (terminalState.state === "agent_running") {
-    return {
-      displayStatus: "running",
-      displayStatusLabel: "Agent Running",
-      terminalState,
-    };
-  }
-
-  if (terminalState.state === "agent_starting") {
-    return {
-      displayStatus: "agent-starting",
-      displayStatusLabel: "Agent Starting",
-      terminalState,
-    };
-  }
-
-  if (terminalState.state === "agent_idle") {
-    return {
-      displayStatus: "agent-idle",
-      displayStatusLabel: "Agent Idle",
-      terminalState,
-    };
-  }
-
-  return { displayStatus: "idle", displayStatusLabel: "Idle", terminalState };
-}
-
-function buildCodexDisplayStatus(
-  session: TerminalSession,
-  codexThreadSnapshot?: CodexThreadOverviewSnapshot | null,
-): DisplayStatusPayload | null {
-  if (
-    !resolveThreadIdentity(session) ||
-    !codexThreadSnapshot?.statusType
-  ) {
-    return null;
-  }
-
-  if (codexThreadSnapshot.statusType === "notLoaded") {
-    return null;
-  }
-
-  if (codexThreadSnapshot.statusType === "systemError") {
-    appHomeLogger.warn("app.home-overview.codex-thread-status.system-error", {
-      message: "Codex thread reported systemError status",
-      terminalSessionId: session.id,
-      threadId: session.threadId ?? null,
-    });
-    return null;
-  }
-
-  const agent = resolveThreadIdentity(session)?.provider ?? "codex";
-  const terminalState: TerminalState =
-    codexThreadSnapshot.statusType === "active"
-      ? { state: "agent_running", agent }
-      : { state: "agent_idle", agent };
-
-  return terminalState.state === "agent_running"
-    ? {
-        displayStatus: "running",
-        displayStatusLabel: "Agent Running",
-        terminalState,
-      }
-    : {
-        displayStatus: "agent-idle",
-        displayStatusLabel: "Agent Idle",
-        terminalState,
-      };
-}
-
-async function readCodexThreadOverviewSnapshot(
-  session: TerminalSession,
-): Promise<CodexThreadOverviewSnapshot | null> {
-  if (
-    session.status === "exited" ||
-    resolveThreadIdentity(session)?.provider !== "codex"
-  ) {
-    return null;
-  }
-
-  try {
-    return await readCodexThreadSnapshot(resolveThreadIdentity(session)!.id);
-  } catch (error) {
-    appHomeLogger.warn("app.home-overview.codex-thread.read-failed", {
-      message: "Failed to read Codex thread while building app home overview",
-      terminalSessionId: session.id,
-      threadId: resolveThreadIdentity(session)?.id ?? null,
-      error,
-    });
-    return null;
-  }
-}
-
-async function readAgentThreadOverviewSnapshot(
-  session: TerminalSession,
-): Promise<CodexThreadOverviewSnapshot | null> {
-  const identity = resolveThreadIdentity(session);
-  if (!identity) {
-    return null;
-  }
-  if (identity.provider === "codex") {
-    return readCodexThreadOverviewSnapshot(session);
-  }
-  if (
-    session.status === "exited" ||
-    getTerminalSessionAgent(session) !== identity.provider
-  ) {
-    return null;
-  }
-  // Hook/runtime state already owns provider liveness. Reading Pi/Trae detail here
-  // would parse full histories on the critical path of every homepage request.
-  return null;
-}
-
-async function updateSessionPreviewFromCodexThread(
-  terminalSessionManager: TerminalSessionManager,
-  session: TerminalSession,
-  codexThreadSnapshot: CodexThreadOverviewSnapshot | null,
-): Promise<void> {
-  if (!codexThreadSnapshot) {
-    return;
-  }
-
-  const preview = codexThreadSnapshot.preview;
-  if ((session.preview ?? null) === preview) {
-    return;
-  }
-
-  try {
-    await terminalSessionManager.updateSessionPreview(session.id, preview);
-  } catch (error) {
-    appHomeLogger.warn("app.home-overview.codex-thread-preview.update-failed", {
-      message:
-        "Failed to update Codex thread preview while building app home overview",
-      terminalSessionId: session.id,
-      threadId: session.threadId ?? null,
-      error,
-    });
-  }
+  const effectiveState: TerminalState =
+    session.status === "exited"
+      ? { state: "shell_idle", agent: null }
+      : terminalState;
+  const display = deriveDisplayStatus(session.status, effectiveState);
+  return {
+    displayStatus: display.displayStatus,
+    displayStatusLabel: display.displayStatusLabel,
+    terminalState: effectiveState,
+  };
 }
 
 export async function buildAppHomeOverviewPayload(
   terminalSessionManager: TerminalSessionManager,
   terminalStateService: TerminalStateService,
 ): Promise<AppHomeOverviewResponse> {
-  const sessions = await Promise.all(
-    terminalSessionManager.listSessions().map(async (session) => {
-      const codexThreadSnapshot =
-        await readAgentThreadOverviewSnapshot(session);
-      await updateSessionPreviewFromCodexThread(
-        terminalSessionManager,
+  const sessions = terminalSessionManager.listSessions().map((session) => {
+    const conversation = homeConversation(terminalSessionManager, session);
+    const state = resolveEffectiveTerminalState(
+      terminalSessionManager,
+      terminalStateService,
+      session,
+    );
+    const identity = resolveThreadIdentity(
+      terminalSessionManager,
+      session,
+      state,
+    );
+    return {
+      ...toSessionListItem(
         session,
-        codexThreadSnapshot,
-      );
-
-      const conversation = homeConversation(terminalSessionManager, session);
-      const state = resolveEffectiveTerminalState(terminalSessionManager, terminalStateService, session);
-      return {
-        ...toSessionListItem(session, state, toPanelWorkspacePayload(terminalSessionManager, session.id)),
-        threadId: resolveEffectiveThreadId(session),
-        preview: resolveEffectivePreview(session, codexThreadSnapshot),
-        title: buildSessionTitle(session),
-        subtitle: conversation.subtitle,
-        conversationKey: conversation.key,
-        ...buildDisplayStatus(
-          session,
-          state,
-          codexThreadSnapshot,
-        ),
-      };
-    }),
-  );
+        state,
+        toPanelWorkspacePayload(terminalSessionManager, session.id),
+      ),
+      threadId: identity?.id,
+      preview: identity?.preview?.trim() || undefined,
+      title: buildSessionTitle(session, state),
+      subtitle: conversation.subtitle,
+      conversationKey: conversation.key,
+      ...buildDisplayStatus(session, state),
+    };
+  });
 
   return {
     projects: terminalSessionManager

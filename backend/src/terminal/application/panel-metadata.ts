@@ -225,6 +225,9 @@ export function resolveEffectivePanelActiveCommand(
   if (preparedAgent) {
     return preparedAgent;
   }
+  if (shouldKeepNodeWrappedActiveCommand(existingActiveCommand ?? null, pane)) {
+    return existingActiveCommand ?? null;
+  }
   if (
     pane.activeCommandSource === "runweave_command" &&
     isInteractiveShellActiveCommand(pane.paneCommand)
@@ -236,9 +239,6 @@ export function resolveEffectivePanelActiveCommand(
     isInteractiveShellActiveCommand(pane.activeCommand)
   ) {
     return null;
-  }
-  if (shouldKeepNodeWrappedActiveCommand(existingActiveCommand ?? null, pane)) {
-    return existingActiveCommand ?? null;
   }
   return pane.activeCommand;
 }
@@ -434,6 +434,16 @@ export function recordPanelEvent(
   if (!workspace) {
     return;
   }
+  const includeProjection =
+    kind === "terminal_panel_created" ||
+    kind === "terminal_panel_updated" ||
+    kind === "terminal_panel_deleted" ||
+    kind === "terminal_panel_focused";
+  const sessionProjection = includeProjection
+    ? terminalSessionManager.stateCoordinator?.getNextProjectionSnapshot(
+        session.id,
+      )
+    : undefined;
   terminalEventService?.record({
     kind,
     terminalSessionId: session.id,
@@ -442,6 +452,7 @@ export function recordPanelEvent(
       ...payload,
       terminalSessionId: session.id,
       workspace,
+      ...(sessionProjection ? { sessionProjection } : {}),
     } as never,
   });
 }

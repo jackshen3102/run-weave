@@ -24,11 +24,17 @@ export function resolveEffectiveTerminalState(
   terminalStateService: TerminalStateService | undefined,
   session: TerminalSession,
 ): TerminalState | undefined {
+  if (session.status === "exited") {
+    return { state: "shell_idle", agent: null };
+  }
   const runningPanels = terminalSessionManager
     .listPanels(session.id)
     .filter((panel) => panel.status === "running");
   if (runningPanels.length > 0) {
-    return aggregatePanelTerminalState(runningPanels);
+    const activePanelId =
+      terminalSessionManager.getPanelWorkspace(session.id)?.activePanelId ??
+      null;
+    return aggregatePanelTerminalState(runningPanels, activePanelId);
   }
   return (
     terminalStateService?.getCurrent(session.id, session) ??

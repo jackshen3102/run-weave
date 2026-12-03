@@ -2,12 +2,21 @@ import {
   AGENT_PROVIDER_MANIFEST_LIST,
   listAllAgentCommandNames,
 } from "@runweave/shared/agent-providers";
-import type { AgentHookStateEvent } from "@runweave/shared/terminal/events";
+import type {
+  AgentHookStateEvent,
+  TerminalSessionStateProjection,
+} from "@runweave/shared/terminal/events";
+import { aggregatePanelTerminalState as sharedAggregatePanelTerminalState } from "@runweave/shared/terminal/state-projection";
 import type { TerminalAgentKind, TerminalState, TerminalStateChangeReason } from "@runweave/shared/terminal/state";
 import { getExecutableCommandName } from "../completion/source-gate";
 import type { TerminalPanelRecord, TerminalSessionRecord } from "../manager/records";
 import type { TerminalEventService } from "./terminal-event-service";
 import type { TerminalStateStore } from "./terminal-state-store";
+import {
+  recordSessionStateTrace,
+  snapshotTraceProjectionForManager,
+  type TerminalStateTraceRecorder,
+} from "./terminal-state-trace";
 
 type TerminalStateSessionSnapshot = Pick<
   TerminalSessionRecord,
@@ -32,6 +41,8 @@ const AGENT_COMMANDS: Readonly<Record<string, ReadonlySet<string>>> =
 interface TerminalStatePublishContext {
   projectId: string | null;
   reason: TerminalStateChangeReason;
+  sessionProjection?: TerminalSessionStateProjection;
+  forceEmit?: boolean;
 }
 
 export class TerminalStateService {
@@ -209,6 +220,14 @@ export class TerminalStateService {
     return createAgentState(agent, "agent_starting");
   }
 
+  __commitStateFromCoordinator(
+    terminalSessionId: string,
+    next: TerminalState,
+    context?: TerminalStatePublishContext,
+  ): TerminalState {
+    return this.setAndPublish(terminalSessionId, next, context);
+  }
+
   private setAndPublish(
     terminalSessionId: string,
     next: TerminalState,
@@ -221,7 +240,7 @@ export class TerminalStateService {
     if (changed) {
       this.onStateChange?.(terminalSessionId, next);
     }
-    if (context && changed) {
+    if (context && (changed || context.forceEmit)) {
       this.eventService?.record({
         kind: "terminal_state_changed",
         terminalSessionId,
@@ -230,6 +249,9 @@ export class TerminalStateService {
           previous,
           next,
           reason: context.reason,
+          ...(context.sessionProjection
+            ? { sessionProjection: context.sessionProjection }
+            : {}),
         },
       });
     }
@@ -281,41 +303,18 @@ export function getAgentForCommand(
 }
 
 export function aggregatePanelTerminalState(
-  panels: TerminalStatePanelSnapshot[],
+  panels: Array<TerminalStatePanelSnapshot & { id?: string }>,
+  activePanelId?: string | null,
 ): TerminalState {
-  const runningPanels = panels.filter((panel) => panel.status === "running");
-  const agentPanels = runningPanels
-    .map((panel) => ({
-      agent: panel.terminalState?.agent ?? getAgentForCommand(panel.activeCommand),
-      state: panel.terminalState?.state,
-    }))
-    .filter(
-      (panel): panel is {
-        agent: TerminalAgentKind;
-        state: TerminalState["state"] | undefined;
-      } => Boolean(panel.agent),
-    );
-
-  const runningAgentPanel = agentPanels.find(
-    (panel) => panel.state === "agent_running",
+  return sharedAggregatePanelTerminalState(
+    panels.map((panel, index) => ({
+      panelId: panel.id ?? `panel-${index}`,
+      status: panel.status,
+      focused: Boolean(activePanelId && panel.id === activePanelId),
+      activeCommand: panel.activeCommand,
+      terminalState: panel.terminalState,
+    })),
   );
-  if (runningAgentPanel) {
-    return createAgentState(runningAgentPanel.agent, "agent_running");
-  }
-
-  const startingAgentPanel = agentPanels.find(
-    (panel) => panel.state === "agent_starting",
-  );
-  if (startingAgentPanel) {
-    return createAgentState(startingAgentPanel.agent, "agent_starting");
-  }
-
-  const idleAgentPanel = agentPanels[0];
-  if (idleAgentPanel) {
-    return createAgentState(idleAgentPanel.agent, "agent_idle");
-  }
-
-  return SHELL_IDLE;
 }
 
 export function resolveAgentHookTerminalState(
@@ -336,12 +335,15 @@ function createAgentState(
 }
 
 export interface UserInterruptPanelManager {
+  stateTraceRecorder?: TerminalStateTraceRecorder;
+  stateCoordinator?: {
+    applyUserInterrupt(params: {
+      terminalSessionId: string;
+      panelId?: string | null;
+    }): Promise<boolean>;
+  };
+  getSession?(terminalSessionId: string): TerminalSessionRecord | undefined;
   listPanels(terminalSessionId: string): TerminalPanelRecord[];
-  updatePanelTerminalState(
-    panelId: string,
-    terminalState: TerminalState,
-    operationId?: string | null,
-  ): Promise<TerminalPanelRecord | undefined>;
 }
 
 /**
@@ -363,36 +365,60 @@ export async function applyUserInterruptTerminalStateFallback(params: {
   if (!terminalStateService || session.status !== "running") {
     return false;
   }
-  if (panel) {
-    if (
-      panel.status !== "running" ||
-      panel.terminalState?.state !== "agent_running" ||
-      !panel.terminalState.agent
-    ) {
-      return false;
-    }
-    const nextPanelState = createAgentState(
-      panel.terminalState.agent,
-      "agent_idle",
-    );
-    await terminalSessionManager.updatePanelTerminalState(
-      panel.id,
-      nextPanelState,
-    );
-    const aggregated = aggregatePanelTerminalState(
-      terminalSessionManager.listPanels(session.id),
-    );
-    terminalStateService.setAggregatedPanelState(session.id, aggregated, {
-      projectId: session.projectId,
-      reason: "user_interrupt",
+  const previousProjection =
+    terminalSessionManager.getSession && terminalSessionManager.stateTraceRecorder
+      ? snapshotTraceProjectionForManager(
+          {
+            stateTraceRecorder: terminalSessionManager.stateTraceRecorder,
+            getSession: (id) => terminalSessionManager.getSession!(id),
+            listPanels: (id) => terminalSessionManager.listPanels(id),
+          },
+          session.id,
+        )
+      : undefined;
+  let applied = false;
+  let nextAgent: TerminalAgentKind | null = panel?.terminalState?.agent ?? null;
+  if (terminalSessionManager.stateCoordinator) {
+    applied = await terminalSessionManager.stateCoordinator.applyUserInterrupt({
+      terminalSessionId: session.id,
+      panelId: panel?.id ?? null,
     });
-    return true;
-  }
-  return (
-    terminalStateService.fallbackRunningToIdleOnUserInterrupt(
+  } else if (!panel) {
+    const fallbackResult = terminalStateService.fallbackRunningToIdleOnUserInterrupt(
       session.id,
       session,
       { projectId: session.projectId },
-    ) !== null
-  );
+    );
+    applied = fallbackResult !== null;
+    nextAgent = fallbackResult?.agent ?? null;
+  }
+  if (
+    applied &&
+    previousProjection &&
+    terminalSessionManager.getSession &&
+    terminalSessionManager.stateTraceRecorder
+  ) {
+    recordSessionStateTrace({
+      manager: {
+        stateTraceRecorder: terminalSessionManager.stateTraceRecorder,
+        getSession: (id) => terminalSessionManager.getSession!(id),
+        listPanels: (id) => terminalSessionManager.listPanels(id),
+      },
+      terminalSessionId: session.id,
+      input: {
+        kind: "lifecycle_control",
+        action: "user_interrupt",
+        panelId: panel?.id ?? null,
+        agent: nextAgent,
+        targetState: "agent_idle",
+      },
+      env: { nowMs: Date.now() },
+      outcome: "applied",
+      previousProjection,
+      emittedEventKinds: panel
+        ? ["terminal_state_changed", "terminal_panel_updated"]
+        : ["terminal_state_changed"],
+    });
+  }
+  return applied;
 }

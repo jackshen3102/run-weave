@@ -13,6 +13,7 @@ import { TerminalSessionManager } from "../../../backend/src/terminal/manager/ma
 import { PtyService } from "../../../backend/src/terminal/runtime/pty-service";
 import { TerminalRuntimeRegistry } from "../../../backend/src/terminal/runtime/registry";
 import { TerminalEventService } from "../../../backend/src/terminal/state/terminal-event-service";
+import { createTerminalStateCoordinator } from "../../../backend/src/terminal/state/terminal-state-coordinator";
 import { TerminalStateService } from "../../../backend/src/terminal/state/terminal-state-service";
 import { TerminalStateStore } from "../../../backend/src/terminal/state/terminal-state-store";
 import { LowDbTerminalSessionStore } from "../../../backend/src/terminal/store/lowdb-store";
@@ -48,6 +49,11 @@ export async function verifyQuickInputTerminal(
       void manager.updateSessionTerminalState(id, state);
     },
   );
+  manager.stateCoordinator = createTerminalStateCoordinator({
+    manager,
+    stateService: terminalStateService,
+    eventService: terminalEventService,
+  });
   const terminalOptions = {
     ptyService,
     runtimeRegistry,
@@ -222,9 +228,9 @@ export async function verifyQuickInputTerminal(
               await manager.upsertPanel(panel);
               await manager.updatePanelThreadId(panel.id, threadId, "codex", generation.operationId);
               if (nextVerdictMode !== "wait-for-takeover") {
-                await manager.updatePanelTerminalState(panel.id, { state: "agent_idle", agent: "codex" }, generation.operationId);
+                await manager.stateCoordinator?.setPanelTerminalState({ terminalSessionId: sessionId, panelId: panel.id, terminalState: { state: "agent_idle", agent: "codex" }, reason: "agent_hook", operationId: generation.operationId });
               } else {
-                await manager.updatePanelTerminalState(panel.id, { state: "agent_running", agent: "codex" }, generation.operationId);
+                await manager.stateCoordinator?.setPanelTerminalState({ terminalSessionId: sessionId, panelId: panel.id, terminalState: { state: "agent_running", agent: "codex" }, reason: "agent_hook", operationId: generation.operationId });
               }
               return;
             }
@@ -482,10 +488,22 @@ export async function verifyQuickInputTerminal(
       // Simulate Backend 2 startup with fresh TerminalSessionManager reading persisted sessions.json
       const manager2 = new TerminalSessionManager(sessionStore);
       await manager2.initialize();
+      const terminalStateService2 = new TerminalStateService(
+        new TerminalStateStore(),
+        terminalEventService,
+        (id, state) => {
+          void manager2.updateSessionTerminalState(id, state);
+        },
+      );
+      manager2.stateCoordinator = createTerminalStateCoordinator({
+        manager: manager2,
+        stateService: terminalStateService2,
+        eventService: terminalEventService,
+      });
       nextVerdictMode = "complete";
       const preserveProvider2 = new QuickInputTerminalScheduledTaskProvider(
         manager2,
-        terminalOptions,
+        { ...terminalOptions, terminalStateService: terminalStateService2 },
         path.join(root, "classification"),
         history,
         classifier,

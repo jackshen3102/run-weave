@@ -11,6 +11,8 @@ import type { TerminalCompletionEventPayload } from "./completion";
 import type { TerminalPanelListItem, TerminalPanelWorkspace } from "../panel";
 import type { TerminalProjectListItem } from "../project";
 import type {
+  ProgramStatusReport,
+  TerminalProgramStatus,
   TerminalProgramStatusKind,
   TerminalProgramStatusState,
 } from "./program-status";
@@ -19,12 +21,14 @@ import type {
   TerminalAgentKind,
   TerminalState,
   TerminalStateChangeReason,
+  TerminalStateValue,
 } from "./state";
 
 export interface TerminalStateChangedEventPayload {
   previous: TerminalState;
   next: TerminalState;
   reason: TerminalStateChangeReason;
+  sessionProjection?: TerminalSessionStateProjection;
 }
 
 export interface TerminalBellEventPayload {
@@ -39,6 +43,7 @@ export interface TerminalSessionMetadataSnapshot {
 export interface TerminalSessionMetadataChangedEventPayload {
   previous: TerminalSessionMetadataSnapshot;
   next: TerminalSessionMetadataSnapshot;
+  sessionProjection?: TerminalSessionStateProjection;
 }
 
 export interface TerminalSessionDoneChangedEventPayload {
@@ -80,17 +85,20 @@ export interface TerminalSessionDeletedEventPayload {
 export interface TerminalPanelCreatedEventPayload {
   panel: TerminalPanelListItem;
   workspace: TerminalPanelWorkspace;
+  sessionProjection?: TerminalSessionStateProjection;
 }
 
 export interface TerminalPanelUpdatedEventPayload {
   panel: TerminalPanelListItem;
   workspace: TerminalPanelWorkspace;
+  sessionProjection?: TerminalSessionStateProjection;
 }
 
 export interface TerminalPanelDeletedEventPayload {
   terminalSessionId: string;
   panelId: string;
   workspace: TerminalPanelWorkspace;
+  sessionProjection?: TerminalSessionStateProjection;
 }
 
 export interface TerminalPanelFocusedEventPayload {
@@ -100,6 +108,7 @@ export interface TerminalPanelFocusedEventPayload {
   role?: string | null;
   source: "ui" | "cli" | "api" | "tmux";
   workspace: TerminalPanelWorkspace;
+  sessionProjection?: TerminalSessionStateProjection;
 }
 
 export interface TerminalPanelInputSentEventPayload {
@@ -304,6 +313,138 @@ export interface TerminalAttentionSuppressedCandidateExplain {
   reason: string;
 }
 
+export type TerminalSessionDisplayStatus =
+  | "exited"
+  | "running"
+  | "agent-starting"
+  | "agent-idle"
+  | "idle";
+
+export type TerminalSessionDisplayStatusLabel =
+  | "Exited"
+  | "Agent Running"
+  | "Agent Starting"
+  | "Agent Idle"
+  | "Idle";
+
+export interface TerminalSessionStateProjection {
+  revision: number;
+  status: "running" | "exited";
+  terminalState: TerminalState;
+  programStatus?: TerminalProgramStatus;
+  displayStatus: TerminalSessionDisplayStatus;
+  displayStatusLabel: TerminalSessionDisplayStatusLabel;
+}
+
+export interface TerminalStateTraceEnvSnapshot {
+  nowMs: number;
+  agyHierarchy?: {
+    isSubagent: boolean;
+    depth: number;
+    rootIdHash: string | null;
+    source: "db" | "fs" | "reverse_panel" | "none";
+  };
+  codexRolloutMeta?: {
+    isSubagent: boolean;
+    parentThreadIdHash?: string | null;
+    nativeTurnPhase?: "start" | "end";
+    turnIdHash?: string | null;
+  };
+  paneLookup?: {
+    resolvedPanelId: string | null;
+    runningPanelCount: number;
+  };
+  processGenerationValid?: boolean;
+}
+
+export type TerminalStateTraceInput =
+  | {
+      kind: "agent_hook";
+      agent: TerminalAgentKind;
+      hookEvent: string;
+      panelId: string | null;
+      tmuxPaneId: string | null;
+      operationId: string | null;
+      commandName: string | null;
+      threadIdHash: string | null;
+      subagentHint?: {
+        isSubagent: boolean;
+        parentThreadIdHash?: string | null;
+      };
+      agyMeta?: {
+        instanceId: string;
+        startedAt: number;
+        observedAt: number;
+        event: string;
+        terminationReason?: string;
+        fullyIdle?: boolean;
+      };
+      claudeMeta?: {
+        instanceId: string;
+        startedAt: number;
+        observedAt: number;
+        event: string;
+        notificationType?: string;
+      };
+      piMeta?: {
+        instanceId: string;
+        sequence: number;
+        event: string;
+        outcome?: string;
+      };
+    }
+  | {
+      kind: "metadata_sync";
+      panelId: string | null;
+      activeCommandName: string | null;
+      activeCommandSource: "runweave_command" | "pane_current_command" | null;
+      paneCommandName: string | null;
+      agentPrepareCommandName: string | null;
+      agentPreparePending: boolean;
+    }
+  | {
+      kind: "osc_program_status";
+      panelId: string | null;
+      report: ProgramStatusReport;
+    }
+  | {
+      kind: "lifecycle_control";
+      action:
+        | "starting_reconcile"
+        | "rollout_compensation"
+        | "user_interrupt"
+        | "agent_prepare_start"
+        | "agent_prepare_fail"
+        | "tmux_cold_recovery"
+        | "session_exit"
+        | "panel_created"
+        | "panel_exited";
+      panelId: string | null;
+      agent?: TerminalAgentKind | null;
+      targetState?: TerminalStateValue;
+    };
+
+export interface TerminalStateTraceEntry {
+  seq: number;
+  at: string;
+  input: TerminalStateTraceInput;
+  env: TerminalStateTraceEnvSnapshot;
+  outcome: "applied" | "noop" | "ignored";
+  ignoreReason?: string | null;
+  reasonDetail?:
+    | "subagent_filtered"
+    | "agy_waiting_subagents"
+    | "osc_child_cleared"
+    | null;
+  previousProjection: TerminalSessionStateProjection;
+  nextProjection: TerminalSessionStateProjection;
+  emittedEventKinds: Array<
+    | "terminal_state_changed"
+    | "terminal_panel_updated"
+    | "terminal_session_metadata_changed"
+  >;
+}
+
 export interface TerminalStateExplain {
   sessionStatus: "running" | "exited";
   winningSource: TerminalStateWinningSource;
@@ -312,6 +453,7 @@ export interface TerminalStateExplain {
     activeSlot: AttentionSlot | null;
     suppressedCandidates: TerminalAttentionSuppressedCandidateExplain[];
   };
+  trace?: TerminalStateTraceEntry[];
 }
 
 export interface TerminalStateResponse {
