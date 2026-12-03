@@ -21,6 +21,7 @@ import {
 
 const BELL_MARKER_DURATION_MS = 2_000;
 const TERMINAL_LIST_REFRESH_DEBOUNCE_MS = 50;
+const TERMINAL_TASKS_REFRESH_DEBOUNCE_MS = 100;
 
 function hookProgramStatusFromTerminalState(
   terminalState: TerminalState,
@@ -139,15 +140,28 @@ export function useTerminalWorkspaceEvents({
     { wait: TERMINAL_LIST_REFRESH_DEBOUNCE_MS },
   );
 
+  const {
+    run: scheduleTerminalTasksRefresh,
+    cancel: cancelTerminalTasksRefresh,
+  } = useDebounceFn(
+    () => {
+      void queryClient.invalidateQueries({
+        queryKey: terminalQueryKeys.tasks(scope),
+      });
+    },
+    { wait: TERMINAL_TASKS_REFRESH_DEBOUNCE_MS },
+  );
+
   useEffect(
     () => () => {
       cancelTerminalListRefresh();
+      cancelTerminalTasksRefresh();
       for (const timerId of bellMarkerTimersRef.current.values()) {
         window.clearTimeout(timerId);
       }
       bellMarkerTimersRef.current.clear();
     },
-    [cancelTerminalListRefresh],
+    [cancelTerminalListRefresh, cancelTerminalTasksRefresh],
   );
 
   const applyTerminalEvents = useMemoizedFn(
@@ -363,7 +377,24 @@ export function useTerminalWorkspaceEvents({
         });
       }
 
-      if (events.some(isTerminalListInvalidationEvent)) {
+      if (
+        events.some(
+          (event) =>
+            event.kind === "terminal_task_changed" ||
+            event.kind === "terminal_session_deleted",
+        )
+      ) {
+        scheduleTerminalTasksRefresh();
+      }
+
+      if (
+        events.some(isTerminalListInvalidationEvent) ||
+        events.some(
+          (event) =>
+            event.kind === "terminal_task_changed" &&
+            event.payload.reason === "detached",
+        )
+      ) {
         const latestCreatedSession = getLatestCreatedSessionEvent(events);
         if (latestCreatedSession) {
           pendingCreatedSessionRef.current = latestCreatedSession;
@@ -471,6 +502,9 @@ export function useTerminalWorkspaceEvents({
   const resyncTerminalWorkspace = useMemoizedFn(() => {
     void loadSessions().catch(() => {
       // Query state keeps the refresh error visible; background work must not reject globally.
+    });
+    void queryClient.invalidateQueries({
+      queryKey: terminalQueryKeys.tasks(scope),
     });
   });
 

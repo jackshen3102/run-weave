@@ -2,6 +2,8 @@ import { ContextHandoffDialog } from "../session/context-handoff-dialog";
 import { CodeReviewLaunchDialog } from "../code-review/launch-dialog";
 import { useSideChat } from "../../../features/side-chat/use-side-chat";
 import { useAgentProfiles } from "../../../features/terminal/queries/agent-profiles";
+import { EMPTY_TERMINAL_TASKS, useTerminalSubtasksQuery } from "../../../features/terminal/queries/tasks";
+import { getSubtaskLaunchDisabledReason } from "../../../features/terminal/subtasks/tab-grouping";
 import { useStartCodeReview, useCodeReviewActionState, useCodeReviews } from "../../../features/terminal/queries/code-review";
 import { useTerminalBrowserTunnelBinding } from "../../../features/tunnels/terminal-binding";
 import { useTunnelStore } from "../../../features/tunnels/store";
@@ -223,6 +225,14 @@ export function TerminalWorkspaceHeader({
   const canStartCodeReview = Boolean(
     !loading && activeSession && !codeReviewAction?.pending && !reviewBusy,
   );
+  const subtasks = useTerminalSubtasksQuery(!isMobileMonitor).data ?? EMPTY_TERMINAL_TASKS;
+  const subtaskLaunchDisabledReason = getSubtaskLaunchDisabledReason(activeSession, subtasks);
+  const canDispatchSubtask = Boolean(!loading && activeSession && !subtaskLaunchDisabledReason);
+  const openSubtaskLaunch = useMemoizedFn(() => {
+    if (activeSessionId && !subtaskLaunchDisabledReason) {
+      useTerminalWorkspaceStore.getState().openSubtaskLaunch(activeSessionId);
+    }
+  });
   const openContextHandoff = useMemoizedFn(() => {
     if (activeSessionId) setHandoff(activeSessionId);
   });
@@ -232,8 +242,9 @@ export function TerminalWorkspaceHeader({
     activeProjectName: activeProject?.name ?? null,
     activeProjectPath: activeProject?.path ?? null,
     activeBranchName: activeContext?.branch ?? null,
-    activeSessionId, canStartCodeReview, reviewAgain,
+    activeSessionId, canStartCodeReview, reviewAgain, canDispatchSubtask,
     onStartCodeReview: handleSelectCodeReview,
+    onOpenSubtaskLaunch: openSubtaskLaunch,
     onOpenContextHandoff: openContextHandoff,
   });
   const previousProject = projectNavigationHistory[projectNavigationIndex - 1];
@@ -461,6 +472,7 @@ export function TerminalWorkspaceHeader({
             </Tooltip>
             <DropdownMenuContent align="end" className="min-w-40">
               <DropdownMenuItem disabled={loading || !activeSessionId} onSelect={() => setHandoff(activeSessionId)}>换 Agent / 交接…</DropdownMenuItem>
+              <DropdownMenuItem data-testid="menu-dispatch-subtask" disabled={!canDispatchSubtask} title={subtaskLaunchDisabledReason ?? "在同工作区派发自动回传子任务"} onSelect={openSubtaskLaunch}>派发子任务…</DropdownMenuItem>
               <DropdownMenuGroup>
                 <DropdownMenuItem data-testid="menu-start-code-review" disabled={loading || !activeSession || codeReviewAction?.pending || reviewBusy} onSelect={handleSelectCodeReview}>
                   {reviewAgain ? "重新 Review" : "代码 Review"}

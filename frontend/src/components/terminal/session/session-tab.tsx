@@ -16,9 +16,24 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import type { TerminalSessionListItem } from "@runweave/shared/terminal/session";
+import type { CloseTerminalSessionChildSummary } from "@runweave/shared/terminal/task";
 import { aggregateProgramStatus } from "@runweave/shared/terminal/program-status";
-import { CheckCircle2, Copy, FolderInput, GitFork, MessageCircle, PanelsTopLeft, Pencil, X } from "lucide-react";
-import { useTerminalProjectsQuery, EMPTY_TERMINAL_PROJECTS } from "../../../features/terminal/queries/workspace";
+import { CheckCircle2, Copy, CornerDownRight, FolderInput, GitBranch, GitFork, MessageCircle, PanelsTopLeft, Pencil, X } from "lucide-react";
+import {
+  EMPTY_TERMINAL_PROJECTS,
+  EMPTY_TERMINAL_SESSIONS,
+  useTerminalProjectsQuery,
+  useTerminalSessionsQuery,
+} from "../../../features/terminal/queries/workspace";
+import {
+  EMPTY_TERMINAL_TASKS,
+  useTerminalSubtasksQuery,
+} from "../../../features/terminal/queries/tasks";
+import type {
+  ParentSubtaskBadgeSummary,
+  SubtaskChildTabMeta,
+} from "../../../features/terminal/subtasks/tab-grouping";
+import { SubtaskTabBadgePopover } from "../subtasks/tab-badge-popover";
 import { useForkTerminalAgent } from "../../../features/terminal/use-fork-agent";
 import { formatTerminalSessionName } from "../../../features/terminal/state/session-name";
 import { programStatusLabels } from "../../../features/terminal/state/program-status";
@@ -49,11 +64,18 @@ import { Label } from "../../ui/label";
 
 import { TerminalTabStateCard } from "./session-tab-state-card";
 
+export interface TerminalSessionTabSubtaskContext {
+  badgeSummary?: ParentSubtaskBadgeSummary;
+  childMeta?: SubtaskChildTabMeta;
+  isDeliverToSourceChild: boolean;
+}
+
 export function TerminalSessionTab({
   session,
   isDragging,
   isMobileMonitor,
   panelCount,
+  subtask,
   onSelectSession,
   onRequestCloseSession,
   onRequestEditAlias,
@@ -65,6 +87,7 @@ export function TerminalSessionTab({
   isDragging: boolean;
   isMobileMonitor: boolean;
   panelCount: number;
+  subtask?: TerminalSessionTabSubtaskContext;
   onSelectSession: (terminalSessionId: string) => void;
   onRequestCloseSession: (terminalSessionId: string) => void;
   onRequestEditAlias: (session: TerminalSessionListItem) => void;
@@ -76,6 +99,9 @@ export function TerminalSessionTab({
   const agentProviders = useAgentProviders(apiBase, token, scope);
   const [handoff, setHandoff] = useState(false);
   const projects = useTerminalProjectsQuery().data ?? EMPTY_TERMINAL_PROJECTS;
+  const allSessions = useTerminalSessionsQuery().data ?? EMPTY_TERMINAL_SESSIONS;
+  const allSubtasks =
+    useTerminalSubtasksQuery(!isMobileMonitor).data ?? EMPTY_TERMINAL_TASKS;
   const moveTargets = projects.filter((project) => project.projectId !== session.projectId);
   const activeSessionId = useTerminalWorkspaceStore(
     (state) => state.activeSessionId,
@@ -145,7 +171,50 @@ export function TerminalSessionTab({
     activeCommand: session.activeCommand,
   });
   const displayName = sideChat.visible ? `旁聊 · ${originalDisplayName}` : originalDisplayName;
-  const [confirmClose, setConfirmClose] = useState(false);
+  const isReviewerSession =
+    session.source?.type === "terminal" &&
+    session.source.relation === "code-review";
+  const isDeliverToSourceChild = Boolean(subtask?.isDeliverToSourceChild);
+  const subtaskLaunchDisabledReason = isDeliverToSourceChild
+    ? "受控子任务终端内禁止再次派发二级子任务"
+    : isReviewerSession
+      ? "独立代码 Review 终端不支持派发子任务"
+      : session.status !== "running"
+        ? "仅运行中的终端可派发子任务"
+        : null;
+  const handleCloseButtonClick = useMemoizedFn(async () => {
+    await sideChat.model.discover();
+    const hasActiveSideChat = Boolean(
+      (sideChat.model.navigation.chatId &&
+        sideChat.state.snapshot?.sideChat.status !== "ended") ||
+        sideChat.model.state.capabilities?.activeSideChatId,
+    );
+    const liveSessionIds = new Set(allSessions.map((item) => item.terminalSessionId));
+    const liveChildren: CloseTerminalSessionChildSummary[] = allSubtasks
+      .filter(
+        (task) =>
+          task.deliverToSource === true &&
+          task.sourceTerminalSessionId === session.terminalSessionId &&
+          Boolean(task.terminalSessionId && liveSessionIds.has(task.terminalSessionId)),
+      )
+      .map((task) => ({
+        taskId: task.taskId,
+        terminalSessionId: task.terminalSessionId!,
+        control: task.control,
+        goal: task.goal,
+        phase: task.phase,
+      }));
+    if (!hasActiveSideChat && liveChildren.length === 0) {
+      onRequestCloseSession(session.terminalSessionId);
+      return;
+    }
+    useTerminalWorkspaceStore.getState().setSessionPendingClose({
+      terminalSessionId: session.terminalSessionId,
+      hasActiveSideChat,
+      children: liveChildren,
+      changeWarning: null,
+    });
+  });
   const isWorking =
     programStatus?.source === "osc"
       ? programStatus.state === "working"
@@ -193,8 +262,11 @@ export function TerminalSessionTab({
       onFocusCapture={openDetails}
       onBlurCapture={closeDetailsOnBlur}
       data-terminal-done={isDone ? "true" : undefined}
+      data-subtask-child={subtask?.childMeta ? "true" : undefined}
+      data-subtask-temp-active={subtask?.childMeta?.isTemporaryActive ? "true" : undefined}
       className={[
-        "relative flex h-full shrink-0 items-center gap-2 border-r border-slate-800 pl-2 pr-3 transition-opacity",
+        "relative flex h-full shrink-0 items-center gap-1.5 border-r border-slate-800 pl-2 pr-2.5 transition-opacity",
+        subtask?.childMeta ? "bg-slate-900/25 pl-2.5" : "",
         isDragging
           ? "bg-sky-500/20 text-slate-50 opacity-90"
           : isActive
@@ -226,6 +298,12 @@ export function TerminalSessionTab({
           onSelectSession(session.terminalSessionId);
         }}
       >
+        {subtask?.childMeta ? (
+          <CornerDownRight
+            aria-label="同工作区子任务终端"
+            className="size-3 shrink-0 text-sky-400/80"
+          />
+        ) : null}
         {isDone ? (
           <CheckCircle2
             aria-label="已标记完成"
@@ -265,7 +343,12 @@ export function TerminalSessionTab({
         />
         {sideChat.state.unread ? <span aria-label="旁聊有新回复" className="size-1.5 shrink-0 rounded-full bg-primary" /> : null}
       </button>
-      <Dialog open={confirmClose} onOpenChange={setConfirmClose}><DialogContent><DialogHeader><DialogTitle>关闭终端和旁聊？</DialogTitle><DialogDescription>关闭整个终端会同时结束关联的活跃旁聊。旁聊记录保留。</DialogDescription></DialogHeader><DialogFooter><Button variant="ghost" onClick={() => setConfirmClose(false)}>取消</Button><Button variant="destructive" onClick={() => { setConfirmClose(false); onRequestCloseSession(session.terminalSessionId); }}>关闭终端</Button></DialogFooter></DialogContent></Dialog>
+      {!isMobileMonitor && subtask?.badgeSummary ? (
+        <SubtaskTabBadgePopover
+          summary={subtask.badgeSummary}
+          onSelectSession={onSelectSession}
+        />
+      ) : null}
       {!isMobileMonitor ? (
         <button
           type="button"
@@ -276,10 +359,8 @@ export function TerminalSessionTab({
               : "text-slate-500 hover:text-slate-200",
           ].join(" ")}
           aria-label={`Close terminal ${displayName}`}
-          onClick={async () => {
-            await sideChat.model.discover();
-            if ((sideChat.model.navigation.chatId && sideChat.state.snapshot?.sideChat.status !== "ended") || sideChat.model.state.capabilities?.activeSideChatId) setConfirmClose(true);
-            else onRequestCloseSession(session.terminalSessionId);
+          onClick={() => {
+            void handleCloseButtonClick();
           }}
         >
           <X className="h-3 w-3" />
@@ -351,6 +432,21 @@ export function TerminalSessionTab({
             旁聊{sideChat.state.unread ? " · 新回复" : ""}
           </ContextMenuItem>
           <ContextMenuItem disabled={mutationLoading} onSelect={() => setHandoff(true)}>换 Agent / 交接…</ContextMenuItem>
+          <ContextMenuItem
+            className="gap-2"
+            data-testid="tab-context-dispatch-subtask"
+            disabled={mutationLoading || Boolean(subtaskLaunchDisabledReason)}
+            title={subtaskLaunchDisabledReason ?? "在当前同工作区下派发自动回传子任务"}
+            onSelect={() => {
+              if (subtaskLaunchDisabledReason) return;
+              useTerminalWorkspaceStore
+                .getState()
+                .openSubtaskLaunch(session.terminalSessionId);
+            }}
+          >
+            <GitBranch className="h-4 w-4" />
+            派发子任务…
+          </ContextMenuItem>
           {(session.tmuxSessionName || forkState?.agent === "codex") && <ContextMenuItem className="gap-2" disabled={!canFork || forking || mutationLoading}
             title={canFork ? undefined : "请等待当前 Codex 会话空闲后再 Fork"}
             onSelect={() => { void fork(); }}>

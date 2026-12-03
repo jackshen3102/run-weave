@@ -8,11 +8,14 @@ import { buildAgyProcessEnvironment } from "@runweave/config-node/agy";
 import type {
   ActiveSubtaskSummary,
   CreateTerminalTaskRequest,
+  ReviewTerminalTaskRequest,
   TaskDispatchSourceDelivery,
   TerminalTask,
+  TerminalTaskObservation,
   TerminalTaskProvider,
   TerminalTaskReplyLocator,
 } from "@runweave/shared/terminal/task";
+import { AgentProfileResolutionError, type AgentProfilesService } from "../../agent-profiles/service";
 import { resolveProviderBinary } from "../../evolution/providers/launch";
 import type { TerminalSessionCreationOptions } from "../application/create-session";
 import { resolveEffectiveTerminalState } from "../application/terminal-state-projection";
@@ -24,6 +27,7 @@ import {
 import { CodeReviewError } from "../code-review/store";
 import type { TerminalSessionManager } from "../manager/manager";
 import { resolveTerminalExecutable } from "../runtime/default-shell";
+import { resolveTmuxTarget } from "../runtime/launcher";
 import type { TerminalStateService } from "../state/terminal-state-service";
 import {
   bindSourceReply,
@@ -34,6 +38,67 @@ import {
 import { resolveExecutableFromPath } from "../tmux/internals";
 import { conflict, TerminalTaskError } from "./contracts";
 import type { TerminalTaskStore } from "./store";
+
+export async function resolveTaskExecutionSelection(
+  agentProfiles: AgentProfilesService | undefined,
+  input: {
+    profileId?: string | null;
+    provider?: TerminalTaskProvider | null;
+    model?: string | null;
+    reasoningEffort?: string | null;
+  },
+) {
+  if (
+    input.provider !== undefined &&
+    input.provider !== null &&
+    input.provider !== "codex" &&
+    input.provider !== "agy"
+  ) {
+    throw new TerminalTaskError(
+      400,
+      "invalid_provider",
+      `Unsupported task provider: ${String(input.provider)}`,
+    );
+  }
+  if (!agentProfiles) {
+    if (input.profileId) {
+      throw new TerminalTaskError(
+        400,
+        "profile_not_found",
+        `未找到指定的 Agent 预设：${input.profileId}`,
+      );
+    }
+    return {
+      provider: (input.provider ?? "codex") as TerminalTaskProvider,
+      profileId: null,
+      model: input.model?.trim() || null,
+      reasoningEffort: input.reasoningEffort?.trim() || null,
+    };
+  }
+  try {
+    return await agentProfiles.resolveExecutionSelection(input);
+  } catch (error) {
+    if (error instanceof AgentProfileResolutionError) {
+      throw new TerminalTaskError(error.status, error.code, error.message);
+    }
+    throw error;
+  }
+}
+
+export async function syncSubtaskDepthSessionEnv(
+  manager: TerminalSessionManager,
+  options: TerminalSessionCreationOptions,
+  sessionId: string,
+  deliverToSource: boolean,
+): Promise<void> {
+  const session = options.tmuxService ? manager.getSession(sessionId) : null;
+  if (!session || session.runtimeKind !== "tmux" || !options.tmuxService) return;
+  await options.tmuxService
+    .syncSessionEnvironment(resolveTmuxTarget(session, options.tmuxService), {
+      RUNWEAVE_SUBTASK_DEPTH: deliverToSource ? "1" : undefined,
+    })
+    .catch(() => undefined);
+}
 
 export function buildPtyLaunchEnvOverrides(
   ptyLaunch: { env?: NodeJS.ProcessEnv } | undefined,
@@ -434,4 +499,31 @@ export function prepareRoundSourceDelivery(input: {
       },
     };
   }
+}
+
+export function applyTaskReviewDecision(
+  task: TerminalTask,
+  observation: TerminalTaskObservation,
+  request: ReviewTerminalTaskRequest,
+): boolean {
+  const { expectedRevision: _expectedRevision, ...review } = request;
+  void _expectedRevision;
+  const dispatch = task.dispatches.find((item) => item.dispatchId === review.dispatchId);
+  if (
+    observation.availability !== "available" ||
+    observation.terminalState?.state !== "agent_idle" ||
+    !dispatch?.turnId ||
+    !dispatch.turnStatus ||
+    dispatch.turnStatus === "inProgress"
+  ) {
+    conflict("result_not_settled", "An idle Agent and matching native terminal turn are required before review");
+  }
+  if (
+    review.outcome === "accepted" &&
+    (dispatch.turnStatus !== "completed" || review.evidence.length === 0)
+  ) {
+    conflict("evidence_required", "Acceptance requires a completed turn and independently checked evidence references");
+  }
+  task.reviews.push({ ...review, createdAt: new Date().toISOString() });
+  return true;
 }

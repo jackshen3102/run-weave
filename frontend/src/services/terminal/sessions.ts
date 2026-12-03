@@ -205,6 +205,41 @@ export async function deleteTerminalSession(
   );
 }
 
+export async function closeTerminalSessionWithChildren(
+  apiBase: string,
+  token: string,
+  terminalSessionId: string,
+  payload: import("@runweave/shared/terminal/task").CloseTerminalSessionRequest,
+): Promise<import("@runweave/shared/terminal/task").CloseTerminalSessionResponse> {
+  const path = `/api/terminal/session/${encodeURIComponent(terminalSessionId)}/close`;
+  const response = await fetch(`${apiBase}${path}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    let body: Record<string, unknown> | undefined;
+    try {
+      const parsed = (await response.json()) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Ignore malformed JSON error bodies.
+    }
+    const message =
+      typeof body?.message === "string" && body.message.trim()
+        ? body.message
+        : `POST ${path} failed: ${response.status}`;
+    const code = typeof body?.code === "string" ? body.code : undefined;
+    throw new HttpError(response.status, message, body, code);
+  }
+  return (await response.json()) as import("@runweave/shared/terminal/task").CloseTerminalSessionResponse;
+}
+
 export async function reorderTerminalSessions(
   apiBase: string,
   token: string,

@@ -83,6 +83,7 @@ export interface SelectCrossProjectStatusGroupsInput {
   completionMarkers: Readonly<Record<string, number>>;
   terminalStateBySessionId: Readonly<Record<string, TerminalState>>;
   pendingRemovalKeys: ReadonlySet<string>;
+  activeSubtaskCountByParentId?: Readonly<Record<string, number>>;
 }
 
 function parseTimestampMs(value: string | null | undefined): number {
@@ -147,6 +148,7 @@ export function selectCrossProjectStatusGroups(
     completionMarkers,
     terminalStateBySessionId,
     pendingRemovalKeys,
+    activeSubtaskCountByParentId,
   } = input;
 
   const projectById = new Map<string, TerminalProjectListItem>(
@@ -281,13 +283,24 @@ export function selectCrossProjectStatusGroups(
 
     if (isDone) {
       const doneLabel = hasUnreadCompletion ? "已完成 · 未读" : "已完成";
+      const activeSubtaskCount =
+        activeSubtaskCountByParentId?.[session.terminalSessionId] ?? 0;
       doneCleanableItems.push({
         ...baseItem,
         group: "done_cleanable",
-        subtitle: [agent, doneLabel].filter(Boolean).join(" · "),
-        safeToClean: true,
-        canForceConfirm: false,
-        unsafeReason: null,
+        subtitle: [
+          agent,
+          doneLabel,
+          activeSubtaskCount > 0 ? `含 ${activeSubtaskCount} 个存活子任务` : null,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        safeToClean: activeSubtaskCount === 0,
+        canForceConfirm: activeSubtaskCount > 0,
+        unsafeReason:
+          activeSubtaskCount > 0
+            ? `名下有 ${activeSubtaskCount} 个存活子任务终端`
+            : null,
       });
     }
   }

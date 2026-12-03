@@ -1,13 +1,17 @@
 import { createHash } from "node:crypto";
 import type { AppServerThreadDetailTurn } from "@runweave/shared/app-server-events";
+import type { TerminalTaskChangedEventPayload } from "@runweave/shared/terminal/events";
 import type { TerminalSessionSource } from "@runweave/shared/terminal/session";
 import type {
-  ControlTerminalTaskRequest, CreateTerminalTaskRequest, InterruptTerminalTaskRequest,
+  CloseTerminalSessionChildSummary, CloseTerminalSessionRequest, CloseTerminalSessionResponse,
+  ControlTerminalTaskRequest, CreateTerminalTaskRequest,
+  DeliverTaskDispatchNowRequest, DeliverTaskDispatchNowResponse,
+  InterruptTerminalTaskRequest,
   ListTerminalTasksQuery, ReviewTerminalTaskRequest, SendTerminalTaskRequest,
-  StartTerminalTaskRequest, TaskDispatchSourceDelivery, TerminalTask,
+  StartTerminalTaskRequest, TaskDispatchReceiptDetail, TaskDispatchSourceDelivery, TerminalTask,
   TerminalTaskDispatch, TerminalTaskObservation, TerminalTaskProvider,
 } from "@runweave/shared/terminal/task";
-import { AgentProfileResolutionError, type AgentProfilesService } from "../../agent-profiles/service";
+import type { AgentProfilesService } from "../../agent-profiles/service";
 import { AppServerHistoryGateway } from "../../work-history/app-server-history-gateway";
 import { prepareTerminalAgent } from "../application/agent-preparation";
 import { resolveConversationTarget } from "../application/conversation";
@@ -17,17 +21,20 @@ import { sendInputToSession } from "../application/input-dispatcher";
 import { buildPaneTarget } from "../application/panel-common";
 import type { TerminalSessionManager } from "../manager/manager";
 import { beginSupervisorDelivery, observeTerminalInput, TerminalInputBusyError } from "../runtime/input-admission";
-import { resolveTmuxTarget } from "../runtime/launcher";
 import type { PtyRuntime } from "../runtime/pty-service";
 import type { BoundSourceReply } from "../source-reply";
 import { conflict, type TaskSourceDeliveryHook, TerminalTaskError } from "./contracts";
+import { executeCloseSourceSessionWithChildren, listLiveDeliverToSourceChildSnapshots } from "./parent-close";
 import { buildTaskDispatchMarker, writeTaskDispatchBrief } from "./receipt";
+import { readPersistedTaskReceipt } from "./receipt-reader";
 import { TerminalTaskStore } from "./store";
 import {
+  applyTaskReviewDecision,
   assertSubtaskConcurrencyQuota, bindParentReplyForTask, buildPtyLaunchEnvOverrides,
   hasActiveDeliverToSourceChildren, isDeliverToSourceChild, markTaskDispatchesManualOnly,
   matchesExistingTaskCreation, prepareRoundSourceDelivery,
-  resolveControlledSubtaskLaunchSpec, validateCreateSubtaskRequest,
+  resolveControlledSubtaskLaunchSpec, resolveTaskExecutionSelection,
+  syncSubtaskDepthSessionEnv, validateCreateSubtaskRequest,
 } from "./subtask-policy";
 import { readNativeTaskTurns, reconcileTaskDispatchesWithTurns } from "./turn-observation";
 
@@ -51,18 +58,9 @@ export class TerminalTaskService {
     private readonly agentProfiles?: AgentProfilesService,
   ) {}
 
-  attachSourceDelivery(sourceDelivery: TaskSourceDeliveryHook): void {
-    this.sourceDelivery = sourceDelivery;
-  }
-
-  async initialize(): Promise<void> {
-    await this.store.initialize();
-    for (const task of this.store.tasks.values()) this.watchInput(task);
-  }
-
-  private isSessionAlive(id: string | null | undefined): boolean {
-    return Boolean(id && this.manager.getSession(id));
-  }
+  attachSourceDelivery(sourceDelivery: TaskSourceDeliveryHook): void { this.sourceDelivery = sourceDelivery; }
+  async initialize(): Promise<void> { await this.store.initialize(); for (const task of this.store.tasks.values()) this.watchInput(task); }
+  private isSessionAlive(id: string | null | undefined): boolean { return Boolean(id && this.manager.getSession(id)); }
 
   private projectTask(task: TerminalTask): TerminalTask {
     const cloned = structuredClone(task);
@@ -70,6 +68,15 @@ export class TerminalTaskService {
     const recycleAt = this.sourceDelivery?.getProjectedIdleRecycleAt(task.taskId);
     if (recycleAt !== undefined) cloned.idleRecycleAt = recycleAt;
     return cloned;
+  }
+
+  getProjectedTask(id: string): TerminalTask | undefined { const t = this.store.tasks.get(id); return t ? this.projectTask(t) : undefined; }
+  emitTaskChanged(task: Pick<TerminalTask, "taskId" | "projectId" | "sourceTerminalSessionId" | "terminalSessionId" | "deliverToSource">, reason: TerminalTaskChangedEventPayload["reason"]): void {
+    if (task.deliverToSource !== true && reason !== "detached" && reason !== "deleted") return;
+    this.options.terminalEventService?.record({
+      kind: "terminal_task_changed", terminalSessionId: task.terminalSessionId ?? null, projectId: task.projectId ?? null,
+      payload: { taskId: task.taskId, sourceTerminalSessionId: task.sourceTerminalSessionId ?? null, terminalSessionId: task.terminalSessionId ?? null, reason },
+    });
   }
 
   list(query?: ListTerminalTasksQuery): TerminalTask[] {
@@ -80,34 +87,59 @@ export class TerminalTaskService {
       .map((t) => this.projectTask(t));
   }
 
-  isDeliverToSourceChildTerminal(terminalSessionId: string): boolean {
-    return isDeliverToSourceChild(this.store, terminalSessionId);
-  }
-
-  hasActiveDeliverToSourceChildTasks(sourceTerminalSessionId: string): boolean {
-    return hasActiveDeliverToSourceChildren(this.store, this.manager, this.options.terminalStateService, sourceTerminalSessionId);
-  }
-
+  isDeliverToSourceChildTerminal(terminalSessionId: string): boolean { return isDeliverToSourceChild(this.store, terminalSessionId); }
+  hasActiveDeliverToSourceChildTasks(sourceTerminalSessionId: string): boolean { return hasActiveDeliverToSourceChildren(this.store, this.manager, this.options.terminalStateService, sourceTerminalSessionId); }
   hasHumanControlHandoff(terminalId: string): boolean {
     return [...this.store.tasks.values()].some((task) => task.terminalSessionId === terminalId &&
       task.control === "human" && task.controlReason !== "terminal_input");
   }
+  unwatchTaskSession(taskId: string): void { this.observers.get(taskId)?.(); this.observers.delete(taskId); this.ptyTargets.delete(taskId); }
 
-  unwatchTaskSession(taskId: string): void {
-    this.observers.get(taskId)?.();
-    this.observers.delete(taskId);
-    this.ptyTargets.delete(taskId);
-  }
-
-  mutateTask<T>(id: string, mutator: (task: TerminalTask) => Promise<{ changed: boolean; result: T }> | { changed: boolean; result: T }): Promise<T | undefined> {
+  mutateTask<T>(id: string, mutator: (task: TerminalTask) => Promise<{ changed: boolean; result: T }> | { changed: boolean; result: T }, emitReason: TerminalTaskChangedEventPayload["reason"] = "updated"): Promise<T | undefined> {
     if (this.closing) return Promise.resolve(undefined);
     return this.exclusive(id, async () => {
       const task = this.store.tasks.get(id);
       if (!task) return undefined;
+      const wasDeliver = task.deliverToSource === true;
       const outcome = await mutator(task);
-      if (outcome.changed) await this.touch(task);
+      if (outcome.changed) await this.touch(task, wasDeliver || task.deliverToSource === true ? emitReason : undefined);
       return outcome.result;
     });
+  }
+
+  async getDispatchReceiptDetail(taskId: string, dispatchId: string): Promise<TaskDispatchReceiptDetail> {
+    const task = this.get(taskId);
+    const dispatch = task.dispatches.find((item) => item.dispatchId === dispatchId);
+    if (!dispatch) throw new TerminalTaskError(404, "dispatch_not_found", "Task dispatch not found");
+    return readPersistedTaskReceipt(this.store.directory, task, dispatch);
+  }
+
+  deliverDispatchNow(taskId: string, dispatchId: string, request: DeliverTaskDispatchNowRequest): Promise<DeliverTaskDispatchNowResponse> {
+    if (!this.sourceDelivery) throw new TerminalTaskError(503, "service_closed", "Task source delivery service unavailable");
+    return this.sourceDelivery.deliverDispatchNow(taskId, dispatchId, request);
+  }
+
+  listLiveDeliverToSourceChildSnapshots(parentSessionId: string): CloseTerminalSessionChildSummary[] {
+    return listLiveDeliverToSourceChildSnapshots(this.store, this.manager, parentSessionId);
+  }
+
+  async mutateTaskImmediate<T>(id: string, mutator: (task: TerminalTask) => Promise<{ changed: boolean; result: T }> | { changed: boolean; result: T }, emitReason: TerminalTaskChangedEventPayload["reason"] = "updated"): Promise<T | undefined> {
+    if (this.closing) return undefined;
+    const task = this.store.tasks.get(id);
+    if (!task) return undefined;
+    const wasDeliver = task.deliverToSource === true;
+    const outcome = await mutator(task);
+    if (outcome.changed) await this.touch(task, wasDeliver || task.deliverToSource === true ? emitReason : undefined);
+    return outcome.result;
+  }
+
+  closeSourceSessionWithChildren(parentSessionId: string, request: CloseTerminalSessionRequest): Promise<CloseTerminalSessionResponse | null> {
+    if (!this.manager.getSession(parentSessionId)) return Promise.resolve(null);
+    return this.exclusiveSourceCreate(parentSessionId, () => executeCloseSourceSessionWithChildren({
+      store: this.store, manager: this.manager, options: this.options, sourceDelivery: this.sourceDelivery,
+      unwatchTaskSession: (taskId) => this.unwatchTaskSession(taskId),
+      mutateTask: (id, mutator, emitReason) => this.mutateTaskImmediate(id, mutator, emitReason),
+    }, parentSessionId, request));
   }
 
   private get(id: string): TerminalTask {
@@ -116,10 +148,11 @@ export class TerminalTaskService {
     return task;
   }
 
-  private touch(task: TerminalTask): Promise<void> {
+  private async touch(task: TerminalTask, emitReason?: TerminalTaskChangedEventPayload["reason"]): Promise<void> {
     task.revision += 1;
     task.updatedAt = new Date().toISOString();
-    return this.store.save();
+    await this.store.save();
+    if (emitReason) this.emitTaskChanged(task, emitReason);
   }
 
   private exclusive<T>(id: string, action: () => Promise<T>): Promise<T> {
@@ -149,6 +182,7 @@ export class TerminalTaskService {
         task.idleRecycleAt = null;
         markTaskDispatchesManualOnly(task, "child_human_control");
         this.sourceDelivery?.onChildHumanControl(task.taskId);
+        this.emitTaskChanged(task, "delivery_changed");
       }
       try { void this.touch(task).catch(() => undefined); } catch { /* Human input stays available if storage failed. */ }
     }));
@@ -193,30 +227,6 @@ export class TerminalTaskService {
   private bootstrap(task: TerminalTask): string { return `RW_TASK_READY_${digest(task.taskId).slice(0, 20)}`; }
   private bootstrapPrompt(task: TerminalTask): string { return `初始化任务终端。只回复 ${this.bootstrap(task)}，不要执行其他工作。`; }
 
-  private async resolveTaskSelection(input: {
-    profileId?: string | null; provider?: TerminalTaskProvider | null; model?: string | null; reasoningEffort?: string | null;
-  }) {
-    if (input.provider !== undefined && input.provider !== null && input.provider !== "codex" && input.provider !== "agy") {
-      throw new TerminalTaskError(400, "invalid_provider", `Unsupported task provider: ${String(input.provider)}`);
-    }
-    if (!this.agentProfiles) {
-      if (input.profileId) throw new TerminalTaskError(400, "profile_not_found", `未找到指定的 Agent 预设：${input.profileId}`);
-      return { provider: (input.provider ?? "codex") as TerminalTaskProvider, profileId: null, model: input.model?.trim() || null, reasoningEffort: input.reasoningEffort?.trim() || null };
-    }
-    try { return await this.agentProfiles.resolveExecutionSelection(input); }
-    catch (error) {
-      if (error instanceof AgentProfileResolutionError) throw new TerminalTaskError(error.status, error.code, error.message);
-      throw error;
-    }
-  }
-
-  private async syncSubtaskDepthEnv(sessionId: string, deliverToSource: boolean): Promise<void> {
-    const session = this.options.tmuxService ? this.manager.getSession(sessionId) : null;
-    if (!session || session.runtimeKind !== "tmux" || !this.options.tmuxService) return;
-    await this.options.tmuxService.syncSessionEnvironment(resolveTmuxTarget(session, this.options.tmuxService),
-      { RUNWEAVE_SUBTASK_DEPTH: deliverToSource ? "1" : undefined }).catch(() => undefined);
-  }
-
   create(request: CreateTerminalTaskRequest, ptyLaunch?: { command: string; args: string[]; env?: NodeJS.ProcessEnv }, sessionSource?: TerminalSessionSource): Promise<TerminalTask> {
     const deliverToSource = request.deliverToSource === true;
     const sourceTerminalSessionId = request.sourceTerminalSessionId?.trim() || undefined;
@@ -227,7 +237,7 @@ export class TerminalTaskService {
       if (sourceTerminalSessionId && this.isDeliverToSourceChildTerminal(sourceTerminalSessionId)) {
         throw new TerminalTaskError(403, "subtask_nested_forbidden", "同工作区自动回传子终端禁止再次创建二级子任务；请将结果回传父终端统一编排");
       }
-      const selection = await this.resolveTaskSelection({ profileId: request.profileId, provider: request.provider, model: request.model, reasoningEffort: request.reasoningEffort });
+      const selection = await resolveTaskExecutionSelection(this.agentProfiles, { profileId: request.profileId, provider: request.provider, model: request.model, reasoningEffort: request.reasoningEffort });
       const existing = this.store.tasks.get(request.taskId);
       if (existing) {
         if (!matchesExistingTaskCreation(existing, normalized, selection)) conflict("task_conflict", "Task key already exists with different creation arguments");
@@ -265,7 +275,7 @@ export class TerminalTaskService {
           ...this.options, launchEnv: buildPtyLaunchEnvOverrides(ptyLaunch, selection.provider, deliverToSource),
           strictDefaultPanel: true, onSessionCreated: async (id) => { task.terminalSessionId = id; await this.touch(task); },
         }, source);
-        await this.syncSubtaskDepthEnv(session.id, deliverToSource);
+        await syncSubtaskDepthSessionEnv(this.manager, this.options, session.id, deliverToSource);
         if (ptyLaunch) {
           const runtime = this.options.runtimeRegistry?.getSessionRuntime(session.id);
           if (runtime) { this.ptyTargets.set(task.taskId, runtime); runtime.onExit(() => this.ptyTargets.delete(task.taskId)); }
@@ -296,7 +306,7 @@ export class TerminalTaskService {
         });
         if (sourceDelivery.state === "not_ready") this.sourceDelivery?.registerDispatchBinding(task.taskId, request.initialDispatch.dispatchId, boundReply);
       }
-      await this.touch(task);
+      await this.touch(task, deliverToSource ? "created" : undefined);
       if (deliverToSource) this.sourceDelivery?.notifyTaskUpdated(task.taskId);
       return this.projectTask(task);
     });
@@ -313,10 +323,10 @@ export class TerminalTaskService {
       if (!panel || panel.terminalState?.state !== "shell_idle") conflict("agent_not_idle", "Task terminal is no longer an idle shell");
       const provider = this.taskProvider(task);
       if (task.profileId || task.model || task.reasoningEffort) {
-        await this.resolveTaskSelection({ profileId: task.profileId ?? undefined, provider, model: task.model ?? undefined, reasoningEffort: task.reasoningEffort ?? undefined });
+        await resolveTaskExecutionSelection(this.agentProfiles, { profileId: task.profileId ?? undefined, provider, model: task.model ?? undefined, reasoningEffort: task.reasoningEffort ?? undefined });
       }
       const launchSpec = internal ?? (!request.commandLine?.trim() ? await resolveControlledSubtaskLaunchSpec(task, provider) : undefined);
-      await this.syncSubtaskDepthEnv(session.id, task.deliverToSource === true);
+      await syncSubtaskDepthSessionEnv(this.manager, this.options, session.id, task.deliverToSource === true);
       const release = beginSupervisorDelivery(session);
       try {
         task.phase = "starting"; await this.touch(task);
@@ -325,9 +335,11 @@ export class TerminalTaskService {
           ...(request.commandLine ? { commandLine: request.commandLine } : {}),
         }, { supervisorInput: true, stageResumeCommand: process.platform !== "win32", validateSupervisorTarget: () => this.assertControl(task) });
         task.launchOperationId = prepared.operationId;
-        await this.touch(task);
+        await this.touch(task, "updated");
       } catch (error) {
-        task.error = String(error); await this.touch(task);
+        if (task.control === "supervisor" && this.isSessionAlive(task.terminalSessionId)) {
+          task.error = String(error); await this.touch(task, "updated");
+        }
       } finally { await release(); }
       return this.projectTask(task);
     });
@@ -361,10 +373,10 @@ export class TerminalTaskService {
             const current = this.target(task);
             if ((current.panel ?? current.session).terminalState?.state !== "agent_idle") conflict("agent_busy", "Agent changed before input");
           } }, session, wireText, "prompt_paste", dispatch.dispatchId, pane);
-          dispatch.status = "written"; await this.touch(task);
+          dispatch.status = "written"; await this.touch(task, "updated");
           return { status: "written", task: this.projectTask(task) };
         } catch (caught) {
-          const err = String(caught); dispatch.error = err; await this.touch(task);
+          const err = String(caught); dispatch.error = err; await this.touch(task, "updated");
           return { status: "dispatch_failed", task: this.projectTask(task), error: err };
         }
       } finally { await release(); }
@@ -409,7 +421,7 @@ export class TerminalTaskService {
       availability = caught instanceof TerminalTaskError && caught.code === "target_changed" ? "target_changed"
         : caught instanceof TerminalTaskError && caught.code === "terminal_unavailable" ? "terminal_unavailable" : "source_unavailable";
     }
-    if (changed) await this.touch(task);
+    if (changed) await this.touch(task, "updated");
     if (afterTurnId && availability === "available") {
       const index = turns.findIndex((turn) => turn.id === afterTurnId);
       if (index < 0) conflict("cursor_missing", "Turn cursor not found; request a full observation");
@@ -494,7 +506,7 @@ export class TerminalTaskService {
             throw new TerminalTaskError(503, "dispatch_failed", caught instanceof Error ? caught.message : String(caught));
           }
         }
-        await this.touch(task);
+        await this.touch(task, "updated");
       } finally { await release(); }
       if (deliverToSource) this.sourceDelivery?.notifyTaskUpdated(task.taskId);
       return this.observeNow(task);
@@ -517,7 +529,7 @@ export class TerminalTaskService {
         markTaskDispatchesManualOnly(task, "child_human_control");
         this.sourceDelivery?.onChildHumanControl(task.taskId);
       }
-      await this.touch(task);
+      await this.touch(task, "updated");
       if (task.deliverToSource === true) this.sourceDelivery?.notifyTaskUpdated(task.taskId);
       return this.observeNow(task);
     });
@@ -526,22 +538,15 @@ export class TerminalTaskService {
   review(id: string, request: ReviewTerminalTaskRequest): Promise<TerminalTaskObservation> {
     return this.exclusive(id, async () => {
       const task = this.get(id);
-      const { expectedRevision, ...review } = request;
-      const old = task.reviews.find((item) => item.reviewId === review.reviewId);
+      const old = task.reviews.find((item) => item.reviewId === request.reviewId);
       if (old) {
-        if (old.dispatchId !== review.dispatchId || old.outcome !== review.outcome || old.summary !== review.summary ||
-          JSON.stringify(old.evidence) !== JSON.stringify(review.evidence)) conflict("review_conflict", "Review key already exists with different content");
+        if (old.dispatchId !== request.dispatchId || old.outcome !== request.outcome || old.summary !== request.summary ||
+          JSON.stringify(old.evidence) !== JSON.stringify(request.evidence)) conflict("review_conflict", "Review key already exists with different content");
         return this.observeNow(task);
       }
-      this.checkRevision(task, expectedRevision);
+      this.checkRevision(task, request.expectedRevision);
       const observation = await this.observeNow(task);
-      const dispatch = task.dispatches.find((item) => item.dispatchId === review.dispatchId);
-      if (observation.availability !== "available" || observation.terminalState?.state !== "agent_idle" ||
-        !dispatch?.turnId || !dispatch.turnStatus || dispatch.turnStatus === "inProgress")
-        conflict("result_not_settled", "An idle Agent and matching native terminal turn are required before review");
-      if (review.outcome === "accepted" && (dispatch.turnStatus !== "completed" || review.evidence.length === 0))
-        conflict("evidence_required", "Acceptance requires a completed turn and independently checked evidence references");
-      task.reviews.push({ ...review, createdAt: new Date().toISOString() });
+      applyTaskReviewDecision(task, observation, request);
       await this.touch(task);
       return this.observeNow(task);
     });
@@ -571,7 +576,7 @@ export class TerminalTaskService {
           markTaskDispatchesManualOnly(task, "interrupted_or_closed");
           this.sourceDelivery?.onTaskInterrupted(task.taskId);
         }
-        await this.touch(task);
+        await this.touch(task, deliverToSource ? "delivery_changed" : undefined);
         if (liveState === "agent_running" || (deliverToSource && liveState === "agent_starting")) {
           const escPromise = sendInputToSession(this.manager, { ...this.options, supervisorInput: true, validateSupervisorTarget: () => this.assertControl(task) }, session, "\u001b", "raw", undefined, pane);
           if (deliverToSource) await escPromise.catch(() => undefined);

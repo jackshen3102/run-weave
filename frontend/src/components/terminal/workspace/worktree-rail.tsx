@@ -192,7 +192,7 @@ export function TerminalWorktreeRail({
   const selectedKeySet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const multiSelectMode = selectedIds.length > 0;
 
-  const { statusGroups, governanceByParentProjectId } =
+  const { statusGroups, governanceByParentProjectId, activeSubtaskCountByParentId } =
     useCrossProjectStatusGroups({
       enabled: !collapsed && groupMode === "status",
       projects,
@@ -334,6 +334,7 @@ export function TerminalWorktreeRail({
         panelWorkspaceBySessionId,
         attentionSlotsBySessionId,
         terminalStateBySessionId,
+        activeSubtaskCountByParentId,
       }),
   );
 

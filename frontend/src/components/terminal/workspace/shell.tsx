@@ -49,7 +49,7 @@ interface WorkspaceSessionCommands {
   onRequestClose: (terminalSessionId: string) => void;
   onSubmitAlias: (terminalSessionId: string, alias: string) => Promise<void>;
   onMove: (terminalSessionId: string, projectId: string) => Promise<void>;
-  onReorder: (fromIndex: number, toIndex: number) => void;
+  onReorder: (orderedIds: string[]) => void;
 }
 
 interface TerminalWorkspaceShellProps {

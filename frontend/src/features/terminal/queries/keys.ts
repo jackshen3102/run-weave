@@ -27,6 +27,10 @@ export const terminalQueryKeys = {
     ] as const,
   sessions: (scope: string) =>
     [...terminalQueryKeys.all(scope), "sessions"] as const,
+  tasks: (scope: string) =>
+    [...terminalQueryKeys.all(scope), "tasks"] as const,
+  taskDispatchReceipt: (scope: string, taskId: string, dispatchId: string) =>
+    [...terminalQueryKeys.tasks(scope), "receipt", taskId, dispatchId] as const,
   preview: (scope: string, projectId: string) =>
     [...terminalQueryKeys.all(scope), "preview", projectId] as const,
   previewFileSearch: (input: {

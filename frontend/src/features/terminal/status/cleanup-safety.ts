@@ -321,6 +321,7 @@ export function evaluateTerminalCleanupSafety(input: {
   panelWorkspaceBySessionId?: Readonly<Record<string, TerminalPanelWorkspace>>;
   attentionSlotsBySessionId?: Readonly<Record<string, AttentionSlot>>;
   terminalStateBySessionId: Readonly<Record<string, TerminalState>>;
+  activeSubtaskCountByParentId?: Readonly<Record<string, number>>;
 }): SidebarCleanupCandidate {
   const {
     session,
@@ -330,6 +331,7 @@ export function evaluateTerminalCleanupSafety(input: {
     panelWorkspaceBySessionId,
     attentionSlotsBySessionId,
     terminalStateBySessionId,
+    activeSubtaskCountByParentId,
   } = input;
   const base = {
     selectionKey: makeSidebarSelectionKey("terminal", session.terminalSessionId),
@@ -371,6 +373,16 @@ export function evaluateTerminalCleanupSafety(input: {
       unsafeReason: "终端内存在运行中的 Agent",
     };
   }
+  const activeSubtaskCount =
+    activeSubtaskCountByParentId?.[session.terminalSessionId] ?? 0;
+  if (activeSubtaskCount > 0) {
+    return {
+      ...base,
+      safe: false,
+      canForceConfirm: true,
+      unsafeReason: `名下有 ${activeSubtaskCount} 个存活子任务终端`,
+    };
+  }
   return {
     ...base,
     safe: true,
@@ -402,6 +414,7 @@ export function resolveStatusItemCleanupCandidate(input: {
   panelWorkspaceBySessionId?: Readonly<Record<string, TerminalPanelWorkspace>>;
   attentionSlotsBySessionId?: Readonly<Record<string, AttentionSlot>>;
   terminalStateBySessionId: Readonly<Record<string, TerminalState>>;
+  activeSubtaskCountByParentId?: Readonly<Record<string, number>>;
 }): SidebarCleanupCandidate {
   const {
     item,
@@ -410,6 +423,7 @@ export function resolveStatusItemCleanupCandidate(input: {
     panelWorkspaceBySessionId,
     attentionSlotsBySessionId,
     terminalStateBySessionId,
+    activeSubtaskCountByParentId,
   } = input;
   if (item.kind === "worktree" && item.context) {
     return evaluateWorktreeCleanupSafety({
@@ -433,6 +447,7 @@ export function resolveStatusItemCleanupCandidate(input: {
       panelWorkspaceBySessionId,
       attentionSlotsBySessionId,
       terminalStateBySessionId,
+      activeSubtaskCountByParentId,
     });
   }
   return {

@@ -13,6 +13,11 @@ import type { TerminalState } from "@runweave/shared/terminal/state";
 import { terminalQueryKeys } from "../../../features/terminal/queries/keys";
 import { useTerminalRuntime } from "../../../features/terminal/queries/provider";
 import {
+  EMPTY_TERMINAL_TASKS,
+  useTerminalSubtasksQuery,
+} from "../../../features/terminal/queries/tasks";
+import { countActiveSubtasksByParentId } from "../../../features/terminal/subtasks/tab-grouping";
+import {
   selectCrossProjectStatusGroups,
   type CrossProjectStatusGroup,
   type CrossProjectStatusGroupId,
@@ -69,6 +74,11 @@ export function useCrossProjectStatusGroups(input: {
     pendingRemovalKeys,
   } = input;
   const { apiBase, scope, token } = useTerminalRuntime();
+  const subtasks = useTerminalSubtasksQuery(enabled).data ?? EMPTY_TERMINAL_TASKS;
+  const activeSubtaskCountByParentId = useMemo(
+    () => countActiveSubtasksByParentId(subtasks, sessions),
+    [subtasks, sessions],
+  );
 
   const contextQueries = useQueries({
     queries: projects.map((project) => ({
@@ -144,6 +154,7 @@ export function useCrossProjectStatusGroups(input: {
         completionMarkers,
         terminalStateBySessionId,
         pendingRemovalKeys,
+        activeSubtaskCountByParentId,
       }),
     [
       projects,
@@ -155,10 +166,11 @@ export function useCrossProjectStatusGroups(input: {
       completionMarkers,
       terminalStateBySessionId,
       pendingRemovalKeys,
+      activeSubtaskCountByParentId,
     ],
   );
 
-  return { statusGroups, governanceByParentProjectId };
+  return { statusGroups, governanceByParentProjectId, activeSubtaskCountByParentId };
 }
 
 interface SidebarStatusViewProps {

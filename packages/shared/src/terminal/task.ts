@@ -114,6 +114,16 @@ export type TerminalTaskErrorCode =
   | "cursor_missing"
   | "profile_not_found"
   | "service_closed"
+  | "dispatch_not_found"
+  | "already_delivered"
+  | "delivery_in_progress"
+  | "receipt_not_ready"
+  | "parent_unavailable"
+  | "parent_busy"
+  | "duplicate_delivery_confirmation_required"
+  | "receipt_not_found"
+  | "delivery_failed"
+  | "child_subtasks_changed"
   | (string & {});
 
 /** Backend-scoped caller key. It is not a Dots internal task ID. */
@@ -231,4 +241,53 @@ export interface TerminalTaskObservation {
   turns: AppServerThreadDetailTurn[];
   partial: boolean;
   error?: string;
+}
+
+export interface TaskDispatchReceiptDetail {
+  taskId: string;
+  dispatchId: string;
+  provider: TerminalTaskProvider;
+  goal: string;
+  cwd: string;
+  sourceTerminalSessionId: string | null;
+  terminalSessionId: string | null;
+  turnId: string | null;
+  briefPath: string | null;
+  gitNote: string;
+  summary: TaskDispatchReceiptSummary;
+  actionsDigest: string;
+  readFiles: string[];
+  finalReply: string | null;
+  deliveryText: string;
+}
+
+export interface DeliverTaskDispatchNowRequest {
+  confirmPotentialDuplicate?: boolean;
+  replyTo?: TerminalTaskReplyLocator;
+}
+
+export interface DeliverTaskDispatchNowResponse {
+  task: TerminalTask;
+  dispatch: TerminalTaskDispatch;
+}
+
+export interface ExpectedChildSubtaskSnapshot {
+  taskId: string;
+  terminalSessionId: string;
+  control: "supervisor" | "human";
+}
+
+export interface CloseTerminalSessionChildSummary extends ExpectedChildSubtaskSnapshot {
+  goal: string;
+  phase: TerminalTask["phase"];
+}
+
+export interface CloseTerminalSessionRequest {
+  childSubtasks: "close" | "unbind";
+  expectedChildren: ExpectedChildSubtaskSnapshot[];
+}
+
+export interface CloseTerminalSessionResponse {
+  closedSessionIds: string[];
+  unboundTaskIds: string[];
 }

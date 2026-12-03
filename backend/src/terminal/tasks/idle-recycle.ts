@@ -163,6 +163,17 @@ export class TerminalTaskIdleRecycler {
             projectId: childSession.projectId,
           },
         });
+        this.options.terminalEventService?.record({
+          kind: "terminal_task_changed",
+          terminalSessionId: childSessionId,
+          projectId: childSession.projectId,
+          payload: {
+            taskId,
+            sourceTerminalSessionId: task.sourceTerminalSessionId ?? null,
+            terminalSessionId: childSessionId,
+            reason: "deleted",
+          },
+        });
         recordTerminalSessionDeleted(this.options.activity, childSession);
         recycleLogger.info("terminal.task.idle-recycled", {
           taskId,

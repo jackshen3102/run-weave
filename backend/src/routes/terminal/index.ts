@@ -12,7 +12,10 @@ import { registerTerminalQuestionRoutes } from "./questions";
 import { registerTerminalAgentForkRoutes } from "./agent-fork";
 import { TerminalAgentForkService } from "../../terminal/application/agent-fork";
 import { registerTerminalTaskRoutes } from "./tasks";
-import type { TerminalTaskService } from "../../terminal/tasks/service";
+import {
+  TerminalTaskError,
+  type TerminalTaskService,
+} from "../../terminal/tasks/service";
 import { registerTerminalConversationRoutes } from "./conversation";
 import { registerTerminalScrollbackRoutes } from "./scrollback";
 import { registerTerminalWaitRoutes } from "./wait";
@@ -458,6 +461,77 @@ export function createTerminalRouter(
     options?.authService,
   );
   registerBrowserAssistanceRoutes(router, terminalSessionManager, options);
+
+  const closeSessionWithChildrenSchema = z
+    .object({
+      childSubtasks: z.enum(["close", "unbind"]),
+      expectedChildren: z
+        .array(
+          z
+            .object({
+              taskId: z.string().trim().min(1).max(160),
+              terminalSessionId: z.string().trim().min(1).max(160),
+              control: z.enum(["supervisor", "human"]),
+            })
+            .strict(),
+        )
+        .max(64),
+    })
+    .strict();
+
+  router.post("/session/:id/close", async (req, res) => {
+    const parsed = closeSessionWithChildrenSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        code: "invalid_request",
+        message: "Invalid close session request",
+        errors: parsed.error.flatten(),
+      });
+      return;
+    }
+    if (!options?.terminalTaskService) {
+      res.status(503).json({
+        code: "terminal_task_unavailable",
+        message: "Terminal task service unavailable",
+      });
+      return;
+    }
+    try {
+      const outcome =
+        await options.terminalTaskService.closeSourceSessionWithChildren(
+          req.params.id,
+          parsed.data,
+        );
+      if (!outcome) {
+        res.status(404).json({
+          code: "session_not_found",
+          message: "Terminal session not found",
+        });
+        return;
+      }
+      res.json(outcome);
+    } catch (error) {
+      if (error instanceof TerminalTaskError) {
+        res.status(error.status).json({
+          ...(error.details ?? {}),
+          code: error.code,
+          message: error.message,
+        });
+        return;
+      }
+      terminalLogger.error("terminal.session.close.failed", {
+        message: "Terminal session close failed",
+        terminalSessionId: req.params.id,
+        error,
+      });
+      res.status(500).json({
+        code: "session_close_failed",
+        message: "Failed to close terminal session",
+        error: String(error),
+      });
+    }
+  });
+
   router.delete("/session/:id", async (req, res) => {
     const session = terminalSessionManager.getSession(req.params.id);
     terminalLogger.info("terminal.session.delete.started", {
