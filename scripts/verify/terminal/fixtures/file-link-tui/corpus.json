@@ -1,0 +1,3301 @@
+{
+  "version": 1,
+  "description": "De-identified real AGY/Codex TUI screen fragments for terminal file links. Rows are display rows; tap.col is a code-point index into screenLines[tap.row]. {{project}} and {{home}} are substituted by the verifiers. Development regression set only; never the acceptance holdout.",
+  "fixture": {
+    "projectFiles": [
+      "package.json",
+      "README.md",
+      "notes.md",
+      "brief.md",
+      "new/brief.md",
+      "packages/app-ios/Sources/runtime/diagnostics/session.md",
+      "AGENTS.md",
+      "backend/AGENTS.md",
+      "docs/README.md",
+      "docs/meeting.md",
+      "archived docs/meeting.md",
+      "archived docs/team meeting.md",
+      "archive (2025) docs/meeting.md",
+      "archive(2025)docs/meeting.md",
+      "A/guide.md",
+      "Project A/guide.md",
+      "b/guide.md",
+      "team b/guide.md",
+      "1. docs/guide.md",
+      "guide.md",
+      "b/overview.md",
+      "b/docs/reference/terminal/file-links/operations-manual.md",
+      "b/docs/release/engineering-guide.md",
+      "docs/overview.md",
+      "ledger.md",
+      "i/ledger.md",
+      "src/ledger.md",
+      "generated-release-notes-for-mobile/README.md",
+      "generated-release-notes-for-mobile/CHANGELOG.md",
+      "Release Notes/CHANGELOG.md",
+      "terminal-file-link-troubleshooting.md",
+      "docs/terminal-file-link-troubleshooting.md",
+      "src/settings/terminal/preview/DocumentView.ts",
+      "src/settings/terminal/preview/DocumentView.tsx",
+      "src/settings/terminal/preview/OnlyTsxView.tsx",
+      "src/settings/terminal/preview/OnlyTsView.ts",
+      "docs/架构说明.md",
+      "docs/cli/terminal-cli.md",
+      "docs/plans/2026-11-20-agent-harness-eval.md",
+      "docs/plans/2026-11-02-backup.md",
+      "docs/plans/runweave_multi_agent_plan.md",
+      "docs/skills/SKILL.md",
+      "plugins/toolkit/skills/review/SKILL.md",
+      "docs/secret-notes.md",
+      "backend/src/terminal/headless.ts",
+      "backend/src/routes/terminal/service.ts",
+      "packages/shared/src/app-server/agy-quota.ts",
+      "packages/app-ios/Sources/RunweaveIOS/Features/Home/Home.swift",
+      "packages/remote-desktop-host/Sources/Capture/DesktopCapture.swift",
+      "frontend/src/components/terminal/conversation.ts",
+      "frontend/src/features/terminal/queries/provider.tsx",
+      "packages/pi-codex-recovery/src/recovery.ts",
+      "scripts/ios-simulators/cli.mjs",
+      "backend/src/scheduled-tasks/execution-context.ts",
+      "backend/src/scheduled-tasks/continuation.ts",
+      "src/config.py",
+      "src/core/pipeline.py",
+      "frontend/src/components/terminal/preview/search/quick-search.tsx",
+      "scripts/ios-simulators/pool.py"
+    ],
+    "homeFiles": [
+      "Code/managed-agents/kernel/README.md",
+      ".runweave/tasks/update-RpITay/result.json",
+      "Library/Application Support/RemoteDesk/runtime-status.json"
+    ],
+    "outsideFiles": ["outside/notes.md"]
+  },
+  "samples": [
+    {
+      "id": "b1-bare-unique-fallback",
+      "phase": 1,
+      "category": "B1",
+      "source": "agy",
+      "screenLines": ["● Explored 1 file (DesktopCapture.swift)"],
+      "tap": {
+        "row": 0,
+        "col": 22
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "DesktopCapture.swift",
+        "path": "DesktopCapture.swift"
+      },
+      "resolve": {
+        "candidates": [
+          "packages/remote-desktop-host/Sources/Capture/DesktopCapture.swift"
+        ],
+        "matchKind": "project-fallback"
+      },
+      "labelKind": "exact",
+      "expectedPaths": [
+        "packages/remote-desktop-host/Sources/Capture/DesktopCapture.swift"
+      ]
+    },
+    {
+      "id": "b1-bare-ambiguous-fallback",
+      "phase": 1,
+      "category": "B1",
+      "source": "codex",
+      "screenLines": ["  └ Read SKILL.md"],
+      "tap": {
+        "row": 0,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "SKILL.md",
+        "path": "SKILL.md"
+      },
+      "resolve": {
+        "candidates": [
+          "docs/skills/SKILL.md",
+          "plugins/toolkit/skills/review/SKILL.md"
+        ],
+        "matchKind": "project-fallback"
+      },
+      "labelKind": "ambiguous_in_project",
+      "expectedPaths": [
+        "docs/skills/SKILL.md",
+        "plugins/toolkit/skills/review/SKILL.md"
+      ]
+    },
+    {
+      "id": "b1-bare-missing-diagnostic",
+      "phase": 1,
+      "category": "B9",
+      "source": "agy",
+      "screenLines": ["  └ Read missing-diagnostic-check.md"],
+      "tap": {
+        "row": 0,
+        "col": 12
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "missing-diagnostic-check.md",
+        "path": "missing-diagnostic-check.md"
+      },
+      "resolve": {
+        "status": 404,
+        "code": "terminal_file_link_not_found",
+        "detailsRequestedPath": "missing-diagnostic-check.md"
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "b1-bare-direct-in-cwd",
+      "phase": 1,
+      "category": "B1",
+      "source": "codex",
+      "screenLines": ["• Edited package.json (+3 -1)"],
+      "tap": {
+        "row": 0,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "package.json",
+        "path": "package.json"
+      },
+      "resolve": {
+        "candidates": ["package.json"],
+        "matchKind": "project-fallback"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["package.json"]
+    },
+    {
+      "id": "b2a-fullwidth-paren",
+      "phase": 1,
+      "category": "B2a",
+      "source": "agy",
+      "screenLines": [
+        "修复内容（docs/plans/2026-11-20-agent-harness-eval.md）已同步"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 12
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/plans/2026-11-20-agent-harness-eval.md",
+        "path": "docs/plans/2026-11-20-agent-harness-eval.md"
+      },
+      "resolve": {
+        "candidates": ["docs/plans/2026-11-20-agent-harness-eval.md"],
+        "matchKind": "direct"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["docs/plans/2026-11-20-agent-harness-eval.md"]
+    },
+    {
+      "id": "b2a-fullwidth-list",
+      "phase": 1,
+      "category": "B2a",
+      "source": "agy",
+      "screenLines": ["门禁）、backend/src/routes/terminal/service.ts 已更新"],
+      "tap": {
+        "row": 0,
+        "col": 8
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "backend/src/routes/terminal/service.ts",
+        "path": "backend/src/routes/terminal/service.ts"
+      },
+      "resolve": {
+        "candidates": ["backend/src/routes/terminal/service.ts"],
+        "matchKind": "direct"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["backend/src/routes/terminal/service.ts"]
+    },
+    {
+      "id": "b2a-chinese-filename-kept",
+      "phase": 1,
+      "category": "B2a",
+      "source": "codex",
+      "screenLines": ["参见 docs/架构说明.md"],
+      "tap": {
+        "row": 0,
+        "col": 6
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/架构说明.md",
+        "path": "docs/架构说明.md"
+      },
+      "resolve": {
+        "candidates": ["docs/架构说明.md"],
+        "matchKind": "project-fallback"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["docs/架构说明.md"]
+    },
+    {
+      "id": "b2a-chinese-suffix",
+      "phase": 1,
+      "category": "B2a",
+      "source": "history",
+      "screenLines": ["docs/README.md，见上文说明"],
+      "tap": {
+        "row": 0,
+        "col": 3
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/README.md",
+        "path": "docs/README.md"
+      },
+      "resolve": {
+        "candidates": ["docs/README.md"],
+        "matchKind": "direct"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["docs/README.md"]
+    },
+    {
+      "id": "b4-colon-range-same",
+      "phase": 1,
+      "category": "B4",
+      "source": "agy",
+      "screenLines": [
+        "● Read docs/plans/2026-11-20-agent-harness-eval.md:144-144"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 20
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/plans/2026-11-20-agent-harness-eval.md:144-144",
+        "path": "docs/plans/2026-11-20-agent-harness-eval.md",
+        "line": 144,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["docs/plans/2026-11-20-agent-harness-eval.md"],
+        "matchKind": "direct"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["docs/plans/2026-11-20-agent-harness-eval.md"]
+    },
+    {
+      "id": "b4-colon-range",
+      "phase": 1,
+      "category": "B4",
+      "source": "codex",
+      "screenLines": ["  backend/src/terminal/headless.ts:89-93"],
+      "tap": {
+        "row": 0,
+        "col": 5
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "backend/src/terminal/headless.ts:89-93",
+        "path": "backend/src/terminal/headless.ts",
+        "line": 89,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["backend/src/terminal/headless.ts"],
+        "matchKind": "direct"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["backend/src/terminal/headless.ts"]
+    },
+    {
+      "id": "b4-colon-slash-not-scheme",
+      "phase": 1,
+      "category": "B4",
+      "source": "agy",
+      "screenLines": ["改动见 Home.swift:130/157"],
+      "tap": {
+        "row": 0,
+        "col": 6
+      },
+      "cwdRel": "packages/app-ios/Sources/RunweaveIOS/Features/Home",
+      "expect": {
+        "text": "Home.swift:130/157",
+        "path": "Home.swift",
+        "line": 130,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": [
+          "packages/app-ios/Sources/RunweaveIOS/Features/Home/Home.swift"
+        ],
+        "matchKind": "project-fallback"
+      },
+      "labelKind": "exact",
+      "expectedPaths": [
+        "packages/app-ios/Sources/RunweaveIOS/Features/Home/Home.swift"
+      ]
+    },
+    {
+      "id": "b4-hash-line",
+      "phase": 1,
+      "category": "B4",
+      "source": "agy",
+      "screenLines": ["参考 docs/plans/2026-11-02-backup.md#L259"],
+      "tap": {
+        "row": 0,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/plans/2026-11-02-backup.md#L259",
+        "path": "docs/plans/2026-11-02-backup.md",
+        "line": 259,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["docs/plans/2026-11-02-backup.md"],
+        "matchKind": "project-fallback"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["docs/plans/2026-11-02-backup.md"]
+    },
+    {
+      "id": "b4-file-url-line-range",
+      "phase": 1,
+      "category": "B6",
+      "source": "agy",
+      "screenLines": [
+        "file://{{project}}/packages/app-ios/Sources/RunweaveIOS/Features/Home/Home.swift#L130-L158"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 3
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "file://{{project}}/packages/app-ios/Sources/RunweaveIOS/Features/Home/Home.swift#L130-L158",
+        "path": "{{project}}/packages/app-ios/Sources/RunweaveIOS/Features/Home/Home.swift",
+        "line": 130,
+        "column": 1,
+        "noContext": true
+      },
+      "resolve": {
+        "candidates": [
+          "packages/app-ios/Sources/RunweaveIOS/Features/Home/Home.swift"
+        ],
+        "matchKind": "direct"
+      },
+      "labelKind": "exact",
+      "expectedPaths": [
+        "packages/app-ios/Sources/RunweaveIOS/Features/Home/Home.swift"
+      ]
+    },
+    {
+      "id": "b4-markdown-anchor",
+      "phase": 1,
+      "category": "B4",
+      "source": "codex",
+      "screenLines": ["- 安装步骤见 docs/README.md#安装"],
+      "tap": {
+        "row": 0,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/README.md#安装",
+        "path": "docs/README.md"
+      },
+      "resolve": {
+        "candidates": ["docs/README.md"],
+        "matchKind": "project-fallback"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["docs/README.md"]
+    },
+    {
+      "id": "b5a-home-path",
+      "phase": 1,
+      "category": "B5a",
+      "source": "agy",
+      "screenLines": ["● Read ~/Code/managed-agents/kernel/README.md"],
+      "tap": {
+        "row": 0,
+        "col": 12
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "~/Code/managed-agents/kernel/README.md",
+        "path": "~/Code/managed-agents/kernel/README.md"
+      },
+      "resolve": {
+        "candidates": ["~/Code/managed-agents/kernel/README.md"],
+        "matchKind": "direct",
+        "base": "filesystem"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["~/Code/managed-agents/kernel/README.md"]
+    },
+    {
+      "id": "b8a-markdown-bold-range",
+      "phase": 1,
+      "category": "B8a",
+      "source": "agy",
+      "screenLines": ["关键实现：**backend/src/terminal/headless.ts:287-314**"],
+      "tap": {
+        "row": 0,
+        "col": 14
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "backend/src/terminal/headless.ts:287-314",
+        "path": "backend/src/terminal/headless.ts",
+        "line": 287,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["backend/src/terminal/headless.ts"],
+        "matchKind": "direct"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["backend/src/terminal/headless.ts"]
+    },
+    {
+      "id": "b8a-markdown-escaped-underscore",
+      "phase": 1,
+      "category": "B8a",
+      "source": "agy",
+      "screenLines": ["已写入 runweave\\_multi\\_agent\\_plan.md"],
+      "tap": {
+        "row": 0,
+        "col": 8
+      },
+      "cwdRel": "docs/plans",
+      "expect": {
+        "text": "runweave\\_multi\\_agent\\_plan.md",
+        "path": "runweave\\_multi\\_agent\\_plan.md"
+      },
+      "resolve": {
+        "candidates": ["docs/plans/runweave_multi_agent_plan.md"],
+        "matchKind": "project-fallback"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["docs/plans/runweave_multi_agent_plan.md"]
+    },
+    {
+      "id": "b8a-git-diff-prefix",
+      "phase": 1,
+      "category": "B8a",
+      "source": "codex",
+      "screenLines": ["+++ b/backend/src/terminal/headless.ts"],
+      "tap": {
+        "row": 0,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "b/backend/src/terminal/headless.ts",
+        "path": "b/backend/src/terminal/headless.ts"
+      },
+      "resolve": {
+        "candidates": ["backend/src/terminal/headless.ts"],
+        "matchKind": "project-fallback"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["backend/src/terminal/headless.ts"]
+    },
+    {
+      "id": "b8a-commit-prefix-single-row",
+      "phase": 1,
+      "category": "B8a",
+      "source": "codex",
+      "screenLines": [
+        "git show 750b532:packages/pi-codex-recovery/src/recovery.ts"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 25
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "750b532:packages/pi-codex-recovery/src/recovery.ts",
+        "path": "750b532:packages/pi-codex-recovery/src/recovery.ts"
+      },
+      "resolve": {
+        "candidates": ["packages/pi-codex-recovery/src/recovery.ts"],
+        "matchKind": "direct"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["packages/pi-codex-recovery/src/recovery.ts"]
+    },
+    {
+      "id": "b8a-glob-quoted-rejected",
+      "phase": 1,
+      "category": "B8a",
+      "source": "codex",
+      "screenLines": ["rg --files -g '*.md'"],
+      "tap": {
+        "row": 0,
+        "col": 16
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": null
+      }
+    },
+    {
+      "id": "b8a-glob-recursive-rejected",
+      "phase": 1,
+      "category": "B8a",
+      "source": "agy",
+      "screenLines": ["Searched '**/AGENTS.md' in repo"],
+      "tap": {
+        "row": 0,
+        "col": 14
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": null
+      }
+    },
+    {
+      "id": "sec-relative-escape-403",
+      "phase": 1,
+      "category": "security",
+      "source": "history",
+      "screenLines": ["cat ../outside/notes.md"],
+      "tap": {
+        "row": 0,
+        "col": 8
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "../outside/notes.md",
+        "path": "../outside/notes.md"
+      },
+      "resolve": {
+        "status": 403,
+        "code": "terminal_file_link_outside_project"
+      }
+    },
+    {
+      "id": "sec-sensitive-not-exposed-by-fallback",
+      "phase": 1,
+      "category": "security",
+      "source": "history",
+      "screenLines": ["  └ Read secret-notes.md"],
+      "tap": {
+        "row": 0,
+        "col": 12
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "secret-notes.md",
+        "path": "secret-notes.md"
+      },
+      "resolve": {
+        "status": 404,
+        "code": "terminal_file_link_not_found"
+      }
+    },
+    {
+      "id": "sec-other-user-home-client-rejected",
+      "phase": 1,
+      "category": "security",
+      "source": "history",
+      "screenLines": ["open ~otheruser/demo.md"],
+      "tap": {
+        "row": 0,
+        "col": 8
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": null
+      }
+    },
+    {
+      "id": "sec-other-user-home-400",
+      "phase": 1,
+      "category": "security",
+      "source": "history",
+      "backendOnly": {
+        "requestedPath": "~otheruser/demo.md"
+      },
+      "cwdRel": "",
+      "resolve": {
+        "status": 400,
+        "code": "terminal_file_link_invalid_path"
+      }
+    },
+    {
+      "id": "sec-glob-400",
+      "phase": 1,
+      "category": "security",
+      "source": "history",
+      "backendOnly": {
+        "requestedPath": "**/AGENTS.md"
+      },
+      "cwdRel": "",
+      "resolve": {
+        "status": 400,
+        "code": "terminal_file_link_invalid_path"
+      }
+    },
+    {
+      "id": "sec-unsupported-415",
+      "phase": 1,
+      "category": "security",
+      "source": "history",
+      "backendOnly": {
+        "requestedPath": "archive.zip"
+      },
+      "cwdRel": "",
+      "resolve": {
+        "status": 415,
+        "code": "terminal_file_link_unsupported_format"
+      }
+    },
+    {
+      "id": "sec-dotenv-415",
+      "phase": 1,
+      "category": "security",
+      "source": "history",
+      "backendOnly": {
+        "requestedPath": ".env"
+      },
+      "cwdRel": "",
+      "resolve": {
+        "status": 415,
+        "code": "terminal_file_link_unsupported_format"
+      }
+    },
+    {
+      "id": "b9-fallback-index-timeout",
+      "phase": 1,
+      "category": "B9",
+      "source": "history",
+      "backendOnly": {
+        "requestedPath": "missing-timeout-check.md",
+        "fallbackTimeoutMs": 0,
+        "freshIndex": true
+      },
+      "cwdRel": "",
+      "resolve": {
+        "status": 404,
+        "code": "terminal_file_link_fallback_index_timeout",
+        "fallbackTimedOut": true
+      }
+    },
+    {
+      "id": "b1-partial-path-fallback",
+      "phase": 1,
+      "category": "B1",
+      "source": "agy",
+      "screenLines": ["● Edited queries/provider.tsx"],
+      "tap": {
+        "row": 0,
+        "col": 12
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "queries/provider.tsx",
+        "path": "queries/provider.tsx"
+      },
+      "resolve": {
+        "candidates": ["frontend/src/features/terminal/queries/provider.tsx"],
+        "matchKind": "project-fallback"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["frontend/src/features/terminal/queries/provider.tsx"]
+    },
+    {
+      "id": "neg-https-not-file",
+      "phase": 1,
+      "category": "history",
+      "source": "history",
+      "screenLines": ["see https://example.com/docs/a.md"],
+      "tap": {
+        "row": 0,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": null
+      }
+    },
+    {
+      "id": "neg-windows-drive-kept",
+      "phase": 1,
+      "category": "history",
+      "source": "history",
+      "screenLines": ["at C:\\repo\\src\\a.ts:3"],
+      "tap": {
+        "row": 0,
+        "col": 6
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "C:\\repo\\src\\a.ts:3",
+        "path": "C:\\repo\\src\\a.ts",
+        "line": 3,
+        "column": 1
+      }
+    },
+    {
+      "id": "b2b-fullwidth-before-hard-wrap-upper",
+      "phase": 2,
+      "category": "B2b",
+      "source": "agy",
+      "screenLines": [
+        "computeQuotaWindowPace（packages/shared/src/app",
+        "-server/agy-quota.ts）中计算配额"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 30
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "packages/shared/src/app-server/agy-quota.ts",
+        "path": "packages/shared/src/app-server/agy-quota.ts"
+      },
+      "resolve": {
+        "candidates": ["packages/shared/src/app-server/agy-quota.ts"],
+        "matchKind": "direct"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["packages/shared/src/app-server/agy-quota.ts"]
+    },
+    {
+      "id": "b2b-fullwidth-before-hard-wrap-lower",
+      "phase": 2,
+      "category": "B2b",
+      "source": "agy",
+      "screenLines": [
+        "computeQuotaWindowPace（packages/shared/src/app",
+        "-server/agy-quota.ts）中计算配额"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 4
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "packages/shared/src/app-server/agy-quota.ts",
+        "path": "packages/shared/src/app-server/agy-quota.ts"
+      },
+      "resolve": {
+        "candidates": ["packages/shared/src/app-server/agy-quota.ts"],
+        "matchKind": "direct"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["packages/shared/src/app-server/agy-quota.ts"]
+    },
+    {
+      "id": "b3-codex-box-continuation-lower",
+      "phase": 2,
+      "category": "B3",
+      "source": "codex",
+      "screenLines": [
+        "• Ran sed -n 1,40p docs/cli/",
+        "  │ terminal-cli.md",
+        "  └ (no output)"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 6
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/cli/terminal-cli.md",
+        "path": "docs/cli/terminal-cli.md",
+        "context": {
+          "linePrefix": "• Ran sed -n 1,40p ",
+          "precedingLines": []
+        }
+      },
+      "resolve": {
+        "candidates": ["docs/cli/terminal-cli.md"],
+        "matchKind": "direct"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["docs/cli/terminal-cli.md"]
+    },
+    {
+      "id": "b3-codex-box-continuation-upper",
+      "phase": 2,
+      "category": "B3",
+      "source": "codex",
+      "screenLines": ["• Ran sed -n 1,40p docs/cli/", "  │ terminal-cli.md"],
+      "tap": {
+        "row": 0,
+        "col": 21
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/cli/terminal-cli.md",
+        "path": "docs/cli/terminal-cli.md"
+      },
+      "resolve": {
+        "candidates": ["docs/cli/terminal-cli.md"],
+        "matchKind": "direct"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["docs/cli/terminal-cli.md"]
+    },
+    {
+      "id": "b3-quote-bar-continuation",
+      "phase": 2,
+      "category": "B3",
+      "source": "agy",
+      "screenLines": ["> 详见 docs/cli/", "> terminal-cli.md"],
+      "tap": {
+        "row": 1,
+        "col": 4
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/cli/terminal-cli.md",
+        "path": "docs/cli/terminal-cli.md"
+      },
+      "resolve": {
+        "candidates": ["docs/cli/terminal-cli.md"],
+        "matchKind": "project-fallback"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["docs/cli/terminal-cli.md"]
+    },
+    {
+      "id": "b3-backend-upward-from-context",
+      "phase": 2,
+      "category": "B3",
+      "source": "codex",
+      "backendOnly": {
+        "requestedPath": "src/app-server/agy-quota.ts",
+        "context": {
+          "linePrefix": "  │ ",
+          "precedingLines": ["• Ran cat packages/shared/"]
+        }
+      },
+      "cwdRel": "",
+      "resolve": {
+        "candidates": ["packages/shared/src/app-server/agy-quota.ts"],
+        "matchKind": "wrapped"
+      }
+    },
+    {
+      "id": "b5b-home-hard-wrap",
+      "phase": 2,
+      "category": "B5b",
+      "source": "agy",
+      "screenLines": [
+        "结果写入 ~/.runweave/tasks/up",
+        "date-RpITay/result.json"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 5
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "~/.runweave/tasks/update-RpITay/result.json",
+        "path": "~/.runweave/tasks/update-RpITay/result.json"
+      },
+      "resolve": {
+        "candidates": ["~/.runweave/tasks/update-RpITay/result.json"],
+        "matchKind": "direct",
+        "base": "filesystem"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["~/.runweave/tasks/update-RpITay/result.json"]
+    },
+    {
+      "id": "b5b-space-path-hard-wrap",
+      "phase": 2,
+      "category": "B5b",
+      "source": "agy",
+      "screenLines": [
+        "  ~/Library/Application Support/Remo",
+        "teDesk/runtime-status.json"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 3
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "Support/RemoteDesk/runtime-status.json",
+        "path": "Support/RemoteDesk/runtime-status.json",
+        "context": {
+          "linePrefix": "  ~/Library/Application ",
+          "precedingLines": []
+        }
+      },
+      "resolve": {
+        "candidates": [
+          "~/Library/Application Support/RemoteDesk/runtime-status.json"
+        ],
+        "matchKind": "wrapped",
+        "base": "filesystem"
+      },
+      "labelKind": "exact",
+      "expectedPaths": [
+        "~/Library/Application Support/RemoteDesk/runtime-status.json"
+      ]
+    },
+    {
+      "id": "b7-extension-split-lower",
+      "phase": 2,
+      "category": "B7",
+      "source": "agy",
+      "screenLines": [
+        "    frontend/src/components/terminal/conversation.t",
+        "s"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 0
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "frontend/src/components/terminal/conversation.ts",
+        "path": "frontend/src/components/terminal/conversation.ts"
+      },
+      "resolve": {
+        "candidates": ["frontend/src/components/terminal/conversation.ts"],
+        "matchKind": "direct"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["frontend/src/components/terminal/conversation.ts"]
+    },
+    {
+      "id": "b7-extension-split-upper",
+      "phase": 2,
+      "category": "B7",
+      "source": "agy",
+      "screenLines": [
+        "frontend/src/features/terminal/queries/provider",
+        ".tsx）已更新"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "frontend/src/features/terminal/queries/provider.tsx",
+        "path": "frontend/src/features/terminal/queries/provider.tsx"
+      },
+      "resolve": {
+        "candidates": ["frontend/src/features/terminal/queries/provider.tsx"],
+        "matchKind": "direct"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["frontend/src/features/terminal/queries/provider.tsx"]
+    },
+    {
+      "id": "b7-dot-split",
+      "phase": 2,
+      "category": "B7",
+      "source": "agy",
+      "screenLines": ["详见 AGENTS.", "md 的约束"],
+      "tap": {
+        "row": 1,
+        "col": 1
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "AGENTS.md",
+        "path": "AGENTS.md"
+      },
+      "resolve": {
+        "candidates": ["AGENTS.md", "backend/AGENTS.md"],
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["AGENTS.md"]
+    },
+    {
+      "id": "b8b-backtick-hard-wrap",
+      "phase": 2,
+      "category": "B8b",
+      "source": "agy",
+      "screenLines": [
+        "已更新 `docs/plans/2026-11-20-agent-harness-ev",
+        "al.md` 的结论"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 12
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/plans/2026-11-20-agent-harness-eval.md",
+        "path": "docs/plans/2026-11-20-agent-harness-eval.md"
+      },
+      "resolve": {
+        "candidates": ["docs/plans/2026-11-20-agent-harness-eval.md"],
+        "matchKind": "direct"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["docs/plans/2026-11-20-agent-harness-eval.md"]
+    },
+    {
+      "id": "b8b-commit-colon-hard-wrap",
+      "phase": 2,
+      "category": "B8b",
+      "source": "codex",
+      "screenLines": [
+        "git show 750b532:packages/",
+        "pi-codex-recovery/src/recovery.ts"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 5
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "750b532:packages/pi-codex-recovery/src/recovery.ts",
+        "path": "750b532:packages/pi-codex-recovery/src/recovery.ts"
+      },
+      "resolve": {
+        "candidates": ["packages/pi-codex-recovery/src/recovery.ts"],
+        "matchKind": "direct"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["packages/pi-codex-recovery/src/recovery.ts"]
+    },
+    {
+      "id": "b2b-soft-wrap-chinese-paren",
+      "phase": 2,
+      "category": "B2b",
+      "source": "agy",
+      "screenLines": [
+        "说明（packages/shared/src/app-server/agy-",
+        "quota.ts）"
+      ],
+      "wrappedRows": [1],
+      "tap": {
+        "row": 1,
+        "col": 2
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "packages/shared/src/app-server/agy-quota.ts",
+        "path": "packages/shared/src/app-server/agy-quota.ts"
+      },
+      "resolve": {
+        "candidates": ["packages/shared/src/app-server/agy-quota.ts"],
+        "matchKind": "direct"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["packages/shared/src/app-server/agy-quota.ts"]
+    },
+    {
+      "id": "neg-markdown-list-not-joined",
+      "phase": 2,
+      "category": "history",
+      "source": "history",
+      "screenLines": ["- docs/cli/", "- terminal-cli.md"],
+      "tap": {
+        "row": 1,
+        "col": 4
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "terminal-cli.md",
+        "path": "terminal-cli.md",
+        "context": {
+          "linePrefix": "- ",
+          "precedingLines": ["- docs/cli/"]
+        }
+      },
+      "resolve": {
+        "candidates": ["docs/cli/terminal-cli.md"],
+        "matchKind": "project-fallback"
+      }
+    },
+    {
+      "id": "neg-prose-not-joined",
+      "phase": 2,
+      "category": "history",
+      "source": "history",
+      "screenLines": ["see the", "AGENTS.md for details"],
+      "tap": {
+        "row": 1,
+        "col": 2
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "AGENTS.md",
+        "path": "AGENTS.md"
+      },
+      "resolve": {
+        "candidates": ["AGENTS.md", "backend/AGENTS.md"],
+        "noAutoOpen": true
+      }
+    },
+    {
+      "id": "neg-shell-prompt-home",
+      "phase": 2,
+      "category": "history",
+      "source": "history",
+      "screenLines": ["user@host ~/repo % cat AGENTS.md"],
+      "tap": {
+        "row": 0,
+        "col": 12
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": null
+      }
+    },
+    {
+      "id": "neg-bullet-continuation-not-ignorable",
+      "phase": 2,
+      "category": "history",
+      "source": "history",
+      "screenLines": ["• Updated backend/src/terminal/", "• headless.ts"],
+      "tap": {
+        "row": 1,
+        "col": 4
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "headless.ts",
+        "path": "headless.ts"
+      },
+      "resolve": {
+        "candidates": ["backend/src/terminal/headless.ts"],
+        "matchKind": "project-fallback"
+      }
+    },
+    {
+      "id": "b3-table-first-column-wrap",
+      "phase": 2,
+      "category": "B3",
+      "source": "agy",
+      "screenLines": [
+        "  ─────────────────────┼─────────────────",
+        "   scripts/ios-simulat │ Node",
+        "   ors/cli.mjs:6       │ 入口，原样转发参数"
+      ],
+      "tap": {
+        "row": 2,
+        "col": 5
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "scripts/ios-simulators/cli.mjs:6",
+        "path": "scripts/ios-simulators/cli.mjs",
+        "line": 6,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["scripts/ios-simulators/cli.mjs"],
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "b3-table-middle-column-wrap",
+      "phase": 2,
+      "category": "B3",
+      "source": "codex",
+      "screenLines": [
+        "   1  │ backend/src/scheduled-tasks/c │ 续接原对话",
+        "      │ ontinuation.ts:21             │ 计算下次时间"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 12
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "backend/src/scheduled-tasks/continuation.ts:21",
+        "path": "backend/src/scheduled-tasks/continuation.ts",
+        "line": 21,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["backend/src/scheduled-tasks/continuation.ts"],
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "b7-hyphen-word-break",
+      "phase": 2,
+      "category": "B7",
+      "source": "codex",
+      "screenLines": [
+        "    Read use-file-search.ts, quick-",
+        "         search.tsx, index.ts"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "quick-search.tsx",
+        "path": "quick-search.tsx"
+      },
+      "resolve": {
+        "candidates": [
+          "frontend/src/components/terminal/preview/search/quick-search.tsx"
+        ],
+        "matchKind": "project-fallback"
+      }
+    },
+    {
+      "id": "b7-midword-break-after-fullwidth",
+      "phase": 2,
+      "category": "B7",
+      "source": "agy",
+      "screenLines": [
+        "默认目录是每次运行独占的工作目录：executio",
+        "n-context.ts:8-10。"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 20
+      },
+      "cwdRel": "backend/src/scheduled-tasks",
+      "expect": {
+        "text": "execution-context.ts:8-10",
+        "path": "execution-context.ts",
+        "line": 8,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["backend/src/scheduled-tasks/execution-context.ts"],
+        "matchKind": "project-fallback"
+      }
+    },
+    {
+      "id": "neg-dot-sentence-not-joined",
+      "phase": 2,
+      "category": "history",
+      "source": "codex",
+      "screenLines": ["  skips binary files.", "  content-search.ts lines"],
+      "tap": {
+        "row": 1,
+        "col": 4
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "content-search.ts",
+        "path": "content-search.ts"
+      }
+    },
+    {
+      "id": "b4-dangling-range-dash",
+      "phase": 2,
+      "category": "B4",
+      "source": "agy",
+      "screenLines": [
+        "  PID 和所属任务（pool.py:401-",
+        "  403、monitor.py:119）。"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 12
+      },
+      "cwdRel": "scripts/ios-simulators",
+      "expect": {
+        "text": "pool.py:401",
+        "path": "pool.py",
+        "line": 401,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["scripts/ios-simulators/pool.py"],
+        "matchKind": "project-fallback"
+      }
+    },
+    {
+      "id": "b2a-list-punctuation-splits-tokens",
+      "phase": 1,
+      "category": "B2a",
+      "source": "agy",
+      "screenLines": [
+        "  • src/config.py、src/core/pipeline.py：只在 README 中提到"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 19
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "src/core/pipeline.py",
+        "path": "src/core/pipeline.py"
+      },
+      "resolve": {
+        "candidates": ["src/core/pipeline.py"],
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "b8a-grep-output-line",
+      "phase": 1,
+      "category": "B8a",
+      "source": "codex",
+      "screenLines": [
+        "  └ src/config.py:822:def setup_env(override: bool = False):"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 6
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "src/config.py:822",
+        "path": "src/config.py",
+        "line": 822,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["src/config.py"],
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "b8a-quoted-argument-list",
+      "phase": 1,
+      "category": "B8a",
+      "source": "codex",
+      "screenLines": [
+        "  │ _save_local_report)' src/config.py src/core/pipeline.py; rg -n 'class |"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 42
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "src/core/pipeline.py",
+        "path": "src/core/pipeline.py"
+      },
+      "resolve": {
+        "candidates": ["src/core/pipeline.py"],
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "b2a-two-references-one-token",
+      "phase": 1,
+      "category": "B2a",
+      "source": "agy",
+      "screenLines": ["      是 pool.py:351-377（cli.mjs）和"],
+      "tap": {
+        "row": 0,
+        "col": 9
+      },
+      "cwdRel": "scripts/ios-simulators",
+      "expect": {
+        "text": "pool.py:351-377",
+        "path": "pool.py",
+        "line": 351,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["scripts/ios-simulators/pool.py"],
+        "matchKind": "project-fallback"
+      }
+    },
+    {
+      "id": "neg-unsupported-list-not-joined",
+      "phase": 2,
+      "category": "history",
+      "source": "codex",
+      "screenLines": [
+        "  templates/report_markdown.j2",
+        "  templates/report_wechat.j2",
+        "  docs/README.md"
+      ],
+      "tap": {
+        "row": 2,
+        "col": 4
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/README.md",
+        "path": "docs/README.md"
+      },
+      "resolve": {
+        "candidates": ["docs/README.md"],
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "b1-bare-ambiguous-with-root",
+      "phase": 1,
+      "category": "B1",
+      "source": "codex",
+      "screenLines": ["  └ Read AGENTS.md"],
+      "tap": {
+        "row": 0,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "AGENTS.md",
+        "path": "AGENTS.md"
+      },
+      "resolve": {
+        "candidates": ["AGENTS.md", "backend/AGENTS.md"],
+        "noAutoOpen": true
+      },
+      "labelKind": "ambiguous_in_project",
+      "expectedPaths": ["AGENTS.md", "backend/AGENTS.md"]
+    },
+    {
+      "id": "b1-explicit-dot-slash-direct",
+      "phase": 1,
+      "category": "B1",
+      "source": "codex",
+      "screenLines": ["• Edited ./package.json (+3 -1)"],
+      "tap": {
+        "row": 0,
+        "col": 11
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "./package.json",
+        "path": "./package.json"
+      },
+      "resolve": {
+        "candidates": ["package.json"],
+        "matchKind": "direct"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["package.json"]
+    },
+    {
+      "id": "b1-external-bare-with-root-copy",
+      "phase": 1,
+      "category": "B1",
+      "source": "agy",
+      "screenLines": ["Reading external skill (package.json)"],
+      "tap": {
+        "row": 0,
+        "col": 26
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "package.json",
+        "path": "package.json"
+      },
+      "resolve": {
+        "candidates": ["package.json"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "external_bare_filename",
+      "expectedPaths": ["{{project}}/../outside/notes.md"]
+    },
+    {
+      "id": "b3-table-adjacent-cell-not-stolen",
+      "phase": 2,
+      "category": "B3",
+      "source": "codex",
+      "screenLines": [
+        "│ scripts/ios-simulat │ notes.md │",
+        "│ ors/cli.mjs:6       │          │"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 26
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "notes.md",
+        "path": "notes.md"
+      },
+      "resolve": {
+        "candidates": ["notes.md"],
+        "matchKind": "project-fallback"
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["notes.md"]
+    },
+    {
+      "id": "neg-ls-dir-listing-not-joined",
+      "phase": 2,
+      "category": "history",
+      "source": "history",
+      "cols": 80,
+      "screenLines": ["docs/", "README.md"],
+      "tap": {
+        "row": 1,
+        "col": 3
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "README.md",
+        "path": "README.md"
+      },
+      "resolve": {
+        "candidates": [
+          "README.md",
+          "docs/README.md",
+          "generated-release-notes-for-mobile/README.md"
+        ],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["README.md"]
+    },
+    {
+      "id": "neg-ls-narrow-45col-dir-listing-not-joined",
+      "phase": 2,
+      "category": "history",
+      "source": "history",
+      "cols": 45,
+      "screenLines": ["generated-release-notes-for-mobile/", "README.md"],
+      "tap": {
+        "row": 1,
+        "col": 3
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "README.md",
+        "path": "README.md"
+      },
+      "resolve": {
+        "candidates": [
+          "README.md",
+          "docs/README.md",
+          "generated-release-notes-for-mobile/README.md"
+        ],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["README.md"]
+    },
+    {
+      "id": "neg-ls-deleted-root-file-below-dir",
+      "phase": 2,
+      "category": "history",
+      "source": "history",
+      "cols": 45,
+      "screenLines": ["generated-release-notes-for-mobile/", "CHANGELOG.md"],
+      "tap": {
+        "row": 1,
+        "col": 3
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "CHANGELOG.md",
+        "path": "CHANGELOG.md"
+      },
+      "resolve": {
+        "candidates": [
+          "Release Notes/CHANGELOG.md",
+          "generated-release-notes-for-mobile/CHANGELOG.md"
+        ],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "neg-ls-boxed-deleted-root-file-below-dir",
+      "phase": 2,
+      "category": "history",
+      "source": "codex",
+      "cols": 45,
+      "screenLines": [
+        "  │ generated-release-notes-for-mobile/",
+        "  │ CHANGELOG.md"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 7
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "CHANGELOG.md",
+        "path": "CHANGELOG.md"
+      },
+      "resolve": {
+        "candidates": [
+          "Release Notes/CHANGELOG.md",
+          "generated-release-notes-for-mobile/CHANGELOG.md"
+        ],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "neg-ls-abs-space-dir-deleted-root-file",
+      "phase": 2,
+      "category": "history",
+      "source": "history",
+      "cols": 180,
+      "screenLines": ["{{project}}/Release Notes/", "CHANGELOG.md"],
+      "tap": {
+        "row": 1,
+        "col": 3
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "CHANGELOG.md",
+        "path": "CHANGELOG.md"
+      },
+      "resolve": {
+        "candidates": [
+          "Release Notes/CHANGELOG.md",
+          "generated-release-notes-for-mobile/CHANGELOG.md"
+        ],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "neg-ls-abs-space-dir-narrow-deleted-root-file",
+      "phase": 2,
+      "category": "history",
+      "source": "history",
+      "cols": 24,
+      "screenLines": ["~/Release Notes/", "CHANGELOG.md"],
+      "tap": {
+        "row": 1,
+        "col": 3
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "CHANGELOG.md",
+        "path": "CHANGELOG.md"
+      },
+      "resolve": {
+        "candidates": [
+          "Release Notes/CHANGELOG.md",
+          "generated-release-notes-for-mobile/CHANGELOG.md"
+        ],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "neg-ls-rel-space-dir-not-joined",
+      "phase": 2,
+      "category": "history",
+      "source": "history",
+      "cols": 45,
+      "screenLines": [
+        "archived docs/",
+        "terminal-file-link-troubleshooting.md"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 2
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "terminal-file-link-troubleshooting.md",
+        "path": "terminal-file-link-troubleshooting.md"
+      },
+      "resolve": {
+        "candidates": [
+          "docs/terminal-file-link-troubleshooting.md",
+          "terminal-file-link-troubleshooting.md"
+        ],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["terminal-file-link-troubleshooting.md"]
+    },
+    {
+      "id": "neg-ls-rel-space-dir-boxed-not-joined",
+      "phase": 2,
+      "category": "history",
+      "source": "codex",
+      "cols": 45,
+      "screenLines": [
+        "  │ archived docs/",
+        "  │ terminal-file-link-troubleshooting.md"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 6
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "terminal-file-link-troubleshooting.md",
+        "path": "terminal-file-link-troubleshooting.md"
+      },
+      "resolve": {
+        "candidates": [
+          "docs/terminal-file-link-troubleshooting.md",
+          "terminal-file-link-troubleshooting.md"
+        ],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["terminal-file-link-troubleshooting.md"]
+    },
+    {
+      "id": "neg-ls-multicolumn-dir-not-joined",
+      "phase": 2,
+      "category": "history",
+      "source": "history",
+      "cols": 45,
+      "screenLines": [
+        "a.txt   docs/",
+        "terminal-file-link-troubleshooting.md   notes.md"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 2
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "terminal-file-link-troubleshooting.md",
+        "path": "terminal-file-link-troubleshooting.md"
+      },
+      "resolve": {
+        "candidates": [
+          "docs/terminal-file-link-troubleshooting.md",
+          "terminal-file-link-troubleshooting.md"
+        ],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["terminal-file-link-troubleshooting.md"]
+    },
+    {
+      "id": "neg-ls-rel-space-dir-quote-not-joined",
+      "phase": 2,
+      "category": "history",
+      "source": "history",
+      "cols": 45,
+      "screenLines": [
+        "> archived docs/",
+        "> terminal-file-link-troubleshooting.md"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 4
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "terminal-file-link-troubleshooting.md",
+        "path": "terminal-file-link-troubleshooting.md"
+      },
+      "resolve": {
+        "candidates": [
+          "docs/terminal-file-link-troubleshooting.md",
+          "terminal-file-link-troubleshooting.md"
+        ],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["terminal-file-link-troubleshooting.md"]
+    },
+    {
+      "id": "neg-ls-rel-space-dir-quote-filled-ambiguous",
+      "phase": 2,
+      "category": "history",
+      "source": "history",
+      "cols": 46,
+      "screenLines": [
+        "> very-long-archived-folder-name-here-in docs/",
+        "> terminal-file-link-troubleshooting.md"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 4
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/terminal-file-link-troubleshooting.md",
+        "path": "docs/terminal-file-link-troubleshooting.md"
+      },
+      "resolve": {
+        "candidates": [
+          "docs/terminal-file-link-troubleshooting.md",
+          "terminal-file-link-troubleshooting.md"
+        ],
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["terminal-file-link-troubleshooting.md"]
+    },
+    {
+      "id": "neg-ls-rel-space-dir-table-ambiguous",
+      "phase": 2,
+      "category": "history",
+      "source": "codex",
+      "cols": 56,
+      "screenLines": [
+        "│ archived docs/                        │ notes.md │",
+        "│ terminal-file-link-troubleshooting.md │          │"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 4
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/terminal-file-link-troubleshooting.md",
+        "path": "docs/terminal-file-link-troubleshooting.md"
+      },
+      "resolve": {
+        "candidates": [
+          "docs/terminal-file-link-troubleshooting.md",
+          "terminal-file-link-troubleshooting.md"
+        ],
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["terminal-file-link-troubleshooting.md"]
+    },
+    {
+      "id": "neg-ls-quote-rg-line-not-joined",
+      "phase": 2,
+      "category": "history",
+      "source": "history",
+      "cols": 45,
+      "screenLines": [
+        "> archived docs/",
+        "> terminal-file-link-troubleshooting.md:1:root listing target"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 4
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "terminal-file-link-troubleshooting.md:1",
+        "path": "terminal-file-link-troubleshooting.md",
+        "line": 1,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": [
+          "docs/terminal-file-link-troubleshooting.md",
+          "terminal-file-link-troubleshooting.md"
+        ],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["terminal-file-link-troubleshooting.md"]
+    },
+    {
+      "id": "neg-ls-quote-filled-rg-line-ambiguous",
+      "phase": 2,
+      "category": "history",
+      "source": "history",
+      "cols": 46,
+      "screenLines": [
+        "> very-long-archived-folder-name-here-in docs/",
+        "> terminal-file-link-troubleshooting.md:1:root"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 4
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/terminal-file-link-troubleshooting.md:1",
+        "path": "docs/terminal-file-link-troubleshooting.md",
+        "line": 1,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": [
+          "docs/terminal-file-link-troubleshooting.md",
+          "terminal-file-link-troubleshooting.md"
+        ],
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["terminal-file-link-troubleshooting.md"]
+    },
+    {
+      "id": "neg-ls-bullet-indented-rg-line-ambiguous",
+      "phase": 2,
+      "category": "history",
+      "source": "codex",
+      "cols": 45,
+      "screenLines": [
+        "• archived docs/",
+        "  terminal-file-link-troubleshooting.md:1:root"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 4
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/terminal-file-link-troubleshooting.md:1",
+        "path": "docs/terminal-file-link-troubleshooting.md",
+        "line": 1,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": [
+          "docs/terminal-file-link-troubleshooting.md",
+          "terminal-file-link-troubleshooting.md"
+        ],
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["terminal-file-link-troubleshooting.md"]
+    },
+    {
+      "id": "neg-ls-3line-dir-list-not-stolen",
+      "phase": 2,
+      "category": "history",
+      "source": "history",
+      "cols": 45,
+      "screenLines": [
+        "very-long-directory-name-filling-line-0-dir/",
+        "docs/",
+        "terminal-file-link-troubleshooting.md"
+      ],
+      "tap": {
+        "row": 2,
+        "col": 2
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "terminal-file-link-troubleshooting.md",
+        "path": "terminal-file-link-troubleshooting.md"
+      },
+      "resolve": {
+        "candidates": [
+          "docs/terminal-file-link-troubleshooting.md",
+          "terminal-file-link-troubleshooting.md"
+        ],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["terminal-file-link-troubleshooting.md"]
+    },
+    {
+      "id": "b8a-rg-space-path-with-sibling",
+      "phase": 1,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": ["archived docs/meeting.md:1:meeting notes"],
+      "tap": {
+        "row": 0,
+        "col": 16
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "archived docs/meeting.md:1",
+        "path": "archived docs/meeting.md",
+        "line": 1,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["archived docs/meeting.md", "docs/meeting.md"],
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["archived docs/meeting.md"]
+    },
+    {
+      "id": "b8a-rg-space-path-deleted-with-sibling",
+      "phase": 1,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": ["deleted docs/meeting.md:1:meeting notes"],
+      "tap": {
+        "row": 0,
+        "col": 15
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "deleted docs/meeting.md:1",
+        "path": "deleted docs/meeting.md",
+        "line": 1,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["docs/meeting.md"],
+        "noAutoOpen": true
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "b8a-rg-space-in-filename",
+      "phase": 1,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": ["archived docs/team meeting.md:1:meeting notes"],
+      "tap": {
+        "row": 0,
+        "col": 22
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "archived docs/team meeting.md:1",
+        "path": "archived docs/team meeting.md",
+        "line": 1,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": [
+          "archived docs/team meeting.md",
+          "archived docs/meeting.md",
+          "archive (2025) docs/meeting.md",
+          "archive(2025)docs/meeting.md",
+          "docs/meeting.md"
+        ],
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["archived docs/team meeting.md"]
+    },
+    {
+      "id": "b5b-ls-relative-space-path-with-sibling",
+      "phase": 2,
+      "category": "B5b",
+      "source": "history",
+      "cols": 45,
+      "screenLines": ["archived docs/meeting.md"],
+      "tap": {
+        "row": 0,
+        "col": 16
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/meeting.md",
+        "path": "docs/meeting.md"
+      },
+      "resolve": {
+        "candidates": ["archived docs/meeting.md", "docs/meeting.md"],
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["archived docs/meeting.md"]
+    },
+    {
+      "id": "b8a-rg-paren-space-path-with-sibling",
+      "phase": 1,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": ["archive (2025) docs/meeting.md:1:release notes"],
+      "tap": {
+        "row": 0,
+        "col": 22
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "archive (2025) docs/meeting.md:1",
+        "path": "archive (2025) docs/meeting.md",
+        "line": 1,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["archive (2025) docs/meeting.md", "docs/meeting.md"],
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["archive (2025) docs/meeting.md"]
+    },
+    {
+      "id": "b8a-rg-paren-space-path-deleted-with-sibling",
+      "phase": 1,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": ["deleted (2025) docs/meeting.md:1:release notes"],
+      "tap": {
+        "row": 0,
+        "col": 22
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "deleted (2025) docs/meeting.md:1",
+        "path": "deleted (2025) docs/meeting.md",
+        "line": 1,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["docs/meeting.md"],
+        "noAutoOpen": true
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "b8a-rg-paren-nospace-path-with-sibling",
+      "phase": 1,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": ["archive(2025)docs/meeting.md:1:release notes"],
+      "tap": {
+        "row": 0,
+        "col": 20
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "archive(2025)docs/meeting.md:1",
+        "path": "archive(2025)docs/meeting.md",
+        "line": 1,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["archive(2025)docs/meeting.md", "docs/meeting.md"],
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["archive(2025)docs/meeting.md"]
+    },
+    {
+      "id": "b5b-ls-paren-space-path-with-sibling",
+      "phase": 2,
+      "category": "B5b",
+      "source": "history",
+      "cols": 45,
+      "screenLines": ["archive (2025) docs/meeting.md"],
+      "tap": {
+        "row": 0,
+        "col": 22
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/meeting.md",
+        "path": "docs/meeting.md"
+      },
+      "resolve": {
+        "candidates": ["archive (2025) docs/meeting.md", "docs/meeting.md"],
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["archive (2025) docs/meeting.md"]
+    },
+    {
+      "id": "b5b-ls-relative-space-path-deleted-with-sibling",
+      "phase": 2,
+      "category": "B5b",
+      "source": "history",
+      "cols": 45,
+      "screenLines": ["client docs/meeting.md"],
+      "tap": {
+        "row": 0,
+        "col": 14
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/meeting.md",
+        "path": "docs/meeting.md"
+      },
+      "resolve": {
+        "candidates": ["docs/meeting.md"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "b5b-ls-paren-space-path-deleted-with-sibling",
+      "phase": 2,
+      "category": "B5b",
+      "source": "history",
+      "cols": 45,
+      "screenLines": ["deleted (2025) docs/meeting.md"],
+      "tap": {
+        "row": 0,
+        "col": 22
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/meeting.md",
+        "path": "docs/meeting.md"
+      },
+      "resolve": {
+        "candidates": ["docs/meeting.md"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "b5b-ls-paren-nospace-path-deleted-with-sibling",
+      "phase": 2,
+      "category": "B5b",
+      "source": "history",
+      "cols": 45,
+      "screenLines": ["deleted(2025)docs/meeting.md"],
+      "tap": {
+        "row": 0,
+        "col": 20
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/meeting.md",
+        "path": "docs/meeting.md"
+      },
+      "resolve": {
+        "candidates": ["docs/meeting.md"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "b5b-ls-long-format-space-path-deleted-with-sibling",
+      "phase": 2,
+      "category": "B5b",
+      "source": "history",
+      "cols": 80,
+      "screenLines": [
+        "-rw-r--r--  1 user  staff  12 Dec  3 05:00 client docs/meeting.md"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 58
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/meeting.md",
+        "path": "docs/meeting.md"
+      },
+      "resolve": {
+        "candidates": ["docs/meeting.md"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "b5b-ls-project-upper-a-space-path",
+      "phase": 2,
+      "category": "B5b",
+      "source": "history",
+      "cols": 45,
+      "screenLines": ["Project A/guide.md"],
+      "tap": {
+        "row": 0,
+        "col": 12
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "A/guide.md",
+        "path": "A/guide.md"
+      },
+      "resolve": {
+        "candidates": ["Project A/guide.md", "A/guide.md"],
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["Project A/guide.md"]
+    },
+    {
+      "id": "b5b-ls-project-lower-b-space-path",
+      "phase": 2,
+      "category": "B5b",
+      "source": "history",
+      "cols": 45,
+      "screenLines": ["team b/guide.md"],
+      "tap": {
+        "row": 0,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "b/guide.md",
+        "path": "b/guide.md"
+      },
+      "resolve": {
+        "candidates": ["team b/guide.md", "b/guide.md", "guide.md"],
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["team b/guide.md"]
+    },
+    {
+      "id": "b5b-ls-numbered-dir-space-path",
+      "phase": 2,
+      "category": "B5b",
+      "source": "history",
+      "cols": 45,
+      "screenLines": ["1. docs/guide.md"],
+      "tap": {
+        "row": 0,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/guide.md",
+        "path": "docs/guide.md"
+      },
+      "resolve": {
+        "candidates": ["1. docs/guide.md"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["1. docs/guide.md"]
+    },
+    {
+      "id": "b5b-ls-deleted-b-dir-not-root",
+      "phase": 2,
+      "category": "B5b",
+      "source": "history",
+      "cols": 45,
+      "screenLines": ["b/README.md"],
+      "tap": {
+        "row": 0,
+        "col": 4
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "b/README.md",
+        "path": "b/README.md"
+      },
+      "resolve": {
+        "candidates": ["README.md"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "b8a-git-diff-deleted-b-not-unrelated-dir",
+      "phase": 1,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": [
+        "diff --git a/overview.md b/overview.md",
+        "deleted file mode 100644",
+        "index e69de29..0000000",
+        "--- a/overview.md",
+        "+++ b/overview.md"
+      ],
+      "tap": {
+        "row": 4,
+        "col": 9
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "b/overview.md",
+        "path": "b/overview.md"
+      },
+      "resolve": {
+        "candidates": ["b/overview.md"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "b8a-git-diff-deleted-header-b-not-unrelated-dir",
+      "phase": 1,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": [
+        "diff --git a/overview.md b/overview.md",
+        "deleted file mode 100644"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 30
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "b/overview.md",
+        "path": "b/overview.md"
+      },
+      "resolve": {
+        "candidates": ["b/overview.md"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "b8a-git-diff-subdir-cwd-deleted-root-not-sub",
+      "phase": 1,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": ["--- a/overview.md"],
+      "tap": {
+        "row": 0,
+        "col": 9
+      },
+      "cwdRel": "docs",
+      "expect": {
+        "text": "a/overview.md",
+        "path": "a/overview.md"
+      },
+      "resolve": {
+        "candidates": ["docs/overview.md"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "b8a-git-diff-relative-deleted-sub-not-root",
+      "phase": 1,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": [
+        "diff --git a/notes.md b/notes.md",
+        "deleted file mode 100644",
+        "index e69de29..0000000",
+        "--- a/notes.md",
+        "+++ /dev/null"
+      ],
+      "tap": {
+        "row": 3,
+        "col": 8
+      },
+      "cwdRel": "docs",
+      "expect": {
+        "text": "a/notes.md",
+        "path": "a/notes.md"
+      },
+      "resolve": {
+        "candidates": ["notes.md"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "b8a-git-diff-no-prefix-deleted-b-not-root",
+      "phase": 1,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": [
+        "diff --git b/README.md b/README.md",
+        "deleted file mode 100644",
+        "index e69de29..0000000",
+        "--- b/README.md",
+        "+++ /dev/null"
+      ],
+      "tap": {
+        "row": 3,
+        "col": 8
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "b/README.md",
+        "path": "b/README.md"
+      },
+      "resolve": {
+        "code": "terminal_file_link_not_found",
+        "status": 404
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "b8a-git-diff-no-prefix-deleted-a-not-root",
+      "phase": 1,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": [
+        "diff --git a/notes.md a/notes.md",
+        "deleted file mode 100644",
+        "index e69de29..0000000",
+        "--- a/notes.md",
+        "+++ /dev/null"
+      ],
+      "tap": {
+        "row": 3,
+        "col": 8
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "a/notes.md",
+        "path": "a/notes.md"
+      },
+      "resolve": {
+        "code": "terminal_file_link_not_found",
+        "status": 404
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "b8a-git-diff-mnemonic-prefix-with-unrelated-i-dir",
+      "phase": 1,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": [
+        "diff --git i/ledger.md w/ledger.md",
+        "index 1111111..2222222 100644",
+        "--- i/ledger.md",
+        "+++ w/ledger.md"
+      ],
+      "tap": {
+        "row": 2,
+        "col": 8
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "i/ledger.md",
+        "path": "i/ledger.md"
+      },
+      "resolve": {
+        "candidates": ["ledger.md", "i/ledger.md"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["ledger.md"]
+    },
+    {
+      "id": "b8a-git-diff-custom-src-prefix-with-unrelated-src-dir",
+      "phase": 1,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": [
+        "diff --git src/ledger.md dst/ledger.md",
+        "index 1111111..2222222 100644",
+        "--- src/ledger.md",
+        "+++ dst/ledger.md"
+      ],
+      "tap": {
+        "row": 2,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "src/ledger.md",
+        "path": "src/ledger.md"
+      },
+      "resolve": {
+        "candidates": ["ledger.md", "src/ledger.md"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["ledger.md"]
+    },
+    {
+      "id": "b8a-git-diff-custom-src-prefix-no-header-above",
+      "phase": 1,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": ["--- src/ledger.md", "+++ dst/ledger.md"],
+      "tap": {
+        "row": 0,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "src/ledger.md",
+        "path": "src/ledger.md"
+      },
+      "resolve": {
+        "candidates": ["ledger.md", "src/ledger.md"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["ledger.md"]
+    },
+    {
+      "id": "b8a-git-diff-custom-src-prefix-space-path",
+      "phase": 1,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": [
+        "diff --git src/archived docs/meeting.md dst/archived docs/meeting.md",
+        "index 1111111..2222222 100644",
+        "--- src/archived docs/meeting.md",
+        "+++ dst/archived docs/meeting.md"
+      ],
+      "tap": {
+        "row": 2,
+        "col": 20
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/meeting.md",
+        "path": "docs/meeting.md"
+      },
+      "resolve": {
+        "candidates": ["archived docs/meeting.md", "docs/meeting.md"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["archived docs/meeting.md"]
+    },
+    {
+      "id": "b8a-git-log-graph-deleted-b-not-unrelated-dir",
+      "phase": 1,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": [
+        "* 39c56ab",
+        "| diff --git a/overview.md b/overview.md",
+        "| deleted file mode 100644",
+        "| index 5b475ab..0000000",
+        "| --- a/overview.md",
+        "| +++ b/overview.md"
+      ],
+      "tap": {
+        "row": 5,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "b/overview.md",
+        "path": "b/overview.md"
+      },
+      "resolve": {
+        "candidates": ["b/overview.md"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "b8a-git-log-graph-custom-src-prefix",
+      "phase": 1,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": [
+        "* 39c56ab",
+        "| diff --git src/ledger.md dst/ledger.md",
+        "| index 1111111..2222222 100644",
+        "| --- src/ledger.md",
+        "| +++ dst/ledger.md"
+      ],
+      "tap": {
+        "row": 3,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "src/ledger.md",
+        "path": "src/ledger.md"
+      },
+      "resolve": {
+        "candidates": ["ledger.md", "src/ledger.md"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["ledger.md"]
+    },
+    {
+      "id": "b8a-git-log-graph-multibranch-custom-prefix",
+      "phase": 1,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": [
+        "| | diff --git src/ledger.md dst/ledger.md",
+        "| | index 1111111..2222222 100644",
+        "| | --- src/ledger.md",
+        "| | +++ dst/ledger.md"
+      ],
+      "tap": {
+        "row": 2,
+        "col": 12
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "src/ledger.md",
+        "path": "src/ledger.md"
+      },
+      "resolve": {
+        "candidates": ["ledger.md", "src/ledger.md"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["ledger.md"]
+    },
+    {
+      "id": "b8a-git-diff-line-prefix-custom-src",
+      "phase": 1,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": [
+        "[p] diff --git src/ledger.md dst/ledger.md",
+        "[p] index 1111111..2222222 100644",
+        "[p] --- src/ledger.md",
+        "[p] +++ dst/ledger.md"
+      ],
+      "tap": {
+        "row": 2,
+        "col": 12
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "src/ledger.md",
+        "path": "src/ledger.md"
+      },
+      "resolve": {
+        "candidates": ["ledger.md", "src/ledger.md"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["ledger.md"]
+    },
+    {
+      "id": "b8a-git-log-graph-no-prefix-deleted-b-not-root",
+      "phase": 1,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": [
+        "| diff --git b/README.md b/README.md",
+        "| deleted file mode 100644",
+        "| index 5b475ab..0000000",
+        "| --- b/README.md",
+        "| +++ /dev/null"
+      ],
+      "tap": {
+        "row": 3,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "b/README.md",
+        "path": "b/README.md"
+      },
+      "resolve": {
+        "code": "terminal_file_link_not_found",
+        "status": 404
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "b8a-git-diff-45col-soft-wrap-second-deleted-not-unrelated-b",
+      "phase": 2,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": [
+        "diff --git a/docs/reference/terminal/file-lin",
+        "ks/operations-manual.md b/docs/reference/term",
+        "inal/file-links/operations-manual.md",
+        "deleted file mode 100644",
+        "index e69de29..0000000"
+      ],
+      "wrappedRows": [1, 2],
+      "tap": {
+        "row": 1,
+        "col": 30
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "b/docs/reference/terminal/file-links/operations-manual.md",
+        "path": "b/docs/reference/terminal/file-links/operations-manual.md"
+      },
+      "resolve": {
+        "candidates": [
+          "b/docs/reference/terminal/file-links/operations-manual.md"
+        ],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "b8a-git-diff-45col-hard-wrap-second-deleted-not-unrelated-b",
+      "phase": 2,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": [
+        "diff --git a/docs/reference/terminal/file-lin",
+        "ks/operations-manual.md b/docs/reference/term",
+        "inal/file-links/operations-manual.md",
+        "deleted file mode 100644",
+        "index e69de29..0000000"
+      ],
+      "wrappedRows": [],
+      "tap": {
+        "row": 1,
+        "col": 30
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "b/docs/reference/terminal/file-links/operations-manual.md",
+        "path": "b/docs/reference/terminal/file-links/operations-manual.md"
+      },
+      "resolve": {
+        "candidates": [
+          "b/docs/reference/terminal/file-links/operations-manual.md"
+        ],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "b8a-git-diff-45col-soft-wrap-noprefix-deleted-not-root",
+      "phase": 2,
+      "category": "B8a",
+      "source": "history",
+      "cols": 45,
+      "screenLines": [
+        "diff --git b/docs/cli/terminal-cli.md b/docs/",
+        "cli/terminal-cli.md",
+        "deleted file mode 100644",
+        "index e69de29..0000000",
+        "--- b/docs/cli/terminal-cli.md",
+        "+++ /dev/null"
+      ],
+      "wrappedRows": [1],
+      "tap": {
+        "row": 4,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "b/docs/cli/terminal-cli.md",
+        "path": "b/docs/cli/terminal-cli.md"
+      },
+      "resolve": {
+        "code": "terminal_file_link_not_found",
+        "status": 404
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "b8a-git-diff-47col-tmux-capture-col0-second-deleted-not-unrelated-b",
+      "phase": 2,
+      "category": "B8a",
+      "source": "history",
+      "cols": 47,
+      "screenLines": [
+        "diff --git a/docs/release/engineering-guide.md",
+        "b/docs/release/engineering-guide.md",
+        "deleted file mode 100644",
+        "index e69de29..0000000"
+      ],
+      "wrappedRows": [],
+      "tap": {
+        "row": 1,
+        "col": 6
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "b/docs/release/engineering-guide.md",
+        "path": "b/docs/release/engineering-guide.md"
+      },
+      "resolve": {
+        "candidates": ["b/docs/release/engineering-guide.md"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "b8a-git-diff-49col-tmux-capture-slash-split-second-deleted-not-unrelated-b",
+      "phase": 2,
+      "category": "B8a",
+      "source": "history",
+      "cols": 49,
+      "screenLines": [
+        "diff --git a/docs/release/engineering-guide.md b/",
+        "docs/release/engineering-guide.md",
+        "deleted file mode 100644",
+        "index e69de29..0000000"
+      ],
+      "wrappedRows": [],
+      "tap": {
+        "row": 1,
+        "col": 6
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/release/engineering-guide.md",
+        "path": "docs/release/engineering-guide.md"
+      },
+      "resolve": {
+        "candidates": ["b/docs/release/engineering-guide.md"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "b8a-git-diff-49col-tmux-capture-noprefix-slash-split-not-root",
+      "phase": 2,
+      "category": "B8a",
+      "source": "history",
+      "cols": 49,
+      "screenLines": [
+        "diff --git b/docs/cli/terminal-cli.md b/",
+        "docs/cli/terminal-cli.md",
+        "deleted file mode 100644",
+        "index e69de29..0000000"
+      ],
+      "wrappedRows": [],
+      "tap": {
+        "row": 1,
+        "col": 6
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/cli/terminal-cli.md",
+        "path": "docs/cli/terminal-cli.md"
+      },
+      "resolve": {
+        "code": "terminal_file_link_not_found",
+        "status": 404
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "b5b-ls-subdir-cwd-deleted-not-root",
+      "phase": 2,
+      "category": "B5b",
+      "source": "history",
+      "cols": 45,
+      "screenLines": ["src/config.py"],
+      "tap": {
+        "row": 0,
+        "col": 6
+      },
+      "cwdRel": "docs",
+      "expect": {
+        "text": "src/config.py",
+        "path": "src/config.py"
+      },
+      "resolve": {
+        "candidates": ["src/config.py"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "b7-tsx-extension-split-after-ts",
+      "phase": 2,
+      "category": "B7",
+      "source": "agy",
+      "cols": 45,
+      "screenLines": ["src/settings/terminal/preview/DocumentView.ts", "x"],
+      "tap": {
+        "row": 0,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "src/settings/terminal/preview/DocumentView.tsx",
+        "path": "src/settings/terminal/preview/DocumentView.tsx"
+      },
+      "resolve": {
+        "candidates": [
+          "src/settings/terminal/preview/DocumentView.ts",
+          "src/settings/terminal/preview/DocumentView.tsx"
+        ],
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["src/settings/terminal/preview/DocumentView.tsx"]
+    },
+    {
+      "id": "b7-tsx-extension-split-after-ts-lower",
+      "phase": 2,
+      "category": "B7",
+      "source": "agy",
+      "cols": 45,
+      "screenLines": ["src/settings/terminal/preview/DocumentView.ts", "x"],
+      "tap": {
+        "row": 1,
+        "col": 0
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "src/settings/terminal/preview/DocumentView.tsx",
+        "path": "src/settings/terminal/preview/DocumentView.tsx"
+      },
+      "resolve": {
+        "candidates": [
+          "src/settings/terminal/preview/DocumentView.ts",
+          "src/settings/terminal/preview/DocumentView.tsx"
+        ],
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["src/settings/terminal/preview/DocumentView.tsx"]
+    },
+    {
+      "id": "b7-tsx-extension-split-only-tsx",
+      "phase": 2,
+      "category": "B7",
+      "source": "agy",
+      "cols": 44,
+      "screenLines": ["src/settings/terminal/preview/OnlyTsxView.ts", "x"],
+      "tap": {
+        "row": 0,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "src/settings/terminal/preview/OnlyTsxView.tsx",
+        "path": "src/settings/terminal/preview/OnlyTsxView.tsx"
+      },
+      "resolve": {
+        "candidates": ["src/settings/terminal/preview/OnlyTsxView.tsx"],
+        "matchKind": "direct",
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["src/settings/terminal/preview/OnlyTsxView.tsx"]
+    },
+    {
+      "id": "neg-ls-ts-followed-by-x-only-ts",
+      "phase": 2,
+      "category": "history",
+      "source": "history",
+      "cols": 43,
+      "screenLines": ["src/settings/terminal/preview/OnlyTsView.ts", "x"],
+      "tap": {
+        "row": 0,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "src/settings/terminal/preview/OnlyTsView.tsx",
+        "path": "src/settings/terminal/preview/OnlyTsView.tsx"
+      },
+      "resolve": {
+        "candidates": ["src/settings/terminal/preview/OnlyTsView.ts"],
+        "matchKind": "direct",
+        "noAutoOpen": true
+      },
+      "labelKind": "exact",
+      "expectedPaths": ["src/settings/terminal/preview/OnlyTsView.ts"]
+    },
+    {
+      "id": "b7-tsx-deleted-on-disk-with-ts-sibling",
+      "phase": 2,
+      "category": "B7",
+      "source": "agy",
+      "cols": 43,
+      "screenLines": ["src/settings/terminal/preview/OnlyTsView.ts", "x"],
+      "tap": {
+        "row": 1,
+        "col": 0
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "src/settings/terminal/preview/OnlyTsView.tsx",
+        "path": "src/settings/terminal/preview/OnlyTsView.tsx"
+      },
+      "resolve": {
+        "candidates": ["src/settings/terminal/preview/OnlyTsView.ts"],
+        "matchKind": "direct",
+        "noAutoOpen": true
+      },
+      "labelKind": "deleted_on_disk",
+      "expectedPaths": []
+    },
+    {
+      "id": "neg-js-followed-by-on-prose",
+      "phase": 2,
+      "category": "history",
+      "source": "history",
+      "cols": 45,
+      "screenLines": [
+        "Check the implementation in src/app/server.js",
+        "on the next restart."
+      ],
+      "tap": {
+        "row": 0,
+        "col": 35
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "src/app/server.js",
+        "path": "src/app/server.js"
+      }
+    },
+    {
+      "id": "p2-1-git-diff-quoted-octal-utf8",
+      "phase": 2,
+      "category": "B8b",
+      "source": "codex",
+      "cols": 160,
+      "screenLines": [
+        "diff --git \"a/docs/\\346\\236\\266\\346\\236\\204\\350\\257\\264\\346\\230\\216.md\" \"b/docs/\\346\\236\\266\\346\\236\\204\\350\\257\\264\\346\\230\\216.md\"",
+        "index 1111111..2222222 100644",
+        "--- \"a/docs/\\346\\236\\266\\346\\236\\204\\350\\257\\264\\346\\230\\216.md\"",
+        "+++ \"b/docs/\\346\\236\\266\\346\\236\\204\\350\\257\\264\\346\\230\\216.md\""
+      ],
+      "tap": {
+        "row": 3,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "\"b/docs/\\346\\236\\266\\346\\236\\204\\350\\257\\264\\346\\230\\216.md\"",
+        "path": "b/docs/架构说明.md"
+      },
+      "resolve": {
+        "candidates": ["docs/架构说明.md"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      }
+    },
+    {
+      "id": "p2-2-git-diff-rename-cross-dir",
+      "phase": 2,
+      "category": "B8b",
+      "source": "codex",
+      "cols": 120,
+      "screenLines": [
+        "diff --git a/old/brief.md b/new/brief.md",
+        "similarity index 97%",
+        "rename from old/brief.md",
+        "rename to new/brief.md",
+        "index 1111111..2222222 100644",
+        "--- a/old/brief.md",
+        "+++ b/new/brief.md"
+      ],
+      "tap": {
+        "row": 6,
+        "col": 6
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "b/new/brief.md",
+        "path": "b/new/brief.md"
+      },
+      "resolve": {
+        "candidates": ["new/brief.md", "brief.md"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      }
+    },
+    {
+      "id": "p2-4-col0-fullwidth-slash-wrap-upper",
+      "phase": 2,
+      "category": "B4",
+      "source": "agy",
+      "cols": 45,
+      "screenLines": [
+        "packages/app-ios/Sources/runtime/diagnostics/",
+        "session.md"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "packages/app-ios/Sources/runtime/diagnostics/session.md",
+        "path": "packages/app-ios/Sources/runtime/diagnostics/session.md"
+      },
+      "resolve": {
+        "candidates": [
+          "packages/app-ios/Sources/runtime/diagnostics/session.md"
+        ],
+        "matchKind": "direct",
+        "noAutoOpen": true
+      }
+    },
+    {
+      "id": "p2-4-col0-fullwidth-slash-wrap-lower",
+      "phase": 2,
+      "category": "B4",
+      "source": "agy",
+      "cols": 45,
+      "screenLines": [
+        "packages/app-ios/Sources/runtime/diagnostics/",
+        "session.md"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 2
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "packages/app-ios/Sources/runtime/diagnostics/session.md",
+        "path": "packages/app-ios/Sources/runtime/diagnostics/session.md"
+      },
+      "resolve": {
+        "candidates": [
+          "packages/app-ios/Sources/runtime/diagnostics/session.md"
+        ],
+        "matchKind": "direct",
+        "noAutoOpen": true
+      }
+    },
+    {
+      "id": "p2-5-markdown-bold-abs-path",
+      "phase": 1,
+      "category": "B2b",
+      "source": "agy",
+      "screenLines": ["**{{project}}/notes.md**"],
+      "tap": {
+        "row": 0,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "{{project}}/notes.md",
+        "path": "{{project}}/notes.md"
+      },
+      "resolve": {
+        "candidates": ["notes.md"],
+        "matchKind": "direct"
+      }
+    }
+  ]
+}

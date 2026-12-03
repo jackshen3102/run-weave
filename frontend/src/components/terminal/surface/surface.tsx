@@ -59,7 +59,10 @@ interface TerminalSurfaceProps {
     cells: number,
   ) => void;
   onViewportResize?: () => void;
-  onOpenFileLink?: (reference: TerminalFileReference, panelId?: string) => void;
+  onOpenFileLink?: (
+    reference: TerminalFileReference & { alternatePath?: string },
+    panelId?: string,
+  ) => void;
 }
 
 export function TerminalSurface({
@@ -98,13 +101,19 @@ export function TerminalSurface({
   const onViewportResizeRef = useRef(onViewportResize);
   const onAuthExpiredRef = useRef(onAuthExpired);
   const openTerminalLinkRef = useRef<(uri: string) => void>(() => undefined);
-  const openTerminalFileLink = useMemoizedFn((text: string, event: MouseEvent, context?: TerminalFileLinkContext) => {
+  const openTerminalFileLink = useMemoizedFn((
+    text: string,
+    event: MouseEvent,
+    context?: TerminalFileLinkContext,
+    alternateText?: string,
+  ) => {
     if (!active || !onOpenFileLink) return;
     const reference = parseTerminalFileReference(text);
     if (!reference) {
       setPasteError("This file link is not supported on the connected backend");
       return;
     }
+    const alternatePath = alternateText ? parseTerminalFileReference(alternateText)?.path : undefined;
     let panelId: string | undefined;
     if (paneWorkspace && paneWorkspace.panels.length > 1) {
       const screen = terminalRef.current?.element?.querySelector(".xterm-screen");
@@ -121,7 +130,7 @@ export function TerminalSurface({
         return;
       }
     }
-    onOpenFileLink({ ...reference, context }, panelId);
+    onOpenFileLink({ ...reference, context, ...(alternatePath ? { alternatePath } : {}) }, panelId);
   });
   const paneWorkspaceRef = useRef(paneWorkspace);
   paneWorkspaceRef.current = paneWorkspace;

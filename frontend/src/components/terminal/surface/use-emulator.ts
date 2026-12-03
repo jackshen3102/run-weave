@@ -53,7 +53,7 @@ interface UseTerminalEmulatorArgs {
   onViewportResizeRef: MutableRef<(() => void) | undefined>;
   paneWorkspaceRef: MutableRef<TerminalPanelWorkspace | null>;
   openTerminalLinkRef: MutableRef<(uri: string) => void>;
-  openTerminalFileLinkRef: MutableRef<(text: string, event: MouseEvent, context?: TerminalFileLinkContext) => void>;
+  openTerminalFileLinkRef: MutableRef<(text: string, event: MouseEvent, context?: TerminalFileLinkContext, alternateText?: string) => void>;
   refreshTerminalViewportRef: MutableRef<(() => void) | null>;
   runtimeKindRef: MutableRef<"tmux" | "pty" | null>;
   orderedResizeRef: MutableRef<boolean>;
@@ -158,9 +158,9 @@ export function useTerminalEmulator({
     terminal.loadAddon(searchAddon);
     terminal.loadAddon(unicode11Addon);
     terminal.loadAddon(new WebLinksAddon(activateLink));
-    terminal.registerLinkProvider(createTerminalFileLinkProvider(terminal, (event, text, _range, context) => {
+    terminal.registerLinkProvider(createTerminalFileLinkProvider(terminal, (event, text, _range, context, alternateText) => {
       event.preventDefault();
-      openTerminalFileLinkRef.current(text, event, context);
+      openTerminalFileLinkRef.current(text, event, context, alternateText);
     }, () => paneWorkspaceRef.current));
     terminal.open(container);
     terminal.unicode.activeVersion = "11";

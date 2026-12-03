@@ -223,24 +223,6 @@ func isPreviewVideo(_ path: String) -> Bool {
   ["mp4", "m4v", "mov", "webm"].contains((path as NSString).pathExtension.lowercased())
 }
 
-// Mirrors shared/terminal/preview-core.ts isSupportedTerminalFileLinkPath.
-// The Files browser still supports generic text; terminal detection is conservative.
-private let terminalFileLinkExtensions: Set<String> = [
-  "png", "jpg", "jpeg", "gif", "webp", "avif", "mp4", "m4v", "mov", "webm",
-  "ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "md", "mdx",
-  "css", "scss", "less", "html", "htm", "xml", "svg", "yaml", "yml",
-  "py", "pyi", "go", "rs", "rb", "java", "kt", "swift", "c", "cpp", "h", "hpp",
-  "cs", "sh", "bash", "zsh", "sql", "graphql", "gql", "toml", "dockerfile",
-  "lua", "php", "r", "vue", "txt", "log", "csv", "tsv", "ini", "conf",
-]
-
-func isSupportedTerminalFileLinkPath(_ path: String) -> Bool {
-  guard !path.hasSuffix("/"), !path.hasSuffix("\\") else { return false }
-  let basename = path.replacingOccurrences(of: "\\", with: "/").components(separatedBy: "/").last ?? ""
-  guard let dot = basename.lastIndex(of: "."), dot != basename.startIndex else { return false }
-  return terminalFileLinkExtensions.contains(String(basename[basename.index(after: dot)...]).lowercased())
-}
-
 struct TerminalFilePanel: Decodable {
   struct Geometry: Decodable {
     let paneLeft: Int
@@ -257,16 +239,4 @@ struct TerminalFilePanel: Decodable {
 struct TerminalFileWorkspace: Decodable {
   let activePanelId: String?
   let panels: [TerminalFilePanel]
-}
-struct TerminalFileCandidate: Decodable, Identifiable {
-  let path: String
-  let absolutePath: String
-  let base: String
-  var id: String { absolutePath }
-}
-struct TerminalFileResolution: Decodable { let candidates: [TerminalFileCandidate] }
-
-struct TerminalFileLinkContext {
-  let linePrefix: String
-  let precedingLines: [String]
 }

@@ -1,0 +1,131 @@
+version: 1
+name: 终端文件链接真实 TUI 提取与解析验收
+description: >
+  验证 Runweave 终端文件链接在真实 AGY 与 Codex TUI 渲染（含窄屏硬折行、中文紧贴标点、
+  TUI 续行框线、行范围/锚点、~/ 路径、项目内文件名受控确认回退、snake_case 结构化错误诊断
+  与 OSC 8 边界）下的跨端提取、解析与安全不变量，禁止使用普通 shell echo 替代真实 TUI 输出取证。
+
+cases:
+  - id: TUI-LINK-001
+    name: 历史真实 TUI 脱敏语料在 TS 行窗口与 Backend 回放全量通过
+    required: true
+    description: >
+      验证 `scripts/verify/terminal/fixtures/file-link-tui/corpus.json` 中的全部真实 AGY/Codex
+      脱敏正例与安全/历史回归负例，通过 `packages/shared` 行窗口纯函数（Web 真源）与 Backend
+      `resolveTerminalFileLink` 全量校验（Phase 1 跑 `--phase 1` 子集，Phase 2 跑全量）。
+    preconditions:
+      - 当前工作区包含 `scripts/verify/terminal/fixtures/file-link-tui/corpus.json` 与 `scripts/verify/terminal/verify-file-link-tui.mts`。
+      - 仓库依赖已安装且可执行 `pnpm terminal:verify-file-links`。
+    steps:
+      - 运行 `pnpm terminal:verify-file-links`；确认退出码为 0，覆盖全部正例（含 Web 跨硬换行行窗口提取、中文前导标点、TUI `│` 续行、行范围与 `#L`/`#anchor`、`~/` 只读路径、项目内回退候选）均与预期一致。
+      - 核对报告中的安全与历史负例；确认 `../` 越界返回 `terminal_file_link_outside_project`、`~otheruser/` 返回 `terminal_file_link_invalid_path`、`.env` 与含 `secret` 文件未通过回退暴露、`'*.md'` 通配符与 Markdown `- item.md` 列表误拼接均被拦截。
+
+  - id: TUI-LINK-002
+    name: 历史真实 TUI 脱敏语料经 swiftc -parse-as-library 编译 iOS 真源同构通过
+    required: true
+    description: >
+      验证直接通过 `swiftc -O -parse-as-library` 编译仓库原始零 `SwiftTerm` 依赖文件
+      `TerminalFileLinkSupport.swift` 与 `TerminalFileReference.swift`，对同一份 `corpus.json`
+      产出与 TS 合同一致的纯文本提取与上下文结果（Phase 1 验 `parse`/`previewableToken`，Phase 2 验全量行窗口）。
+    preconditions:
+      - 本机具备可用的 macOS `swiftc` 工具链。
+      - 当前工作区包含 `packages/app-ios/Sources/RunweaveIOS/Contracts/TerminalFileLinkSupport.swift`、`packages/app-ios/Sources/RunweaveIOS/Features/Terminal/TerminalFileReference.swift`、`packages/app-ios/scripts/verify-file-link-corpus.swift` 与 `corpus.json`。
+    steps:
+      - 使用 `swiftc -O -parse-as-library` 直接编译上述仓库真实源文件与 `@main` 校验脚本（不拷贝业务代码副本）并执行；确认编译与运行退出码均为 0。
+      - 核对输出明细；确认前导中文标点、行范围与 `#L`/`#anchor`（含 `Home.swift:130/157` 不被 URI scheme 误拒）、TUI `│` 续行前缀、扩展名劈断与 glob 拒绝结果均与 TS 端一致。
+
+  - id: TUI-LINK-003
+    name: Backend 权限红线与全量 snake_case 错误码合同正确
+    required: true
+    description: >
+      验证 `POST /api/terminal/project/:id/preview/resolve-link` 对失败分支均返回精确的
+      snake_case `code`（与既有 `terminal_preview_*` 风格一致），严格阻止越界相对路径、
+      `.env` 回退暴露与非法 `~user/` 路径，并在文件不存在时返回结构化诊断详情。
+    preconditions:
+      - 隔离 Backend 已启动且存在已绑定有效项目路径的单屏终端会话；项目内存在 `.env` 文件，项目根外存在真实文本文件，不存在 `nonexistent-tui-check.md`。
+    steps:
+      - 请求指向项目外的 `../` 相对路径；确认返回 HTTP 403 且 `code` 为 `terminal_file_link_outside_project`，不返回项目外候选。
+      - 分别请求裸名 `.env`、`~otheruser/demo.md`、`archive.zip` 与 `nonexistent-tui-check.md`；确认 `.env` 未经项目内回退暴露、`~otheruser/demo.md` 返回 HTTP 400 `terminal_file_link_invalid_path`、`archive.zip` 返回 HTTP 415 `terminal_file_link_unsupported_format`、`nonexistent-tui-check.md` 返回 HTTP 404 `terminal_file_link_not_found` 且 `details` 含 `requestedPath` 与 `triedPaths`。
+      - 使用不存在的项目 ID 与不属于该项目的终端会话 ID 调用 `resolve-link`；确认分别返回 HTTP 404 `terminal_preview_project_not_found` 与 HTTP 404 `terminal_file_link_session_not_in_project`。
+
+  - id: TUI-LINK-004
+    name: Web 真实 Codex TUI 中折行框线、#L 锚点与中文紧贴路径可点击打开
+    required: true
+    description: >
+      验证在 Web 终端的真实 Codex TUI 会话中，带续行竖线 `│` 折行的路径、`#L` 行号锚点
+      及全角括号紧贴的文档路径都能直接打开对应文件并定位到目标行。
+    preconditions:
+      - 隔离 Dev Session 的 Backend 与 Web 前端已启动并登录，测试项目存在 `docs/plans/` 下长文件名 Markdown 文档与至少一个源码文件。
+      - 在测试项目真实 tmux 终端中已启动真实 Codex TUI（非 bash echo），列宽调窄至 65–75 列以触发真实表格与续行折行。
+    steps:
+      - 在真实 Codex TUI 中触发一次包含长 Markdown 文档 `#L` 位置引用、全角括号紧贴路径（如 `（docs/...）`）以及折行命令中带 `│` 续行前缀文件路径的真实回复。
+      - 使用 `$toolkit:playwright-cli` 附着目标页面，点击 Codex 输出中带 `#L` 锚点的折行文档路径；确认右侧 Preview 打开正确文档且定位到目标行。
+      - 点击全角中文标点紧贴的文件路径及带 `│` 续行前缀的下半截路径；确认均直接打开对应项目内文件，未报 404。
+
+  - id: TUI-LINK-005
+    name: Web 真实 AGY TUI 中行范围、扩展名劈断与仅文件名受控确认回退正确
+    required: true
+    description: >
+      验证在 Web 终端的真实 AGY TUI 会话中，`:start-end` 行范围与扩展名劈断折行可直接打开，
+      而项目内文件名回退（无论单条还是多条命中）均弹出确认列表由用户选择，不静默误开错文件。
+    preconditions:
+      - 隔离 Dev Session 的 Backend 与 Web 前端已启动并登录，测试项目包含唯一文件名源码文件与至少两个不同目录下的同名文档文件。
+      - 在测试项目真实 tmux 终端中已启动真实 AGY TUI，终端宽度调窄至 55–65 列以触发真实长路径折行。
+    steps:
+      - 在真实 AGY TUI 中触发一次输出，包含带 `:start-end` 行范围的源码引用、被窄屏硬折行在扩展名处断开的文件路径，以及仅显示裸文件名的引用（分别覆盖唯一命中与多文件同名）。
+      - 使用 `$toolkit:playwright-cli` 点击 `:start-end` 链接与扩展名折断链接；确认直接打开目标文件并定位到起始行。
+      - 点击唯一裸文件名与同名多候选裸文件名；确认两者均弹出带「项目内文件名匹配」提示的候选确认框而非静默自动打开，点击确认项后正确打开对应预览。
+
+  - id: TUI-LINK-006
+    name: Web 失败弹窗按 code 准确展示原因与实际提取路径
+    required: true
+    description: >
+      验证 Web 终端中点击解析失败的文件链接时，弹窗仅按服务端 `code`（或无 `code` 时按 `message`）
+      准确展示分类原因、实际提取路径与尝试路径摘要，不按状态码误判原因。
+    preconditions:
+      - 隔离 Dev Session 的 Backend 与 Web 前端已启动并登录，测试项目终端输出包含不存在的文件名 `missing-diagnostic-check.md`。
+    steps:
+      - 使用 `$toolkit:playwright-cli` 在 Web 终端点击 `missing-diagnostic-check.md`；确认弹出失败对话框。
+      - 检查弹窗正文；确认展示提取路径 `missing-diagnostic-check.md`、与 `terminal_file_link_not_found` 一致的明确原因及尝试路径摘要，关闭弹窗后终端交互恢复正常。
+
+  - id: TUI-LINK-007
+    name: iOS 窄屏真实 AGY TUI 中 ~/ 只读路径、中文折行与文件名回退确认正确
+    required: true
+    description: >
+      验证在 iOS 模拟器 40–50 列窄屏的真实 AGY TUI 中，带 `~/` 的主目录只读文件、中文标点折行路径
+      及仅文件名受控回退都能按预期打开或弹出确认列表。
+    preconditions:
+      - 已按共享模拟器池流程申请 iOS 模拟器并安装当前源码 Debug App，登录到测试项目所在隔离 Backend。
+      - 测试项目真实 tmux 终端中运行真实 AGY TUI，在手机竖屏宽度（40–50 列）下渲染出主目录下真实只读文本文件（`~/...`）、中文全角标点包裹的折行文档路径与唯一裸文件名引用。
+    steps:
+      - 使用 `$toolkit:agent-device` 在 iOS 模拟器进入该终端页，点击窄屏中折行的 `~/...` 路径；确认以只读模式打开对应主目录文件且无编辑保存入口。
+      - 点击中文全角标点紧贴的折行文档路径；确认直接打开对应项目内文档。
+      - 点击唯一裸文件名引用；确认先展示带「项目内匹配」提示的确认列表而不是静默打开，点选确认后正常进入 FilePreview。
+
+  - id: TUI-LINK-008
+    name: iOS 错误页经 PreviewService 按 code 解码展示原因、提取路径与复制入口
+    required: true
+    description: >
+      验证 iOS 终端点击解析失败的文件链接时，`PreviewService` 经 `decodeError` 正确解码
+      服务端 snake_case `code` 与 `details`，仅按 `code` 映射中文文案（无 `code` 显示服务端
+      `message` 不猜状态码），并展示提取路径、`triedPaths` 与复制入口。
+    preconditions:
+      - 已按共享模拟器池流程申请 iOS 模拟器并安装当前源码 Debug App，登录到测试项目所在隔离 Backend。
+      - 测试项目终端输出包含不存在的文件路径引用 `missing-ios-diagnostic.md`。
+    steps:
+      - 使用 `$toolkit:agent-device` 在 iOS 模拟器点击 `missing-ios-diagnostic.md`；确认打开「选择文件」错误页并存在 `terminal-file-link-error` 标识。
+      - 检查页面展示内容；确认显示与 `terminal_file_link_not_found` 对应的中文原因、实际提取路径 `missing-ios-diagnostic.md`、尝试路径信息与可点击的复制路径入口，关闭后返回原终端页。
+
+  - id: TUI-LINK-009
+    name: iOS 窄屏真实 AGY TUI 中 OSC 8 非首字符点击与非文件下划线隔离
+    required: false
+    description: >
+      在 Phase 3 完成 `tmux pipe-pane` 原始字节流根因定位并实施对应修复或 iOS 视觉延续兜底后，
+      验证窄屏真实 AGY TUI 中点在蓝色下划线 `file://...#Lstart-Lend` 链接非首字符区域可打开
+      对应文件并定位起始行，且普通 `https://` 带下划线链接不会被误当文件打开。
+    preconditions:
+      - Phase 3 根因取证已完成并合入对应修复；iOS 模拟器已安装该版本 Debug App 并登录隔离 Backend。
+      - 真实 AGY TUI 窄屏终端同时渲染出带下划线的 `file://...#Lstart-Lend` 链接与普通 `https://` 带下划线网页链接。
+    steps:
+      - 使用 `$toolkit:agent-device` 点击 `file://` 链接的后半段非首字符区域；确认打开 `FilePreview` 显示正确文件并定位到起始行，未弹出浏览器「无法打开链接」提示或 404。
+      - 点击普通 `https://` 带下划线链接；确认仍按网页链接确认流程处理，不会误进入文件预览页。

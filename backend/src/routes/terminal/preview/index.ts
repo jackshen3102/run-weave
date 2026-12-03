@@ -41,12 +41,12 @@ const previewFileSchema = z.object({
 });
 
 const previewFileLinkSchema = z.object({
-  path: z.string().min(1).max(4096),
+  path: z.string().max(4096),
   terminalSessionId: z.string().min(1),
   panelId: z.string().min(1).optional(),
   context: z.object({
     linePrefix: z.string().max(4096),
-    precedingLines: z.array(z.string().max(4096)).max(4),
+    precedingLines: z.array(z.string().max(4096)).max(8),
   }).optional(),
 });
 
@@ -132,7 +132,7 @@ function resolveProjectPreviewContext(
     throw new TerminalPreviewError(
       context ? "Terminal project context is unavailable" : "Terminal project not found",
       context ? 409 : 404,
-      context ? "terminal_preview_project_context_unavailable" : undefined,
+      context ? "terminal_preview_project_context_unavailable" : "terminal_preview_project_not_found",
     );
   }
   return { project };
@@ -154,7 +154,11 @@ function handlePreviewError(req: Request, res: Response, error: unknown) {
         },
       );
     }
-    res.status(error.statusCode).json({ message: error.message, ...(error.code ? { code: error.code } : {}) });
+    res.status(error.statusCode).json({
+      message: error.message,
+      ...(error.code ? { code: error.code } : {}),
+      ...(error.details !== undefined ? { details: error.details } : {}),
+    });
     return;
   }
   terminalPreviewLogger.error("terminal-preview.request.failed", {
@@ -191,24 +195,39 @@ export function registerTerminalPreviewRoutes(
   router.post("/project/:id/preview/resolve-link", async (req, res) => {
     const parsed = previewFileLinkSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ message: "Invalid file link", errors: parsed.error.flatten() });
+      const flattened = parsed.error.flatten();
+      res.status(400).json({
+        message: "Invalid file link",
+        ...(flattened.fieldErrors.path?.length ? { code: "terminal_file_link_invalid_path" } : {}),
+        errors: flattened,
+      });
       return;
     }
     try {
       const { project } = resolveProjectPreviewContext(terminalSessionManager, req.params.id);
       const session = terminalSessionManager.getSession(parsed.data.terminalSessionId);
       if (!session || session.projectId !== project.id) {
-        throw new TerminalPreviewError("Terminal does not belong to this project", 404);
+        throw new TerminalPreviewError(
+          "Terminal does not belong to this project",
+          404,
+          "terminal_file_link_session_not_in_project",
+        );
       }
-      if (!parsed.data.panelId && !path.isAbsolute(parsed.data.path) &&
+      const absoluteOrHome = path.isAbsolute(parsed.data.path) || parsed.data.path.startsWith("~/");
+      if (parsed.data.path.trim().length > 0 && !parsed.data.panelId && !absoluteOrHome &&
         terminalSessionManager.listPanels(session.id).length > 1) {
-        throw new TerminalPreviewError("Refresh the terminal panel layout before opening a relative file path", 409);
+        throw new TerminalPreviewError(
+          "Refresh the terminal panel layout before opening a relative file path",
+          409,
+          "terminal_file_link_panel_context_stale",
+        );
       }
       const panel = parsed.data.panelId ? terminalSessionManager.getPanel(parsed.data.panelId) : undefined;
       if (parsed.data.panelId && (!panel || panel.terminalSessionId !== session.id)) {
-        throw new TerminalPreviewError("Terminal panel not found", 404);
+        throw new TerminalPreviewError("Terminal panel not found", 404, "terminal_file_link_panel_not_found");
       }
       res.json(await resolveTerminalFileLink({
+        projectId: project.id,
         projectPath: project.path,
         cwd: panel?.cwd ?? session.cwd,
         requestedPath: parsed.data.path,
