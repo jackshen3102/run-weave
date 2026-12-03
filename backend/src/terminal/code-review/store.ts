@@ -21,7 +21,7 @@ export interface ReviewRequirements {
 
 export interface SourceBinding {
   terminalId: string; projectId: string; rootPath: string;
-  replyTarget?: { panelId: string | null; threadId: string };
+  replyTarget?: { panelId: string | null; threadId: string; provider?: string };
 }
 export interface ReviewRecord {
   run: CodeReviewRun;
@@ -108,6 +108,7 @@ export class CodeReviewStore {
         record.run.caseStatus ??= record.run.phase === "completed" && record.run.findingCount === 0 ? "passed" : "open";
         record.run.reviewerProvider ??= "codex";
         record.run.reviewerProfileId ??= null;
+        record.run.reviewerSelectionNote ??= null;
         record.recovered = true;
         if (record.run.delivery === "writing") { record.run.delivery = "unknown"; record.run.deliveryError = "Backend 重启前回传结果不确定，不自动重复注入"; }
         this.records.set(record.run.reviewId, record);

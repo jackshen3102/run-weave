@@ -30,6 +30,7 @@ function isAgentProfileProvider(value: unknown): value is AgentProfileProvider {
 export function resolveConfiguredAgentProfiles(): {
   profiles: ConfiguredAgentProfile[];
   defaultCodeReviewProfileId: string | null;
+  codeReviewHeterogeneous: boolean;
 } {
   configuration().requireDomain("agents.profiles");
   configuration().requireDomain("agents.defaults");
@@ -104,8 +105,12 @@ export function resolveConfiguredAgentProfiles(): {
     ]);
   }
 
+  const codeReviewHeterogeneous =
+    setting("agents.defaults.codeReviewHeterogeneous") === true;
+
   return {
     profiles,
     defaultCodeReviewProfileId,
+    codeReviewHeterogeneous,
   };
 }

@@ -99,10 +99,12 @@ export default function AgentProfilesSettingsPage() {
   const [configStatus, setConfigStatus] = useState<PublicConfigurationStatus | null>(null);
   const [profiles, setProfiles] = useState<ResolvedAgentProfile[]>([]);
   const [defaultReviewId, setDefaultReviewId] = useState<string | null>(null);
+  const [codeReviewHeterogeneous, setCodeReviewHeterogeneous] = useState(false);
   const [catalogs, setCatalogs] = useState<AgentModelCatalogsResponse | null>(() =>
     getCachedAgentModelCatalogs(apiBase),
   );
   const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -155,6 +157,8 @@ export default function AgentProfilesSettingsPage() {
       setConfigStatus(nextConfig);
       setProfiles(nextProfiles.profiles);
       setDefaultReviewId(nextProfiles.defaultCodeReviewProfileId);
+      setCodeReviewHeterogeneous(Boolean(nextProfiles.codeReviewHeterogeneous));
+      setLoaded(true);
     } catch (cause) {
       if (controller.signal.aborted) return;
       if (cause instanceof HttpError && cause.status === 401) {
@@ -168,6 +172,7 @@ export default function AgentProfilesSettingsPage() {
   });
 
   useEffect(() => {
+    setLoaded(false);
     setCatalogs(getCachedAgentModelCatalogs(apiBase));
     void loadAll();
     void loadCatalogs();
@@ -210,8 +215,9 @@ export default function AgentProfilesSettingsPage() {
 
   const persistProfiles = useMemoizedFn(
     async (
-      nextProfiles: ConfiguredAgentProfile[],
-      nextDefaultReviewId: string | null,
+      nextProfiles?: ConfiguredAgentProfile[],
+      nextDefaultReviewId?: string | null,
+      nextCodeReviewHeterogeneous?: boolean,
     ): Promise<boolean> => {
       if (!token || saving) return false;
       saveRequestRef.current?.abort();
@@ -226,8 +232,13 @@ export default function AgentProfilesSettingsPage() {
           token,
           signal: controller.signal,
           status: configStatus,
-          profiles: nextProfiles,
-          defaultCodeReviewProfileId: nextDefaultReviewId,
+          ...(nextProfiles !== undefined ? { profiles: nextProfiles } : {}),
+          ...(nextDefaultReviewId !== undefined
+            ? { defaultCodeReviewProfileId: nextDefaultReviewId }
+            : {}),
+          ...(nextCodeReviewHeterogeneous !== undefined
+            ? { codeReviewHeterogeneous: nextCodeReviewHeterogeneous }
+            : {}),
         });
         if (controller.signal.aborted) return false;
         setConfigStatus(updatedConfig);
@@ -235,6 +246,8 @@ export default function AgentProfilesSettingsPage() {
         if (controller.signal.aborted) return false;
         setProfiles(resolved.profiles);
         setDefaultReviewId(resolved.defaultCodeReviewProfileId);
+        setCodeReviewHeterogeneous(Boolean(resolved.codeReviewHeterogeneous));
+        setLoaded(true);
         await invalidateAgentProfileQueries();
         return true;
       } catch (cause) {
@@ -360,6 +373,13 @@ export default function AgentProfilesSettingsPage() {
     await persistProfiles(nextList, defaultReviewId);
   });
 
+  const handleToggleCodeReviewHeterogeneous = useMemoizedFn(
+    async (checked: boolean) => {
+      if (!loaded || saving || loading || Boolean(configStatus?.diskError)) return;
+      await persistProfiles(undefined, undefined, checked);
+    },
+  );
+
   const handleConfirmDelete = useMemoizedFn(async () => {
     const targetProfile = pendingDelete;
     if (!targetProfile || saving) return;
@@ -438,6 +458,41 @@ export default function AgentProfilesSettingsPage() {
           磁盘配置无法读取，请在当前电脑运行 <code>rw config doctor</code>。
         </p>
       ) : null}
+
+      <div
+        data-testid="agent-profiles-code-review-defaults"
+        className="rounded-lg border border-border/70 bg-muted/20 px-4 py-3"
+      >
+        <label className="flex cursor-pointer items-start justify-between gap-4">
+          <div className="min-w-0 space-y-1">
+            <p className="text-sm font-medium text-foreground">
+              默认异构互审（Codex ↔ AGY）
+            </p>
+            <p className="text-xs text-muted-foreground">
+              开启后热重载生效（<code>agents.defaults.codeReviewHeterogeneous</code>
+              ）：未显式指定预设或 Provider 且未设置默认代码 Review 预设时，Codex 终端自动由裸 AGY 审查，AGY 终端自动由裸 Codex 审查。
+            </p>
+            {defaultReviewId ? (
+              <p className="text-xs text-amber-600 dark:text-amber-300">
+                当前已设置默认代码 Review 预设（<code>{defaultReviewId}</code>
+                ），新开首轮会优先使用该命名预设；清空默认预设后异构互审会自动生效。
+              </p>
+            ) : null}
+          </div>
+          <input
+            type="checkbox"
+            role="switch"
+            aria-label="默认异构互审（Codex ↔ AGY）"
+            data-testid="agent-profiles-code-review-heterogeneous-switch"
+            checked={codeReviewHeterogeneous}
+            disabled={!loaded || loading || saving || Boolean(configStatus?.diskError)}
+            className="mt-1 h-4 w-4 shrink-0 accent-primary"
+            onChange={(event) => {
+              void handleToggleCodeReviewHeterogeneous(event.target.checked);
+            }}
+          />
+        </label>
+      </div>
 
       <AgentProfilesList
         profiles={profiles}

@@ -95,6 +95,8 @@ export async function runTerminalCommand(
       "no-unwrap",
       "explain",
       "clear",
+      "heterogeneous",
+      "no-heterogeneous",
       "help",
     ]),
   );

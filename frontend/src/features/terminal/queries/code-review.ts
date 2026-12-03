@@ -23,7 +23,11 @@ export function useCodeReviewActionState(id: string | null) {
 export function useStartCodeReview(session: TerminalSessionListItem | null) {
   const runtime = useTerminalRuntime();
   const client = useQueryClient();
-  return useMemoizedFn(async (options?: { profileId?: string; provider?: "codex" | "agy" }) => {
+  return useMemoizedFn(async (options?: {
+    profileId?: string;
+    provider?: "codex" | "agy";
+    heterogeneous?: boolean;
+  }) => {
     if (!session) return;
     const { scope, apiBase, token, onAuthExpired } = runtime;
     const id = session.terminalSessionId;
@@ -34,6 +38,9 @@ export function useStartCodeReview(session: TerminalSessionListItem | null) {
       requestId: crypto.randomUUID(),
       ...(options?.profileId ? { profileId: options.profileId } : {}),
       ...(options?.provider ? { provider: options.provider } : {}),
+      ...(options?.heterogeneous !== undefined
+        ? { heterogeneous: options.heterogeneous }
+        : {}),
     };
     const put = useActions.getState().put;
     put(key, { pending: true, error: null, request });

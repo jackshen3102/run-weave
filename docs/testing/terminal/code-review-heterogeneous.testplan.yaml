@@ -1,0 +1,90 @@
+version: 1
+name: 独立代码 Review 异构选模验收（Codex 与 AGY 互审）
+description: >
+  独立代码 Review 异构选模（agents.defaults.codeReviewHeterogeneous 与 --heterogeneous / --no-heterogeneous）的待实现验收合同，不表示能力已上线或已通过验收。
+  验证默认关闭下新开第 1 轮零回归与开启后 Codex 写由 AGY 审、AGY 写由 Codex 审且使用裸 provider 不猜选预设、
+  活跃轮次前置去重（运行期间删除首轮命名预设也不误报 409 review_in_progress）与下一轮复审延续（含预设被删除退回同 provider 裸启动）及优先级/互斥校验、
+  基于实际启动可执行文件实时预检（不依赖模型目录缓存）——显式异构在目标 CLI 缺失或退出 Codex 后的 shell（无 replyTo）上严格报 409、CLI 在退出 shell 上保留 review_source_unavailable、
+  全局开关在 Codex 来源缺 AGY 时回退 codex 并记录说明、在退出 Codex 后的 shell（无 replyTo）不误读 lastThreadProvider、以及在 AGY 来源缺 Codex 时直接报 409 provider_unavailable，
+  以及桌面 Web 设置页热重载开关、新增预设不误清开关、零命名预设与有预设场景下 CodeReviewLaunchDialog 默认「跟随实例默认策略」不把全局回退变成 409 及「本轮强制异构」选项呈现。
+  每条用例使用自有隔离 Backend、临时 Git 仓库与真实 CLI 或桌面 Web 页面。
+
+cases:
+  - id: REVHET-001
+    name: 默认关闭新开首轮保持原行为，开启全局开关后 Codex 与 AGY 双向异构互审且不猜选命名预设
+    required: true
+    description: >
+      验证 agents.defaults.codeReviewHeterogeneous 默认为 false 时新开第 1 轮不改变既有选模；
+      开启为 true（未配置 codeReviewProfileId，且存在多个同 provider 命名预设）时，Codex 来源自动选裸 agy、AGY 来源自动选裸 codex，且 reviewerProfileId 均为 null。
+    preconditions:
+      - 隔离 Backend 已配置两个 agy 命名预设与两个 codex 命名预设，未设置 agents.defaults.codeReviewProfileId，本机 codex 与 agy CLI 均可用；临时 Git 仓库内分别准备一个有代码改动的 Codex 终端和一个 AGY 终端。
+    steps:
+      - 在默认配置（codeReviewHeterogeneous=false）下于 Codex 终端执行 rw terminal review start --request-id <uuid1> --json；确认新开第 1 轮选中 reviewerProvider=codex 且 reviewerProfileId=null；关闭该 Review 事项。
+      - 通过配置接口热重载开启 agents.defaults.codeReviewHeterogeneous=true；先在 Codex 终端执行 rw terminal review start --request-id <uuid2> --json，确认选中 reviewerProvider=agy、reviewerProfileId=null 且 reviewerSelectionNote 为空（未猜选任意 agy 预设）。
+      - 再在 AGY 终端执行 rw terminal review start --request-id <uuid3> --json，确认选中 reviewerProvider=codex、reviewerProfileId=null 且 reviewerSelectionNote 为空（未猜选任意 codex 预设）。
+
+  - id: REVHET-002
+    name: 活跃轮次前置去重不受预设删除影响，下一轮复审延续原 Reviewer 并严格遵守优先级与互斥校验
+    required: true
+    description: >
+      验证活跃轮次无参重复发起先按来源与回传身份去重返回活跃记录（即使运行期间删除首轮命名预设也不误报 409 review_in_progress）；
+      首轮结束后无参发起第 2 轮复审时，原预设被删除也能平稳沿用原 reviewerProvider 裸启动而不报 400 profile_not_found；
+      同时验证默认预设优先于全局异构、显式覆盖可切换 Reviewer，以及冲突参数被前置拦截。
+    preconditions:
+      - 隔离 Backend 已配置一个 agy 命名预设 p-agy 与一个 codex 命名预设 p-codex，本机 codex 与 agy CLI 均可用；临时 Git 仓库内存在有改动的 Codex 来源终端。
+    steps:
+      - 开启 agents.defaults.codeReviewHeterogeneous=true 并设置 agents.defaults.codeReviewProfileId=p-codex；无显式参数发起 Review 确认命中默认预设（reviewerProfileId=p-codex）；结束该事项后改用显式 --agent-profile p-agy 发起新一轮 Review。
+      - 在上述 p-agy 首轮仍处于活跃运行态（preparing/starting/reviewing）期间，从配置中删除 p-agy，随后以新的 requestId 无显式覆盖参数再次发起 Review；确认直接去重返回原活跃 run（不误抛 409 review_in_progress）。
+      - 待该 p-agy 首轮完成（caseStatus 保持 open）后，在 p-agy 仍保持已删除且全局异构开启状态下，无显式覆盖参数发起第 2 轮复审；确认不报 400 profile_not_found，而是平稳沿用 reviewerProvider=agy（reviewerProfileId=null）开启第 2 轮复审。
+      - 再依次验证显式覆盖：传 --no-heterogeneous（清空 codeReviewProfileId）切换为裸 codex；组合 --heterogeneous --provider codex、--heterogeneous --agent-profile p-codex、--heterogeneous --no-heterogeneous，确认 CLI 报错退出且 HTTP 层返回 400 invalid_request。
+
+  - id: REVHET-003
+    name: 实时可执行文件预检拦截缺失 CLI，且退出 Codex 后的 shell 在无 replyTo 报不支持、CLI 保持原回传错
+    required: true
+    description: >
+      验证显式 heterogeneous=true 直接复用启动链路可执行文件解析（不依赖模型目录缓存），在目标 CLI 缺失时立即返回 409 provider_unavailable 绝不先返 202 或静默自审；
+      同时验证已退出 Codex 的 shell（保留历史 lastThreadProvider=codex）在无 replyTo 显式异构请求上返回 409 heterogeneous_source_unsupported（不把历史线程当作当前作者），而在 CLI（带 replyTo）路径上保留原有 409 review_source_unavailable。
+    preconditions:
+      - 自有隔离 Backend 已预热过非空 agy 模型目录缓存后再将 agents.agy.binary 改为不存在路径，临时 Git 仓库内准备一个运行中的 Codex 终端和一个“曾运行过 Codex 后已退出回到 shell_idle（保留 lastThreadProvider=codex）”的终端 S1。
+    steps:
+      - 在运行中的 Codex 终端内执行 rw terminal review start --request-id <uuid1> --heterogeneous --json；确认即使存在旧模型目录缓存，仍立即同步返回 409（code=provider_unavailable）而非先返回 202。
+      - 对已退出 Codex 回到 shell 的终端 S1，分别验证：不带 replyTo 调用 POST /api/terminal/session/<S1>/code-reviews（携带 heterogeneous=true）返回 409（code=heterogeneous_source_unsupported），不把 lastThreadProvider=codex 误判为当前作者；通过 CLI（自动携带 replyTo）在 S1 执行 rw terminal review start --request-id <uuid2> --heterogeneous --json，确认保持原有回传绑定错误 409（code=review_source_unavailable）。
+
+  - id: REVHET-004
+    name: 全局异构开关在缺 AGY 或退出 Codex 的 shell 时回退 codex 并记说明，在 AGY 来源缺 Codex 时直接报 409
+    required: true
+    description: >
+      验证全局开启 agents.defaults.codeReviewHeterogeneous=true（无显式 heterogeneous 字段）时：
+      Codex 来源缺 AGY 或退出 Codex 后的 shell（无 replyTo）均平滑回退裸 codex 并写入 reviewerSelectionNote（后者绝不因 lastThreadProvider 误选 AGY）；
+      但 AGY 来源且本机缺少 Codex 可执行文件时，绝不继续回退到已缺失的 codex，而是直接返回 409 provider_unavailable。
+    preconditions:
+      - 自有隔离 Backend 已开启 agents.defaults.codeReviewHeterogeneous=true 且未设置 codeReviewProfileId；临时 Git 仓库内准备运行中的 Codex 终端、已退出 Codex 回到 shell（保留 lastThreadProvider=codex）的终端 S1，以及运行中的 AGY 终端。
+    steps:
+      - 将 agents.agy.binary 指向不存在路径（codex 可用）：先在运行中 Codex 终端无参发起 Review，确认返回 202、reviewerProvider=codex 且 reviewerSelectionNote 明确说明 agy 不可用已回退 codex，并在桌面 Web 的 CodeReviewStatus 看到该说明；再对已退出 Codex 的 S1 不带 replyTo 无参发起 Review，确认不会误判 lastThreadProvider 去选 agy，而是回退 codex 并记录“当前终端未运行 Codex 或 AGY 会话”说明。
+      - 恢复 agy 可用并将 agents.codex.binary 指向不存在路径：在运行中 AGY 终端无参发起 Review（异构目标为 codex），确认不回退到缺失的 codex，直接返回 409（code=provider_unavailable）。
+
+  - id: REVHET-005
+    name: 桌面 Web 设置页热重载异构开关且其他入口保存预设不误清空该开关
+    required: true
+    description: >
+      验证用户可在设置页 Agent 预设页面开启/关闭「默认异构互审（Codex ↔ AGY）」并实时热重载生效，
+      且在其他入口（如 Worktree 新建弹窗内新增/编辑预设调用 saveAgentProfilesConfiguration）保存预设时不会把已开启的 codeReviewHeterogeneous 覆写为 false。
+    preconditions:
+      - 隔离 Backend 与桌面 Web 前端已就绪，初始 agents.defaults.codeReviewHeterogeneous 为 false。
+    steps:
+      - 在桌面 Web 打开设置页「Agent 预设」页面，开启「默认异构互审（Codex ↔ AGY）」开关并保存；查询后端 GET /api/agent-profiles 确认 codeReviewHeterogeneous 返回 true，刷新页面确认开关保持开启。
+      - 在 Worktree 创建弹窗的预设管理入口新增一条命名预设并保存；再次查询 GET /api/agent-profiles 确认 codeReviewHeterogeneous 仍为 true 未被误清空。
+
+  - id: REVHET-006
+    name: 桌面 Web 零预设与有预设场景均展示发起弹窗，默认「跟随实例默认策略」保留全局回退且可选「本轮强制异构」
+    required: true
+    description: >
+      验证无论是否配置命名预设，桌面 Web 点击发起独立代码 Review 均打开 CodeReviewLaunchDialog；
+      默认选中「跟随实例默认策略」（提交时省略 heterogeneous/provider/profileId），在开启全局异构且缺 AGY 的机器上与无参 CLI 一致平滑回退 codex 而不意外报 409；
+      用户主动选择「本轮强制异构（Codex ↔ AGY）」时才提交 heterogeneous=true（缺 AGY 严格报 409、双 CLI 可用选裸 agy），选择「Codex 默认配置」显式提交 provider=codex。
+    preconditions:
+      - 自有隔离 Backend 与桌面 Web 前端已就绪，开启 agents.defaults.codeReviewHeterogeneous=true、清空 agents.profiles（零命名预设）且未设置 codeReviewProfileId；临时 Git 仓库内存在有改动的 Codex 终端。
+    steps:
+      - 先将 agents.agy.binary 指向不存在路径（codex 可用），在零命名预设下点击桌面 Web「发起独立代码 Review」；确认仍弹出 CodeReviewLaunchDialog 且默认选中「跟随实例默认策略」，直接点确认提交（核对请求不含 heterogeneous/provider/profileId），确认与无参 CLI 一致返回 202 并平滑回退 codex 展示 reviewerSelectionNote，未误报 409；关闭该事项。
+      - 仍保持缺 AGY，再次打开弹窗并主动切换为「本轮强制异构（Codex ↔ AGY）」提交；核对请求携带 heterogeneous=true 且后端严格返回 409（provider_unavailable）。
+      - 恢复 agy 可用并添加一条命名预设，依次验证：主动选「Codex 默认配置」提交携带 provider=codex（不被全局异构劫持）；主动选「本轮强制异构」提交选中裸 agy；首轮完成后再次打开弹窗确认默认项「跟随实例默认策略」标注延续当前 Reviewer（agy）并省略覆盖参数提交复用原 Reviewer。

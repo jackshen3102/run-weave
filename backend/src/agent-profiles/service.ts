@@ -37,12 +37,13 @@ export class AgentProfilesService {
   async listProfiles(options?: {
     forceProbe?: boolean;
   }): Promise<AgentProfilesResponse> {
-    const { profiles, defaultCodeReviewProfileId } =
+    const { profiles, defaultCodeReviewProfileId, codeReviewHeterogeneous } =
       resolveConfiguredAgentProfiles();
     if (profiles.length === 0) {
       return {
         profiles: [],
         defaultCodeReviewProfileId: null,
+        codeReviewHeterogeneous,
       };
     }
     const providers = [
@@ -71,6 +72,7 @@ export class AgentProfilesService {
         ),
       ),
       defaultCodeReviewProfileId,
+      codeReviewHeterogeneous,
     };
   }
 

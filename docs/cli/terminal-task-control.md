@@ -183,7 +183,7 @@ Review 服务。当前 Agent 发起后可结束本轮，Backend 将结果回传�
 
 ```sh
 rw terminal review start [terminalSessionId] --request-id <uuid> [--panel-id <id>] \
-  [--agent-profile <profileId>] [--provider codex|agy] --json
+  [--agent-profile <profileId>] [--provider codex|agy] [--heterogeneous|--no-heterogeneous] --json
 rw terminal review list [terminalSessionId] [--before <reviewId>] --json
 rw terminal review show <reviewId> --json
 ```
@@ -248,7 +248,7 @@ summary 与客户端明确“未核验用户目标”；需求缺失本身不阻
 Reviewer 自行选择审查方法和必要验证。终端最终回复显示结论、已复现问题和关键缺口。
 Reviewer 将完整 JSON 写入本轮输出目录，Backend 在同一评审轮次结束后校验并归档报告及证据。
 没有待复现疑点或必要运行检查时 checks 可为空；有问题时必须关联已执行的同版复现检查，记录步骤、预期与实际结果及证据。
-新 Reviewer 支持 `codex` 与 `agy`（未显式传 `--agent-profile` / `--provider` 时优先采用 `agents.defaults.codeReviewProfileId`，未配置时回退 `codex`），支持同构及 `agy <-> codex` 异构交叉审查与原会话回传；模型不可用、缺少原生 thread/final 或工具环境时
+新 Reviewer 支持 `codex` 与 `agy`（未显式传 `--agent-profile` / `--provider` / `--heterogeneous` / `--no-heterogeneous` 时，未结项 open case 的复审延续原 Reviewer；新开首轮按 `agents.defaults.codeReviewProfileId` → `agents.defaults.codeReviewHeterogeneous` 异构互审 → 裸 `codex` 优先级解析），支持同构及 `agy <-> codex` 异构交叉审查与原会话回传；显式 `--heterogeneous` 在来源非 Codex/AGY 或目标 CLI 缺失时直接返回 `409`（`heterogeneous_source_unsupported` / `provider_unavailable`）不静默自审，全局异构仅在目标为 `agy` 缺失且 `codex` 可用时回退 `codex` 并记录 `reviewerSelectionNote`；模型不可用、缺少原生 thread/final 或工具环境时
 明确返回 `409 model_unavailable`、阻塞或记录未执行，不切换模型制造通过。本功能没有新增文件系统安全沙箱。
 Codex Reviewer 专用启动参数显式固定 `--sandbox danger-full-access --ask-for-approval never`，
 不依赖本机 Codex 权限默认值；通用启动器同时传入 `-c check_for_update_on_startup=false`。AGY Reviewer 启动前核验可执行路径与托管 AGY Hooks，固定传入 `--dangerously-skip-permissions` 与所选预设的 `--model` / `--effort`。

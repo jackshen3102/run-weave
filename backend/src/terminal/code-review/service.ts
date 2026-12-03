@@ -2,10 +2,7 @@ import { randomUUID } from "node:crypto";
 import { chmod, realpath } from "node:fs/promises";
 import path from "node:path";
 import type { CodeReviewDetail, CodeReviewPage, CodeReviewRun, CreateCodeReviewRequest } from "@runweave/shared/terminal/code-review";
-import {
-  AgentProfileResolutionError,
-  type AgentProfilesService,
-} from "../../agent-profiles/service";
+import type { AgentProfilesService } from "../../agent-profiles/service";
 import type { TerminalSessionManager } from "../manager/manager";
 import type { TerminalSessionCreationOptions } from "../application/create-session";
 import type { TerminalTaskService } from "../tasks/service";
@@ -16,6 +13,7 @@ import { buildCodeReviewPrompt } from "./prompt";
 import { bindReviewReply, deliverCodeReview, isBlockingReviewFinding, readSourceBinding, type ReviewReply } from "./delivery";
 import { prepareReviewerLaunch } from "./hooks";
 import { readReviewRequirements } from "./requirements";
+import { resolveReviewerSelection } from "./selection";
 
 const active = (run: CodeReviewRun) => ["preparing", "starting", "reviewing"].includes(run.phase);
 /** One Backend owner, serial ticks and request mutations. UI has no scheduling role. */
@@ -101,6 +99,14 @@ export class CodeReviewService {
   create(terminalId: string, request: CreateCodeReviewRequest): Promise<CodeReviewRun> {
     return this.exclusive(async () => {
       this.store.assertWritable();
+      // A: Mutually exclusive parameter check
+      if (request.heterogeneous === true && (request.profileId || request.provider)) {
+        throw new CodeReviewError(
+          400,
+          "invalid_request",
+          "heterogeneous=true 不能与 profileId 或 provider 同时指定",
+        );
+      }
       const old = [...this.store.records.values()].find((record) => record.requests.some((item) => item.terminalId === terminalId && item.request.requestId === request.requestId));
       if (old) {
         const entry = old.requests.find((item) => item.terminalId === terminalId && item.request.requestId === request.requestId)!;
@@ -129,43 +135,40 @@ export class CodeReviewService {
       const reply = request.replyTo ? bindReviewReply(this.manager, this.options, source, request.replyTo,
         () => this.tasks.hasHumanControlHandoff(terminalId)) : undefined;
       if (reply) source.replyTarget = reply.target;
-      let selection: {
-        provider: "codex" | "agy";
-        profileId: string | null;
-        model: string | null;
-        reasoningEffort: string | null;
-      };
-      if (this.agentProfiles) {
-        try {
-          selection = await this.agentProfiles.resolveExecutionSelection({
-            profileId: request.profileId,
-            provider: request.provider,
-            useDefaultCodeReviewProfile: true,
-          });
-        } catch (error) {
-          if (error instanceof AgentProfileResolutionError) {
-            throw new CodeReviewError(error.status, error.code, error.message);
-          }
-          throw error;
-        }
-      } else {
-        if (request.profileId) {
-          throw new CodeReviewError(400, "profile_not_found", `未找到指定的 Agent 预设：${request.profileId}`);
-        }
-        selection = {
-          provider: request.provider ?? "codex",
-          profileId: null,
-          model: null,
-          reasoningEffort: null,
-        };
-      }
       const previous = [...this.store.records.values()].reverse().find((record) => record.source.terminalId === terminalId);
       const continuing = previous?.run.caseStatus === "open" && previous.source.projectId === source.projectId && previous.source.rootPath === source.rootPath;
-      if (continuing && active(previous.run)) {
-        if (reply && (reviewDigest(previous.source.replyTarget ?? null) !== reviewDigest(reply.target) || !this.replies.has(previous)) ||
-            (previous.run.reviewerProvider ?? "codex") !== selection.provider ||
-            (previous.run.reviewerProfileId ?? null) !== selection.profileId)
+      const previousActive = Boolean(previous && active(previous.run));
+      const hasExplicitOverride = Boolean(
+        request.profileId || request.provider || request.heterogeneous !== undefined,
+      );
+      // B: Active round deduplication precedes reviewer selection
+      if (continuing && previousActive) {
+        if (
+          reply &&
+          (reviewDigest(previous.source.replyTarget ?? null) !== reviewDigest(reply.target) ||
+            !this.replies.has(previous))
+        ) {
           throw new CodeReviewError(409, "review_in_progress", "此终端已有一轮 Review，请在 Review 记录中查看");
+        }
+        if (!hasExplicitOverride) {
+          previous.requests.push({ terminalId, request }); await this.touch(previous); return structuredClone(previous.run);
+        }
+        const expected = await resolveReviewerSelection({
+          manager: this.manager,
+          agentProfiles: this.agentProfiles,
+          terminalId,
+          request,
+          reply,
+          previous,
+          continuing,
+          previousActive,
+        });
+        if (
+          (previous.run.reviewerProvider ?? "codex") !== expected.provider ||
+          (previous.run.reviewerProfileId ?? null) !== expected.profileId
+        ) {
+          throw new CodeReviewError(409, "review_in_progress", "此终端已有一轮 Review，请在 Review 记录中查看");
+        }
         previous.requests.push({ terminalId, request }); await this.touch(previous); return structuredClone(previous.run);
       }
       if ((continuing || previous?.source.replyTarget) && ["pending", "writing"].includes(previous.run.delivery))
@@ -177,10 +180,22 @@ export class CodeReviewService {
           "当前终端存在运行中或待收口的自动回传子任务，请等待子任务完成后再发起 Review",
         );
       }
+      const selection = await resolveReviewerSelection({
+        manager: this.manager,
+        agentProfiles: this.agentProfiles,
+        terminalId,
+        request,
+        reply,
+        previous,
+        continuing,
+        previousActive,
+      });
       const sameReviewerConfig =
         continuing &&
         (previous.run.reviewerProvider ?? "codex") === selection.provider &&
-        (previous.run.reviewerProfileId ?? null) === selection.profileId;
+        (previous.run.reviewerProfileId ?? null) === selection.profileId &&
+        (previous.reviewerModel ?? null) === selection.model &&
+        (previous.reviewerReasoningEffort ?? null) === selection.reasoningEffort;
       const id = randomUUID(); const now = new Date().toISOString();
       const record: ReviewRecord = { source, requests: [{ terminalId, request }], snapshotId: null,
         reviewerTaskId: `code-review:${id}`, reviewerThreadId: null,
@@ -194,6 +209,7 @@ export class CodeReviewService {
           requestId: request.requestId, projectId: source.projectId, phase: "preparing", createdAt: now, updatedAt: now,
           reviewerTerminalId: null, reviewerPanelId: null,
           reviewerProvider: selection.provider, reviewerProfileId: selection.profileId,
+          reviewerSelectionNote: selection.selectionNote,
           reportId: null, stale: false, delivery: "not_ready", error: null,
           deliveryError: null, summary: null, findingCount: null } };
       if (reply) this.replies.set(record, reply);
@@ -295,6 +311,8 @@ export class CodeReviewService {
         if (candidate?.availability === "available" && candidate.task.phase === "ready" && candidate.task.control === "supervisor" &&
             candidate.task.provider === (run.reviewerProvider ?? "codex") &&
             (candidate.task.profileId ?? null) === (run.reviewerProfileId ?? null) &&
+            (candidate.task.model ?? null) === (record.reviewerModel ?? null) &&
+            (candidate.task.reasoningEffort ?? null) === (record.reviewerReasoningEffort ?? null) &&
             candidate.task.threadId === previous.reviewerThreadId && candidate.task.terminalSessionId === previous.run.reviewerTerminalId &&
             candidate.terminalState?.state === "agent_idle") {
           record.reviewerTaskId = previous.reviewerTaskId;

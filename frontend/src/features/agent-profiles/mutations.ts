@@ -142,10 +142,11 @@ export async function saveAgentProfilesConfiguration(input: {
   token: string;
   signal: AbortSignal;
   status?: PublicConfigurationStatus | null;
-  profiles: ConfiguredAgentProfile[];
-  defaultCodeReviewProfileId: string | null;
+  profiles?: ConfiguredAgentProfile[];
+  defaultCodeReviewProfileId?: string | null;
+  codeReviewHeterogeneous?: boolean;
 }): Promise<PublicConfigurationStatus> {
-  if (input.profiles.length > AGENT_PROFILES_MAX_COUNT) {
+  if (input.profiles && input.profiles.length > AGENT_PROFILES_MAX_COUNT) {
     throw new Error(`最多支持配置 ${AGENT_PROFILES_MAX_COUNT} 个 Agent 预设。`);
   }
   const current =
@@ -155,8 +156,15 @@ export async function saveAgentProfilesConfiguration(input: {
     throw new Error("当前配置不可写入，请先检查配置状态（rw config doctor）。");
   }
   const changes: Record<string, ConfigurationValue> = {
-    "agents.profiles": serializeAgentProfilesForConfig(input.profiles),
-    "agents.defaults.codeReviewProfileId": input.defaultCodeReviewProfileId,
+    ...(input.profiles !== undefined
+      ? { "agents.profiles": serializeAgentProfilesForConfig(input.profiles) }
+      : {}),
+    ...(input.defaultCodeReviewProfileId !== undefined
+      ? { "agents.defaults.codeReviewProfileId": input.defaultCodeReviewProfileId }
+      : {}),
+    ...(input.codeReviewHeterogeneous !== undefined
+      ? { "agents.defaults.codeReviewHeterogeneous": input.codeReviewHeterogeneous }
+      : {}),
   };
   return requestConfiguration(input.apiBase, input.token, input.signal, {
     expectedRevision: current.savedRevision,
