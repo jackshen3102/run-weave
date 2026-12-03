@@ -5,6 +5,7 @@ interface ErrorPayload {
   error?: unknown;
   message?: unknown;
   details?: unknown;
+  errors?: unknown;
 }
 
 interface PanelCandidate {
@@ -58,17 +59,20 @@ async function buildHttpError(
           : undefined;
       const rawMessage = formatErrorPayloadMessage(payload);
       if (rawMessage) {
-        const message =
-          code && !rawMessage.includes(code)
-            ? `${code}: ${rawMessage}`
-            : rawMessage;
+        const message = code
+          ? `${code} (HTTP ${response.status}): ${rawMessage}`
+          : `HTTP ${response.status}: ${rawMessage}`;
         return new HttpError(response.status, message, { code, payload });
       }
       if (code) {
-        return new HttpError(response.status, `${code}: ${fallback}`, {
-          code,
-          payload,
-        });
+        return new HttpError(
+          response.status,
+          `${code} (HTTP ${response.status}): ${fallback}`,
+          {
+            code,
+            payload,
+          },
+        );
       }
     } catch {
       // Keep the fallback error when the server returns malformed JSON.
@@ -78,7 +82,9 @@ async function buildHttpError(
   return new HttpError(response.status, fallback);
 }
 
-function formatErrorPayloadMessage(payload: ErrorPayload): string | null {
+function formatErrorPayloadMessage(
+  payload: ErrorPayload & Record<string, unknown>,
+): string | null {
   const message =
     typeof payload.message === "string" && payload.message.trim()
       ? payload.message
@@ -89,11 +95,41 @@ function formatErrorPayloadMessage(payload: ErrorPayload): string | null {
     return null;
   }
   const panelCandidates = formatPanelCandidates(payload.details);
-  const fieldErrors = formatFieldErrors(payload.details);
-  if (!panelCandidates && !fieldErrors) {
+  const fieldErrors =
+    formatFieldErrors(payload.details) ?? formatFieldErrors(payload.errors);
+  const extraPayload = formatExtraPayload(payload);
+  if (!panelCandidates && !fieldErrors && !extraPayload) {
     return message;
   }
-  return [message, panelCandidates, fieldErrors].filter(Boolean).join("\n");
+  return [message, panelCandidates, fieldErrors, extraPayload]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function formatExtraPayload(payload: Record<string, unknown>): string | null {
+  const ignoredKeys = new Set([
+    "code",
+    "error",
+    "message",
+    "details",
+    "errors",
+  ]);
+  const extra: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(payload)) {
+    if (!ignoredKeys.has(key) && value !== undefined) {
+      extra[key] = value;
+    }
+  }
+  if (
+    payload.details &&
+    typeof payload.details === "object" &&
+    !("panels" in payload.details) &&
+    !("fieldErrors" in payload.details) &&
+    !("formErrors" in payload.details)
+  ) {
+    extra.details = payload.details;
+  }
+  return Object.keys(extra).length > 0 ? JSON.stringify(extra) : null;
 }
 
 function formatFieldErrors(details: unknown): string | null {

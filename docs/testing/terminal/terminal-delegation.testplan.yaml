@@ -1,157 +1,162 @@
 version: 1
-name: 以 AGY 为主力的终端内跨 CLI 委派与父子谱系验收
+name: 同工作区子任务自动回传验收（Phase 1a：扩展 TerminalTask）
 description: >
-  终端内跨 CLI 子 Agent 委派与父子谱系的待实现验收合同，不表示能力已上线或已通过验收。
-  验证 AGY 会话级极简委派 MCP 与 rw CLI 通用入口、优先复用 Worktree 槽位、落盘下游任务单与三段式客观证据回执、
-  Pending Inbox 可控回传、Attention 父子冒泡、防套娃与并发护栏、人工接管隔离，以及桌面与原生 iOS 父子谱系展示。
-  每条用例使用自有隔离 Backend、临时仓库与测试终端，不操作用户工作终端；浏览器操作使用 $toolkit:playwright-cli，原生 iOS 使用 $toolkit:agent-device。
+  扩展现有 TerminalTask（rw terminal task --deliver-to-source）实现同工作区跨 CLI 子任务非阻塞创建与单条即时回传（Phase 1a）的待实现验收合同，不表示能力已上线或已通过验收。
+  验证 Codex 与 AGY 对等双主控经真实终端输入触发后非阻塞创建子任务并自动送达三段式回执（消除绑定前残留草稿标记误伤）、
+  子终端后台启动或握手失败时自动生成 startup_failed 回执唤醒父终端并解除监督跳过、
+  rw terminal task list --source-terminal 只读找回入口、多轮 send 追问与闲置超时自动回收及回收后 409 terminal_unavailable、
+  行首 [NEEDS_DECISION] 精确匹配防引用误判、task-supervision 分类前 skip(delegation_pending) 不扣额度及全部收口后恢复、
+  派发绑定后父终端新输入或草稿立即转 manual_only 零终端写入、父终端 /clear 与删除边界、Backend 重启恢复、
+  单父默认 6 存活上限与精确防套娃（不误拦 context-handoff 与 agent-fork 主终端）、活跃 deliverToSource 子任务期间 Review 409 保护（不误拦 Reviewer 复审与普通 task），
+  以及共用 source-reply、公共 turn-actions-digest 与全链路前缀过滤无回归。每条用例使用自有隔离 Backend、临时 Git 仓库与测试终端。
 
 cases:
-  - id: DELEG-001
-    name: AGY 会话级极简 MCP 仅在托管终端生效且返回防轮询契约
+  - id: TASKDEL-001
+    name: Codex 与 AGY 双主控经真实终端输入触发非阻塞创建 deliverToSource 子任务并自动送达回执
     required: true
     description: >
-      验证 Runweave 启动托管 AGY 终端时通过临时 --settings 注入仅含 3 个工具的极简委派 MCP，不修改用户全局 settings.json，
-      且异步委派返回体包含明确的防轮询 nextAction 指引。
+      验证父终端分别运行 AGY 与 Codex 且用户通过普通终端输入提交指令后，调用 rw terminal task create --deliver-to-source --dispatch-id --prompt-file 立即非阻塞返回，
+      后台完成启动握手与 0600 任务单派发；用户不插话时不因绑定前残留草稿标记误判，完成后自动送达三段式客观证据；纯只读轮次允许动作列表为空，非法 provider 返回 400。
     preconditions:
-      - 隔离 Backend 与临时测试项目已就绪，已记录本机全局 ~/.gemini/antigravity-cli/settings.json 的初始内容哈希。
+      - 隔离 Backend 与临时测试 Git 仓库已就绪，已记录本机全局 ~/.gemini/antigravity-cli/settings.json 与 ~/.codex/config.toml 的初始哈希。
+      - 临时仓库内分别运行一个 AGY 父终端和一个 Codex 父终端，并准备含多行代码块与引号的任务说明文件。
     steps:
-      - 在隔离测试项目中通过 Runweave 启动一个托管 AGY 终端，核对生成的临时 settings 文件权限为 0600 且仅注册 delegate_task、delegate_status、delegate_cancel 三个工具。
-      - 在该 AGY 终端内检查可用委派工具并触发一次异步 delegate_task 调用；确认返回结果包含 delegationId、childTerminalSessionId、workspaceOutcome 以及明确禁止 sleep/轮询的 nextAction 文本。
-      - 核对全局 ~/.gemini/antigravity-cli/settings.json 哈希与启动前完全一致，未写入任何全局配置。
+      - 通过普通终端输入向 AGY 父终端发送用户指令，使其在运行轮次内调用 rw terminal task create sub-codex --deliver-to-source --provider codex --goal "修改模块" --dispatch-id r1 --prompt-file <path> --verify "<cmd>" --json；确认 create 命令在子终端完成 bootstrap 前已立即返回（不阻塞等待 120s），生成的 0600 任务单含禁破坏性 git 与禁并发 pnpm install/全仓格式化守则，两个全局配置文件哈希未变。
+      - 保持 AGY 父终端在派发绑定后无任何新人工按键或输入，等待 Codex 子终端完成回到 agent_idle；确认不发生残留草稿误判，AGY 父终端立即自动收到带 [runweave-task-result:*] 头部标记的回执，内含标明全工作区口径的 Git 计数说明、观测到的 actions.editedFiles 与验证命令退出码、末轮摘要及 receiptPath，且 dispatch.sourceDelivery.state 为 delivered。
+      - 通过普通终端输入向 Codex 父终端发送对称用户指令，拉起 --provider agy 子终端执行纯只读分析（不改文件、不跑外部命令）；确认用户不插话时回执同样自动送达 Codex 父终端（delivered）且 actions.editedFiles 如实为空数组；传入非法 provider 确认返回 400。
 
-  - id: DELEG-002
-    name: AGY 委派异构 Codex 执行并回传三段式客观证据回执
+  - id: TASKDEL-002
+    name: 子终端热待命多轮 send 追问与闲置超时自动回收后再次追问返回 409 terminal_unavailable
     required: true
     description: >
-      验证父 AGY 终端异步委派 Codex 子终端执行改代码与校验任务时，下游收到 0600 结构化任务单，
-      子终端完成后 Backend 组装包含客观 Git 事实、统一动作骨架与真实退出码以及末轮摘要的三段式回执并自动唤醒空闲父 AGY。
+      验证子终端完成首轮后保持 agent_idle 热待命支持多轮 send --prompt-file 追问；静默满 terminal.task.idleRecycleMinutes 后自动删除子终端释放内存，回收后再次调用 send 返回 409 terminal_unavailable 且历史回执仍可通过 list/observe 读取。
     preconditions:
-      - 隔离 Backend 运行一个空闲且已有活跃对话身份的 AGY 主终端（无未发送草稿），同时配置可用的 Codex CLI 与临时 Git 仓库。
+      - 隔离 Backend 已将 terminal.task.idleRecycleMinutes 配置为短测试阈值（如 1 分钟），存在一个已完成首轮回传（delivered）、处于 agent_idle 且 control=supervisor 的 deliverToSource 子任务。
     steps:
-      - 从父 AGY 终端发起异步委派（targetAgent=codex、workspace=isolated、附带一条必跑验证命令），确认 Backend 生成 0600 下游任务单并拉起可见的 Codex tmux 子终端。
-      - 等待 Codex 子终端完成文件修改与验证命令并回到 agent_idle；检查归档报告与投递给父 AGY 的回执内容。
-      - 确认回执以 [runweave-delegation-result:<delegationId>] 开头且不超过 16 KiB，同时包含客观 Git 事实（branch、headCommit、git diff --stat）、来自统一动作骨架的 editedFiles 与验证命令真实退出码，以及末轮结论摘要与 artifactPath；确认父 AGY 被自动唤醒接收该回执。
+      - 在未超时前调用 rw terminal task send <taskId> --revision <rev> --dispatch-id r2 --prompt-file <path> --json；确认后端自动为第 2 轮生成 0600 任务单并复用同一子终端完成执行与自动回传。
+      - 等待超过配置的闲置回收时间窗口；查询终端列表确认该子 tmux 终端已被自动关闭删除。
+      - 再次对该 taskId 调用 rw terminal task send 尝试发送第 3 轮；确认返回 409（code=terminal_unavailable）且未隐式新建终端，同时调用 rw terminal task observe <taskId> 仍能读取前两轮持久化记录与 receiptPath 文件。
 
-  - id: DELEG-003
-    name: Pending Inbox 在父终端忙碌或有草稿时排队不作废并在安全空闲后投递
+  - id: TASKDEL-003
+    name: 行首 [NEEDS_DECISION] 精确识别并回传主控解围且代码块内引用不误判
     required: true
     description: >
-      验证子任务完成瞬间若父 AGY 正在忙碌、存在未发送人工草稿或用户中途聊了其他话题，回执不作废为 manual_only，
-      而是进入 pendingInbox 并在顶栏展示待送入胶囊，待父终端回到空闲且草稿清空后安全送入。
+      验证子任务在非代码块正文独立行首输出 [NEEDS_DECISION]（或 Markdown 标题形式）时准确标记 needsDecision=true 并立即回传唤醒无新输入的父终端；仅在代码块或普通句子中提及该字样时不误判。
     preconditions:
-      - 隔离 Dev Session 存在一个已发起异步子任务的 AGY 父终端，并可通过 $toolkit:playwright-cli 操作桌面端父终端界面。
+      - 隔离 Backend 存在一个空闲且无新人工插话的父终端。
     steps:
-      - 在子任务完成前让父 AGY 终端处于输入草稿未发送（或正在回答用户另一条问题）状态；等待子任务运行结束。
-      - 确认子任务 deliveryStatus 保持 pending 且记录正确的 deliveryDeferredReason，父终端未发草稿完整保留未受破坏；使用 $toolkit:playwright-cli 核对父终端顶栏显示「1 个子任务已完成」待送入胶囊且可预览报告。
-      - 清空人工草稿并让父 AGY 回到 agent_idle（或在顶栏点击「立即送入」）；确认回执成功注入父终端，deliveryStatus 变为 delivered 且顶栏待送入计数归零。
+      - 派发第 1 个子任务，令其在围栏代码块内包含 [NEEDS_DECISION] 示例文本但正常完成无分歧；确认回执中 needsDecision 为 false。
+      - 派发第 2 个子任务，令其在末尾独立行输出 ## [NEEDS_DECISION] 及待拍板问题并结束本轮；确认回执中 needsDecision 为 true 且立即自动写入父终端，父终端通过下一轮 rw terminal task send 答复后子任务正常完成。
 
-  - id: DELEG-004
-    name: 父会话切换或 Backend 重启后待投递回执严格降级为只读归档
+  - id: TASKDEL-004
+    name: 待收口子任务期间任务监控在分类前 skip(delegation_pending) 并在全部收口后恢复
     required: true
     description: >
-      验证父终端执行 /clear 更换会话身份，或隔离 Backend 重启后，重启前尚未送达的 pending 回执全部降级为 manual_only，
-      绝不盲目注入新会话或恢复后的未知现场。
+      验证父会话存在未超最长跳过时限且 sourceDelivery.state 属于 not_ready、pending 或 writing 的子任务期间，任务监控在调用分类器前直接以 delegation_pending 跳过且不扣 continuationCount；当全部关联派发进入 delivered 或 manual_only 后，后续回复立即恢复正常监督分类。
     preconditions:
-      - 隔离 Backend 存在两条处于 deliveryStatus=pending（暂存在 pendingInbox）的已完成委派记录，分属两个独立的 AGY 父终端；允许仅重启本例隔离 Backend。
+      - 隔离 Backend 存在一个已开启任务监控（task-supervision，尚有未完成目标）的父终端，已记录初始 continuationCount。
     steps:
-      - 在第一个父 AGY 终端执行 /clear 开启全新 conversationId 后等待空闲；确认原待投递回执转为 manual_only，新会话未收到旧任务回执，但通过 delegate show 仍可读完整报告。
-      - 记录第二个父终端的待投递 delegationId 后重启本例隔离 Backend 并重新取得 fresh endpoint；核对重启后该回执状态已收敛为 manual_only 且父终端未收到自动注入，报告仍可只读查阅。
+      - 让父终端发起两个 deliverToSource 子任务后结束本轮回复“已派发子任务等待回传”；检查任务监控日志与状态，确认命中 skip(delegation_pending) 未调用 LLM 分类器且 continuationCount 未增加。
+      - 对其中一个子任务调用 interrupt 使其转为 manual_only，等待另一个子任务自动送达变为 delivered；让父终端在仍留有未完成目标的情况下再次结束本轮，确认跳过条件已解除且任务监控正常执行分类推进。
 
-  - id: DELEG-005
-    name: 隔离委派优先复用已有干净 Worktree（含 Pinned 常驻槽位）并保持置顶保护
+  - id: TASKDEL-005
+    name: 派发绑定后父终端出现人工按键草稿或新输入时立即转 manual_only 零写入且可通过 list --source-terminal 找回
     required: true
     description: >
-      验证 workspace=isolated（默认 recycle_or_create）优先复用干净已合并且无运行中 Agent 的已有 Worktree（包括 Pinned 槽位，且复用后不清除 Pinned 状态），
-      无可用槽位时才新建 .worktree/del-*，且下游任务单显式提示不含主目录未提交改动。
+      验证派发绑定后只要用户在父终端产生人工按键草稿或提交新消息（sourceReply 判定为 human），该轮 sourceDelivery 立即收敛为 manual_only（parent_had_input）而非在 pending 等待，绝不向父终端自动写入任何文本，且可通过 rw terminal task list --source-terminal 列出 taskId 与 receiptPath。
     preconditions:
-      - 隔离临时 Git 仓库包含一个已合入 main、工作区干净且已置顶（pinned=true）的子 Worktree 槽位 wt-pinned-slot（目录内放置测试缓存标记文件 .cache-marker），同时主目录存在一个未提交的临时文件。
+      - 隔离 Backend 存在两个已发起运行中 deliverToSource 子任务的父终端 P1 与 P2。
     steps:
-      - 发起第一次 workspace=isolated 委派；确认 workspaceOutcome 为 recycled_worktree、复用了 wt-pinned-slot 且复用后仍保持 pinned=true、目录内的 .cache-marker 完整保留、uncommittedChangesExcluded 为 true，下游任务单明确提示不含主目录未提交改动。
-      - 在 wt-pinned-slot 正在运行第一个子任务期间发起第二次 workspace=isolated 委派；确认不切第一个子任务的分支，而是自动新建 .worktree/del-* 目录（workspaceOutcome 为 created_worktree）且不干扰 wt-pinned-slot。
+      - 在 P1 子任务运行期间向 P1 输入未回车草稿按键，在 P2 子任务运行期间向 P2 提交一条切换话题的新消息；随后等待两个子任务均运行结束。
+      - 检查 P1 与 P2 的终端输入历史与子任务状态；确认两者均未收到任何自动注入文本，两个子任务的 sourceDelivery.state 均已收敛为 manual_only（manualReason=parent_had_input）而非停留在 pending。
+      - 调用 rw terminal task list --source-terminal <P2_ID> --json；确认返回列表准确包含该子任务的 taskId、manual_only 状态、parent_had_input 原因及可读的 receiptPath。
 
-  - id: DELEG-006
-    name: 同工作区双终端并行协作守则、独立改动归因与 CLI 同步 --wait 收敛
+  - id: TASKDEL-006
+    name: 父终端执行 /clear 切换会话或被删除时安全转 manual_only 且可通过 list --source-terminal 找回保留子终端
     required: true
     description: >
-      验证 workspace=same 允许父子（或两个子终端）在同一个 Worktree 的当前分支上并发运行，下游任务单注入同目录并发守则、
-      上游回执通过子终端独立 actions.editedFiles 精确区分其自身改动，且 CLI --prompt-file --wait 命中 idle 或 blocked 即时返回。
+      验证父终端 /clear 更换 threadId 后未送达回执转 manual_only（parent_target_changed）不污染新会话，新会话仍可按父终端 ID 列出历史子任务；父终端删除时转 manual_only（parent_deleted）且不强杀运行中子 tmux 终端。
     preconditions:
-      - 隔离 Backend 与已构建的 rw CLI 可用，父 AGY 终端所在 Worktree 已有未提交文件 parent-edit.txt，本地准备一份含代码块、单双引号与反引号的多行 Markdown 任务文件。
+      - 隔离 Backend 分别准备两个父终端 A 与 B，各自挂有一个运行中的 deliverToSource 子任务。
     steps:
-      - 使用 rw terminal delegate start --prompt-file --workspace same --wait --json 发起一个修改 child-edit.txt 的短任务；确认未新建 Worktree 且未切换当前分支，下游任务单包含禁止 git checkout/reset 破坏他人改动的并发守则，特殊字符无转义损坏。
-      - 子任务完成后确认命令立刻返回 settled 状态与客观回执 JSON，其中 actions.editedFiles 精确仅列 child-edit.txt 而不把 parent-edit.txt 混为子任务自身编辑。
-      - 再发起一个会触发结构化等待/阻塞的子任务并附带 --wait；确认命中 blocked 时命令立即返回阻塞详情而不等到超时，且子终端保持存活等待处理。
+      - 在父终端 A 执行 /clear 开启新会话身份后等待其子任务完成；确认 sourceDelivery 变为 manual_only（parent_target_changed），新会话未被注入旧回执，且在父终端 A 新会话中执行 rw terminal task list --source-terminal <A_ID> --json 仍可查到该子任务与 receiptPath。
+      - 在父终端 B 的子任务仍在运行期间调用 rw terminal delete 删除父终端 B；确认子任务 tmux 终端未被连带强杀仍继续运行，且其 sourceDelivery 收敛为 manual_only（parent_deleted）。
 
-  - id: DELEG-007
-    name: 子终端权限审批与提问冒泡至 Attention 标注父子关系且绝不自动放行
+  - id: TASKDEL-007
+    name: 隔离 Backend 重启后残留回传与待发首轮收敛为 manual_only 且存活子终端不被误回收
     required: true
     description: >
-      验证委派子终端触发 Codex 结构化提问、Claude 权限确认或 OSC 7501 阻塞态时，Attention 置顶展示来源父终端标签并可一键直达子终端审批，
-      审批完成后子终端继续执行并正常交卷，期间绝无自动提权或绕过审批。
+      验证隔离 Backend 重启后，重启前残留的 status=queued 首轮派发置为 failed_before_send，残留 not_ready/pending 回传均收敛为 manual_only（backend_restarted），task.control 恢复为 human，不向父终端补发输入，且存活子 tmux 终端可继续 observe 不被闲置定时器强杀。
     preconditions:
-      - 隔离 Dev Session 存在由父 AGY 委派的可见子终端，可触发一次真实的权限确认或结构化提问阻塞。
+      - 自有隔离 Backend 实例已设置短闲置回收阈值，存在一个处于 pending 待回传的 deliverToSource 子任务及存活子 tmux 终端；允许仅重启该隔离 Backend。
     steps:
-      - 触发子终端进入 needs_action 阻塞态，读取 Attention 快照并使用 $toolkit:playwright-cli 查看桌面 Attention 面板；确认该条 Slot 置顶为 needs_action 且携带 delegation.parentSessionLabel 等父子标注，未被系统自动批准。
-      - 点击该 Attention 卡片确认直达对应子终端面板；人工完成审批或回答后，确认子终端脱离阻塞继续跑完任务并按正常流程投递回执给父 AGY。
+      - 重启该隔离 Backend 并重新取得 fresh endpoint，等待超过闲置回收阈值后查询 rw terminal task observe <taskId> 与父终端历史。
+      - 确认 task.control 为 human（controlReason=backend_restarted）、sourceDelivery.state 为 manual_only（manualReason=backend_restarted），父终端未收到自动补发输入，且子 tmux 终端未被闲置定时器误删、observe 仍能正常读取其状态与轮次。
 
-  - id: DELEG-008
-    name: 单层深度拦截、活跃并发上限与权限天花板护栏生效
+  - id: TASKDEL-008
+    name: 人工切入子终端敲键通过既有 TerminalTask.control=human 接管并同步停止自动回传与回收
     required: true
     description: >
-      验证被委派的子终端禁止再次发起二级委派，同一父终端活跃子任务数受上限保护，越界权限请求被后端显式拒绝。
+      验证用户在子终端直接发送普通键盘输入后，task.control 同步变为 human，未送达 sourceDelivery 立即收敛为 manual_only（child_human_control），停止自动注入父终端且不触发闲置自动删除。
     preconditions:
-      - 隔离 Backend 存在一个活跃父 AGY 终端及由其委派创建的子终端（子终端进程环境继承 RUNWEAVE_DELEGATION_DEPTH=1）。
+      - 隔离 Backend 存在一个正在运行的 deliverToSource 子终端（task.control=supervisor）。
     steps:
-      - 在子终端内调用 rw terminal delegate start（或直接以子终端 ID 调用创建接口）；确认返回 403（code=delegation_depth_exceeded）且未创建孙终端。
-      - 从父 AGY 终端连续发起 3 个保持活跃的子任务，再发起第 4 个；确认前 3 个成功、第 4 个返回 409 并说明达到活跃子任务上限。
-      - 构造超过目标 CLI 允许权限上限的委派请求；确认后端拒绝并返回 400 或 403，未启动子终端。
+      - 通过普通终端输入路径向该子终端发送一条人工键盘输入；查询 observe 确认 task.control 立即为 human 且当前派发 sourceDelivery 转为 manual_only（manualReason=child_human_control），子终端进程保持运行。
+      - 等待子终端回到 agent_idle；确认父终端未收到自动注入回执且子终端保持存活。
 
-  - id: DELEG-009
-    name: 人工切入子终端敲键盘立即切换 human_takeover 并停止自动回传
+  - id: TASKDEL-009
+    name: 精确拦截 deliverToSource 子终端二级套娃且完全放行 context-handoff 与 agent-fork 主终端
     required: true
     description: >
-      验证用户直接向委派子终端发送普通键盘输入后，委派状态同步转为 human_takeover，子终端内 Agent 不被强杀，
-      但后续完成不再自动注入父终端以避免人机冲突。
+      验证仅 deliverToSource 子任务终端（及 Reviewer 终端）被禁止创建二级子任务或发起 Review（返回 403），而通过便携上下文交接（context-handoff）或会话分叉（agent-fork）产生的新主终端可正常发起 deliverToSource 子任务与独立 Review。
     preconditions:
-      - 隔离 Backend 存在正在运行的委派子终端，且原定 callbackMode 为 async_inbox。
+      - 隔离 Backend 存在一个 deliverToSource 子任务终端，同时准备一个经 context-handoff（或 agent-fork，source.type=terminal）创建的正常主工作终端。
     steps:
-      - 通过普通终端输入路径向该子终端发送一条人工键盘输入；查询委派记录确认 status 立即变为 human_takeover、deliveryStatus 变为 manual_only，且子终端进程继续运行未被中断。
-      - 等待子终端完成当前操作回到 idle；核对父 AGY 终端未收到自动注入回执，但通过 delegate show 仍可读取该子终端记录。
+      - 在 deliverToSource 子任务终端内分别调用 rw terminal task create --deliver-to-source 与 rw terminal review start；确认分别返回 403（subtask_nested_forbidden 与 review_from_subtask_forbidden）。
+      - 在经 context-handoff（或 agent-fork）创建的新主终端内分别调用 rw terminal task create --deliver-to-source 与（待子任务完成后）rw terminal review start；确认两者均正常创建成功，未被误拦。
 
-  - id: DELEG-010
-    name: 桌面端父 Tab 轻折叠子终端谱系并在关闭父终端时级联确认
+  - id: TASKDEL-010
+    name: 单父默认 6 存活子终端并发上限附占坑清单返回且删除子终端立即释放名额
     required: true
     description: >
-      验证桌面端将委派子终端折叠收纳在父终端 Tab 角标下不撑爆主 Tab 栏，展开可切入子终端围观，
-      关闭仍有活跃子任务的父终端时弹窗确认级联停止或保留为独立终端。
+      验证同一父终端存活 deliverToSource 子终端数（含 failed 与 human 接管态）受 terminal.task.maxActivePerSource（默认 6）约束，超限时 409 返回占坑子任务清单，调用 rw terminal delete 删除无用子终端后立即恢复可创建。
     preconditions:
-      - 隔离 Dev Session 桌面端存在一个父 AGY 终端，其下挂有 2 个活跃委派子终端（其中一个运行中、一个处于待确认阻塞态）。
+      - 隔离 Backend 存在一个活跃父终端。
     steps:
-      - 使用 $toolkit:playwright-cli 检查顶部终端 Tab 栏；确认 2 个子终端未作为平级主 Tab 铺开，父 Tab 上显示折叠角标（计数 2）及反映最高优先级阻塞态的黄色状态点。
-      - 点击父 Tab 角标展开子任务列表并点击其中一项；确认切入对应子终端实时画面并可正常返回父终端。
-      - 尝试关闭父终端；确认弹出确认对话框要求选择「同时停止 2 个子任务」或「保留为独立终端」，取消则原状不变，选择「同时停止」后父终端与 2 个子终端均被清理且无孤儿进程残留。
+      - 在默认配置下从父终端连续创建 6 个存活 deliverToSource 子任务后发起第 7 个；确认返回 409（max_active_subtasks_exceeded）且响应中包含当前 6 个存活子任务的 taskId 与 terminalSessionId。
+      - 结合 rw terminal task list --source-terminal 查询并对其中 1 个已空闲或已失败的子终端执行 rw terminal delete <childTerminalSessionId> --json；再次从父终端创建新 deliverToSource 子任务，确认创建成功。
 
-  - id: DELEG-011
-    name: 取消委派、幂等 requestId 去重与自动回执防污染门禁
+  - id: TASKDEL-011
+    name: 父终端存在运行中 deliverToSource 子任务时拦 Review 防半成品快照但不误拦 Reviewer 复审与普通 task
     required: true
     description: >
-      验证 delegate cancel 准确中止指定子任务、相同 requestId 重放不重复建终端、异参冲突返回 409，
-      且投递到父终端的自动回执不会被后续独立 Review 需求提取误认作用户新增要求。
+      验证父终端名下存在运行中 deliverToSource 子任务时调用 rw terminal review start 返回 409 active_child_tasks；但仅存在非 deliverToSource 的普通 task 或已存活的空闲旧 Reviewer 终端时，发起或复审 Review 完全正常。
     preconditions:
-      - 隔离 Backend 存在活跃父 AGY 终端，并已具备独立 Code Review 需求提取能力。
+      - 隔离 Backend 存在一个已有工作区改动的父终端。
     steps:
-      - 使用固定 requestId 连续提交两次完全相同的创建请求；确认仅创建一个子终端并返回相同 delegationId；复用该 requestId 更改 prompt 再次提交，确认返回 409。
-      - 对活跃子任务调用 delegate cancel；确认状态收敛为 cancelled、子终端收到停止信号且不会向父终端投递完成回执。
-      - 在父 AGY 终端收到一条真实的 [runweave-delegation-result:*] 回执后，触发一次独立 Code Review 需求冻结检查；确认生成的 requirements.json 不包含该自动回执文本。
+      - 在该父终端下创建一个不带 --deliver-to-source 的普通运行中 TerminalTask，此时从父终端调用 rw terminal review start --request-id <uuid1> --json；确认不被 active_child_tasks 误拦，并在完成首轮 Review 后确认原 Reviewer 终端仍存活时可正常发起第二轮复审。
+      - 再从该父终端创建一个带 --deliver-to-source 的运行中子任务，在其尚未回到空闲期间调用 rw terminal review start --request-id <uuid2> --json；确认返回 409（code=active_child_tasks），待该 deliverToSource 子任务完成后再次发起确认成功。
 
-  - id: DELEG-012
-    name: 原生 iOS 展示父子终端归组与子任务 Attention 冒泡直达
+  - id: TASKDEL-012
+    name: 自动回执全链路前缀过滤、公共 turn-actions-digest 与共用 source-reply 模块无回归
     required: true
     description: >
-      验证原生 iOS 首页将委派子终端归组显示在父终端下，且子终端触发 needs_action 时 Attention 卡片标注来源父任务并可一键直达处理。
+      验证 [runweave-task-result:*] 自动回执写入父终端后不污染独立 Code Review 需求冻结、不误清人工草稿保护，公共 turn-actions-digest 在旁聊与子任务回执中均正常工作，且共用 source-reply 模块正常完成独立 Review 回传。
     preconditions:
-      - iOS 模拟器运行候选 Debug App 并登录隔离测试 Backend，存在包含 1 个处于 needs_action 委派子终端的父 AGY 终端。
+      - 隔离 Backend 存在活跃父终端，且仓库工作区已完成一轮 deliverToSource 子任务代码修改并成功自动送达 [runweave-task-result:*] 回执。
     steps:
-      - 使用 $toolkit:agent-device 打开 iOS 首页；确认子终端归组缩进在父 AGY 终端下方并显示子任务标签与阻塞态徽标。
-      - 在 iOS 顶部 Attention 区域核对出现带来源父终端标注的待处理卡片，点击后确认直接进入该子终端页面而非误进父终端。
+      - 从该父终端发起独立 Code Review（rw terminal review start --request-id <uuid> --json）并等待完成。
+      - 检查生成的 requirements.json 确认已完整排除 [runweave-task-result:*] 自动回执文本，且 Review 结束后父终端仍能通过共用 source-reply 模块正常收到 [runweave-code-review-feedback:*] 回传。
+
+  - id: TASKDEL-013
+    name: 子终端后台启动或握手失败时自动生成 startup_failed 回执唤醒父终端并解除监督跳过
+    required: true
+    description: >
+      验证 rw terminal task create --deliver-to-source 非阻塞返回后，若子终端在后台 start 或启动握手阶段失败（如 CLI 二进制退出或启动报错），
+      Backend 不静默挂起，立即将首轮派发置为 failed_before_send、落盘 outcome=startup_failed 回执并自动投递至无新人工输入的父终端（sourceDelivery.state=delivered），同时解除父会话 skip(delegation_pending)。
+    preconditions:
+      - 自有隔离 Backend 已将子 provider（如 agents.codex.binary）配置为不存在或立即非零退出的可执行路径，存在一个空闲且已开启任务监控（task-supervision）的 AGY 父终端。
+    steps:
+      - 在父终端运行轮次内调用 rw terminal task create sub-fail --deliver-to-source --provider codex --goal "测试启动失败通知" --dispatch-id r1 --text "执行检查" --json 并结束本轮等待回传；确认 create 立即返回（dispatches[0].status=queued），省略 --dispatch-id 时返回 400。
+      - 保持父终端无新人工输入，等待后台子终端启动检测收敛（无需等满 120s 握手超时）；查询 rw terminal task observe sub-fail 确认 dispatches[0].status 为 failed_before_send（sentAt 为 null，证明业务正文未写入 PTY）。
+      - 检查父终端会话与 receiptPath 文件；确认父终端已自动收到带 [runweave-task-result:*] 头部标记的失败通知，回执 outcome 为 startup_failed 且含明确错误原因，dispatches[0].sourceDelivery.state 为 delivered，父会话 skip(delegation_pending) 已同步解除。

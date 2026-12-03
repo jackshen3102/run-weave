@@ -16,6 +16,7 @@ interface InputAdmission {
   /** Actual input changes, excluding Agent state/thread metadata refreshes. */
   inputWriteRevision: object;
   paneInputWriteRevisions: Map<string | null, object>;
+  paneSessionResetRevisions: Map<string | null, object>;
   pendingUserInput: Set<string | null>;
   inputVersion: string;
   edits: Map<string | null, object>;
@@ -51,7 +52,7 @@ export function terminalInputAdmission(
 ): InputAdmission {
   let admission = admissions.get(session);
   if (!admission) {
-    admission = { revision: {}, inputWriteRevision: {}, paneInputWriteRevisions: new Map(), inputVersion: randomUUID(), pendingUserInput: new Set(), edits: new Map(), submissions: new Map(), writers: 0, returning: false };
+    admission = { revision: {}, inputWriteRevision: {}, paneInputWriteRevisions: new Map(), paneSessionResetRevisions: new Map(), inputVersion: randomUUID(), pendingUserInput: new Set(), edits: new Map(), submissions: new Map(), writers: 0, returning: false };
     admissions.set(session, admission);
   }
   return admission;
@@ -91,6 +92,9 @@ function recordInputIntent(session: TerminalSessionRecord, paneId: string | null
   const alreadyPending = admission.pendingUserInput.has(paneId);
   admission.pendingUserInput.add(paneId);
   admission.edits.set(paneId, admission.revision);
+  if (intent.sessionReset) {
+    admission.paneSessionResetRevisions.set(paneId, {});
+  }
   if (intent.submit) {
     admission.submissions.set(paneId, admission.revision);
     for (const observer of submittedInputObservers) {
@@ -120,6 +124,18 @@ export function hasPendingTerminalInput(session: TerminalSessionRecord, paneId: 
 /** Capture human input on the fixed pane and any input with an unknown destination. */
 export function captureTerminalPaneInput(session: TerminalSessionRecord, paneId: string | null): () => boolean {
   const revisions = terminalInputAdmission(session).paneInputWriteRevisions;
+  const paneRevision = revisions.get(paneId);
+  const unknownRevision = revisions.get(null);
+  return () => revisions.get(paneId) !== paneRevision || revisions.get(null) !== unknownRevision;
+}
+
+export function recordTerminalPaneReset(session: TerminalSessionRecord, paneId: string | null): void {
+  terminalInputAdmission(session).paneSessionResetRevisions.set(paneId, {});
+}
+
+/** Capture session-reset commands (/clear, /new) submitted on the fixed pane. */
+export function captureTerminalPaneReset(session: TerminalSessionRecord, paneId: string | null): () => boolean {
+  const revisions = terminalInputAdmission(session).paneSessionResetRevisions;
   const paneRevision = revisions.get(paneId);
   const unknownRevision = revisions.get(null);
   return () => revisions.get(paneId) !== paneRevision || revisions.get(null) !== unknownRevision;

@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { TerminalConversationResponse } from "@runweave/shared/terminal/conversation";
+import { RUNWEAVE_TASK_RESULT_PREFIX } from "@runweave/shared/terminal/task";
 import type { TerminalSessionManager } from "../manager/manager";
 import type { TerminalSessionCreationOptions } from "../application/create-session";
 import { readTerminalConversation } from "../application/conversation";
@@ -19,7 +20,9 @@ export async function captureReviewRequirements(
     const messages = source.turns.flatMap((turn) => turn.messages)
       .filter((message) => message.role === "user" &&
         !message.text.includes("[runweave-task-supervision:") &&
-        !message.text.startsWith("[runweave-code-review-feedback:") && !message.text.startsWith("<hook_prompt") &&
+        !message.text.startsWith("[runweave-code-review-feedback:") &&
+        !message.text.trimStart().startsWith(RUNWEAVE_TASK_RESULT_PREFIX) &&
+        !message.text.startsWith("<hook_prompt") &&
         !message.text.startsWith("初始化任务终端。只回复 RW_TASK_READY_"))
       .map(({ id, text }) => ({ id, text }));
     if (!messages.length) throw new Error("没有可核对的用户要求，仅能评审代码。");

@@ -142,6 +142,14 @@ export function initializeConfiguration(context = resolveConfigurationContext())
 }
 export function configuration(): ConfigurationRuntime { return active ?? initializeConfiguration(); }
 export function setting<T extends ConfigurationValue>(key: string, fallback?: T): T | undefined { return configuration().get(key, fallback); }
+export function readTerminalTaskMaxActivePerSource(): number {
+  const raw = setting<number>("terminal.task.maxActivePerSource", 6);
+  return typeof raw === "number" && Number.isSafeInteger(raw) && raw >= 1 && raw <= 12 ? raw : 6;
+}
+export function readTerminalTaskIdleRecycleMinutes(): number {
+  const raw = setting<number>("terminal.task.idleRecycleMinutes", 30);
+  return typeof raw === "number" && Number.isFinite(raw) && raw >= 0 && raw <= 1440 ? raw : 30;
+}
 export function settingText(key: string): string | undefined {
   const value = setting(key);
   if (value === undefined || value === null) return undefined;

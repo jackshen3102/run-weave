@@ -107,6 +107,20 @@ export class CodeReviewService {
         if (reviewDigest(entry.request) !== reviewDigest(request)) throw new CodeReviewError(409, "request_conflict", "同一请求编号的参数已变化");
         return structuredClone(old.run);
       }
+      const initiatingSession = this.manager.getSession(terminalId);
+      const isCodeReviewTerminal =
+        initiatingSession?.source?.type === "terminal" &&
+        initiatingSession.source.relation === "code-review";
+      if (
+        this.tasks.isDeliverToSourceChildTerminal(terminalId) ||
+        isCodeReviewTerminal
+      ) {
+        throw new CodeReviewError(
+          403,
+          "review_from_subtask_forbidden",
+          "受控子任务终端或 Reviewer 终端内禁止直接发起独立代码 Review",
+        );
+      }
       let source;
       try { source = readSourceBinding(this.manager, terminalId); }
       catch (error) { throw new CodeReviewError(409, "target_changed", String(error)); }
@@ -156,6 +170,13 @@ export class CodeReviewService {
       }
       if ((continuing || previous?.source.replyTarget) && ["pending", "writing"].includes(previous.run.delivery))
         throw new CodeReviewError(409, "delivery_pending", "本轮结果尚在回传，请等待回传结束后复审");
+      if (this.tasks.hasActiveDeliverToSourceChildTasks(terminalId)) {
+        throw new CodeReviewError(
+          409,
+          "active_child_tasks",
+          "当前终端存在运行中或待收口的自动回传子任务，请等待子任务完成后再发起 Review",
+        );
+      }
       const sameReviewerConfig =
         continuing &&
         (previous.run.reviewerProvider ?? "codex") === selection.provider &&
@@ -241,6 +262,13 @@ export class CodeReviewService {
   private async advance(record: ReviewRecord) {
     const { run } = record; const id = run.reviewId;
     if (run.phase === "preparing") {
+      if (!record.snapshotId && this.tasks.hasActiveDeliverToSourceChildTasks(record.source.terminalId)) {
+        throw new CodeReviewError(
+          409,
+          "active_child_tasks",
+          "当前终端存在运行中或待收口的自动回传子任务，请等待子任务完成后再发起 Review",
+        );
+      }
       await this.store.prepare(id);
       const snapshot = record.snapshotId ? await this.store.snapshot(id)
         : await captureReviewSnapshot(record.source.projectId, record.source.rootPath);

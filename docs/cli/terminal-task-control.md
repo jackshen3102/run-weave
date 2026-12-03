@@ -1,10 +1,10 @@
 # 主 Agent 控制终端任务
 
-`rw terminal task` 用于 Dots 等主 Agent 创建专用终端、持续交办、读取原生结果并记录验收。
-通过 `rw terminal task create` 创建的任务可在 tmux 中运行 `codex`（默认）或 `agy`，也可引用实例配置的命名 `agents.profiles` 预设。任务绑定一个终端和固定面板，返工沿用该终端。
-主 Agent 决定目标和下一步，Backend 保存执行事实，不运行第二个调度器。
+`rw terminal task` 用于 Dots 等外部主控或 Runweave 托管终端内的主 Agent 创建专用子终端、持续交办、读取原生结果、接收同工作区自动回执并记录验收。
+通过 `rw terminal task create` 创建的任务可在 tmux 中运行 `codex`（默认）或 `agy`，也可引用实例配置的命名 `agents.profiles` 预设。任务绑定一个终端和固定面板，返工与追问沿用该终端。
+主 Agent 决定目标和下一步，Backend 保存执行事实与回执账本，不运行第二个业务调度器。
 不需要持久 `taskId`/revision 账本的单次交互编排（`rw terminal send --wait`、`wait-output`、`snapshot --unwrap`、`state --explain`）见 [Agent CLI 控制面](./terminal-cli.md)。
-独立 Reviewer 的启动与审查流程见[下文](#原生-cli-与终端页面独立代码-review)。
+同工作区非阻塞子任务自动回传见[下文](#同工作区子任务自动回传deliver-to-source)；独立 Reviewer 的启动与审查流程见[下文](#原生-cli-与终端页面独立代码-review)。
 
 ## 创建、启动、交办
 
@@ -19,7 +19,9 @@ rw terminal task create issue-123 --project-id PROJECT_ID --cwd /absolute/projec
   [--model MODEL_ID] [--effort EFFORT] [--source-terminal TERMINAL_ID] --json
 rw terminal task start issue-123 --revision REVISION --json
 rw terminal task send issue-123 --revision REVISION --dispatch-id round-1 \
-  --text '具体目标、边界、验收要求和上下文路径' --json
+  (--prompt-file /path/to/prompt.md | --stdin | --text '具体目标、边界、验收要求和上下文路径') \
+  [--verify '<cmd>'] [--panel-id PANEL_ID] --json
+rw terminal task list [--source-terminal TERMINAL_ID] [--deliver-to-source] --json
 rw terminal task observe issue-123 --json
 ```
 
@@ -27,17 +29,16 @@ rw terminal task observe issue-123 --json
 写操作。不要自动重试 revision 冲突。CLI 返回不含凭据的 `connection`，调用方将连接
 引用与 taskId 一起保存。taskId 是调用方选择的 Backend 内唯一键，不要求 Dots 内部 ID。
 
-- `create` 同 key、同项目/目录/目标与预设/Provider 参数返回已有记录，参数不同返回冲突。`--agent-profile` 与 `--provider` 冲突时返回 `400 profile_provider_conflict`；指定模型在当前账号目录不可用时直接返回 `409 model_unavailable`，不静默降级换模型。创建意图先落盘，
+- `create` 同 key、同项目/目录/目标与预设/Provider 参数返回已有记录，参数不同返回冲突。`--agent-profile` 与 `--provider` 冲突时返回 `400 profile_provider_conflict`，非法 `--provider` 返回 `400`；指定模型在当前账号目录不可用时直接返回 `409 model_unavailable`，不静默降级换模型。创建意图先落盘，
   终端 ID 在启动运行时前保存。失败或崩溃遗留记录不会自动再建一个终端。
-- `start` 只启动一次，默认等待最多 120 秒，`--wait-ms 0..120000` 可调整。
+- 普通任务（不带 `--deliver-to-source`）保持显式 `create -> start -> send` 流程：`start` 只启动一次，默认等待最多 120 秒，`--wait-ms 0..120000` 可调整。
   `waitTimedOut=true` 不代表启动失败。固定面板的原生 bootstrap 完成、Agent idle、启动
   代次与 thread（AGY 为 `rootConversationId`）一致后才进入 ready，业务正文不会提前发送。`provider=agy` 启动前会校验 `agents.agy` 可执行文件与 Runweave 托管 AGY Hooks，默认附带 `--dangerously-skip-permissions` 与 `agents.agy.authMode` 凭据环境规则。
 - `--agent-start-command` 可指定 Codex 参数，例如合成验收使用
   `codex -c check_for_update_on_startup=false --sandbox read-only`。
 - `send` 默认 `--delivery when_idle`。运行中追加显式使用 `--delivery queue`，使用 TUI
   排队输入，不承诺原生 `turn/steer`。不会清空 composer；正文前添加稳定的派发标记。
-- 同 dispatch key、正文、delivery 不会再次写入，内容不同返回冲突。`--stdin` 可传多行
-  正文；上限 64000 字符。更大上下文使用文件路径和有限摘要。
+- 同 dispatch key、正文、delivery 不会再次写入，内容不同返回冲突。`--prompt-file <path>`、`--stdin` 或 `--text` 三选一传入正文，统一校验为非空 UTF-8 文本且上限 `64000` 字符（请求体统一写入 `text` 字段）。更大上下文使用文件路径和有限摘要。`--verify "<cmd>"` 可重复传入多条验证命令。
 
 ## 观察与验收
 
@@ -55,11 +56,13 @@ rw terminal task send issue-123 --revision REVISION --dispatch-id round-2 \
 只匹配目标 thread 内实际发送的 user message，不靠终端回显或 assistant 回显标记猜测。
 读取复用 App Server reader，不 resume 第二个执行器。
 
-| 派发状态           | 含义                                               |
-| ------------------ | -------------------------------------------------- |
-| `delivery_unknown` | 意图已保存，是否写入无法确认；不自动重发           |
-| `written`          | 原终端输入路径返回，尚未找到原生用户消息           |
-| `received`         | 找到唯一匹配的原生用户消息及 turn；另看 turnStatus |
+| 派发状态             | 含义                                                                           |
+| -------------------- | ------------------------------------------------------------------------------ |
+| `queued`             | `create --deliver-to-source` 首轮派发已原子入账（`sentAt=null`），等待后台握手 |
+| `failed_before_send` | 子终端后台启动/握手失败或重启前尚未发送，确认业务正文未写入 PTY                |
+| `delivery_unknown`   | 意图已保存，是否写入无法确认；不自动重发                                       |
+| `written`            | 原终端输入路径返回，尚未找到原生用户消息                                       |
+| `received`           | 找到唯一匹配的原生用户消息及 turn；另看 turnStatus                             |
 
 未核对的派发会阻止堆叠输入。发送后断线可用同 key 查询原记录；Backend 不承诺 PTY
 与落盘原子执行或 exactly-once。始终无法核对时由主 Agent 请求人工处理原终端。
@@ -78,7 +81,7 @@ accepted 还要求 completed 和非空 evidence。证据真实性、产物是否
 
 ## 接手、恢复与中断
 
-Web/iOS/普通 CLI 的输入立即切换为 human，只暂停自动派发，不停止正在执行的 Codex。
+Web/iOS/普通 CLI 的输入立即切换为 human，只暂停自动派发，不停止正在执行的 Codex/AGY。
 短暂自动输入期间的普通输入排队保留；文本附件交付也触发接手。Runweave 之外直接操作
 tmux 不在检测范围。
 
@@ -101,6 +104,70 @@ taskId 被重用后重放。
 Dots 可通过现有 MCP run_command 调用这些命令并有界等待。commandId 只是 shell 调用
 句柄，持久任务身份是连接引用和 taskId。当前接口不自动建立 Dots 事件订阅。需要事件
 唤醒时可适配官方 MCP Events，不能把普通工具调用宣称为 webhook 回调已接通。
+
+## 同工作区子任务自动回传（`--deliver-to-source`）
+
+托管终端内的主力 `codex` 或 `agy`（通过 `terminal-subtask` Skill）可在同一 Worktree 非阻塞拉起受管 `codex | agy` 子终端，由 Backend 异步完成 120s 启动握手、投递 `0600` 任务单，并在单轮收口后将三段式客观证据回执单条送回父终端唤醒主 Agent。
+
+```bash
+# 1. 非阻塞创建 + 后台自动启动握手 + 首轮派发入账（必填 --dispatch-id 与正文，立即返回）
+rw terminal task create <taskId> \
+  --deliver-to-source [--source-terminal <id>] [--panel-id <id>] \
+  [--project-id <id>] [--cwd <dir>] \
+  --goal "<简短职责目标>" \
+  [--agent-profile <id>] [--provider codex|agy] [--model <m>] [--effort <e>] \
+  --dispatch-id <id> (--prompt-file <path> | --stdin | --text "<text>") [--verify "<cmd>"] --json
+
+# 2. 按父终端只读列出关联子任务、底层会话存活状态与各轮回执路径（/clear 或 manual_only 后找回入口）
+rw terminal task list [--source-terminal <id>] [--deliver-to-source] --json
+
+# 3. 子终端热待命期间多轮追问（刷新父终端回传绑定并自动生成新一轮 0600 任务单）
+rw terminal task send <taskId> --revision <rev> --dispatch-id <roundId> \
+  (--prompt-file <path> | --stdin | --text "<text>") [--verify "<cmd>"] [--panel-id <id>] --json
+```
+
+- **托管终端自动补齐与请求校验**：在 Runweave 托管终端内使用 `--deliver-to-source` 时，若省略 `--source-terminal`、`--project-id`、`--cwd`，CLI 自动从 `RUNWEAVE_TERMINAL_SESSION_ID`、来源终端项目/目录及当前面板（`TMUX_PANE` 或 `RUNWEAVE_TERMINAL_PANEL_ID`）补齐；`list --deliver-to-source` 未传 `--source-terminal` 时同样默认过滤当前 `RUNWEAVE_TERMINAL_SESSION_ID`。开启 `deliverToSource: true` 时强制要求同时具备 `sourceTerminalSessionId` 与 `initialDispatch`（`dispatchId` + `1..64000` 字符 `text`），缺失返回 `400`；若底层终端会话在 `create` 内同步创建失败，直接清理记录并返回 `503 terminal_unavailable`。
+- **自动 `0600` 任务单与 `[NEEDS_DECISION]` 约定**：只要 `task.deliverToSource === true`，每轮派发（首轮 `create` 与后续 `send`）均在 Backend 数据目录自动落盘权限为 `0600` 的 `terminal-tasks/<taskId>/<dispatchId>-brief.md`，固定注入：① 禁破坏性 Git 与提交操作（`git reset`、`git checkout`、`git clean`、`git stash`、`git commit`、`git push`）；② 禁共享环境全局副作用（`pnpm install`/改锁文件、全仓格式化如 `prettier --write .`、`rm -rf dist`、启停或抢占共享 Dev Session 端口）；③ 遇到分歧不弹交互框挂起，在回复末尾独立行输出 `## [NEEDS_DECISION]`（Backend 先剥离 ` ``` ` 与 `~~~` 围栏代码块，再按 `/^(?:#{1,6}\s+)?\[NEEDS_DECISION\][ \t]*$/m` 精确识别）；④ 可选 `verifyCommands` 与 `text` 原文。
+- **三段式客观证据回执与系统前缀隔离**：单轮完成或后台启动/派发/执行失败后，Backend 落盘回执 JSON 并构造上限 `<= 24 KiB`、带唯一头部 `[runweave-task-result:<taskId>:<dispatchId>]` 的回传消息，包含：① 工作区 Git 快照（分支、`HEAD` 短哈希及全工作区未提交文件数说明——本子任务单轮实际改动仅以 `actions.editedFiles` 为准）；② 经公共 `formatTurnActionsDigest` 格式化的本轮动作摘要（只读轮次允许为空数组 `[]`）；③ 子任务末轮净结论、`needsDecision`、`outcome`（`completed | turn_failed | startup_failed | dispatch_failed | execution_failed`）与 `receiptPath`。该 `[runweave-task-result:` 系统前缀在独立 Code Review 需求冻结（`requirements.json`）、`task-supervision` 上下文、Agent Hook 处理及主动经验注入四处均被排除，不污染用户需求或清掉人工草稿保护。
+
+### `sourceDelivery.state` 与 `manualReason` 状态矩阵
+
+子终端自身生命周期沿用 `TerminalTask`（`phase` + `control`），开启 `deliverToSource: true` 的每轮 `dispatch` 维护 `sourceDelivery`：
+
+| 对象 / `sourceDelivery.state`                                  | 占单父并发名额（`terminal.task.maxActivePerSource`，默认 `6`，范围 `1..12`）                                                 | 触发父会话 `task-supervision` 分类前 `skip("delegation_pending")`       | 状态迁移与语义                                                                                                                                         |
+| :------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 存活 `deliverToSource` 子任务（底层 `TerminalSession` 未删除） | **占 1 个名额**（含空闲、启动失败、`shell_idle` 与 `control === "human"`；仅 `rw terminal delete` 或闲置回收删除会话后释放） | 视在途派发状态与时长而定                                                | 仅统计 `deliverToSource === true` 子任务，不含独立 Reviewer 或普通非回传任务                                                                           |
+| `not_ready`                                                    | （随存活计）                                                                                                                 | **是（自该轮创建起 `<= 30` 分钟内）**；满 30 分钟自动解除防永久挂起监督 | 等待后台启动握手或轮次执行收口，且父面板自绑定后无新人工输入或目标变化                                                                                 |
+| `pending`                                                      | （随存活计）                                                                                                                 | **是**                                                                  | 正常轮次结果或后台失败回执（含 `startup_failed / dispatch_failed / execution_failed / turn_failed`）已落盘，等待父面板回到 `agent_idle` 后立即单条投递 |
+| `writing`                                                      | （随存活计）                                                                                                                 | **是**                                                                  | 已持有父面板 `beginSupervisorDelivery` 锁，正在执行 `prompt_paste` 写入                                                                                |
+| `delivered`                                                    | （随存活计）                                                                                                                 | **否（解除跳过）**                                                      | 回执已写入父面板；若子终端空闲且 `control === "supervisor"`，开始计算闲置回收倒计时                                                                    |
+| `manual_only`                                                  | （随存活计）                                                                                                                 | **否（解除跳过）**                                                      | 自动投递已终止且零父终端写入，结果保留于 `receiptPath`，可通过 `list --source-terminal` 与 `observe` 读取                                              |
+
+命中 `skip("delegation_pending")` 时，`task-supervision` 在调用分类器前直接放行且**不扣减/递增 `continuationCount`**；当关联派发全部进入 `delivered | manual_only`（或 `not_ready` 超过 30 分钟上限）后，后续轮次立即恢复正常监督分类。
+
+绑定草稿检查采用 `post_bind_when_running` 模式：若绑定时父面板正处于 `agent_running`，忽略绑定前因原生 TUI 未关联提交而残留的 `pendingUserInput`，仅以绑定时刻的面板输入快照为准；一旦绑定后产生任何新人工按键、草稿编辑或新对话输入（或绑定时父面板已处于 `agent_idle` 且存在未提交草稿），**立即响应式收敛为 `manual_only`**。完整 `manualReason` 枚举如下：
+
+| `manualReason`          | 触发条件与边界                                                                                                                                                                                                          |
+| :---------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `parent_had_input`      | 派发绑定后父面板发生人工按键、草稿编辑或提交新消息，立即转 `manual_only`，零终端写入                                                                                                                                    |
+| `parent_target_changed` | 父面板执行 `/clear` 切换 `threadId`、切换 provider 或面板不可用                                                                                                                                                         |
+| `parent_deleted`        | 父终端被删除；**不连带强杀运行中或保留现场的子 `tmux` 终端**，仅将未送达回执转为 `manual_only`                                                                                                                          |
+| `child_human_control`   | 用户向子终端发送普通输入使 `task.control` 变为 `"human"`，停止自动回传并禁用该子终端自动回收                                                                                                                            |
+| `interrupted_or_closed` | 调用 `rw terminal task interrupt`（或 `turn.status === "interrupted"`）或子终端已被删除                                                                                                                                 |
+| `backend_restarted`     | Backend 重启初始化时将所有 `task.control` 置为 `"human"`，残留 `queued` 置为 `failed_before_send`，残留 `not_ready \| pending` 置为 `manual_only ("backend_restarted")`，存活子 `tmux` 终端继续保留且不被闲置定时器误删 |
+| `delivery_unknown`      | Backend 重启时处于 `writing`，或第 2 轮起同步调用 `send` 时 `sendInputToSession` 报错（不自动重放）                                                                                                                     |
+
+### 30 分钟静默自动回收与 `403` / `409` 安全门禁
+
+- **30 分钟静默自动回收（`terminal.task.idleRecycleMinutes`）**：默认 `30` 分钟（范围 `0..1440`，设为 `0` 禁用，支持热重载）。当 `task.deliverToSource === true`、`task.control === "supervisor"`、子终端处于非运行空闲态（`agent_idle`，或启动失败/进程退出回落的 `shell_idle`）且全部 `dispatches` 均已进入 `delivered | manual_only` 连续满配置时长后，Backend 自动调用 `deleteTerminalSession` 关闭子 `tmux` 终端释放内存与并发名额，同时完整保留 `TerminalTask` 账本与 `receiptPath` 文件。桌面端子终端沿用 `relation: "task"` 普通终端 Tab 且无回收前横幅提示：若用户仅点开 `supervisor` 子终端 Tab 查看但未敲键，静默满 30 分钟仍会被自动回收；在子终端敲任意键切为 `control = "human"` 或将 `terminal.task.idleRecycleMinutes` 设为 `0` 可阻止自动回收。
+- **精确 `403` / `409` 门禁契约**：
+  - `403 subtask_nested_forbidden`：发起方终端自身属于 `deliverToSource === true` 的受控子任务（创建时注入 `RUNWEAVE_SUBTASK_DEPTH=1`），禁止再次创建二级子任务。经便携上下文交接（`relation: "context-handoff"`）、会话分叉（`relation: "agent-fork"`）产生的主终端及普通终端完全放行。
+  - `403 review_from_subtask_forbidden`：`deliverToSource === true` 子终端或 `relation: "code-review"` Reviewer 终端禁止调用 `rw terminal review start`；`context-handoff` 与 `agent-fork` 主终端完全放行。
+  - `409 max_active_subtasks_exceeded`：同一 `sourceTerminalSessionId` 下存活 `deliverToSource` 子终端数已达 `terminal.task.maxActivePerSource`（默认 `6`），错误响应附带当前占坑子任务的 `taskId` 与 `terminalSessionId` 清单。调用 `rw terminal delete <childTerminalSessionId>` 删除已完成/已失败的 `supervisor` 子终端后立即释放名额（对 `control === "human"` 的终端须先征得用户确认）。
+  - `409 active_child_tasks`：父终端名下存在底层会话仍存活且（任一派发 `sourceDelivery.state === "not_ready"` 或子终端处于 `agent_starting | agent_running`）的 `deliverToSource === true` 子任务时，拒绝 `rw terminal review start` 以防捕获半成品快照；空闲存活的旧 Reviewer 终端与不带 `--deliver-to-source` 的普通 `TerminalTask` 不计入拦截，复审与普通任务流程不受影响。
+  - `409 terminal_unavailable`：子终端已被闲置自动回收或手动删除后再次对该 `taskId` 调用 `rw terminal task send`，不隐式重建终端；调用方按需创建新 `taskId` 并引用历史 `receiptPath` 继续。
+
+配套行为验收计划见 [同工作区子任务自动回传验收](../testing/terminal/terminal-delegation.testplan.yaml)。
 
 ## 实现入口
 

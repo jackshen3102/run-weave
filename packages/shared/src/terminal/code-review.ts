@@ -5,6 +5,30 @@ export type CodeReviewScope = "code" | "code_and_goals";
 export type CodeReviewPhase = "preparing" | "starting" | "reviewing" | "completed" | "blocked" | "failed" | "cancelled";
 export type CodeReviewDeliveryState = "not_ready" | "skipped" | "pending" | "writing" | "written" | "target_changed" | "unavailable" | "unknown";
 export type CodeReviewCaseStatus = "open" | "passed" | "closed";
+export type CodeReviewGateErrorCode =
+  | "review_from_subtask_forbidden"
+  | "active_child_tasks";
+export type CodeReviewErrorCode =
+  | CodeReviewGateErrorCode
+  | "request_conflict"
+  | "target_changed"
+  | "workspace_unavailable"
+  | "review_source_unavailable"
+  | "profile_not_found"
+  | "review_in_progress"
+  | "delivery_pending"
+  | "no_changes"
+  | "no_reviewable_changes"
+  | "restart_requires_human"
+  | "reviewer_unavailable"
+  | "reviewer_launch_failed"
+  | "review_timeout"
+  | "human_control"
+  | "dispatch_unknown"
+  | "final_unavailable"
+  | "review_goal_failed"
+  | "review_incomplete"
+  | (string & {});
 export interface CodeReviewExpectedTarget {
   projectId: string;
   threadId: string | null;
@@ -102,7 +126,7 @@ export interface CodeReviewRun {
   reportId: string | null;
   stale: boolean;
   delivery: CodeReviewDeliveryState;
-  error: { code: string; message: string } | null;
+  error: { code: CodeReviewErrorCode; message: string } | null;
   deliveryError: string | null;
   summary: string | null;
   findingCount: number | null;

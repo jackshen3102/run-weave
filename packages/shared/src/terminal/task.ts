@@ -1,7 +1,120 @@
 import type { AppServerThreadDetailTurn } from "../app-server/events.js";
+import type { ConversationTurnCommandAction } from "./conversation.js";
 import type { TerminalState } from "./runtime/state.js";
 
+export const RUNWEAVE_TASK_RESULT_PREFIX = "[runweave-task-result:";
+
 export type TerminalTaskProvider = "codex" | "agy";
+
+export interface TerminalTaskReplyLocator {
+  panelId?: string;
+  tmuxPaneId?: string;
+}
+
+export interface TerminalTaskSourceReplyTarget {
+  panelId: string | null;
+  threadId: string;
+}
+
+export type TaskSourceDeliveryState =
+  | "not_ready"
+  | "pending"
+  | "writing"
+  | "delivered"
+  | "manual_only";
+
+export type TaskSourceDeliveryManualReason =
+  | "parent_had_input"
+  | "parent_target_changed"
+  | "parent_deleted"
+  | "child_human_control"
+  | "interrupted_or_closed"
+  | "backend_restarted"
+  | "delivery_unknown";
+
+export type TerminalTaskDispatchStatus =
+  | "queued"
+  | "failed_before_send"
+  | "delivery_unknown"
+  | "written"
+  | "received";
+
+export type TaskDispatchReceiptOutcome =
+  | "completed"
+  | "turn_failed"
+  | "startup_failed"
+  | "dispatch_failed"
+  | "execution_failed";
+
+export interface TaskDispatchReceiptSummary {
+  outcome: TaskDispatchReceiptOutcome;
+  error?: { code: string; message: string } | null;
+  git: {
+    branch: string | null;
+    headCommit: string | null;
+    workspaceDirtyFilesCount: number;
+  };
+  actions: {
+    editedFiles: string[];
+    commands: ConversationTurnCommandAction[];
+  };
+  needsDecision: boolean;
+  finalSummary: string | null;
+  receiptPath: string;
+  completedAt: string;
+}
+
+export interface TaskDispatchSourceDelivery {
+  state: TaskSourceDeliveryState;
+  manualReason?: TaskSourceDeliveryManualReason | null;
+  attemptedAt?: string | null;
+  deliveredAt?: string | null;
+  receipt?: TaskDispatchReceiptSummary | null;
+}
+
+export interface InitialTerminalTaskDispatch {
+  dispatchId: string;
+  text: string;
+  verifyCommands?: string[];
+}
+
+export interface ListTerminalTasksQuery {
+  sourceTerminalSessionId?: string;
+  deliverToSource?: boolean;
+}
+
+export interface ActiveSubtaskSummary {
+  taskId: string;
+  terminalSessionId: string | null;
+  phase: TerminalTask["phase"];
+  control: TerminalTask["control"];
+  goal: string;
+  createdAt: string;
+}
+
+export type TerminalTaskErrorCode =
+  | "subtask_nested_forbidden"
+  | "max_active_subtasks_exceeded"
+  | "terminal_unavailable"
+  | "target_changed"
+  | "human_control"
+  | "revision_conflict"
+  | "task_not_found"
+  | "task_conflict"
+  | "dispatch_conflict"
+  | "agent_not_idle"
+  | "agent_not_ready"
+  | "agent_busy"
+  | "delivery_unresolved"
+  | "draft_confirmation_required"
+  | "review_conflict"
+  | "result_not_settled"
+  | "evidence_required"
+  | "turn_not_running"
+  | "cursor_missing"
+  | "profile_not_found"
+  | "service_closed"
+  | (string & {});
 
 /** Backend-scoped caller key. It is not a Dots internal task ID. */
 export interface CreateTerminalTaskRequest {
@@ -14,6 +127,9 @@ export interface CreateTerminalTaskRequest {
   profileId?: string;
   model?: string;
   reasoningEffort?: string;
+  deliverToSource?: boolean;
+  replyTo?: TerminalTaskReplyLocator;
+  initialDispatch?: InitialTerminalTaskDispatch;
 }
 
 export interface TerminalTaskDispatch {
@@ -21,10 +137,14 @@ export interface TerminalTaskDispatch {
   text: string;
   wireText: string;
   delivery: "when_idle" | "queue";
-  status: "delivery_unknown" | "written" | "received";
-  sentAt: string;
+  status: TerminalTaskDispatchStatus;
+  sentAt: string | null;
+  createdAt?: string;
   turnId: string | null;
   turnStatus: AppServerThreadDetailTurn["status"] | null;
+  verifyCommands?: string[];
+  briefPath?: string;
+  sourceDelivery?: TaskDispatchSourceDelivery;
   error?: string;
 }
 
@@ -43,7 +163,12 @@ export interface TerminalTask {
   cwd: string;
   goal: string;
   sourceTerminalSessionId?: string;
+  deliverToSource?: boolean;
+  sourceReplyTarget?: TerminalTaskSourceReplyTarget | null;
+  idleRecycleAt?: string | null;
   terminalSessionId: string | null;
+  /** Populated by live list projections to indicate whether terminalSessionId still exists and is running. */
+  terminalSessionAlive?: boolean;
   panelId: string | null;
   provider: TerminalTaskProvider;
   profileId?: string | null;
@@ -74,6 +199,8 @@ export interface SendTerminalTaskRequest {
   text: string;
   /** Running TUI input is queued; this does not promise strict turn/steer. */
   delivery: "when_idle" | "queue";
+  verifyCommands?: string[];
+  replyTo?: TerminalTaskReplyLocator;
 }
 
 export interface ControlTerminalTaskRequest {

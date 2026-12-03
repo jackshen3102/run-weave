@@ -515,7 +515,7 @@ async function assembleRuntimeServices(
       textAttachmentFiles?.start();
       activity.start(); qualityRuntime.start();
       evolutionRuntime.start(controlPlaneBaseUrl);
-      for (const owner of [experienceLearning, terminalTaskServices.codeReviewService]) owner.start();
+      for (const owner of [experienceLearning, terminalTaskServices.codeReviewService, terminalTaskServices.terminalTaskSourceDeliveryService]) owner.start();
       terminalTaskServices.prWatchService.start(terminalEventService);
       scheduledTasks.runtime?.start();
       dailyOverviewService.start();

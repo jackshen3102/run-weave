@@ -1335,6 +1335,38 @@ Pi Coding Agent 可执行文件；仅限程序名或绝对路径，不接受命�
 | 约束              | 按字段类型校验                                   |
 | 显式迁移来源      | new-field:no-legacy-source                       |
 
+## 终端子任务
+
+配置域：`terminal.task`。
+
+### terminal.task.maxActivePerSource
+
+同一父终端同时存活的 deliverToSource 子任务上限（1 至 12）
+
+| 属性              | 合同                       |
+| ----------------- | -------------------------- |
+| 类型              | number；允许 null 恢复默认 |
+| 默认              | 6                          |
+| 所属模块          | backend/terminal/tasks     |
+| 生效              | 所属消费者重载             |
+| 敏感 / 远端可修改 | 否 / 是                    |
+| 约束              | ≥ 1；≤ 12                  |
+| 显式迁移来源      | new-field:no-legacy-source |
+
+### terminal.task.idleRecycleMinutes
+
+deliverToSource 子任务全部派发收口且处于空闲 supervisor 态时的自动回收分钟数（0 禁用，0 至 1440）
+
+| 属性              | 合同                       |
+| ----------------- | -------------------------- |
+| 类型              | number；允许 null 恢复默认 |
+| 默认              | 30                         |
+| 所属模块          | backend/terminal/tasks     |
+| 生效              | 所属消费者重载             |
+| 敏感 / 远端可修改 | 否 / 是                    |
+| 约束              | ≥ 0；≤ 1440                |
+| 显式迁移来源      | new-field:no-legacy-source |
+
 ## 终端
 
 配置域：`terminal`。

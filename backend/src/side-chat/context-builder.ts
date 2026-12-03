@@ -1,12 +1,15 @@
 import { createHash } from "node:crypto";
-import type {
-  ConversationTurn,
-  ConversationTurnActions,
-} from "@runweave/shared/terminal/conversation";
+import type { ConversationTurn } from "@runweave/shared/terminal/conversation";
+import {
+  DEFAULT_TURN_ACTION_BUDGET_BYTES,
+  formatTurnActionsDigest,
+} from "../terminal/application/turn-actions-digest";
+
+export { formatTurnActionsDigest } from "../terminal/application/turn-actions-digest";
 
 export const SIDE_CHAT_CONTEXT_BUDGET_BYTES = 48 * 1024;
 export const SIDE_CHAT_IN_PROGRESS_BUDGET_BYTES = 6 * 1024;
-export const SIDE_CHAT_TURN_ACTION_BUDGET_BYTES = 1_536;
+export const SIDE_CHAT_TURN_ACTION_BUDGET_BYTES = DEFAULT_TURN_ACTION_BUDGET_BYTES;
 export const SIDE_CHAT_DELTA_BUDGET_BYTES = 16 * 1024;
 
 const encoder = new TextEncoder();
@@ -43,91 +46,6 @@ export function excerptHeadAndTail(text: string, maxBytes: number): string {
     MIDDLE_OMITTED +
     sliceUtf8(text, tailBytes, true)
   );
-}
-
-/** Priority order: editedFiles > failed commands > errors > success commands > readFiles. */
-export function formatTurnActionsDigest(
-  actions: ConversationTurnActions | undefined,
-  maxBytes = SIDE_CHAT_TURN_ACTION_BUDGET_BYTES,
-): string {
-  if (!actions) return "";
-  const lines: string[] = [];
-  let used = 0;
-  const pushLine = (line: string): boolean => {
-    const cost = utf8Bytes(line) + (lines.length ? 1 : 0);
-    if (used + cost > maxBytes) return false;
-    lines.push(line);
-    used += cost;
-    return true;
-  };
-
-  if (actions.editedFiles.length) {
-    const kept: string[] = [];
-    for (const file of actions.editedFiles) {
-      const candidate = `- Edited: ${[...kept, file].join(", ")}`;
-      if (used + utf8Bytes(candidate) + (lines.length ? 1 : 0) > maxBytes) break;
-      kept.push(file);
-    }
-    if (kept.length) {
-      const more = actions.editedFiles.length - kept.length;
-      pushLine(
-        `- Edited: ${kept.join(", ")}${more > 0 ? ` (+${more} more)` : ""}`,
-      );
-    }
-  }
-
-  const failedCmds = actions.commands.filter(
-    (cmd) => (cmd.exitCode != null && cmd.exitCode !== 0) || Boolean(cmd.failedExcerpt),
-  );
-  const otherCmds = actions.commands.filter((cmd) => !failedCmds.includes(cmd));
-
-  for (const cmd of failedCmds) {
-    const exitLabel = cmd.exitCode != null ? ` (exit ${cmd.exitCode})` : " (failed)";
-    const base = `- Command${exitLabel}: \`${cmd.command}\``;
-    if (!pushLine(base)) break;
-    if (cmd.failedExcerpt) {
-      const prefix = "  Error excerpt: ";
-      const room = maxBytes - used - utf8Bytes(prefix) - 1;
-      if (room >= 24) {
-        const snippet = sliceUtf8(
-          cmd.failedExcerpt.replace(/\s+/gu, " ").trim(),
-          room,
-          true,
-        );
-        if (snippet) pushLine(`${prefix}${snippet}`);
-      }
-    }
-  }
-
-  if (actions.errors?.length) {
-    for (const err of actions.errors) {
-      if (!pushLine(`- Error: ${err}`)) break;
-    }
-  }
-
-  for (const cmd of otherCmds) {
-    const exitLabel = cmd.exitCode === 0 ? " (exit 0)" : "";
-    if (!pushLine(`- Command${exitLabel}: \`${cmd.command}\``)) break;
-  }
-
-  if (actions.readFiles.length) {
-    const kept: string[] = [];
-    for (const file of actions.readFiles) {
-      const candidate = `- Read: ${[...kept, file].join(", ")}`;
-      if (used + utf8Bytes(candidate) + (lines.length ? 1 : 0) > maxBytes) break;
-      kept.push(file);
-    }
-    if (kept.length) {
-      const more = actions.readFiles.length - kept.length;
-      pushLine(`- Read: ${kept.join(", ")}${more > 0 ? ` (+${more} more)` : ""}`);
-    }
-  }
-
-  if (actions.omittedCount && actions.omittedCount > 0) {
-    pushLine(`- (${actions.omittedCount} additional actions omitted)`);
-  }
-
-  return lines.length ? `#### Actions\n${lines.join("\n")}` : "";
 }
 
 function renderTurnBody(

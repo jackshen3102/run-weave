@@ -9,6 +9,7 @@ import type {
   AgentHookExperienceInjection,
   AgentHookStateRequest,
 } from "@runweave/shared/terminal/events";
+import { RUNWEAVE_TASK_RESULT_PREFIX } from "@runweave/shared/terminal/task";
 import { classifyExperienceTier, detectMemoryPoisoning } from "./anchors";
 import type { ExperienceService } from "./service";
 
@@ -203,17 +204,22 @@ export class ExperienceProactiveInjector {
     }
 
     if (hook.hookEvent === "UserPromptSubmit") {
+      const query = hook.query?.trim() ?? "";
+      if (query.startsWith(RUNWEAVE_TASK_RESULT_PREFIX)) {
+        return undefined;
+      }
       const staged = state.pendingToolFailure;
       state.pendingToolFailure = null;
 
       let promptLookupId: string | undefined;
       let promptMatches: ExperienceSearchResult["matches"] = [];
-      const query = hook.query?.trim() ?? "";
 
       if (
         query.length >= 4 &&
         query !== state.lastQueryText &&
-        !query.startsWith("[runweave-task-supervision:")
+        !query.startsWith("[runweave-task-supervision:") &&
+        !query.startsWith("[runweave-code-review-feedback:") &&
+        !query.startsWith(RUNWEAVE_TASK_RESULT_PREFIX)
       ) {
         state.lastQueryText = query;
         const res = await this.service.search(cwd, query, {

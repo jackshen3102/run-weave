@@ -20,7 +20,7 @@ import type {
 } from "@runweave/shared/terminal/wait";
 import type { AuthContext } from "./auth-context.js";
 import type { CodeReviewDetail, CodeReviewPage, CodeReviewRun, CreateCodeReviewRequest } from "@runweave/shared/terminal/code-review";
-import type { CreateTerminalTaskRequest, StartTerminalTaskRequest, SendTerminalTaskRequest, ControlTerminalTaskRequest, ReviewTerminalTaskRequest, InterruptTerminalTaskRequest, TerminalTask, TerminalTaskObservation } from "@runweave/shared/terminal/task";
+import type { CreateTerminalTaskRequest, StartTerminalTaskRequest, SendTerminalTaskRequest, ControlTerminalTaskRequest, ReviewTerminalTaskRequest, InterruptTerminalTaskRequest, ListTerminalTasksQuery, TerminalTask, TerminalTaskObservation } from "@runweave/shared/terminal/task";
 
 export class TerminalHttpClient {
   constructor(private readonly auth: AuthContext) {}
@@ -37,7 +37,13 @@ export class TerminalHttpClient {
     return this.auth.requestJson(`/api/terminal/code-reviews/${encodeURIComponent(reviewId)}`);
   }
 
-  listTasks(): Promise<{ tasks: TerminalTask[] }> { return this.auth.requestJson("/api/terminal/tasks"); }
+  listTasks(query?: ListTerminalTasksQuery): Promise<{ tasks: TerminalTask[] }> {
+    const params = new URLSearchParams();
+    if (query?.sourceTerminalSessionId) params.set("sourceTerminalSessionId", query.sourceTerminalSessionId);
+    if (query?.deliverToSource !== undefined) params.set("deliverToSource", String(query.deliverToSource));
+    const suffix = params.size > 0 ? `?${params.toString()}` : "";
+    return this.auth.requestJson(`/api/terminal/tasks${suffix}`);
+  }
   createTask(payload: CreateTerminalTaskRequest): Promise<TerminalTask> { return this.taskRequest("", payload); }
   observeTask(id: string, afterTurnId?: string): Promise<TerminalTaskObservation> {
     return this.auth.requestJson(`/api/terminal/tasks/${encodeURIComponent(id)}${afterTurnId ? `?afterTurnId=${encodeURIComponent(afterTurnId)}` : ""}`);

@@ -35,6 +35,7 @@ import {
 } from "../state/terminal-state-service";
 import { acknowledgeTerminalPrompt } from "../runtime/input-admission";
 import { persistNodeWrapperAgentIdentity } from "./node-wrapper-agent-identity";
+import { RUNWEAVE_TASK_RESULT_PREFIX } from "@runweave/shared/terminal/task";
 
 const agentHookProcessorLogger = logger.child({
   component: "terminal-agent-hook",
@@ -569,7 +570,10 @@ async function processTerminalAgentHookUnlocked(
   }
   // A submitted prompt retires pending completion attention and draft protection.
   if (input.hookEvent === "UserPromptSubmit") {
-    if (!context.lifecycleObservation && !input.query?.includes("[runweave-task-supervision:")) acknowledgeTerminalPrompt(session, panel?.tmuxPaneId ?? input.tmuxPaneId ?? null);
+    if (!context.lifecycleObservation && !input.query?.includes("[runweave-task-supervision:") &&
+        !input.query?.trimStart().startsWith(RUNWEAVE_TASK_RESULT_PREFIX) && !input.query?.trimStart().startsWith("[runweave-code-review-feedback:")) {
+      acknowledgeTerminalPrompt(session, panel?.tmuxPaneId ?? input.tmuxPaneId ?? null);
+    }
     await options.terminalSessionManager.acknowledgeSessionCompletion(
       session.id,
       session.completionRevision,

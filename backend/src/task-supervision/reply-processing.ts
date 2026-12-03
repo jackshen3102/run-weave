@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { configuration } from "@runweave/config-node";
 import type {
   SupervisionHookResponse,
+  SupervisionSkipReason,
   SupervisionTarget,
   TaskWatch,
 } from "@runweave/shared/task-supervision";
@@ -19,6 +20,7 @@ import { readFinalReply, alreadyProcessedReply, isRuntimeErrorReply } from "./re
 import {
   buildSupervisionInput,
   digest,
+  isTaskResultPrompt,
   refreshReferencedPlans,
   taskCandidates,
   INPUT_BUDGET_BYTES,
@@ -49,6 +51,7 @@ interface ReplyOperations {
   continuationOperations: (
     id: string,
   ) => Parameters<typeof sendSupervisionOffer>[3];
+  hasPendingAutoSubtask?: (target: SupervisionTarget) => boolean;
 }
 const ALLOW: SupervisionHookResponse = { action: "allow-stop" };
 
@@ -70,7 +73,7 @@ export async function processSupervisionReply(
     watchId: id,
     attemptId: randomUUID(),
   };
-  const skip = (reason: string) =>
+  const skip = (reason: SupervisionSkipReason) =>
     supervisionLogger.info("task-supervision.reply.skipped", {
       ...trace,
       reason,
@@ -147,6 +150,22 @@ export async function processSupervisionReply(
       reconcileDelivery(w, messages);
       if (w.pauseReason === "delivery_unknown")
         throw new Error("上次续接尚未确认接收，请检查原终端。");
+      const replyIndex =
+        native.role === "runtime_error"
+          ? -1
+          : messages.findIndex((message) => message.id === native.id);
+      if (
+        operations.hasPendingAutoSubtask?.(target) ||
+        (replyIndex >= 0 &&
+          messages
+            .slice(replyIndex + 1)
+            .some((message) => message.role === "user" && isTaskResultPrompt(message.text)))
+      ) {
+        delete w.pendingReply;
+        if (w.status === "classifying") w.status = "watching";
+        skip("delegation_pending");
+        return null;
+      }
       w.revision++;
       w.status = "classifying";
       delete w.error;
@@ -258,6 +277,17 @@ export async function processSupervisionReply(
     );
     if (Buffer.byteLength(JSON.stringify(input)) > INPUT_BUDGET_BYTES)
       throw new Error("交付物读取状态超出上下文预算；本次未自动继续。");
+    if (operations.hasPendingAutoSubtask?.(target)) {
+      await operations.transaction(() => {
+        const w = operations.find(id);
+        if (w.revision === revision) {
+          w.status = "watching";
+          delete w.pendingReply;
+        }
+      });
+      skip("delegation_pending");
+      return ALLOW;
+    }
     stage = "classify";
     supervisionLogger.info("task-supervision.classification.started", {
       ...trace,

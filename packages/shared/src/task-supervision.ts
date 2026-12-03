@@ -1,6 +1,19 @@
 import type { ConversationMessage } from "./terminal/conversation.js";
 
 export type TaskOutcome = "completed" | "blocked" | "continue";
+export type SupervisionSkipReason =
+  | "service_closed"
+  | "disabled"
+  | "before_enabled"
+  | "target_unavailable"
+  | "thread_mismatch"
+  | "reply_not_in_reset_context"
+  | "target_changed_or_canceled"
+  | "target_changed"
+  | "interrupted_or_new_user_input"
+  | "duplicate_reply"
+  | "delegation_pending"
+  | "classification_superseded";
 export type WatchStatus =
   | "watching"
   | "classifying"
