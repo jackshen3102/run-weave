@@ -6,6 +6,7 @@ import {
 } from "@runweave/config-node/agy";
 import { AGENT_PROVIDER_MANIFESTS } from "@runweave/shared/agent-providers";
 import {
+  appendPathEntry,
   buildSanitizedCliEnv,
   detectCliPackageManager,
   isRegularFileSync,
@@ -43,7 +44,7 @@ export function buildSanitizedAgyEnv(
   });
   let agyEnv = buildAgyProcessEnvironment(sanitizedBase);
   const localBin = path.join(os.homedir(), ".local", "bin");
-  agyEnv = prependPathEntry(agyEnv, localBin);
+  agyEnv = appendPathEntry(agyEnv, localBin);
   return agyEnv;
 }
 

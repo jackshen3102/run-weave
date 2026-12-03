@@ -48,6 +48,7 @@ export {
 export {
   BASE_CLI_ENV_ALLOWLIST,
   CliProbeRunner,
+  appendPathEntry,
   buildSanitizedCliEnv,
   detectCliPackageManager,
   isExecutableFile,

@@ -14,6 +14,7 @@ import {
   agyScheduledEnvironment,
   extractAgyStreamEvent,
 } from "../../../backend/src/scheduled-tasks/providers/agy.ts";
+import { probeScheduledProviders } from "../../../backend/src/scheduled-tasks/providers/capabilities.ts";
 import {
   parseScheduledResult,
   scheduledResultSchema,
@@ -103,6 +104,23 @@ async function main() {
     const smokeModel =
       catalog.models.find((m) => m.id === "gemini-3.8-flash-low")?.id ??
       catalog.models[0]!.id;
+
+    // 1b. Scheduled-task provider probe against real agy binary (--help writes to stderr)
+    const scheduledProbe = await probeScheduledProviders(process.env);
+    const agyScheduledCap = scheduledProbe.capabilities.find(
+      (item) => item.provider === "agy",
+    );
+    assert.equal(
+      agyScheduledCap?.available,
+      true,
+      `probeScheduledProviders must detect real agy as available: ${JSON.stringify(agyScheduledCap)}`,
+    );
+    assert.equal(agyScheduledCap?.continuation, true);
+    assert.ok(
+      agyScheduledCap?.executionPolicies?.includes("full-access"),
+      "probeScheduledProviders must detect full-access on real agy",
+    );
+    assert.equal(scheduledProbe.adapters.has("agy"), true);
 
     // 2. Scheduled-task env isolation & authMode preservation
     const isolatedEnv = agyScheduledEnvironment(

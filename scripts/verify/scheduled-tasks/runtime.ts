@@ -27,6 +27,7 @@ import { verifyContinuation } from "./continuation";
 import { verifyMigrations } from "./migrations";
 import { verifyArchive, verifyConcurrent } from "./concurrent";
 import { verifyQuickInputTerminal } from "./quick-input-terminal";
+import { verifyAgyProbe } from "./agy-probe";
 
 const selected = readSelectedCase(process.argv.slice(2));
 const cases: Record<string, () => Promise<void>> = {
@@ -47,6 +48,7 @@ const cases: Record<string, () => Promise<void>> = {
   concurrent: () =>
     withStore((store) => verifyConcurrent(store, taskFixture, runFixture)),
   fullAccess: verifyFullAccess,
+  agyProbe: verifyAgyProbe,
   archive: () =>
     withStore((store, directory) =>
       verifyArchive(store, directory, taskFixture, runFixture),
