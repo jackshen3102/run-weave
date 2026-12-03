@@ -24,6 +24,7 @@ struct TerminalScreen: View {
   @StateObject private var composerEditor = CommandTextEditor()
   @StateObject var codeReview: TerminalCodeReviewModel
   @StateObject var supervision: TaskSupervisionModel
+  @StateObject private var sessionMetrics: TerminalSessionMetricsModel
   @State private var replyContext: CodexReplyContext?
   @State var showingDiagnostics = false
   @State private var snapshotShare: TerminalSnapshotShare?
@@ -56,6 +57,7 @@ struct TerminalScreen: View {
     _sideChat = StateObject(wrappedValue: SideChatModel(session: session, terminalID: details.id))
     _supervision = StateObject(wrappedValue: TaskSupervisionModel(session: session, controller: controller, terminalID: details.id))
     _codeReview = StateObject(wrappedValue: TerminalCodeReviewModel(session: session, controller: controller, terminalID: details.id))
+    _sessionMetrics = StateObject(wrappedValue: TerminalSessionMetricsModel(session: session, controller: controller, terminalID: details.id))
     self.sourceIsParent = sourceIsParent
     _changes = StateObject(wrappedValue: ProjectChangesModel(session: session, terminal: details))
     let attachments = session.attachmentDrafts.record(details.id)
@@ -77,7 +79,8 @@ struct TerminalScreen: View {
   private var presentationCovered: Bool {
     showingConversation || showingComposer || browser.state == .presented || fileTap != nil
       || sideChat.visible || showingBranchUpdates || showingHistory || codeReview.showingReport
-      || showingInfo || showingSupervision || showingDiagnostics || replyContext != nil || snapshotShare != nil
+      || showingInfo || showingSupervision || sessionMetrics.isPresentingSheet
+      || showingDiagnostics || replyContext != nil || snapshotShare != nil
   }
   private func resumePresentation() {
     let active = !presentationCovered && session.foreground
@@ -90,8 +93,15 @@ struct TerminalScreen: View {
     session.foreground && session.canWrite && session.terminal?.id == details.id
       && controller.canSend && controller.scrollPositionKnown && !controller.scrolledBack && tab == "Chat"
       && !showingBranchUpdates && !sideChat.visible && browser.state != .presented && !showingHistory && !showingConversation
-      && !codeReview.showingReport && !showingInfo && !showingSupervision && !showingDiagnostics && !showingComposer && fileTap == nil
+      && !codeReview.showingReport && !showingInfo && !showingSupervision && !sessionMetrics.isPresentingSheet
+      && !showingDiagnostics && !showingComposer && fileTap == nil
       && replyContext == nil && snapshotShare == nil && !deleting
+  }
+  private var metricsActive: Bool {
+    session.foreground && session.authenticated && session.health.status == .online
+      && session.terminal?.id == details.id && session.terminalController === controller
+      && !showingConversation && !showingComposer && !sideChat.visible
+      && browser.state != .presented && !sessionMetrics.showingHandoff
   }
   private var completionViewKey: String {
     "\(details.id):\(presentation.value.completionRevision ?? 0):\(canReportCompletionViewed)"
@@ -134,6 +144,10 @@ struct TerminalScreen: View {
         )
       }
       tabs
+      TerminalSessionMetricsHost(
+        model: sessionMetrics, session: session, controller: controller,
+        terminalID: details.id, title: title, snapshot: presentation.value, active: metricsActive,
+        onDismissSheet: resumePresentation)
       TerminalMonitoringStrips(codeReview: codeReview, supervision: supervision, session: session,
         controller: controller, showingSupervision: $showingSupervision)
       ZStack {
@@ -206,6 +220,7 @@ struct TerminalScreen: View {
       hasAttachments.setActive(false)
       if !sideChat.visible { sideChat.suspend() }
       supervision.suspend()
+      sessionMetrics.suspend()
       shareOperation?.cancel()
       controller.openFileRequested = nil
       changes.cancel()
@@ -272,7 +287,7 @@ struct TerminalScreen: View {
         session: session, controller: controller, terminalID: details.id, projectID: projectID,
         changes: changes, title: title,
         expectedTarget: expectedConversation, isPresented: $showingConversation,
-        onDismiss: { resumePresentation(); connectBrowserIntents() })
+        onDismiss: { resumePresentation(); connectBrowserIntents(); sessionMetrics.refreshOnOpen() })
     }
     .sheet(item: $replyContext, onDismiss: resumePresentation) { context in
       CodexReplyAssistant(session: session, controller: controller, questions: session.terminalQuestions,
@@ -354,11 +369,12 @@ struct TerminalScreen: View {
     let browser = browser
     let registrationID = browserPresentationID
     // Bindings read current SwiftUI storage; capturing this View's Bool values would go stale.
-    browser.registerHostPresentation(id: registrationID, source: source, hostID: ObjectIdentifier(controller)) { [weak session, weak controller, weak browser] in
+    browser.registerHostPresentation(id: registrationID, source: source, hostID: ObjectIdentifier(controller)) { [weak session, weak controller, weak browser, weak sessionMetrics] in
       guard let session, let controller, let browser, session.browserSource == source,
         session.terminalController === controller, let window = controller.surface.view.window else { return false }
       let systemBusy = window.rootViewController?.presentedViewController != nil
       return !composer.wrappedValue && !history.wrappedValue && !conversation.wrappedValue && !info.wrappedValue
+        && sessionMetrics?.isPresentingSheet != true
         && !diagnostics.wrappedValue && !deletion.wrappedValue && reply.wrappedValue == nil && !systemBusy
         && share.wrappedValue == nil && !sharePending.wrappedValue
         && browser.state != .presented && !browser.hasPrompt

@@ -22,6 +22,25 @@ struct TerminalEvent: Decodable {
     let doneAt: String?
     // project_deleted carries the exact deleted children, including worktree sessions.
     let terminalSessionIds: [String]?
+    let workspace: TerminalPanelWorkspace?
+
+    private enum CodingKeys: String, CodingKey {
+      case next, previous, reason, sessionProjection, completionRevision, acknowledgedCompletionRevision, doneAt, terminalSessionIds, workspace
+    }
+
+    init(from decoder: Decoder) throws {
+      let values = try decoder.container(keyedBy: CodingKeys.self)
+      next = try values.decodeIfPresent(Change.self, forKey: .next)
+      previous = try values.decodeIfPresent(Change.self, forKey: .previous)
+      reason = try values.decodeIfPresent(String.self, forKey: .reason)
+      sessionProjection = try values.decodeIfPresent(TerminalSessionStateProjection.self, forKey: .sessionProjection)
+      completionRevision = try values.decodeIfPresent(Int.self, forKey: .completionRevision)
+      acknowledgedCompletionRevision = try values.decodeIfPresent(Int.self, forKey: .acknowledgedCompletionRevision)
+      doneAt = try values.decodeIfPresent(String.self, forKey: .doneAt)
+      terminalSessionIds = try values.decodeIfPresent([String].self, forKey: .terminalSessionIds)
+      // Optional panel payload must never break the terminal event stream on partial/older frames.
+      workspace = try? values.decodeIfPresent(TerminalPanelWorkspace.self, forKey: .workspace)
+    }
   }
 }
 

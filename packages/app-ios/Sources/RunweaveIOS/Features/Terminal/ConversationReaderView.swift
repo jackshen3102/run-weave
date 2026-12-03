@@ -18,6 +18,9 @@ struct ConversationReaderView: View {
   @State private var visible = false
   @State private var fileLink: FileLink?
   @State private var selectionMessage: TerminalConversation.Message?
+  @State private var showingMetricsDetail = false
+  @State private var activeHandoffSource: ContextHandoffExpectedSource?
+  @State private var pendingHandoffFromMetrics: ContextHandoffExpectedSource?
 
   private struct FileLink: Identifiable {
     let id = UUID()
@@ -39,6 +42,17 @@ struct ConversationReaderView: View {
           Text(failure).font(.caption).foregroundColor(.orange).frame(maxWidth: .infinity, alignment: .leading).padding(16)
             .accessibilityIdentifier("conversation-error")
         }
+        if let sessionMetrics = model.data?.sessionMetrics, sessionMetrics.hasAnyValue {
+          TerminalSessionMetricsStrip(
+            metrics: sessionMetrics,
+            provider: model.data?.target?.provider,
+            compact: false,
+            onOpenDetail: { showingMetricsDetail = true },
+            onHandoff: metricsHandoffSource.map { source in
+              { activeHandoffSource = source }
+            }
+          )
+        }
         ScrollView {
           VStack(alignment: .leading, spacing: 24) {
             VStack(alignment: .leading, spacing: 10) {
@@ -51,8 +65,17 @@ struct ConversationReaderView: View {
                 Divider()
                 ForEach(turn.messages) { message in
                   VStack(alignment: .leading, spacing: 12) {
-                    Text(message.role == "user" ? "你 · 第 \(index + 1) 轮" : model.data?.target?.provider ?? "Agent")
-                      .font(.caption).foregroundColor(TerminalAppearance.accent)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                      Text(message.role == "user" ? "你 · 第 \(index + 1) 轮" : model.data?.target?.provider ?? "Agent")
+                        .font(.caption).foregroundColor(TerminalAppearance.accent)
+                      if message.role == "assistant", let turnSummary = turn.metrics?.inlineSummary {
+                        Text(turnSummary)
+                          .font(.caption2.monospacedDigit())
+                          .foregroundColor(.secondary)
+                          .lineLimit(1)
+                      }
+                      Spacer(minLength: 0)
+                    }
                     MarkdownContent(content: message.text)
                       .environment(\.openURL, OpenURLAction { url in
                         if url.isFileURL || (url.scheme == nil && url.absoluteString.hasPrefix("/") && !url.absoluteString.hasPrefix("//")) {
@@ -121,6 +144,34 @@ struct ConversationReaderView: View {
           source: .link(link.reference, panelID: link.panelID), close: { fileLink = nil }, model: changes)
           .clarityMask().mobileAnalyticsScreen(.filePreview)
       }
+      .sheet(isPresented: $showingMetricsDetail, onDismiss: {
+        if let source = pendingHandoffFromMetrics {
+          pendingHandoffFromMetrics = nil
+          activeHandoffSource = source
+        }
+      }) {
+        TerminalSessionMetricsDetailSheet(
+          metrics: model.data?.sessionMetrics,
+          provider: model.data?.target?.provider,
+          threadID: model.data?.target?.threadId,
+          targetLabel: title,
+          refreshing: model.loading,
+          onRefresh: {
+            if model.targetChanged { model.reopen(); return }
+            anchor.capture(); model.refresh()
+          },
+          onRequestHandoff: metricsHandoffSource.map { source in
+            { pendingHandoffFromMetrics = source }
+          }
+        ).clarityMask()
+      }
+      .sheet(item: $activeHandoffSource) { source in
+        ContextHandoffSheet(
+          session: session,
+          terminalID: terminalID,
+          expectedSource: source
+        )
+      }
       .fullScreenCover(isPresented: Binding(
         get: { browser.state == .presented },
         set: { if !$0 { browser.collapse() } }
@@ -156,14 +207,45 @@ struct ConversationReaderView: View {
     let visible = $visible
     let fileLink = $fileLink
     let selectionMessage = $selectionMessage
+    let metricsDetail = $showingMetricsDetail
+    let handoff = $activeHandoffSource
     let terminalID = terminalID
     browser.registerHostPresentation(id: browserPresentationID, source: source, hostID: ObjectIdentifier(controller)) {
       [weak session, weak controller, weak browser] in
       guard let session, let controller, let browser else { return false }
       return visible.wrappedValue && session.browserSource == source
         && session.terminal?.id == terminalID && session.terminalController === controller
-        && browser.state != .presented && !browser.hasPrompt && fileLink.wrappedValue == nil && selectionMessage.wrappedValue == nil
+        && browser.state != .presented && !browser.hasPrompt
+        && fileLink.wrappedValue == nil && selectionMessage.wrappedValue == nil
+        && !metricsDetail.wrappedValue && handoff.wrappedValue == nil
     }
+  }
+  private var metricsHandoffSource: ContextHandoffExpectedSource? {
+    guard session.canEditTerminal(terminalID),
+      let target = model.data?.target,
+      !target.threadId.isEmpty,
+      !target.provider.isEmpty
+    else { return nil }
+    if let workspace = session.panelWorkspaces.workspace(scope: session.connection?.scope, terminalID: terminalID),
+      let panel = workspace.panel(id: target.panelId),
+      let ctx = panel.codexContext, !ctx.closed {
+      guard let primary = ctx.primaryThreadId, !primary.isEmpty, target.threadId == primary else {
+        return nil
+      }
+    }
+    if target.provider == "codex",
+      let homeTerminal = session.home.terminal(terminalID),
+      let parsedKey = SessionMetricsFormatting.parseConversationKey(homeTerminal.conversationKey),
+      parsedKey.provider == "codex",
+      (target.panelId == nil || parsedKey.panelID == nil || target.panelId == parsedKey.panelID),
+      parsedKey.threadID != target.threadId {
+      return nil
+    }
+    return ContextHandoffExpectedSource(
+      panelID: target.panelId,
+      threadID: target.threadId,
+      provider: target.provider
+    )
   }
   private var emptyText: String {
     if model.targetChanged { return "当前终端已切换到新会话" }

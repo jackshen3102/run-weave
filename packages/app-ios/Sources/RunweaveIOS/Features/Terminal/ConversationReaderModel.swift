@@ -63,7 +63,9 @@ import RunweaveBrowser
           self.data = nil; self.targetChanged = true; self.failure = "会话已变化，请关闭后重新打开阅读页"
         } else {
           self.targetChanged = false
-          self.unchanged = previous?.turns == response.turns && previous?.availability == response.availability
+          self.unchanged = previous?.turns == response.turns
+            && previous?.availability == response.availability
+            && previous?.sessionMetrics == response.sessionMetrics
           self.boundTarget = self.boundTarget ?? response.target
           self.data = response
         }
