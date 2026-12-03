@@ -28,6 +28,27 @@ export class TerminalManagerPanelOperations extends TerminalManagerSessionRuntim
     return true;
   }
 
+  __mutateSessionProgramStatusInternal(
+    terminalSessionId: string,
+    status?: Omit<TerminalProgramStatus, "source">,
+  ): boolean {
+    const session = this.sessions.get(terminalSessionId);
+    if (!session || session.runtimeKind !== "pty" || session.status !== "running") {
+      return false;
+    }
+    const previous = session.oscProgramStatus;
+    if (previous?.state === status?.state && previous?.kind === status?.kind) {
+      return false;
+    }
+    session.oscProgramStatus = status && {
+      ...status,
+      source: "osc",
+      observedAt: status.observedAt ?? new Date().toISOString(),
+    };
+    this.observer.onPanelProgramStatusChanged?.(session);
+    return true;
+  }
+
   async updateLatestReply(
     terminalSessionId: string,
     panelId: string | null,
