@@ -9,6 +9,8 @@ export class TerminalPreviewError extends Error {
     message: string,
     readonly statusCode: number,
     readonly code?: string,
+    /** Structured diagnostics returned beside `message` and `code`. */
+    readonly details?: unknown,
   ) {
     super(message);
   }

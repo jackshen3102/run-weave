@@ -1,56 +1,6 @@
 import Foundation
 import SwiftTerm
 
-struct TerminalFileReference {
-  let path: String
-  var line: Int?
-  var column: Int?
-  var context: TerminalFileLinkContext?
-
-  static func parse(_ value: String) -> Self? {
-    var path = value.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !path.isEmpty, !path.unicodeScalars.contains(where: { $0.value < 32 }) else { return nil }
-    if path.lowercased().hasPrefix("file://") {
-      guard let url = URLComponents(string: path),
-        url.host == nil || url.host == "" || url.host == "localhost" else { return nil }
-      path = url.path
-      if let fragment = url.fragment, let position = fragment.range(of: #"^L[0-9]+(?:C[0-9]+)?$"#, options: .regularExpression) {
-        path += ":" + fragment[position].dropFirst().replacingOccurrences(of: "C", with: ":")
-      }
-    } else if path.contains("://") { return nil }
-    if let first = path.first, "\"'`".contains(first), path.last == first {
-      path = String(path.dropFirst().dropLast())
-    }
-    var line: Int?
-    var column: Int?
-    if let range = path.range(of: #":[0-9]+(?::[0-9]+)?$"#, options: .regularExpression) {
-      let parts = path[range].dropFirst().split(separator: ":")
-      guard let row = Int(parts[0]), row > 0,
-        let col = parts.count == 2 ? Int(parts[1]) : 1, col > 0 else { return nil }
-      line = row; column = col
-      path = String(path[..<range.lowerBound])
-    }
-    path = path.trimmingCharacters(in: CharacterSet(charactersIn: "\"'`"))
-    guard !path.isEmpty, !path.hasPrefix("~"),
-      path.range(of: #"^[A-Za-z][A-Za-z0-9+.-]*:"#, options: .regularExpression) == nil,
-      isSupportedTerminalFileLinkPath(path) else { return nil }
-    return Self(path: path, line: line, column: column)
-  }
-
-  /// Match the Web fallback: keep valid filenames, quoted paths and URIs intact.
-  static func previewableToken(_ value: String) -> String? {
-    if parse(value) != nil { return value }
-    guard let first = value.first, !"\"'`".contains(first),
-      value.range(of: #"^[A-Za-z][A-Za-z0-9+.-]*://"#, options: .regularExpression) == nil else { return nil }
-    // Try the longest prefix first so punctuation within a filename is preserved.
-    for index in value.indices.reversed() where "，。；：！？、（）【】《》「」『』".contains(value[index]) {
-      let candidate = String(value[..<index]).replacingOccurrences(of: #"[.!?:]+$"#, with: "", options: .regularExpression)
-      if parse(candidate) != nil { return candidate }
-    }
-    return nil
-  }
-}
-
 /// Immutable text/cell snapshot captured at the native hit; resolution never reads a later frame.
 public struct TerminalFileTap: Identifiable {
   public let id = UUID()
@@ -63,6 +13,8 @@ public struct TerminalFileTap: Identifiable {
   let firstRow: Int
   let cells: [Int: [(text: String, col: Int, width: Int, attribute: Attribute)]]
   let wrapped: Set<Int>
+  /// Columns of blank (NUL) cells by row; `cells` renders them as spaces.
+  var blanks: [Int: Set<Int>] = [:]
   var sourcePaneId: String? = nil
 
   func withSourcePaneId(_ paneId: String?) -> Self {
@@ -72,13 +24,18 @@ public struct TerminalFileTap: Identifiable {
   }
 
   @MainActor static func capture(_ terminal: Terminal, hit: Position, filesOnly: Bool = true) -> Self? {
-    let explicit = terminal.link(at: .buffer(hit), mode: .explicitOnly)
+    let directExplicit = terminal.link(at: .buffer(hit), mode: .explicitOnly)
+    // tmux 3.6a scrollback can truncate 24-bit RGB `file://` OSC 8 spans to their
+    // first cell while keeping underline + foreground color on the remaining cells.
+    let explicit = directExplicit ?? continuedFileLink(in: terminal, from: hit)
     if filesOnly, let explicit, TerminalFileReference.parse(explicit) == nil { return nil }
     var cells: [Int: [(String, Int, Int, Attribute)]] = [:]
     var wrapped = Set<Int>()
+    var blanks: [Int: Set<Int>] = [:]
     var first = hit.row
     while first > max(0, hit.row - 31), terminal.displayLine(atBufferRow: first)?.isWrapped == true { first -= 1 }
-    for row in max(0, first - 8)...max(first + 31, hit.row + 4) {
+    // Context rows above, the soft-wrap group, and hard-wrapped continuations below.
+    for row in max(0, first - 8)...max(first + 36, hit.row + 4) {
       guard let line = terminal.displayLine(atBufferRow: row) else { break }
       if line.isWrapped { wrapped.insert(row) }
       var items: [(String, Int, Int, Attribute)] = []
@@ -86,99 +43,229 @@ public struct TerminalFileTap: Identifiable {
         let cell = line[col]
         guard cell.width > 0 else { continue }
         let char = cell.getCharacter()
+        if char == "\0" { blanks[row, default: []].insert(col) }
         items.append((char == "\0" ? " " : String(char), col, Int(cell.width), cell.attribute))
       }
       cells[row] = items
     }
     let tap = Self(row: hit.row, col: hit.col,
       viewportRow: hit.row - terminal.displayTopVisibleRow, cols: terminal.cols, rows: terminal.rows,
-      explicit: explicit, firstRow: first, cells: cells, wrapped: wrapped)
+      explicit: explicit, firstRow: first, cells: cells, wrapped: wrapped, blanks: blanks)
     return filesOnly && tap.reference() == nil ? nil : tap
   }
 
   func reference(geometry: TerminalFilePanel.Geometry? = nil) -> TerminalFileReference? {
     if let explicit { return TerminalFileReference.parse(explicit) }
-    let left = geometry?.paneLeft ?? 0
-    let right = geometry.map { $0.paneLeft + $0.paneWidth } ?? cols
-    var text = ""
-    var offset: Int?
-    var positions: [(row: Int, col: Int)] = []
-    // Split panes have no reliable soft-wrap markers; only join their bounded
-    // path continuations below, never the neighboring pane's text.
-    var lastRow = row
-    if geometry == nil {
-      while wrapped.contains(lastRow + 1), cells[lastRow + 1] != nil { lastRow += 1 }
-    }
-    let sourceRows = geometry == nil ? Array(firstRow...lastRow) : [row]
-    for sourceRow in sourceRows {
-      for cell in cells[sourceRow] ?? [] where cell.col >= left && cell.col < right {
-        if sourceRow == row, col >= cell.col, col < cell.col + cell.width { offset = text.utf16.count }
-        text += cell.text
-        positions.append(contentsOf: repeatElement((row: sourceRow, col: cell.col), count: cell.text.utf16.count))
+    // Split panes have no reliable soft-wrap markers; extraction stays inside the pane.
+    let lines = cells.reduce(into: [Int: [TerminalFileCell]]()) { result, entry in
+      let blank = blanks[entry.key] ?? []
+      result[entry.key] = entry.value.map {
+        TerminalFileCell(text: blank.contains($0.col) ? "" : $0.text, col: $0.col, width: $0.width)
       }
     }
-    guard let offset else { return nil }
-    let pattern = #""[^"\r\n]+"(?::\d+(?::\d+)?)?|'[^'\r\n]+'(?::\d+(?::\d+)?)?|`[^`\r\n]+`(?::\d+(?::\d+)?)?|[^\s<>"'`()\[\]{},;]+"#
-    guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
-    let string = text as NSString
-    for match in regex.matches(in: text, range: NSRange(location: 0, length: string.length)) {
-      guard NSLocationInRange(offset, match.range) else { continue }
-      var raw = string.substring(with: match.range).replacingOccurrences(of: #"[.!?:]+$"#, with: "", options: .regularExpression)
-      if let candidate = TerminalFileReference.previewableToken(raw) {
-        // The trailing explanation is not part of the tappable file reference.
-        guard offset - match.range.location < candidate.utf16.count else { return nil }
-        raw = candidate
-      } else if
-        string.substring(from: NSMaxRange(match.range)).trimmingCharacters(in: .whitespaces).isEmpty,
-        let continued = continuedPath(raw, after: lastRow, left: left, right: right, geometry: geometry) {
-        raw = continued
-      }
-      guard var reference = TerminalFileReference.parse(raw) else { return nil }
-      if !raw.hasPrefix("\""), !raw.hasPrefix("'"), !raw.hasPrefix("`"),
-        !raw.lowercased().hasPrefix("file://"), match.range.location < positions.count {
-        let start = positions[match.range.location]
-        let prefix = (cells[start.row] ?? []).filter { $0.col >= left && $0.col < start.col }.map(\.text).joined()
-        if prefix.trimmingCharacters(in: .whitespaces).isEmpty {
-          let minimumRow = geometry.map { row - viewportRow + $0.paneTop } ?? 0
-          let previous = (max(minimumRow, start.row - 4)..<start.row).map { sourceRow in
-            (cells[sourceRow] ?? []).filter { $0.col >= left && $0.col < right }.map(\.text).joined()
-          }
-          reference.context = TerminalFileLinkContext(linePrefix: prefix, precedingLines: previous)
-        }
-      }
-      return reference
-    }
-    return nil
+    let window = TerminalFileLinkWindow(
+      row: row, lines: lines, wrapped: wrapped, length: cols,
+      left: geometry?.paneLeft ?? 0,
+      right: geometry.map { $0.paneLeft + $0.paneWidth } ?? cols,
+      split: geometry != nil,
+      minimumRow: geometry.map { row - viewportRow + $0.paneTop } ?? 0,
+      maximumRow: geometry.map { row - viewportRow + $0.paneTop + $0.paneHeight - 1 } ?? Int.max)
+    return extractTerminalFileReference(window, col: col)
   }
 
-  /// TUI renderers wrap paths with hard newlines and indentation rather than
-  /// terminal soft wraps. Only extend an unfinished path at the end of a row;
-  /// never concatenate the row padding or consume prose/bullets on the next row.
-  private func continuedPath(_ fragment: String, after lastRow: Int, left: Int, right: Int,
-    geometry: TerminalFilePanel.Geometry?) -> String? {
-    guard !fragment.contains("://"),
-      fragment.range(of: #"[\s<>\"'`()\[\]{},;|&$#!?]"#, options: .regularExpression) == nil else { return nil }
-    let minimumRow = geometry.map { row - viewportRow + $0.paneTop } ?? 0
-    let originRow = geometry == nil ? firstRow : row
-    let previous = originRow > minimumRow
-      ? (cells[originRow - 1] ?? []).filter { $0.col >= left && $0.col < right }.map(\.text).joined()
-      : ""
-    let previousToken = previous.split(whereSeparator: \.isWhitespace).last.map(String.init) ?? ""
-    guard fragment.contains("/") || (previousToken.contains("/") && TerminalFileReference.parse(previousToken) == nil) else { return nil }
-    let bottom = geometry.map { row - viewportRow + $0.paneTop + $0.paneHeight - 1 } ?? lastRow + 4
-    guard lastRow < bottom else { return nil }
-    var path = fragment
-    for nextRow in (lastRow + 1)...min(lastRow + 4, bottom) {
-      let text = (cells[nextRow] ?? []).filter { $0.col >= left && $0.col < right }.map(\.text).joined()
-      let trimmed = text.trimmingCharacters(in: .whitespaces)
-      guard !trimmed.isEmpty,
-        let range = trimmed.range(of: #"^[^\s<>\"'`()\[\]{},;|&$#!?]+"#, options: .regularExpression) else { return nil }
-      let token = String(trimmed[range])
-      guard token != "-", token != "•", !token.contains("://") else { return nil }
-      path += token
-      let candidate = path.replacingOccurrences(of: #"[.!?:]+$"#, with: "", options: .regularExpression)
-      if let recovered = TerminalFileReference.previewableToken(candidate) { return recovered }
-      guard range.upperBound == trimmed.endIndex else { return nil }
+  /// Recover a local `file://` OSC 8 link when only the first cell of an underlined
+  /// same-color run retained its hyperlink (e.g. tmux 3.6a scrollback). Strictly
+  /// bounded: contiguous `.underline` + same `fg`, same pane/column, soft-wrapped rows
+  /// only (never across hard newlines), single-cell truncated OSC 8 only (never bleeding
+  /// from a complete multi-cell closed OSC 8), local `file://` only (never `http(s)://`).
+  @MainActor private static func continuedFileLink(in terminal: Terminal, from hit: Position) -> String? {
+    guard let hitLine = terminal.displayLine(atBufferRow: hit.row),
+      hit.col >= 0, hit.col < min(terminal.cols, hitLine.count) else { return nil }
+    // If SwiftTerm already detects a non-file URI at this cell (including soft-wrapped
+    // plain-text `https://...`), never hijack it with an earlier `file://` OSC 8.
+    if let detected = terminal.link(at: .buffer(hit), mode: .explicitAndImplicit) {
+      let lower = detected.lowercased()
+      if (lower.contains("://") || lower.hasPrefix("mailto:")) && !lower.hasPrefix("file://") {
+        return nil
+      }
+    }
+    var startCol = hit.col
+    if hitLine[startCol].width == 0, startCol > 0 { startCol -= 1 }
+    let hitCell = hitLine[startCol]
+    guard hitCell.width > 0, hitCell.attribute.style.contains(.underline) else { return nil }
+    let hitChar = hitCell.getCharacter()
+    guard hitChar != "\0", !hitChar.isWhitespace else { return nil }
+    let targetFg = hitCell.attribute.fg
+
+    func isDivider(_ cell: CharData) -> Bool {
+      guard !cell.attribute.style.contains(.underline) else { return false }
+      let ch = cell.getCharacter()
+      return ch == "│" || ch == "┃"
+    }
+
+    // Clip to the current pane or table column bounded by non-underlined vertical bars.
+    let lineEnd = min(terminal.cols, hitLine.count)
+    var leftBound = 0
+    if startCol > 0 {
+      for c in stride(from: startCol - 1, through: 0, by: -1) where isDivider(hitLine[c]) {
+        leftBound = c + 1
+        break
+      }
+    }
+    var rightBound = terminal.cols
+    if startCol + 1 < lineEnd {
+      for c in (startCol + 1)..<lineEnd where isDivider(hitLine[c]) {
+        rightBound = c
+        break
+      }
+    }
+
+    /// Previous non-zero-width cell within the same soft-wrapped column run.
+    func previousCellPosition(before pos: Position, on line: BufferLine) -> Position? {
+      if pos.col > leftBound {
+        for prevCol in stride(from: pos.col - 1, through: leftBound, by: -1) where line[prevCol].width > 0 {
+          return Position(col: prevCol, row: pos.row)
+        }
+      }
+      guard line.isWrapped, pos.row > 0,
+        let prevLine = terminal.displayLine(atBufferRow: pos.row - 1) else { return nil }
+      let prevLimit = min(rightBound, prevLine.count)
+      guard leftBound < prevLimit else { return nil }
+      for prevCol in stride(from: prevLimit - 1, through: leftBound, by: -1) {
+        let cell = prevLine[prevCol]
+        if cell.width == 0 { continue }
+        let ch = cell.getCharacter()
+        if ch != "\0" { return Position(col: prevCol, row: pos.row - 1) }
+      }
+      return nil
+    }
+
+    /// Next non-zero-width cell within the same soft-wrapped column run.
+    func nextCellPosition(after pos: Position, on line: BufferLine) -> Position? {
+      let limit = min(rightBound, line.count)
+      if pos.col + 1 < limit {
+        for nextCol in (pos.col + 1)..<limit where line[nextCol].width > 0 {
+          let ch = line[nextCol].getCharacter()
+          // A trailing blank cell before a soft-wrapped wide char is padding, not whitespace.
+          if ch == "\0", nextCol == limit - 1,
+            let nextLine = terminal.displayLine(atBufferRow: pos.row + 1), nextLine.isWrapped,
+            leftBound < nextLine.count, nextLine[leftBound].width == 2 {
+            return Position(col: leftBound, row: pos.row + 1)
+          }
+          return Position(col: nextCol, row: pos.row)
+        }
+      }
+      guard let nextLine = terminal.displayLine(atBufferRow: pos.row + 1), nextLine.isWrapped else { return nil }
+      let nextLimit = min(rightBound, nextLine.count)
+      guard leftBound < nextLimit else { return nil }
+      for nextCol in leftBound..<nextLimit where nextLine[nextCol].width > 0 {
+        return Position(col: nextCol, row: pos.row + 1)
+      }
+      return nil
+    }
+
+    /// The whitespace-delimited token around `targetPos`, spanning terminal soft wraps.
+    func tokenAt(pos targetPos: Position) -> String {
+      guard let startLine = terminal.displayLine(atBufferRow: targetPos.row),
+        targetPos.col >= leftBound, targetPos.col < min(rightBound, startLine.count) else { return "" }
+      var leftPos = targetPos
+      var leftLine = startLine
+      var steps = 0
+      while steps < 256, let prev = previousCellPosition(before: leftPos, on: leftLine),
+        let prevLine = terminal.displayLine(atBufferRow: prev.row) {
+        let ch = prevLine[prev.col].getCharacter()
+        if ch == "\0" || ch.isWhitespace { break }
+        leftPos = prev
+        leftLine = prevLine
+        steps += 1
+      }
+      var token = ""
+      var curPos: Position? = leftPos
+      steps = 0
+      while steps < 512, let pos = curPos, let line = terminal.displayLine(atBufferRow: pos.row) {
+        let ch = line[pos.col].getCharacter()
+        if ch == "\0" || ch.isWhitespace { break }
+        token.append(ch)
+        curPos = nextCellPosition(after: pos, on: line)
+        steps += 1
+      }
+      return token
+    }
+
+    let tapped = tokenAt(pos: Position(col: startCol, row: hit.row))
+    // Never inherit an earlier `file://` OSC 8 onto an independent web/URI token.
+    if tapped.contains("://") || tapped.lowercased().hasPrefix("mailto:") { return nil }
+
+    let minRow = max(0, hit.row - 4)
+    var row = hit.row
+    var col = startCol
+    var crossedWhitespace = false
+    while row >= minRow {
+      guard let line = terminal.displayLine(atBufferRow: row) else { return nil }
+      let limit = min(rightBound, line.count)
+      guard leftBound < limit, col < limit else { return nil }
+      for c in stride(from: col, through: leftBound, by: -1) {
+        let cell = line[c]
+        if cell.width == 0 { continue }
+        guard cell.attribute.style.contains(.underline), cell.attribute.fg == targetFg else { return nil }
+        if let link = terminal.link(at: .buffer(Position(col: c, row: row)), mode: .explicitOnly) {
+          guard link.lowercased().hasPrefix("file://"),
+            let parsedLink = TerminalFileReference.parse(link) else { return nil }
+          // A complete multi-cell OSC 8 link is already closed as rendered; only continue
+          // a single-cell truncated link (where the preceding cell has a different/nil link).
+          if let prev = previousCellPosition(before: Position(col: c, row: row), on: line),
+            terminal.link(at: .buffer(prev), mode: .explicitOnly) == link {
+            return nil
+          }
+          if crossedWhitespace {
+            // If the OSC 8 anchor token already formed a complete file reference before the
+            // space (e.g. `first.md` or `docs/README.md`), it ended at that space.
+            let origin = tokenAt(pos: Position(col: c, row: row))
+            if let originRec = TerminalFileReference.recoverToken(origin),
+              TerminalFileReference.parse(originRec.text) != nil {
+              return nil
+            }
+            // Never steal a separate file reference (including another directory's same basename).
+            if let localRec = TerminalFileReference.recoverToken(tapped),
+              let local = TerminalFileReference.parse(localRec.text) {
+              var localPath = local.path.replacingOccurrences(of: "\\", with: "/")
+              while localPath.hasPrefix("./") { localPath = String(localPath.dropFirst(2)) }
+              let linkPath = parsedLink.path.replacingOccurrences(of: "\\", with: "/")
+              let samePath = linkPath == localPath
+                || linkPath.hasSuffix("/\(localPath)")
+                || linkPath.hasSuffix(" \(localPath)")
+              if !samePath { return nil }
+            }
+          }
+          return link
+        }
+        let ch = cell.getCharacter()
+        if ch == "\0" || ch.isWhitespace { crossedWhitespace = true }
+      }
+      // Cross upward only across terminal soft wraps; hard-wrapped tmux rows each carry
+      // their own leading OSC 8 cell, so jumping a hard newline would steal unrelated rows.
+      guard line.isWrapped, row > minRow else { return nil }
+      let prevRow = row - 1
+      guard let prevLine = terminal.displayLine(atBufferRow: prevRow) else { return nil }
+      let prevLimit = min(rightBound, prevLine.count)
+      guard leftBound < prevLimit else { return nil }
+      if leftBound > 0, leftBound - 1 < prevLine.count, !isDivider(prevLine[leftBound - 1]) { return nil }
+      if rightBound < terminal.cols, rightBound < prevLine.count, !isDivider(prevLine[rightBound]) { return nil }
+      var prevEnd: Int? = nil
+      for c in stride(from: prevLimit - 1, through: leftBound, by: -1) {
+        let cell = prevLine[c]
+        if cell.width == 0 { continue }
+        let ch = cell.getCharacter()
+        if ch != "\0" {
+          prevEnd = c
+          break
+        }
+      }
+      guard let prevEnd,
+        prevLine[prevEnd].attribute.style.contains(.underline),
+        prevLine[prevEnd].attribute.fg == targetFg else { return nil }
+      row = prevRow
+      col = prevEnd
     }
     return nil
   }

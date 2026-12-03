@@ -46,6 +46,7 @@
     "app-server:verify-cli-start": "node ./scripts/verify/app-server/cli-start.mjs",
     "app-server:verify-state-sync": "node ./scripts/verify/app-server/state-sync.mjs",
     "recovery:verify": "node ./scripts/verify/recovery/run.mjs",
+    "terminal:verify-file-links": "pnpm --filter @runweave/backend exec tsx ../scripts/verify/terminal/verify-file-link-tui.mts",
     "testplan:validate": "pnpm --dir backend exec tsx ../scripts/testing/validate-plan.ts",
     "testplan:verify": "pnpm --dir backend exec tsx ../scripts/testing/verify-format.ts",
     "app-server:seed-threadref-fixture": "node ./scripts/app-server/seed-threadref-fixture.mjs",

@@ -128,6 +128,51 @@ extension APIClient {
     var body: [String: Any] = ["path": path, "terminalSessionId": terminalID]
     if let panelID { body["panelId"] = panelID }
     if let context { body["context"] = ["linePrefix": context.linePrefix, "precedingLines": context.precedingLines] }
-    return try await authorized(previewPath(projectID, "resolve-link"), method: "POST", body: body)
+    return try await authorized(previewPath(projectID, "resolve-link"), method: "POST", body: body,
+      decodeError: TerminalFileLinkResolutionError.decode)
+  }
+}
+
+/// A resolve-link failure decoded locally; the global `APIError` stays unchanged.
+struct TerminalFileLinkResolutionError: Error, LocalizedError {
+  let statusCode: Int
+  let code: String?
+  let message: String?
+  let details: TerminalFileLinkErrorDetails?
+
+  private struct Body: Decodable {
+    let code: String?
+    let message: String?
+    let details: TerminalFileLinkErrorDetails?
+  }
+
+  static func decode(status: Int, data: Data) -> Error? {
+    // Let the client refresh credentials on 401.
+    guard status != 401, let body = try? JSONDecoder().decode(Body.self, from: data),
+      body.code != nil || body.message != nil else { return nil }
+    let details = body.details
+    return Self(statusCode: status, code: body.code, message: body.message, details: details)
+  }
+
+  /// Reasons keyed only by `code`; never inferred from the HTTP status.
+  static func reason(code: String) -> String? {
+    switch code {
+    case "terminal_preview_project_context_unavailable": return "当前项目上下文不可用，请先刷新或检查项目配置。"
+    case "terminal_preview_project_not_found": return "当前项目不存在或已被移除。"
+    case "terminal_file_link_session_not_in_project": return "当前终端会话不属于该项目，请刷新后重试。"
+    case "terminal_file_link_panel_context_stale": return "终端分屏布局已变化，请重新点击文件。"
+    case "terminal_file_link_panel_not_found": return "终端分屏已关闭或变化，请重新点击文件。"
+    case "terminal_file_link_outside_project": return "路径超出当前项目范围；项目外文件请使用绝对路径或 ~/ 路径打开。"
+    case "terminal_file_link_not_found": return "文件不存在，未在当前目录或项目内找到匹配文件。"
+    case "terminal_file_link_fallback_index_timeout": return "项目文件索引构建中，暂未找到该文件，请稍后重试。"
+    case "terminal_file_link_invalid_path": return "无法识别此文件路径。"
+    case "terminal_file_link_unsupported_format": return "暂不支持通过终端链接预览此文件格式。"
+    default: return nil
+    }
+  }
+
+  /// Known `code` text, else the server message as sent.
+  var errorDescription: String? {
+    code.flatMap(Self.reason) ?? message
   }
 }
