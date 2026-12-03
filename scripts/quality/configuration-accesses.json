@@ -14073,6 +14073,22 @@
     "reason": "恢复故障验证专用：仅初始化私有临时 settings、读取合成状态和保存验证证据；进程环境拷贝与清除安装态 worker 路径用于隔离源码验证。"
   },
   {
+    "file": "scripts/verify/scheduled-tasks/agy-probe.ts",
+    "kind": "environment",
+    "expression": "process.env.HOME",
+    "count": 2,
+    "category": "test",
+    "reason": "为 PATH 优先级和定时任务能力探测构造受控环境，仅传递当前用户的 HOME，不修改实例配置。"
+  },
+  {
+    "file": "scripts/verify/scheduled-tasks/agy-probe.ts",
+    "kind": "file-io",
+    "expression": "writeFile(stubAgy)",
+    "count": 1,
+    "category": "test",
+    "reason": "在 mkdtemp 创建的私有临时目录写入 Agy 替身，模拟帮助信息输出到 stderr，验证结束后清理目录。"
+  },
+  {
     "file": "scripts/verify/scheduled-tasks/migrations.ts",
     "kind": "environment-forward",
     "expression": "...process.env",
