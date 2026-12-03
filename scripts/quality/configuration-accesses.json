@@ -2195,6 +2195,22 @@
     "reason": "读取终端会话状态文件，用于启动校验、损坏归档和状态快照。"
   },
   {
+    "file": "backend/src/terminal/tasks/receipt.ts",
+    "kind": "environment-forward",
+    "expression": "...process.env",
+    "count": 1,
+    "category": "external-protocol",
+    "reason": "只读 Git 状态采集命令继承进程环境并禁用交互提示与可选锁，不从环境变量读取业务配置。"
+  },
+  {
+    "file": "backend/src/terminal/tasks/receipt.ts",
+    "kind": "file-io",
+    "expression": "handle.writeFile(content)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "以 0600 私有临时文件原子写入子任务派发任务单与三段式客观回执产物，不作为持久配置来源。"
+  },
+  {
     "file": "backend/src/terminal/tasks/store.ts",
     "kind": "file-io",
     "expression": "handle.writeFile(body)",
@@ -7246,6 +7262,54 @@
     "count": 1,
     "category": "system",
     "reason": "读取 tmux 提供的调用者面板标识，仅用于同一终端内绑定 Review 回传，不作为持久实例配置。"
+  },
+  {
+    "file": "packages/runweave-cli/src/commands/terminal-task.ts",
+    "kind": "environment",
+    "expression": "env.RUNWEAVE_PROJECT_ID",
+    "count": 2,
+    "category": "runtime-context",
+    "reason": "受管终端内调用子任务创建时继承当前项目上下文标识作为默认参数，不作为持久实例配置。"
+  },
+  {
+    "file": "packages/runweave-cli/src/commands/terminal-task.ts",
+    "kind": "environment",
+    "expression": "env.RUNWEAVE_SUBTASK_DEPTH",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "读取受控子终端注入的运行时层级标记以附带禁止二级套娃诊断提示，权威拦截仍由 Backend 账本执行。"
+  },
+  {
+    "file": "packages/runweave-cli/src/commands/terminal-task.ts",
+    "kind": "environment",
+    "expression": "env.RUNWEAVE_TERMINAL_PANEL_ID",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "受管终端内仅对当前来源会话继承面板标识用于绑定自动回传，不作为持久实例配置。"
+  },
+  {
+    "file": "packages/runweave-cli/src/commands/terminal-task.ts",
+    "kind": "environment",
+    "expression": "env.RUNWEAVE_TERMINAL_SESSION_ID",
+    "count": 3,
+    "category": "runtime-context",
+    "reason": "受管终端内读取当前终端会话身份用于默认来源终端补齐与列举过滤，不作为持久实例配置。"
+  },
+  {
+    "file": "packages/runweave-cli/src/commands/terminal-task.ts",
+    "kind": "environment",
+    "expression": "env.TMUX_PANE",
+    "count": 1,
+    "category": "system",
+    "reason": "读取 tmux 提供的调用者面板标识，仅在同一来源终端内绑定子任务结果回传，不作为持久实例配置。"
+  },
+  {
+    "file": "packages/runweave-cli/src/commands/terminal-task.ts",
+    "kind": "file-io",
+    "expression": "readFile(promptFile)",
+    "count": 1,
+    "category": "project",
+    "reason": "按调用者显式传入的 --prompt-file 路径读取单轮任务说明正文，不属于实例业务配置。"
   },
   {
     "file": "packages/runweave-cli/src/feishu/node-notifier.ts",

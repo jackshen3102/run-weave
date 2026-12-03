@@ -2,6 +2,7 @@ export interface TerminalInputIntent {
   kind: "browse" | "edit" | "interrupt";
   source: string;
   submit?: boolean;
+  sessionReset?: boolean;
 }
 
 /** Only complete, unambiguous protocol messages are exempt from draft protection.
@@ -21,5 +22,16 @@ export function rawTerminalInputIntent(data: string): TerminalInputIntent {
     data === "\r" ||
     data === "\n" ||
     (!data.includes("\x1b") && /[\r\n]/.test(data));
-  return { kind: "edit", source: "raw-input", submit: isSubmittedRawInput };
+  const trimmed = data.trim();
+  const isSessionReset =
+    isSubmittedRawInput &&
+    !trimmed.includes("\n") &&
+    !trimmed.includes("\r") &&
+    (trimmed === "/clear" || trimmed === "/new");
+  return {
+    kind: "edit",
+    source: "raw-input",
+    submit: isSubmittedRawInput,
+    ...(isSessionReset ? { sessionReset: true } : {}),
+  };
 }

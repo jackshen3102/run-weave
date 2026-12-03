@@ -13,13 +13,18 @@ import type {
   PreviousSupervisionContinuation,
 } from "@runweave/shared/task-supervision";
 
+import { RUNWEAVE_TASK_RESULT_PREFIX } from "@runweave/shared/terminal/task";
+
 // Conservative bound for the default Codex model. Required material is never truncated.
 export const INPUT_BUDGET_BYTES = 180_000;
 export const digest = (text: string) =>
   createHash("sha256").update(text).digest("hex");
+export const isTaskResultPrompt = (text: string) =>
+  text.trimStart().startsWith(RUNWEAVE_TASK_RESULT_PREFIX);
 export const isSupervisionPrompt = (text: string) =>
   text.includes("[runweave-task-supervision:") ||
-  text.startsWith("[runweave-code-review-feedback:");
+  text.startsWith("[runweave-code-review-feedback:") ||
+  isTaskResultPrompt(text);
 export async function readWatchContext(
   watch: TaskWatch,
   threadId: string,

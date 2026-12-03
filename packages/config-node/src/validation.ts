@@ -48,7 +48,9 @@ export function isRemoteConfigurationContainer(key: string, array = false): bool
 }
 
 export function domainForPath(key: string): string {
-  const declared = Object.keys(CONFIGURATION_DOMAIN_VERSIONS).find((domain) => key === domain || key.startsWith(`${domain}.`));
+  const declared = Object.keys(CONFIGURATION_DOMAIN_VERSIONS)
+    .sort((a, b) => b.length - a.length)
+    .find((domain) => key === domain || key.startsWith(`${domain}.`));
   if (declared) return declared;
   const parts = key.split(".");
   return ["backend", "services", "desktop", "agents"].includes(parts[0]!) ? parts.slice(0, 2).join(".") : parts[0]!;
@@ -115,6 +117,7 @@ export function validateDomains(value: ConfigurationFile, context: EnvironmentCo
     if (field.sensitive && typeof entry === "string" && ["<redacted>", "********"].includes(entry)) issue(key, "CONFIG_SECRET_VALUE_INVALID");
     const range = configurationNumberRange(key);
     if (typeof entry === "number" && (range.min !== undefined && entry < range.min || range.max !== undefined && entry > range.max || range.exclusiveMin !== undefined && entry <= range.exclusiveMin)) issue(key, "CONFIG_FIELD_RANGE_INVALID");
+    if (key === "terminal.task.maxActivePerSource" && typeof entry === "number" && !Number.isSafeInteger(entry)) issue(key, "CONFIG_FIELD_VALUE_INVALID");
     const mutablePath = configurationOwnedPath(key);
     if (typeof entry === "string" && mutablePath) {
       try { if (!path.isAbsolute(entry)) throw new Error(); assertOwnedPath(context, entry); } catch { issue(key, "CONFIG_PATH_OUTSIDE_INSTANCE"); }

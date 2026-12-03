@@ -12,6 +12,10 @@ export class TerminalTaskStore {
 
   constructor(private readonly file: string) {}
 
+  get directory(): string {
+    return path.dirname(this.file);
+  }
+
   async initialize(): Promise<void> {
     await mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
     try {
@@ -26,6 +30,34 @@ export class TerminalTaskStore {
         // restore automatic write ownership after a Backend restart.
         task.control = "human";
         task.controlReason = "backend_restarted";
+        if ("idleRecycleAt" in task) {
+          task.idleRecycleAt = null;
+        }
+        for (const dispatch of task.dispatches) {
+          dispatch.sentAt ??= null;
+          if (dispatch.status === "queued") {
+            dispatch.status = "failed_before_send";
+            dispatch.sentAt = null;
+          }
+          if (dispatch.sourceDelivery) {
+            if (
+              dispatch.sourceDelivery.state === "not_ready" ||
+              dispatch.sourceDelivery.state === "pending"
+            ) {
+              dispatch.sourceDelivery = {
+                ...dispatch.sourceDelivery,
+                state: "manual_only",
+                manualReason: "backend_restarted",
+              };
+            } else if (dispatch.sourceDelivery.state === "writing") {
+              dispatch.sourceDelivery = {
+                ...dispatch.sourceDelivery,
+                state: "manual_only",
+                manualReason: "delivery_unknown",
+              };
+            }
+          }
+        }
         task.revision += 1;
         this.tasks.set(task.taskId, task);
       }

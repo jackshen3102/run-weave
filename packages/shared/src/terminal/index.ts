@@ -9,3 +9,4 @@ export * from "./project-context";
 export * from "./runtime/session";
 export * from "./runtime/state";
 export * from "./runtime/websocket";
+export * from "./task";

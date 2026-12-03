@@ -86,6 +86,11 @@ export class TaskSupervisionService {
     offer: ContinueOffer,
     valid: () => void,
   ) => Promise<void>;
+  private hasPendingAutoSubtask?: (target: {
+    terminalSessionId: string;
+    panelId: string | null;
+    threadId: string;
+  }) => boolean;
   private maintenance: Promise<void> | null = null;
   private readonly timer: ReturnType<typeof setInterval>;
   private readonly classifier: TaskSupervisionClassifier;
@@ -142,8 +147,10 @@ export class TaskSupervisionService {
   attach(
     events: TerminalEventService,
     deliver: NonNullable<TaskSupervisionService["deliver"]>,
+    hasPendingAutoSubtask?: TaskSupervisionService["hasPendingAutoSubtask"],
   ) {
     this.deliver = deliver;
+    this.hasPendingAutoSubtask = hasPendingAutoSubtask;
     this.unsubscribe = events.subscribe((event) => {
       if (event.kind === "completion") this.completed(event);
       else if (event.kind === "terminal_session_deleted") {
@@ -485,6 +492,18 @@ export class TaskSupervisionService {
       manager: this.manager, classifier: this.classifier, store: this.store,
       modelOptions: () => this.modelOptions(), archive: (change) => { this.additions.push(change); },
       continuationOperations: (watchId) => this.continuationOperations(watchId),
+      hasPendingAutoSubtask: (candidate) =>
+        Boolean(
+          this.hasPendingAutoSubtask?.({
+            terminalSessionId: candidate.terminalSessionId,
+            panelId:
+              this.manager.getSession(candidate.terminalSessionId)?.runtimeKind !== "tmux" &&
+              candidate.panelId === "default"
+                ? null
+                : candidate.panelId,
+            threadId: candidate.threadId,
+          }),
+        ),
     }, id, target, event, controller, inputRevision);
   }
   private async reconcile() {

@@ -57,8 +57,12 @@ export async function runTerminalCommand(
     subcommand === "create"
       ? extractRepeatedOption(args, "arg")
       : { args, values: [] };
+  const taskVerifyScan =
+    subcommand === "task"
+      ? extractRepeatedOption(createArgScan.args, "verify")
+      : { args: createArgScan.args, values: [] };
   const parsed = parseArgs(
-    createArgScan.args,
+    taskVerifyScan.args,
     new Set([
       "json",
       "plain",
@@ -66,6 +70,7 @@ export async function runTerminalCommand(
       "stdin",
       "agent-overwrite",
       "draft-cleared",
+      "deliver-to-source",
       "wait",
       "allow-blocked",
       "reject-if-blocked",
@@ -90,7 +95,12 @@ export async function runTerminalCommand(
   }
 
   if (subcommand === "task") {
-    const result = await runTerminalTaskCommand(client, parsed, () => resolveInputText(parsed.options, io.stdin));
+    const result = await runTerminalTaskCommand(
+      client,
+      parsed,
+      () => resolveInputText(parsed.options, io.stdin),
+      { env: io.env, stdin: io.stdin, verifyCommands: taskVerifyScan.values },
+    );
     writeOutput(io.stdout, mode, { connection: { profile: auth.profileName, baseUrl: auth.baseUrl }, ...result as object });
     return;
   }

@@ -5,6 +5,7 @@ import { AgentProfilesService } from "../agent-profiles/service";
 import { CodeReviewService } from "../terminal/code-review/service";
 import { CodeReviewStore } from "../terminal/code-review/store";
 import { TerminalTaskService } from "../terminal/tasks/service";
+import { TerminalTaskSourceDeliveryService } from "../terminal/tasks/source-delivery";
 import { TerminalTaskStore } from "../terminal/tasks/store";
 import type { TerminalSessionCreationOptions } from "../terminal/application/create-session";
 import { sendInputToSession } from "../terminal/application/input-dispatcher";
@@ -67,8 +68,9 @@ export async function createTerminalTaskServices(
 ) {
   const agentProfilesService = new AgentProfilesService(modelCatalog);
   resources.defer("agy-configuration", (await import("@runweave/config-node")).configuration().register("agents.agy", () => modelCatalog.invalidateProvider("agy")));
+  const taskStore = new TerminalTaskStore(path.join(directory, "terminal-tasks", "state.json"));
   const tasks = new TerminalTaskService(
-    new TerminalTaskStore(path.join(directory, "terminal-tasks", "state.json")),
+    taskStore,
     manager,
     options,
     history,
@@ -76,6 +78,16 @@ export async function createTerminalTaskServices(
   );
   resources.defer("terminal-tasks", () => tasks.dispose());
   await tasks.initialize();
+  const terminalTaskSourceDeliveryService = new TerminalTaskSourceDeliveryService(
+    taskStore,
+    tasks,
+    manager,
+    options,
+    history,
+  );
+  resources.defer("terminal-task-source-delivery", () =>
+    terminalTaskSourceDeliveryService.dispose(),
+  );
   const deliver: DeliverPrompt = async (target, text, operationId, valid, beforeWrite) => {
     valid();
     const { session, panel } = resolveSupervisionTarget(manager, target.terminalSessionId, target.panelId);
@@ -106,11 +118,21 @@ export async function createTerminalTaskServices(
       await release();
     }
   };
-  supervision.attach(options.terminalEventService!, (target, offer, valid) => deliver(target, offer.reason, offer.decisionId, valid));
+  supervision.attach(
+    options.terminalEventService!,
+    (target, offer, valid) => deliver(target, offer.reason, offer.decisionId, valid),
+    (target) => terminalTaskSourceDeliveryService.hasPendingAutoSubtask(target),
+  );
   const prWatchService = new PrWatchService(new PrWatchStore(path.join(directory,"pr-watches.sqlite")), manager, deliver);
   resources.defer("pr-watches", () => prWatchService.dispose());
   const codeReviews = new CodeReviewService(new CodeReviewStore(path.join(directory, "terminal-code-reviews")), manager, tasks, options, agentProfilesService);
   resources.defer("terminal-code-reviews", () => codeReviews.dispose());
   await codeReviews.initialize();
-  return { agentProfilesService, prWatchService, terminalTaskService: tasks, codeReviewService: codeReviews };
+  return {
+    agentProfilesService,
+    prWatchService,
+    terminalTaskService: tasks,
+    terminalTaskSourceDeliveryService,
+    codeReviewService: codeReviews,
+  };
 }

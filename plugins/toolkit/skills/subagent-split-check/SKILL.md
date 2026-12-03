@@ -1,6 +1,6 @@
 ---
 name: subagent-split-check
-description: 在复杂任务中判断并分派可独立交付、收益明确的子任务，保留可恢复的验收记录。用于大量日志或测试输出、可并行的独立分支、确需独立复核，或用户要求使用子 Agent 时。普通问答、简单查询和小改动由主 Agent 直接处理。
+description: 复杂任务按收益拆分可独立交付的子任务并保留验收记录；托管终端跨 CLI 派发转 terminal-subtask。
 ---
 
 # 复杂任务拆分与验收续接
@@ -13,9 +13,11 @@ description: 在复杂任务中判断并分派可独立交付、收益明确的�
 
 - **中间输出量大。** 大范围代码搜索、长日志或测试输出可留在子会话，主 Agent 只接收结论和证据引用。单个这样的子任务也适合分派。
 - **有可并行的独立工作。** 例如调查互不依赖的模块，或用不同隔离实例验证各自的场景。按任务边界分派，能独立完成的工作并行推进。
-- **需要专门工具或独立判断。** 分派能提供主会话当前缺少的工具约束或判断独立性时，选择职责匹配的子 Agent。用户指定 Runweave 独立代码 Review 时使用 [review-agent](../review-agent/SKILL.md)。
+- **需要专门工具、跨 CLI 执行器或独立判断。** 分派能提供主会话当前缺少的工具约束、异构 `codex`/`agy` 视角或判断独立性时，选择职责匹配的执行入口：
+  - 在 Runweave 托管终端（存在 `RUNWEAVE_TERMINAL_SESSION_ID` 且非 `RUNWEAVE_SUBTASK_DEPTH=1` 子终端）内，需要在同一 Worktree 拉起独立受管 `codex | agy` 子终端并自动回收客观回执时，使用 [terminal-subtask](../terminal-subtask/SKILL.md)。
+  - 用户指定 Runweave 独立代码 Review（或计划完成后需独立 Reviewer 审查）时，使用 [review-agent](../review-agent/SKILL.md)。
 
-随手能完成的小改动、需反复和用户对齐的步骤，以及必须持续共享大量上下文的工作，留在主会话。依赖同一个终端、页面、设备或可变状态的操作交给同一执行者顺序完成。宿主无子 Agent 能力或当前授权不允许分派时，主 Agent 按同一验收记录继续。
+随手能完成的小改动、需反复和用户对齐的步骤，以及必须持续共享大量上下文的工作，留在主会话。依赖同一个终端、页面、设备或可变状态的操作交给同一执行者顺序完成；已处于 `RUNWEAVE_SUBTASK_DEPTH=1` 的受管子终端内不再继续套娃派发 `terminal-subtask` 或发起独立 Review。宿主无子 Agent 能力或当前授权不允许分派时，主 Agent 按同一验收记录继续。
 
 ## 分派与保留验收状态
 

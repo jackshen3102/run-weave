@@ -26,7 +26,13 @@ export const CONFIGURATION_CREDENTIAL_GROUPS: Readonly<Record<string, readonly s
   "services.pushSender": ["gatewayURL", "senderToken", "hostId"],
   "services.feishu": ["appId", "appSecret"],
 };
+export const TERMINAL_TASK_CONFIG_DOMAIN = "terminal.task";
+export const DEFAULT_TERMINAL_TASK_MAX_ACTIVE_PER_SOURCE = 6;
+export const DEFAULT_TERMINAL_TASK_IDLE_RECYCLE_MINUTES = 30;
+
 export function configurationNumberRange(key: string): { min?: number; max?: number; exclusiveMin?: number } {
+  if (key === "terminal.task.maxActivePerSource") return { min: 1, max: 12 };
+  if (key === "terminal.task.idleRecycleMinutes") return { min: 0, max: 1440 };
   if (key === "backend.taskSupervision.classificationTimeoutMs") return { min: 1000, max: 90000 };
   if (key === "runtimeStatusTriage.gracePeriodSeconds") return { min: 60, max: 3600 };
   if (key === "runtimeStatusTriage.cooldownMinutes") return { min: 5, max: 1440 };

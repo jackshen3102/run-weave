@@ -11,6 +11,7 @@ import type {
 import type { TerminalEventService } from "../state/terminal-event-service";
 import type { TerminalQuickInputService } from "../quick-input/service";
 import { sendInputToSession } from "./input-dispatcher";
+import { recordTerminalPaneReset } from "../runtime/input-admission";
 import { isTmuxBackedSession } from "../runtime/launcher";
 import { readCodexContext } from "../runtime/codex-context";
 import { resolvePanelTarget } from "./panel-targets";
@@ -68,6 +69,50 @@ function readOwnerThreadIdentity(
     };
   }
   return { threadId: null, provider: null };
+}
+
+function isSessionResetSubmission(params: {
+  session: TerminalSessionRecord;
+  panel: TerminalPanelRecord | null;
+  input: SendTerminalInputRequest;
+  mode: TerminalInputMode | undefined;
+}): boolean {
+  const { session, panel, input, mode } = params;
+  const structuredSubmit =
+    (mode === "line" ||
+      mode === "codex_slash_command" ||
+      mode === "prompt_paste" ||
+      (mode === "prompt_replace" && input.submit === true)) &&
+    (!input.submitKey || input.submitKey === "Enter");
+  const rawSubmit =
+    (!mode || mode === "raw") &&
+    !input.data.includes("\x1b") &&
+    /[\r\n]/.test(input.data);
+  if (!structuredSubmit && !rawSubmit) return false;
+  const command = input.data.trim();
+  if (
+    !command ||
+    command.includes("\n") ||
+    command.includes("\r") ||
+    (command !== "/clear" && command !== "/new")
+  ) {
+    return false;
+  }
+  const owner = panel ?? session;
+  const agent =
+    getTerminalSessionAgent(owner) ??
+    (owner.terminalState?.state !== "shell_idle"
+      ? (owner.terminalState?.agent ?? null)
+      : null);
+  if (!agent) return false;
+  if (
+    panel?.pendingPermissionRequest ||
+    panel?.pendingAgyQuestion ||
+    owner.pi?.event === "ui_prompt_start"
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function resolveConversationClearCandidate(params: {
@@ -184,7 +229,19 @@ export async function submitTerminalInput(
     mode: inputMode,
     options,
   });
+  const sessionReset = isSessionResetSubmission({
+    session,
+    panel: targetPanel,
+    input,
+    mode: inputMode,
+  });
   beforeDispatch?.();
+  if (sessionReset) {
+    recordTerminalPaneReset(
+      session,
+      panelTarget?.paneTarget?.paneId ?? targetPanel?.tmuxPaneId ?? null,
+    );
+  }
   if (input.operationId) terminalLogger.info("terminal.input.requested", { operationId: input.operationId, terminalSessionId: session.id });
   const payload = await sendInputToSession(
     terminalSessionManager,
