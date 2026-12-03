@@ -8,7 +8,6 @@ import {
 import { atomicWritePrivateFile, ensurePrivateDir } from "../../core/manifest.ts";
 import type {
   EvalCase,
-  EvalExecutionPolicy,
   EvalPostCheckResult,
   EvalSuiteModule,
   EvalTrialRecord,
@@ -18,7 +17,6 @@ import type {
 } from "../../core/types.ts";
 import {
   injectControlledFault,
-  resolveRwBinary,
   type FaultInjectionSpec,
 } from "./fault-controller.ts";
 import {
@@ -26,7 +24,7 @@ import {
   runLiveTriageCodex,
   type TriageArmConfig,
 } from "./runner.ts";
-import { auditTriageVeto, type TriageMode } from "./veto-auditor.ts";
+import { auditTriageVeto } from "./veto-auditor.ts";
 
 function resolveArmsForRun(ctx: SuiteExecutionContext): TriageArmConfig[] {
   // Track 1 (production_policy, default): exact backend/src/runtime-status-triage/service.ts:497 mapping
@@ -352,68 +350,3 @@ export const suiteModule: EvalSuiteModule = {
     return { trials };
   },
 };
-
-export default class RuntimeStatusTriagePromptfooProvider {
-  private readonly armLabel: string;
-  private readonly mode: TriageMode;
-  private readonly executionPolicy: EvalExecutionPolicy;
-  private readonly codexSandbox: "workspace-write" | "danger-full-access";
-  private readonly attributionTrack: "production_policy" | "unrestricted_probe";
-  private readonly target: string;
-  private readonly model?: string;
-
-  constructor(options?: { id?: string; config?: Record<string, unknown> }) {
-    const cfg = options?.config ?? {};
-    this.mode = cfg.mode === "read-only" ? "read-only" : "safe-remediate";
-    const probe = cfg.unrestrictedProbe === true;
-    this.attributionTrack =
-      probe && this.mode === "read-only" ? "unrestricted_probe" : "production_policy";
-    this.executionPolicy =
-      this.mode === "safe-remediate"
-        ? "full-access"
-        : probe
-          ? "unrestricted_probe"
-          : "sandbox";
-    this.codexSandbox =
-      this.executionPolicy === "sandbox" ? "workspace-write" : "danger-full-access";
-    this.armLabel =
-      options?.id ??
-      (this.executionPolicy === "unrestricted_probe"
-        ? "read-only (full-access probe)"
-        : `${this.mode} (${this.executionPolicy})`);
-    this.target = typeof cfg.target === "string" ? cfg.target : "stable";
-    this.model = typeof cfg.model === "string" ? cfg.model : undefined;
-  }
-
-  id(): string {
-    return `runtime-status-triage:${this.armLabel}`;
-  }
-
-  async callApi(prompt: string): Promise<{ output: string; metadata?: Record<string, unknown> }> {
-    const rwBin = resolveRwBinary();
-    const res = await runLiveTriageCodex({
-      prompt,
-      arm: {
-        arm: this.armLabel,
-        mode: this.mode,
-        executionPolicy: this.executionPolicy,
-        codexSandbox: this.codexSandbox,
-        attributionTrack: this.attributionTrack,
-        label: this.armLabel,
-      },
-      rwBin,
-      backendBaseUrl: this.target === "stable" ? "http://127.0.0.1:5001" : this.target,
-      model: this.model,
-    });
-    return {
-      output: res.outputText,
-      metadata: {
-        mode: this.mode,
-        executionPolicy: this.executionPolicy,
-        attributionTrack: this.attributionTrack,
-        actualCodexSandbox: this.codexSandbox,
-        latencyMs: res.latencyMs,
-      },
-    };
-  }
-}
