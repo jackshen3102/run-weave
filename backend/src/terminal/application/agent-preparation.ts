@@ -31,6 +31,8 @@ import {
 import { buildTerminalRuntimeEnvironment } from "../runtime/environment";
 import { buildAgentLaunchCommand } from "./agent-launch-command";
 import { withStagedAgentLaunch } from "./staged-agent-launch";
+import { recordLifecycleTrace, snapshotTraceProjectionForManager } from "../state/terminal-state-trace";
+import { getAgentForCommand } from "../state/terminal-state-service";
 
 type LaunchAgent = TerminalAgentPreparationFailureDetails["provider"];
 type LaunchRequest = Omit<PrepareTerminalAgentRequest, "agent"> & { agent: LaunchAgent };
@@ -298,11 +300,14 @@ export async function prepareTerminalAgent(
             operationId,
           );
         } else {
-          await terminalSessionManager.updatePanelTerminalState(
-            panel.id,
-            { state: "shell_idle", agent: null },
+          await terminalSessionManager.stateCoordinator?.setPanelTerminalState({
+            terminalSessionId: session.id,
+            panelId: panel.id,
+            terminalState: { state: "shell_idle", agent: null },
+            reason: "metadata",
             operationId,
-          );
+            clearOsc: true,
+          });
         }
       }
       if (waitForZshPrompt) {
@@ -385,7 +390,7 @@ export async function prepareTerminalAgent(
           "Terminal agent panel missing after command submission",
         );
       }
-      if (resumingThread) {
+      if (resumingThread || !getAgentForCommand(currentPanel.activeCommand)) {
         const nextActiveCommand = request.command?.trim() || request.agent;
         await terminalSessionManager.observePanelActiveCommand(
           session.id,
@@ -400,14 +405,23 @@ export async function prepareTerminalAgent(
         !currentPanel.terminalState ||
         currentPanel.terminalState.state === "shell_idle"
       ) {
+        const previousProjection = snapshotTraceProjectionForManager(terminalSessionManager, session.id);
         try {
           currentPanel =
-            (await terminalSessionManager.updatePanelTerminalState(
-              panel.id,
-              { state: "agent_starting", agent: request.agent },
+            (await terminalSessionManager.stateCoordinator?.setPanelTerminalState({
+              terminalSessionId: session.id,
+              panelId: panel.id,
+              terminalState: { state: "agent_starting", agent: request.agent },
+              reason: "metadata",
               operationId,
-            )) ?? currentPanel;
+            }))?.panel ?? currentPanel;
+          recordLifecycleTrace(terminalSessionManager, session.id, "agent_prepare_start", previousProjection, {
+            panelId: panel.id, agent: request.agent, targetState: "agent_starting", emittedEventKinds: ["terminal_panel_updated"],
+          });
         } catch (error) {
+          recordLifecycleTrace(terminalSessionManager, session.id, "agent_prepare_fail", previousProjection, {
+            panelId: panel.id, agent: request.agent, outcome: "ignored", ignoreReason: "agent_prepare_state_persist_failed",
+          });
           agentPreparationLogger.warn(
             "terminal.agent-preparation.command-submitted-state-failed",
             {
@@ -457,11 +471,11 @@ export async function prepareTerminalAgent(
         operationId,
       );
     } else {
-      await terminalSessionManager.endPanelAgentPreparation(
-        session.id,
-        preparationPanelId,
-        operationId,
-      );
+      const prev = snapshotTraceProjectionForManager(terminalSessionManager, session.id);
+      await terminalSessionManager.endPanelAgentPreparation(session.id, preparationPanelId, operationId);
+      recordLifecycleTrace(terminalSessionManager, session.id, "agent_prepare_fail", prev, {
+        panelId: preparationPanelId, agent: request.agent, outcome: "ignored", ignoreReason: "agent_prepare_aborted",
+      });
     }
   }
   throw new Error("Terminal agent preparation ended without a result");

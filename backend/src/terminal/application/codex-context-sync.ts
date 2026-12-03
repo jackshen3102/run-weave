@@ -8,9 +8,10 @@ import { toDefaultPanelWorkspace, toPanelListItem } from "./payloads";
 export function publishCodexPanelStatus(manager: TerminalSessionManager, events: TerminalEventService, session: TerminalSessionRecord, panel?: TerminalPanelRecord): void {
   if (!panel) {
     const workspace = toDefaultPanelWorkspace(session);
+    const sessionProjection = manager.stateCoordinator?.getNextProjectionSnapshot(session.id);
     events.record({
       kind: "terminal_panel_updated", terminalSessionId: session.id, projectId: session.projectId,
-      payload: { panel: workspace.panels[0]!, workspace },
+      payload: { panel: workspace.panels[0]!, workspace, ...(sessionProjection ? { sessionProjection } : {}) },
     });
     return;
   }

@@ -306,6 +306,13 @@ function isForbiddenEdge(edge) {
   ) {
     return true;
   }
+  if (
+    edge.target === "backend/src/terminal/state/mutation-port.ts" &&
+    !edge.source.startsWith("backend/src/bootstrap/") &&
+    !edge.source.startsWith("backend/src/terminal/state/")
+  ) {
+    return true;
+  }
   return (
     /^(?:backend\/src\/(?:app-server|auth|terminal|voice))\//.test(
       edge.source,

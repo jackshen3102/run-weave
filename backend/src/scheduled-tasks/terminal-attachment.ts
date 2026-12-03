@@ -383,11 +383,14 @@ export class ScheduledTerminalAttachment {
             provider,
           )
         ) {
-          await this.manager.updatePanelTerminalState(
+          await this.manager.stateCoordinator?.setPanelTerminalState({
+            terminalSessionId,
             panelId,
-            { state: "shell_idle", agent: null },
+            terminalState: { state: "shell_idle", agent: null },
+            reason: "metadata",
             operationId,
-          );
+            clearOsc: true,
+          });
           throw new Error(
             `terminal_agent_exit:${current.agentPrepareExit.slice(exitPrefix.length)}`,
           );
@@ -464,11 +467,13 @@ export class ScheduledTerminalAttachment {
           // Only complete startup; hooks may already have advanced the state.
           const state = this.manager.getPanel(panelId)?.terminalState?.state;
           if (state === "agent_starting" || state === "shell_idle") {
-            await this.manager.updatePanelTerminalState(
+            await this.manager.stateCoordinator?.setPanelTerminalState({
+              terminalSessionId,
               panelId,
-              { state: confirmedState, agent: provider },
+              terminalState: { state: confirmedState, agent: provider },
+              reason: "metadata",
               operationId,
-            );
+            });
           }
           await this.store.putBinding(run.id, {
             terminalSessionId,

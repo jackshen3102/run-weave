@@ -18,6 +18,7 @@ const { postAgentHook, postCompletionHook, notifyFeishu: dispatchFeishu, notifyF
 const { deriveHookDiagnosticsEndpoint, postHookDiagnostic } = require("./runweave-hook-diagnostics.cjs");
 const {
   STOP_EVENTS,
+  isCodexSubagentPayload,
   isNestedCodexProcess,
   isFeishuAttentionHook,
   buildAppServerBaseEvent,
@@ -230,15 +231,21 @@ async function main() {
         : ["pi", "codex", "trae", "traecli", "traex"].includes(source)
           ? toAgentHookStateEvent(normalizedEvent)
           : null;
-    // Compaction continues the turn; child CLIs do not own the parent terminal.
+    // Compaction continues the turn; child CLIs and native subagents do not own the parent terminal.
     if (
       source === "codex" &&
       ((stateHookEvent === "SessionStart" && payload.source === "compact") ||
-        isNestedCodexProcess(spawnSync))
+        isNestedCodexProcess(spawnSync) ||
+        isCodexSubagentPayload(payload))
     ) {
       appendDebugLog("hook bridge skipped codex hook", {
         threadId,
-        reason: payload.source === "compact" ? "compaction" : "nested_codex",
+        reason:
+          payload.source === "compact"
+            ? "compaction"
+            : isCodexSubagentPayload(payload)
+              ? "codex_subagent"
+              : "nested_codex",
       });
       return;
     }

@@ -20,6 +20,10 @@ import {
 import { buildAgentResumeCommand, getAgentAdapter } from "./agent-adapters";
 import { buildTerminalRuntimeEnvironment } from "./environment";
 import { resolveAgentThreadToResume } from "./recovery-policy";
+import {
+  recordSessionStateTrace,
+  snapshotTraceProjectionForManager,
+} from "../state/terminal-state-trace";
 
 const recoveryLogger = logger.child({ component: "terminal" });
 const PANEL_RESUME_STAGGER_MS = 100;
@@ -296,6 +300,24 @@ export async function rebuildMissingTmuxSessionRuntime(params: {
         }),
       );
       resumedCount += 1;
+      recordSessionStateTrace({
+        manager: terminalSessionManager,
+        terminalSessionId: currentSession.id,
+        input: {
+          kind: "lifecycle_control",
+          action: "tmux_cold_recovery",
+          panelId: entry.panel.id,
+          agent: candidate.provider,
+          targetState: entry.panel.terminalState?.state,
+        },
+        env: { nowMs: Date.now() },
+        outcome: "applied",
+        previousProjection: snapshotTraceProjectionForManager(
+          terminalSessionManager,
+          currentSession.id,
+        ),
+        emittedEventKinds: [],
+      });
       if (rebuiltEntries.length === 1) {
         currentSession =
           (await terminalSessionManager.updateSessionThreadId(

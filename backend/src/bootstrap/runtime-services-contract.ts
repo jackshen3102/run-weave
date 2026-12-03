@@ -29,7 +29,9 @@ import type { TerminalSessionManager } from "../terminal/manager/manager";
 import type { RuntimeStatusWorkspaceServiceManager } from "../runtime-status/workspace-service-manager";
 import type { TerminalCompletionEventService } from "../terminal/completion/event-service";
 import type { TerminalEventService } from "../terminal/state/terminal-event-service";
+import type { TerminalStateCoordinator } from "../terminal/state/terminal-state-coordinator";
 import type { TerminalStateService } from "../terminal/state/terminal-state-service";
+import type { TerminalStateTraceRecorder } from "../terminal/state/terminal-state-trace";
 import type { AppServerHistoryGateway } from "../work-history/app-server-history-gateway";
 import type { WorkHistoryService } from "../work-history/work-history-service";
 import type { AttentionService } from "../attention/attention-service";
@@ -75,6 +77,8 @@ export interface RuntimeServices extends DeviceMonitoringRuntime {
   terminalQuickInputStore: LowDbTerminalQuickInputStore;
   terminalQuickInputService: TerminalQuickInputService;
   terminalStateService: TerminalStateService;
+  terminalStateCoordinator: TerminalStateCoordinator;
+  terminalStateTraceRecorder: TerminalStateTraceRecorder;
   agentProviderRegistry: import("../agent-providers").AgentProviderRegistry;
   agentModelCatalogStore: AgentModelCatalogStore;
   agentModelCatalogService: import("../agent-model-catalog/service").AgentModelCatalogService;

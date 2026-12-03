@@ -100,37 +100,31 @@ enum HomeOverviewEventPatcher {
         overview.sessions[index].doneAt = event.payload.doneAt
         continue
       }
-      guard let next = event.payload.next else { continue }
-      if event.kind == "terminal_state_changed", let state = next.state {
-        if state == "agent_running", overview.sessions[index].terminalState.state != "agent_running" {
-          overview.sessions[index].conversationRevision = UUID().uuidString
-        }
-        overview.sessions[index].terminalState = TerminalState(state: state, agent: next.agent)
-        let exited = overview.sessions[index].status == "exited"
-        if overview.sessions[index].programStatus?.source != "osc" {
-          let programState: String? = exited ? nil : [
-            "agent_running": "working",
-            "agent_starting": "starting",
-            "agent_idle": "idle",
-          ][state]
-          overview.sessions[index].programStatus = programState.map {
-            TerminalProgramStatus(state: $0, source: "hook", observedAt: nil, kind: nil)
-          }
-        }
-        let labels = [
-          "agent_running": ("running", "Agent Running"),
-          "agent_starting": ("agent-starting", "Agent Starting"),
-          "agent_idle": ("agent-idle", "Agent Idle"),
-        ]
-        let pair = exited ? ("exited", "Exited") : (labels[state] ?? ("idle", "Idle"))
-        overview.sessions[index].displayStatus = pair.0
-        overview.sessions[index].displayStatusLabel = pair.1
-      } else if event.kind == "terminal_session_metadata_changed", let cwd = next.cwd {
+      if event.kind == "terminal_session_metadata_changed", let next = event.payload.next, let cwd = next.cwd {
         if overview.sessions[index].subtitle == event.payload.previous?.cwd {
           overview.sessions[index].subtitle = cwd
         }
         overview.sessions[index].cwd = cwd
         overview.sessions[index].activeCommand = next.activeCommand
+      }
+      if let projection = event.payload.sessionProjection,
+        event.kind == "terminal_state_changed"
+          || event.kind == "terminal_panel_created"
+          || event.kind == "terminal_panel_updated"
+          || event.kind == "terminal_panel_deleted"
+          || event.kind == "terminal_panel_focused"
+          || event.kind == "terminal_session_metadata_changed"
+      {
+        TerminalStateProjection.applySessionProjection(projection, to: &overview.sessions[index])
+        continue
+      }
+      if event.kind == "terminal_state_changed", let next = event.payload.next, let state = next.state {
+        TerminalStateProjection.applyLegacySessionStateChange(
+          state: state,
+          agent: next.agent,
+          reason: event.payload.reason,
+          to: &overview.sessions[index]
+        )
       }
     }
   }

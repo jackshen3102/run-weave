@@ -8,6 +8,12 @@ import type { TerminalSessionManager } from "../terminal/manager/manager";
 import { observeTerminalSubmittedInput } from "../terminal/runtime/input-admission";
 import type { TerminalEventService } from "../terminal/state/terminal-event-service";
 import type { TerminalStateService } from "../terminal/state/terminal-state-service";
+import {
+  projectionsEqualForTrace,
+  recordSessionStateTrace,
+  sanitizeTraceCommandName,
+  snapshotTraceProjectionForManager,
+} from "../terminal/state/terminal-state-trace";
 
 export function clearSessionDoneOnTrigger(
   terminalSessionManager: TerminalSessionManager,
@@ -129,15 +135,52 @@ export function createTerminalSessionManagerObserver(deps: {
       });
     },
     onMetadataChanged: ({ terminalSessionId, projectId, session, previous, next }) => {
+      const terminalSessionManager = deps.getTerminalSessionManager();
+      const previousProjection = snapshotTraceProjectionForManager(
+        terminalSessionManager,
+        terminalSessionId,
+      );
+      const synced = terminalSessionManager.stateCoordinator?.syncSessionFromMetadata(
+        terminalSessionId,
+        session,
+        session.status === "exited" ? "exit" : "metadata",
+      );
+      const nextState = synced?.sessionState ?? deps.getTerminalStateService()?.getCurrent(terminalSessionId, session);
       terminalEventService.record({
         kind: "terminal_session_metadata_changed",
         terminalSessionId,
         projectId,
-        payload: { previous, next },
+        payload: {
+          previous,
+          next,
+          ...(synced?.projection ? { sessionProjection: synced.projection } : {}),
+        },
       });
-      deps.getTerminalStateService()?.setShellActiveCommand(terminalSessionId, session, {
-        projectId,
-        reason: session.status === "exited" ? "exit" : "metadata",
+      const nextProjection = snapshotTraceProjectionForManager(
+        terminalSessionManager,
+        terminalSessionId,
+        nextState,
+      );
+      const changed = !projectionsEqualForTrace(previousProjection, nextProjection);
+      recordSessionStateTrace({
+        manager: terminalSessionManager,
+        terminalSessionId,
+        input: {
+          kind: "metadata_sync",
+          panelId: null,
+          activeCommandName: sanitizeTraceCommandName(next.activeCommand),
+          activeCommandSource: null,
+          paneCommandName: null,
+          agentPrepareCommandName: null,
+          agentPreparePending: false,
+        },
+        env: { nowMs: Date.now() },
+        outcome: changed ? "applied" : "noop",
+        previousProjection,
+        nextProjection,
+        emittedEventKinds: changed
+          ? ["terminal_session_metadata_changed", "terminal_state_changed"]
+          : ["terminal_session_metadata_changed"],
       });
     },
   };

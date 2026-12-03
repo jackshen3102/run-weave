@@ -7,7 +7,8 @@ import type {
   TerminalSessionStatusResponse,
   TerminalState,
 } from "@runweave/shared/terminal-protocol";
-import { aggregateProgramStatus, type TerminalProgramStatus } from "@runweave/shared/terminal/program-status";
+import { aggregateProgramStatus } from "@runweave/shared/terminal/program-status";
+import { deriveHookProgramStatus } from "@runweave/shared/terminal/state-projection";
 import type { TerminalProjectContextListItem } from "@runweave/shared/terminal/project-context";
 import type { TerminalProjectContextRecord, TerminalSessionManager } from "../manager/manager";
 import { resolveHostedAgentRecovery } from "../runtime/recovery-policy";
@@ -25,15 +26,9 @@ type TerminalPanel = NonNullable<
   ReturnType<TerminalSessionManager["getPanel"]>
 >;
 
-function hookProgramStatus(state?: TerminalState, observedAt?: string): TerminalProgramStatus | undefined {
-  if (!state || state.state === "shell_idle") return undefined;
-  const value = { agent_starting: "starting", agent_running: "working", agent_idle: "idle" } as const;
-  return { state: value[state.state], source: "hook", observedAt };
-}
-
 function sessionProgramStatus(session: TerminalSession, terminalState?: TerminalState) {
   return session.status === "running"
-    ? session.oscProgramStatus ?? hookProgramStatus(terminalState)
+    ? session.oscProgramStatus ?? deriveHookProgramStatus(terminalState)
     : undefined;
 }
 
@@ -169,7 +164,7 @@ export function toPanelListItem(
   activePanelId: string | null,
 ): TerminalPanelListItem {
   const programStatus = panel.status === "running"
-    ? panel.oscProgramStatus ?? hookProgramStatus(panel.terminalState, panel.lastThreadUpdatedAt?.toISOString())
+    ? panel.oscProgramStatus ?? deriveHookProgramStatus(panel.terminalState, panel.lastThreadUpdatedAt?.toISOString())
     : undefined;
   return {
     codexContext: panel.codexContext,

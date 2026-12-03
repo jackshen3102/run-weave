@@ -114,7 +114,14 @@ function isAgySubagentConversation(payload, conversationId) {
         : typeof payload?.conversation_id === "string" && payload.conversation_id.trim()
           ? payload.conversation_id.trim()
           : null;
-  if (payload?.isSubagent === true || payload?.is_subagent === true) return true;
+  if (
+    payload?.isSubagent === true ||
+    payload?.is_subagent === true ||
+    payload?.isSwarmWorker === true ||
+    payload?.is_swarm_worker === true ||
+    (typeof payload?.nestingDepth === "number" && payload.nestingDepth > 0) ||
+    (typeof payload?.nesting_depth === "number" && payload.nesting_depth > 0)
+  ) return true;
   const parentId =
     typeof payload?.parentConversationId === "string" && payload.parentConversationId.trim()
       ? payload.parentConversationId.trim()
@@ -153,7 +160,7 @@ function isAgySubagentConversation(payload, conversationId) {
       }
     }
     candidates.sort((a, b) => a.orderTime - b.orderTime);
-    for (const { msgPath } of candidates.slice(0, 50)) {
+    for (const { msgPath } of candidates.slice(0, 500)) {
       let parsed;
       try {
         parsed = JSON.parse(fs.readFileSync(msgPath, "utf8"));

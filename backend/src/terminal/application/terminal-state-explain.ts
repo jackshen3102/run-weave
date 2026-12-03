@@ -214,6 +214,7 @@ export function buildTerminalStateExplain(params: {
     "findActivePendingQuestion"
   > | null;
   session: TerminalSessionRecord;
+  includeTrace?: boolean;
 }): TerminalStateExplain {
   const {
     terminalSessionManager,
@@ -221,6 +222,7 @@ export function buildTerminalStateExplain(params: {
     attentionService,
     terminalQuestionsService,
     session,
+    includeTrace = false,
   } = params;
   const winningSource = resolveWinningSource(
     terminalSessionManager,
@@ -294,5 +296,12 @@ export function buildTerminalStateExplain(params: {
         : null,
       suppressedCandidates,
     },
+    ...(includeTrace
+      ? {
+          trace:
+            terminalSessionManager.stateTraceRecorder?.getTrace(session.id) ??
+            [],
+        }
+      : {}),
   };
 }

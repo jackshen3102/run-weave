@@ -13,6 +13,12 @@ import {
   TMUX_METADATA_SYNC_DELAY_MS,
 } from "./terminal-server-connection-helpers";
 import { shouldKeepNodeWrappedActiveCommand } from "../terminal/tmux/node-wrapped-command";
+import {
+  projectionsEqualForTrace,
+  recordSessionStateTrace,
+  sanitizeTraceCommandName,
+  snapshotTraceProjectionForManager,
+} from "../terminal/state/terminal-state-trace";
 
 const terminalWsLogger = logger.child({ component: "terminal-ws" });
 const TMUX_ACTIVE_COMMAND_RESYNC_DELAY_MS = 1_000;
@@ -178,6 +184,10 @@ export function createTerminalMetadataSyncController({
     }
 
     if (metadataChanged) {
+      const previousProjection = snapshotTraceProjectionForManager(
+        terminalSessionManager,
+        terminalSessionId,
+      );
       const updatedSession = await terminalSessionManager.updateSessionMetadata(
         terminalSessionId,
         {
@@ -186,14 +196,42 @@ export function createTerminalMetadataSyncController({
         },
       );
       if (updatedSession) {
-        terminalStateService?.setShellActiveCommand(
+        const nextState =
+          terminalSessionManager.stateCoordinator?.syncSessionFromMetadata(
+            terminalSessionId,
+            updatedSession,
+            updatedSession.status === "exited" ? "exit" : "metadata",
+          ).sessionState ??
+          terminalStateService?.getCurrent(terminalSessionId, updatedSession);
+        const nextProjection = snapshotTraceProjectionForManager(
+          terminalSessionManager,
           terminalSessionId,
-          updatedSession,
-          {
-            projectId: updatedSession.projectId,
-            reason: updatedSession.status === "exited" ? "exit" : "metadata",
-          },
+          nextState,
         );
+        const changed = !projectionsEqualForTrace(
+          previousProjection,
+          nextProjection,
+        );
+        recordSessionStateTrace({
+          manager: terminalSessionManager,
+          terminalSessionId,
+          input: {
+            kind: "metadata_sync",
+            panelId: null,
+            activeCommandName: sanitizeTraceCommandName(metadata.activeCommand),
+            activeCommandSource: null,
+            paneCommandName: null,
+            agentPrepareCommandName: null,
+            agentPreparePending: false,
+          },
+          env: { nowMs: Date.now() },
+          outcome: changed ? "applied" : "noop",
+          previousProjection,
+          nextProjection,
+          emittedEventKinds: changed
+            ? ["terminal_session_metadata_changed", "terminal_state_changed"]
+            : ["terminal_session_metadata_changed"],
+        });
       }
     }
     sendEvent(socket, {

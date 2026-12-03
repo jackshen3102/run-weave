@@ -2,8 +2,8 @@ import { useDebounceFn, useMemoizedFn } from "ahooks";
 import { useEffect, useMemo, useRef } from "react";
 import type { RuntimeStatusItem } from "@runweave/shared/runtime-status";
 import type { TerminalEventEnvelope } from "@runweave/shared/terminal/events";
-import type { TerminalProgramStatus } from "@runweave/shared/terminal/program-status";
 import type { TerminalSessionListItem } from "@runweave/shared/terminal/session";
+import { applyWebSessionEventPatch } from "@runweave/shared/terminal/state-projection";
 import type { TerminalState } from "@runweave/shared/terminal/state";
 import { resolveTerminalParentProjectId } from "@runweave/shared/terminal/project-context";
 import { createTerminalBellPlayer } from "../../../features/terminal/feedback/bell";
@@ -22,21 +22,6 @@ import {
 const BELL_MARKER_DURATION_MS = 2_000;
 const TERMINAL_LIST_REFRESH_DEBOUNCE_MS = 50;
 const TERMINAL_TASKS_REFRESH_DEBOUNCE_MS = 100;
-
-function hookProgramStatusFromTerminalState(
-  terminalState: TerminalState,
-): TerminalProgramStatus | undefined {
-  if (terminalState.state === "shell_idle") {
-    return undefined;
-  }
-  const state =
-    terminalState.state === "agent_running"
-      ? "working"
-      : terminalState.state === "agent_starting"
-        ? "starting"
-        : "idle";
-  return { state, source: "hook" };
-}
 
 interface UseTerminalWorkspaceEventsArgs {
   apiBase: string;
@@ -96,6 +81,7 @@ export function useTerminalWorkspaceEvents({
     })),
   );
   const terminalEventCursorRef = useRef<string | null>(null);
+  const projectionRevisionBySessionIdRef = useRef(new Map<string, number>());
   const pendingCreatedSessionRef = useRef<Extract<
     TerminalEventEnvelope,
     { kind: "terminal_session_created" }
@@ -108,6 +94,7 @@ export function useTerminalWorkspaceEvents({
 
   const resetTerminalEventCursor = useMemoizedFn(() => {
     terminalEventCursorRef.current = null;
+    projectionRevisionBySessionIdRef.current.clear();
   });
 
   const {
@@ -171,88 +158,118 @@ export function useTerminalWorkspaceEvents({
         terminalEventCursorRef.current = latestEvent.id;
       }
 
-      const stateEvents = events.filter(
-        (event) => event.kind === "terminal_state_changed",
+      const latestStateBySessionId = new Map<string, TerminalState>();
+      const rerunSessionIds: string[] = [];
+      const patchableEvents = events.filter(
+        (event) =>
+          event.kind === "terminal_state_changed" ||
+          event.kind === "terminal_panel_created" ||
+          event.kind === "terminal_panel_updated" ||
+          event.kind === "terminal_panel_deleted" ||
+          event.kind === "terminal_panel_focused" ||
+          event.kind === "terminal_session_metadata_changed" ||
+          event.kind === "terminal_session_done_changed" ||
+          event.kind === "completion" ||
+          event.kind === "completion_acknowledged",
       );
-      if (stateEvents.length > 0) {
-        const latestStateBySessionId = new Map<string, TerminalState>();
-        for (const event of stateEvents) {
-          if (event.kind === "terminal_state_changed") {
-            latestStateBySessionId.set(
-              event.terminalSessionId,
-              event.payload.next,
-            );
-          }
+      if (patchableEvents.length > 0) {
+        const eventsBySession = new Map<string, TerminalEventEnvelope[]>();
+        for (const event of patchableEvents) {
+          if (!event.terminalSessionId) continue;
+          const bucket = eventsBySession.get(event.terminalSessionId);
+          if (bucket) bucket.push(event);
+          else eventsBySession.set(event.terminalSessionId, [event]);
         }
-        setTerminalStateBySessionId((current) => {
-          let changed = false;
-          const next = { ...current };
-          for (const [
-            terminalSessionId,
-            terminalState,
-          ] of latestStateBySessionId) {
-            const currentState = next[terminalSessionId];
-            if (
-              currentState?.state === terminalState.state &&
-              currentState.agent === terminalState.agent
-            ) {
-              continue;
-            }
-            next[terminalSessionId] = terminalState;
-            changed = true;
-          }
-          return changed ? next : current;
-        });
         updateTerminalSessions(queryClient, scope, (currentSessions) => {
           let changed = false;
           const nextSessions = currentSessions.map((session) => {
-            const nextState = latestStateBySessionId.get(
+            const sessionEvents = eventsBySession.get(session.terminalSessionId);
+            if (!sessionEvents?.length) return session;
+            let current = session;
+            let revision =
+              projectionRevisionBySessionIdRef.current.get(
+                session.terminalSessionId,
+              ) ?? 0;
+            let workspace =
+              useTerminalWorkspaceStore.getState().panelWorkspaceBySessionId[
+                session.terminalSessionId
+              ];
+            let sessionChanged = false;
+            for (const ev of sessionEvents) {
+              const patched = applyWebSessionEventPatch(
+                current,
+                workspace,
+                ev,
+                revision,
+              );
+              current = patched.session;
+              workspace = patched.workspace;
+              revision = patched.projectionRevision;
+              if (patched.changed) sessionChanged = true;
+            }
+            projectionRevisionBySessionIdRef.current.set(
               session.terminalSessionId,
+              revision,
             );
-            if (!nextState) {
-              return session;
+            if (current.terminalState) {
+              latestStateBySessionId.set(
+                session.terminalSessionId,
+                current.terminalState,
+              );
+              if (current.terminalState.state === "agent_running") {
+                rerunSessionIds.push(session.terminalSessionId);
+              }
             }
-            const nextProgramStatus =
-              session.programStatus?.source === "osc"
-                ? session.programStatus
-                : session.status === "running"
-                  ? hookProgramStatusFromTerminalState(nextState)
-                  : undefined;
-            const stateSame =
-              session.terminalState?.state === nextState.state &&
-              session.terminalState?.agent === nextState.agent;
-            const programStatusSame =
-              session.programStatus?.state === nextProgramStatus?.state &&
-              session.programStatus?.source === nextProgramStatus?.source;
-            if (stateSame && programStatusSame) {
-              return session;
-            }
+            if (!sessionChanged) return session;
             changed = true;
-            const updated: TerminalSessionListItem = {
-              ...session,
-              terminalState: nextState,
-            };
-            if (nextProgramStatus) {
-              updated.programStatus = nextProgramStatus;
-            } else {
-              delete updated.programStatus;
-            }
-            return updated;
+            return current;
           });
           return changed ? nextSessions : currentSessions;
         });
-        // A session going back to agent_running means the user re-engaged that
-        // terminal (e.g. submitted a new prompt), so retire its pending
-        // "completion" green dot immediately. The backend also acknowledges the
-        // completion on UserPromptSubmit; this clears the local marker without
-        // waiting for a session list refresh.
-        const rerunSessionIds = stateEvents
-          .filter(
-            (event) =>
-              event.kind === "terminal_state_changed" &&
-              event.payload.next.state === "agent_running",
-          )
-          .map((event) => event.terminalSessionId);
+        for (const event of patchableEvents) {
+          if (
+            event.kind === "terminal_state_changed" &&
+            !latestStateBySessionId.has(event.terminalSessionId)
+          ) {
+            const incomingProj = event.payload.sessionProjection;
+            const currentRev =
+              projectionRevisionBySessionIdRef.current.get(
+                event.terminalSessionId,
+              ) ?? 0;
+            if (!incomingProj || incomingProj.revision > currentRev) {
+              const nextState =
+                incomingProj?.terminalState ?? event.payload.next;
+              latestStateBySessionId.set(event.terminalSessionId, nextState);
+              if (incomingProj) {
+                projectionRevisionBySessionIdRef.current.set(
+                  event.terminalSessionId,
+                  incomingProj.revision,
+                );
+              }
+              if (nextState.state === "agent_running") {
+                rerunSessionIds.push(event.terminalSessionId);
+              }
+            }
+          }
+        }
+        if (latestStateBySessionId.size > 0) {
+          setTerminalStateBySessionId((current) => {
+            let changed = false;
+            const next = { ...current };
+            for (const [terminalSessionId, terminalState] of latestStateBySessionId) {
+              const currentState = next[terminalSessionId];
+              if (
+                currentState?.state === terminalState.state &&
+                currentState.agent === terminalState.agent
+              ) {
+                continue;
+              }
+              next[terminalSessionId] = terminalState;
+              changed = true;
+            }
+            return changed ? next : current;
+          });
+        }
         if (rerunSessionIds.length > 0) {
           setCompletionMarkers((current) => {
             let changed = false;
@@ -314,66 +331,6 @@ export function useTerminalWorkspaceEvents({
             changed = true;
           }
           return changed ? next : current;
-        });
-      }
-
-      const metadataBySessionId = new Map<
-        string,
-        { cwd: string; activeCommand: string | null }
-      >();
-      for (const event of events) {
-        if (event.kind === "terminal_session_metadata_changed") {
-          metadataBySessionId.set(event.terminalSessionId, event.payload.next);
-        }
-      }
-      if (metadataBySessionId.size > 0) {
-        updateTerminalSessions(queryClient, scope, (currentSessions) => {
-          let changed = false;
-          const nextSessions = currentSessions.map((session) => {
-            const metadata = metadataBySessionId.get(session.terminalSessionId);
-            if (
-              !metadata ||
-              (session.cwd === metadata.cwd &&
-                session.activeCommand === metadata.activeCommand)
-            ) {
-              return session;
-            }
-            changed = true;
-            return {
-              ...session,
-              cwd: metadata.cwd,
-              activeCommand: metadata.activeCommand,
-            };
-          });
-          return changed ? nextSessions : currentSessions;
-        });
-      }
-
-      const doneBySessionId = new Map<string, string | null>();
-      for (const event of events) {
-        if (event.kind === "terminal_session_done_changed") {
-          doneBySessionId.set(event.terminalSessionId, event.payload.doneAt);
-        }
-      }
-      if (doneBySessionId.size > 0) {
-        updateTerminalSessions(queryClient, scope, (currentSessions) => {
-          let changed = false;
-          const nextSessions = currentSessions.map((session) => {
-            if (!doneBySessionId.has(session.terminalSessionId)) {
-              return session;
-            }
-            const nextDoneAt =
-              doneBySessionId.get(session.terminalSessionId) ?? null;
-            if ((session.doneAt ?? null) === nextDoneAt) {
-              return session;
-            }
-            changed = true;
-            return {
-              ...session,
-              doneAt: nextDoneAt,
-            };
-          });
-          return changed ? nextSessions : currentSessions;
         });
       }
 
@@ -500,6 +457,7 @@ export function useTerminalWorkspaceEvents({
   });
 
   const resyncTerminalWorkspace = useMemoizedFn(() => {
+    projectionRevisionBySessionIdRef.current.clear();
     void loadSessions().catch(() => {
       // Query state keeps the refresh error visible; background work must not reject globally.
     });

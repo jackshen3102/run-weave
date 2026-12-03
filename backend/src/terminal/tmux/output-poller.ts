@@ -15,6 +15,11 @@ import {
 import type { TmuxService } from "./service";
 import { lockTmuxOutputTransport } from "./output-transport";
 import { isCodexActiveCommand } from "../state/terminal-state-service";
+import {
+  projectionsEqualForTrace,
+  recordSessionStateTrace,
+  snapshotTraceProjectionForManager,
+} from "../state/terminal-state-trace";
 
 const FORCE_TRUNCATE_TRANSPORT_BYTES_MULTIPLIER = 2;
 const COMPACT_TRANSPORT_MAX_BYTES = 64 * 1024;
@@ -177,16 +182,82 @@ export class TmuxOutputPoller {
     const codex = isCodexActiveCommand(pane?.paneCommand ?? null) ||
       (pane?.paneCommand === "node" && Boolean(managed?.primaryThreadId && !managed.closed));
     if (!codex || !primary) {
+      const previousProjection = snapshotTraceProjectionForManager(
+        this.terminalSessionManager,
+        watched.terminalSessionId,
+      );
+      const hadRecords = watched.programStatusRecords.size > 0 || Boolean(panel.oscProgramStatus);
       watched.programStatusRecords.clear();
-      this.terminalSessionManager.setPanelProgramStatus(panel.id);
+      this.terminalSessionManager.stateCoordinator?.setPanelProgramStatus(watched.terminalSessionId, panel.id);
+      if (hadRecords || reports.length > 0) {
+        const nextProjection = snapshotTraceProjectionForManager(
+          this.terminalSessionManager,
+          watched.terminalSessionId,
+        );
+        recordSessionStateTrace({
+          manager: this.terminalSessionManager,
+          terminalSessionId: watched.terminalSessionId,
+          input: {
+            kind: "osc_program_status",
+            panelId: panel.id,
+            report: reports[0] ?? { state: "clear", id: "" },
+          },
+          env: { nowMs: Date.now() },
+          outcome: !projectionsEqualForTrace(previousProjection, nextProjection)
+            ? "applied"
+            : "ignored",
+          ignoreReason: !codex ? "non_codex_foreground" : !primary ? "codex_context_mismatch" : null,
+          previousProjection,
+          nextProjection,
+          emittedEventKinds: !projectionsEqualForTrace(previousProjection, nextProjection)
+            ? ["terminal_panel_updated"]
+            : [],
+        });
+      }
       return;
     }
     if (reports.length) {
       // A new native prompt may have cleared the previous turn's projection.
       if (!panel.oscProgramStatus) watched.programStatusRecords.clear();
       for (const report of reports) {
+        const previousProjection = snapshotTraceProjectionForManager(
+          this.terminalSessionManager,
+          watched.terminalSessionId,
+        );
+        let clearedChildOsc = false;
+        if (
+          report.id === "" &&
+          (report.state === "done" || report.state === "error" || report.state === "idle" || report.state === "clear")
+        ) {
+          for (const key of Array.from(watched.programStatusRecords.keys())) {
+            if (key !== "") {
+              watched.programStatusRecords.delete(key);
+              clearedChildOsc = true;
+            }
+          }
+        }
         updateProgramStatusRecords(watched.programStatusRecords, report);
-        this.terminalSessionManager.setPanelProgramStatus(panel.id, resolveProgramStatus(watched.programStatusRecords));
+        this.terminalSessionManager.stateCoordinator?.setPanelProgramStatus(watched.terminalSessionId, panel.id, resolveProgramStatus(watched.programStatusRecords));
+        const nextProjection = snapshotTraceProjectionForManager(
+          this.terminalSessionManager,
+          watched.terminalSessionId,
+        );
+        const changed = !projectionsEqualForTrace(previousProjection, nextProjection);
+        recordSessionStateTrace({
+          manager: this.terminalSessionManager,
+          terminalSessionId: watched.terminalSessionId,
+          input: {
+            kind: "osc_program_status",
+            panelId: panel.id,
+            report,
+          },
+          env: { nowMs: Date.now() },
+          outcome: changed ? "applied" : "noop",
+          ...(clearedChildOsc ? { reasonDetail: "osc_child_cleared" as const } : {}),
+          previousProjection,
+          nextProjection,
+          emittedEventKinds: changed ? ["terminal_panel_updated"] : [],
+        });
       }
     }
   }
@@ -197,8 +268,36 @@ export class TmuxOutputPoller {
     if (!panel || endedAt === undefined || Date.now() - endedAt < NATIVE_SETTLE_GRACE_MS) return;
     delete panel.oscNativeTurnEndedAt;
     if (panel.oscProgramStatus?.state === "working" || panel.oscProgramStatus?.state === "blocked") {
+      const previousProjection = snapshotTraceProjectionForManager(
+        this.terminalSessionManager,
+        watched.terminalSessionId,
+      );
+      const hadChildRecords = Array.from(watched.programStatusRecords.keys()).some(Boolean);
       watched.programStatusRecords.clear();
-      this.terminalSessionManager.setPanelProgramStatus(panel.id);
+      this.terminalSessionManager.stateCoordinator?.setPanelProgramStatus(watched.terminalSessionId, panel.id);
+      const nextProjection = snapshotTraceProjectionForManager(
+        this.terminalSessionManager,
+        watched.terminalSessionId,
+      );
+      recordSessionStateTrace({
+        manager: this.terminalSessionManager,
+        terminalSessionId: watched.terminalSessionId,
+        input: {
+          kind: "osc_program_status",
+          panelId: panel.id,
+          report: { state: "clear", id: "" },
+        },
+        env: { nowMs: Date.now() },
+        outcome: !projectionsEqualForTrace(previousProjection, nextProjection)
+          ? "applied"
+          : "noop",
+        reasonDetail: hadChildRecords ? "osc_child_cleared" : null,
+        previousProjection,
+        nextProjection,
+        emittedEventKinds: !projectionsEqualForTrace(previousProjection, nextProjection)
+          ? ["terminal_panel_updated"]
+          : [],
+      });
     }
   }
 

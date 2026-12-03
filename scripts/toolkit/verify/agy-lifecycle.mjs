@@ -150,7 +150,13 @@ export async function verifyAgyNativeLifecycle() {
     getPanelAgentOperationGeneration: () => null,
     getRecentAgentActivity: () => null,
     upsertPanel: async (nextPanel) => Object.assign(panel, nextPanel),
-    updatePanelTerminalState: async (_id, nextState) => { panel.terminalState = nextState; },
+    stateCoordinator: {
+      setPanelTerminalState: async ({ terminalState }) => {
+        panel.terminalState = terminalState;
+        session.terminalState = terminalState;
+        return { panel, sessionState: terminalState };
+      },
+    },
     updatePanelThreadId: async (_id, threadId, provider) => {
       panel.threadId = threadId ?? undefined;
       panel.threadProvider = provider ?? undefined;

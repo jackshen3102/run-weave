@@ -3,7 +3,6 @@ import type { ClaudeAgentContext } from "@runweave/shared/terminal/claude-agent"
 import { invalidateTerminalInput } from "../runtime/input-admission";
 import type { PiAgentContext } from "@runweave/shared/terminal/pi-agent";
 import type { TerminalLastThreadStatus } from "@runweave/shared/terminal/session";
-import type { TerminalProgramStatus } from "@runweave/shared/terminal/program-status";
 import type {
   TerminalAgentKind,
   TerminalState,
@@ -15,6 +14,8 @@ import type {
 } from "./records";
 import { isExistingDirectory } from "./path";
 import { getAgentForCommand } from "../state/terminal-state-service";
+import { shouldKeepNodeWrappedActiveCommand } from "../tmux/node-wrapped-command";
+import { recordLifecycleTrace, snapshotTraceProjectionForManager } from "../state/terminal-state-trace";
 import { TerminalManagerAgentActivityRuntime } from "./agent-activity-runtime";
 
 const MAX_RECENTLY_DELETED_TERMINALS = 2_000;
@@ -28,24 +29,17 @@ export class TerminalManagerSessionRuntime extends TerminalManagerAgentActivityR
     return this.recentlyDeletedTerminalProjects.get(terminalSessionId);
   }
 
-  setSessionProgramStatus(terminalSessionId: string, status?: Omit<TerminalProgramStatus, "source">): void {
-    const session = this.sessions.get(terminalSessionId);
-    if (!session || session.runtimeKind !== "pty" || session.status !== "running") return;
-    const previous = session.oscProgramStatus;
-    if (previous?.state === status?.state && previous?.kind === status?.kind) return;
-    session.oscProgramStatus = status && { ...status, source: "osc", observedAt: status.observedAt ?? new Date().toISOString() };
-    this.observer.onPanelProgramStatusChanged?.(session);
-  }
-
   markExited(terminalSessionId: string, exitCode?: number): void {
     const session = this.sessions.get(terminalSessionId);
     if (!session) {
       return;
     }
 
+    const previousProjection = snapshotTraceProjectionForManager(this, terminalSessionId);
     invalidateTerminalInput(session);
     session.status = "exited";
     this.observer.onSessionExited?.(session.id);
+    this.stateCoordinator?.handleSessionExited(session.id);
     session.exitCode = exitCode;
     const lastActivityAt = this.touchSessionActivity(session, "immediate");
     void this.sessionStore.updateSessionExit({
@@ -53,6 +47,9 @@ export class TerminalManagerSessionRuntime extends TerminalManagerAgentActivityR
       status: "exited",
       lastActivityAt: lastActivityAt.toISOString(),
       exitCode,
+    });
+    recordLifecycleTrace(this, terminalSessionId, "session_exit", previousProjection, {
+      agent: null, targetState: "shell_idle", nowMs: lastActivityAt.getTime(), emittedEventKinds: ["terminal_state_changed"],
     });
   }
 
@@ -90,11 +87,11 @@ export class TerminalManagerSessionRuntime extends TerminalManagerAgentActivityR
       return session;
     }
 
-    const runningPanelCount = this.listPanels(terminalSessionId).filter(
-      (panel) => panel.status === "running",
-    ).length;
-    const nextActiveCommand =
-      runningPanelCount > 1 ? null : metadata.activeCommand;
+    const runningPanels = this.listPanels(terminalSessionId).filter((panel) => panel.status === "running");
+    const runningPanelCount = runningPanels.length;
+    const baseExistingCommand = (runningPanelCount === 1 ? runningPanels[0]!.activeCommand : null) ?? session.activeCommand;
+    const guardedActiveCommand = shouldKeepNodeWrappedActiveCommand(baseExistingCommand, { activeCommand: metadata.activeCommand, activeCommandSource: "pane_current_command" }) ? baseExistingCommand : metadata.activeCommand;
+    const nextActiveCommand = runningPanelCount > 1 ? null : guardedActiveCommand;
 
     if (
       session.cwd === metadata.cwd &&

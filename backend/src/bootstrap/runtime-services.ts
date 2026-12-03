@@ -52,8 +52,10 @@ import { TmuxService } from "../terminal/tmux/service";
 import { TerminalSessionManager } from "../terminal/manager/manager";
 import { RuntimeStatusWorkspaceServiceManager } from "../runtime-status/workspace-service-manager";
 import { TerminalEventService } from "../terminal/state/terminal-event-service";
+import { createTerminalStateCoordinator } from "../terminal/state/terminal-state-coordinator";
 import { TerminalStateService } from "../terminal/state/terminal-state-service";
 import { TerminalStateStore } from "../terminal/state/terminal-state-store";
+import { TerminalStateTraceRecorder } from "../terminal/state/terminal-state-trace";
 import { LowDbTerminalSessionStore } from "../terminal/store/lowdb-store";
 import { logOrphanedTmuxSessions } from "../terminal/tmux/orphan-scan";
 import { syncExistingTmuxSessionEnvironments } from "../terminal/tmux/session-environment-sync";
@@ -163,15 +165,15 @@ async function assembleRuntimeServices(
   );
   resources.defer("agent-model-catalog-service", () => agentModelCatalogService.dispose());
   agentModelCatalogService.startBackgroundRefresh();
-  const terminalQuickInputService = new TerminalQuickInputService(
-    terminalQuickInputStore,
-  );
+  const terminalQuickInputService = new TerminalQuickInputService(terminalQuickInputStore);
   const terminalEventService = new TerminalEventService();
   let terminalStateService: TerminalStateService | null = null;
   let textAttachmentFiles: TerminalTextAttachmentService | null = null;
   let prWatchOwner: import("../pr-watch/service").PrWatchService | null = null;
   let sideChatService: SideChatService | null = null;
   let qualityRuntimeRef: import("../quality-workflow/runtime").QualityRuntime | null = null;
+  const terminalStateTraceRecorder = new TerminalStateTraceRecorder({ snapshotFilePath: path.join(path.dirname(storagePaths.terminalSessionStoreFile), "terminal-state-trace-snapshot.json") });
+  resources.defer("terminal-state-trace", () => terminalStateTraceRecorder.dispose());
   const terminalSessionManager: TerminalSessionManager = new TerminalSessionManager(
     terminalSessionStore,
     createTerminalSessionManagerObserver({
@@ -184,6 +186,7 @@ async function assembleRuntimeServices(
       terminalEventService,
     }),
   );
+  terminalSessionManager.stateTraceRecorder = terminalStateTraceRecorder;
   resources.defer("terminal-session-manager", () =>
     terminalSessionManager.dispose(),
   );
@@ -299,6 +302,8 @@ async function assembleRuntimeServices(
       );
     },
   );
+  const terminalStateCoordinator = createTerminalStateCoordinator({ manager: terminalSessionManager, stateService: terminalStateService, eventService: terminalEventService });
+  terminalSessionManager.stateCoordinator = terminalStateCoordinator;
   const terminalTaskServices = await createTerminalTaskServices(
     storagePaths.browserProfileDir, terminalSessionManager,
     { ptyService, runtimeRegistry: terminalRuntimeRegistry, tmuxService, tmuxOutputWatcher,
@@ -552,6 +557,8 @@ async function assembleRuntimeServices(
     terminalQuickInputStore,
     terminalQuickInputService,
     terminalStateService,
+    terminalStateCoordinator,
+    terminalStateTraceRecorder,
     agentProviderRegistry,
     agentModelCatalogStore,
     agentModelCatalogService,

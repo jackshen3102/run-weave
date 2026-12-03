@@ -41,6 +41,14 @@ Daily Record 的[浏览来源接入计划](./skills/daily-record-browser.testpla
 原生 iOS 使用[手机专项计划](./app/ios-development-resources.testplan.yaml)，
 产品边界见[开发资源合同](../architecture/development-resources.md)。
 
+## 终端状态防劣化与全真评测
+
+终端状态验收与防劣化回归以[终端状态防劣化与全真场景评测计划](./terminal/runtime/terminal-state-eval-and-parity.testplan.yaml)为统一合同，严格零单元测试，分为三层：
+
+- **Layer 1 只读体检与脱敏冻结**：`pnpm terminal:audit-state -- --target <url> [--strict-structural] [--json]`（区分结构项 A1/A2/A3/A6/A7/A9 与时间启发式项 A4/A5/A8，远端跳过本机 tmux）与 `pnpm terminal:capture-state -- --capture <terminalSessionId> --out <path>`（`0600` 全白名单脱敏冻结 `inputs[]` + `env` + `wsEvents[]` + 外部真值）。
+- **Layer 2 录制/回放观测端口驱动的 TS 与 Swift 双真源回放**：`pnpm terminal:verify-state` 与 `packages/app-ios/scripts/verify-state-corpus.swift`（`swiftc -O -parse-as-library` 直编真实 iOS 契约与事件补丁源码，覆盖 C1–C9 固定语料及 `--holdout` 独立留出集）。
+- **Layer 3 隔离 Dev Session 全真活体多 Agent 评测与留出集**：`pnpm terminal:eval-state-live -- --target http://127.0.0.1:<dev-port> --mode quick|full`（拒绝 Stable 端口，`S1–S8` 含 `Pass^3`、`inconclusive` 与 4 条 Veto 红线）及 `scripts/verify/terminal/generate-state-holdout.mts`。
+
 ## OSC 7501 终端状态验收
 
 [传输计划](./terminal/runtime/osc-7501-transport.testplan.yaml)覆盖实时帧、历史隔离、Claude

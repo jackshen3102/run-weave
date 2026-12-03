@@ -7,6 +7,11 @@ import { processTerminalAgentHook } from "../../terminal/application/agent-hook-
 import type { TerminalSessionManager } from "../../terminal/manager/manager";
 import type { TerminalStateService } from "../../terminal/state/terminal-state-service";
 import { readAppServerPayloadString } from "./agent-event-payload";
+import {
+  hashTraceIdentifier,
+  recordSessionStateTrace,
+  snapshotTraceProjectionForManager,
+} from "../../terminal/state/terminal-state-trace";
 
 const TERMINAL_AGENTS = new Set<TerminalAgentKind>([
   "codex",
@@ -72,6 +77,13 @@ export async function handleAgentLifecycleEvent(
   const activeTurn = (panel ?? session).codexNativeTurn;
   const staleCodexEnd = codexNativeTurn?.phase === "end" &&
     activeTurn?.threadId === threadId && activeTurn.turnId !== codexNativeTurn.turnId;
+  const isRolloutCompensation =
+    readBoolean(event.payload, "compensation") === true ||
+    observedLifecycle === "rollout:task_complete" ||
+    observedLifecycle === "rollout:turn_aborted";
+  const previousProjection = isRolloutCompensation
+    ? snapshotTraceProjectionForManager(options.terminalSessionManager, session.id)
+    : undefined;
   const foregroundResult = shouldUpdateForeground && !staleCodexEnd
     ? await processTerminalAgentHook(
         options,
@@ -108,6 +120,45 @@ export async function handleAgentLifecycleEvent(
         },
       )
     : null;
+  if (isRolloutCompensation && previousProjection) {
+    recordSessionStateTrace({
+      manager: options.terminalSessionManager,
+      terminalSessionId: session.id,
+      input: {
+        kind: "lifecycle_control",
+        action: "rollout_compensation",
+        panelId: panel?.id ?? null,
+        agent: provider,
+        targetState: observedStatus === "running" ? "agent_running" : "agent_idle",
+      },
+      env: {
+        nowMs: Date.now(),
+        ...(codexNativeTurn
+          ? {
+              codexRolloutMeta: {
+                isSubagent: false,
+                nativeTurnPhase: codexNativeTurn.phase,
+                turnIdHash: hashTraceIdentifier(codexNativeTurn.turnId),
+              },
+            }
+          : {}),
+      },
+      outcome: foregroundResult?.status === "recorded" ? "applied" : "ignored",
+      ignoreReason:
+        !shouldUpdateForeground
+          ? "foreground_thread_mismatch"
+          : staleCodexEnd
+            ? "stale_codex_turn_end"
+            : foregroundResult?.status === "ignored"
+              ? foregroundResult.ignoreReason
+              : null,
+      previousProjection,
+      emittedEventKinds:
+        foregroundResult?.status === "recorded"
+          ? ["terminal_state_changed"]
+          : [],
+    });
+  }
 
   const preview = readAppServerPayloadString(event.payload, "preview");
   if (foregroundResult?.status === "recorded" && preview) {

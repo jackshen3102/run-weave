@@ -44,6 +44,13 @@ import {
   syncSinglePanelMetadataToSession,
 } from "./panel-metadata";
 import { toDefaultPanelWorkspace, toPanelListItem, toPanelWorkspacePayload } from "./payloads";
+import {
+  projectionsEqualForTrace,
+  recordLifecycleTrace,
+  recordSessionStateTrace,
+  sanitizeTraceCommandName,
+  snapshotTraceProjectionForManager,
+} from "../state/terminal-state-trace";
 
 const panelLogger = logger.child({ component: "terminal" });
 
@@ -137,18 +144,13 @@ export async function ensureTmuxPanelWorkspace(
   }
   for (const panel of existingPanels) {
     if (!paneIds.has(panel.tmuxPaneId) && panel.status === "running") {
+      const prev = snapshotTraceProjectionForManager(terminalSessionManager, session.id);
       await terminalSessionManager.markPanelExited(panel.id);
-      await terminalSessionManager.removePanelFromWorkspace(
-        session.id,
-        panel.id,
-      );
-      recordPanelEvent(
-        terminalSessionManager,
-        terminalEventService,
-        session,
-        "terminal_panel_deleted",
-        { panelId: panel.id },
-      );
+      await terminalSessionManager.removePanelFromWorkspace(session.id, panel.id);
+      recordPanelEvent(terminalSessionManager, terminalEventService, session, "terminal_panel_deleted", { panelId: panel.id });
+      recordLifecycleTrace(terminalSessionManager, session.id, "panel_exited", prev, {
+        panelId: panel.id, agent: panel.terminalState?.agent ?? null, targetState: "shell_idle", emittedEventKinds: ["terminal_panel_updated"],
+      });
       changed = true;
     }
   }
@@ -239,6 +241,10 @@ export async function ensureTmuxPanelWorkspace(
         shouldClearAgentThreadMetadata ||
         shouldBackfillSessionAgentMetadata
       ) {
+        const previousProjection = snapshotTraceProjectionForManager(
+          terminalSessionManager,
+          session.id,
+        );
         invalidateTerminalInput(session);
         const updatedAt = new Date();
         if (previousActiveCommand !== effectiveActiveCommand) {
@@ -271,6 +277,9 @@ export async function ensureTmuxPanelWorkspace(
         existingPanel.cwd = pane.cwd || existingPanel.cwd;
         existingPanel.activeCommand = effectiveActiveCommand;
         existingPanel.terminalState = nextTerminalState;
+        if (existingPanel.oscProgramStatus && nextTerminalState.agent !== "codex") {
+          delete existingPanel.oscProgramStatus;
+        }
         if (shouldClearAgentThreadMetadata) {
           if (existingPanel.threadId) {
             existingPanel.lastThreadId = existingPanel.threadId;
@@ -291,6 +300,23 @@ export async function ensureTmuxPanelWorkspace(
         existingPanel.status = "running";
         existingPanel.lastActivityAt = updatedAt;
         await terminalSessionManager.upsertPanel(existingPanel);
+        const nextProjection = snapshotTraceProjectionForManager(terminalSessionManager, session.id);
+        const projectionChanged = !projectionsEqualForTrace(previousProjection, nextProjection);
+        recordSessionStateTrace({
+          manager: terminalSessionManager, terminalSessionId: session.id,
+          input: {
+            kind: "metadata_sync", panelId: existingPanel.id,
+            activeCommandName: sanitizeTraceCommandName(effectiveActiveCommand),
+            activeCommandSource: pane.activeCommandSource ?? null,
+            paneCommandName: sanitizeTraceCommandName(pane.paneCommand),
+            agentPrepareCommandName: sanitizeTraceCommandName(pane.agentPrepareCommand),
+            agentPreparePending: Boolean(pane.agentPrepareExit?.startsWith("pending:")),
+          },
+          env: { nowMs: updatedAt.getTime(), paneLookup: { resolvedPanelId: existingPanel.id, runningPanelCount: terminalSessionManager.listPanels(session.id).filter((c) => c.status === "running").length } },
+          outcome: projectionChanged ? "applied" : "noop",
+          previousProjection, nextProjection,
+          emittedEventKinds: projectionChanged ? ["terminal_panel_updated"] : [],
+        });
         changed = true;
       }
       await syncTmuxPanePanelId(
@@ -319,13 +345,12 @@ export async function ensureTmuxPanelWorkspace(
               session.activeCommand,
             ),
           });
+    const prevCreate = snapshotTraceProjectionForManager(terminalSessionManager, session.id);
     await terminalSessionManager.upsertPanel(panel);
-    await terminalSessionManager.observePanelActiveCommand(
-      session.id,
-      panel.id,
-      null,
-      panel.activeCommand,
-    );
+    await terminalSessionManager.observePanelActiveCommand(session.id, panel.id, null, panel.activeCommand);
+    recordLifecycleTrace(terminalSessionManager, session.id, "panel_created", prevCreate, {
+      panelId: panel.id, agent: panel.terminalState?.agent ?? null, targetState: panel.terminalState?.state, emittedEventKinds: ["terminal_panel_updated"],
+    });
     await syncTmuxPanePanelId(tmuxService, target, pane, panel.id);
     livePanelIds.push(panel.id);
     changed = true;
@@ -383,6 +408,11 @@ export async function ensureTmuxPanelWorkspace(
   }
 
   if (changed) {
+    terminalSessionManager.stateCoordinator?.syncSessionFromMetadata(
+      session.id,
+      session,
+      "metadata",
+    );
     const activePanel = terminalSessionManager.getPanel(
       workspace.activePanelId,
     );

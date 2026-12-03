@@ -75,6 +75,7 @@ struct HomeTerminal: Codable, Identifiable, Equatable {
   var displayStatusLabel: String
   var terminalState: TerminalState
   var programStatus: TerminalProgramStatus? = nil
+  var projectionRevision: Int? = nil
   var completionRevision: Int?
   var acknowledgedCompletionRevision: Int?
   let lastActivityAt: String

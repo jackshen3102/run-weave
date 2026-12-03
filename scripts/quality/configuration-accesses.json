@@ -15018,5 +15018,45 @@
     "line": 100,
     "category": "tooling",
     "reason": "读取 rw eval --file 显式传入的外部 YAML/JSON 用例或判例补丁文件，属于 CLI 命令输入而非业务配置。"
+  },
+  {
+    "file": "backend/src/routes/terminal/state.ts",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_DEV_SESSION_ID",
+    "count": 1,
+    "category": "test",
+    "reason": "隔离 Dev Session 评测双门控标记，仅用于验证 S5c 一次性 Stop Hook 丢失补偿，绝不用于生产配置。"
+  },
+  {
+    "file": "backend/src/routes/terminal/state.ts",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_EVAL_DROP_NEXT_STOP_HOOK_FILE",
+    "count": 1,
+    "category": "test",
+    "reason": "隔离 Dev Session 一次性 Stop Hook 故障注入文件路径，必须与 RUNWEAVE_DEV_SESSION_ID 同时设置才生效。"
+  },
+  {
+    "file": "backend/src/terminal/runtime/codex-rollout-meta.ts",
+    "kind": "environment",
+    "expression": "process.env.CODEX_HOME",
+    "count": 1,
+    "category": "external-protocol",
+    "reason": "读取外部 Codex CLI 标准 CODEX_HOME 目录以定位原生 rollout JSONL 证据文件，不属于 Runweave 业务配置。"
+  },
+  {
+    "file": "backend/src/terminal/state/terminal-state-trace.ts",
+    "kind": "file-io",
+    "expression": "readFileSync(this.snapshotFilePath)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "启动时从当前实例隔离数据目录恢复脱敏终端状态轨迹快照，属于运行时诊断数据而非 settings.yaml 配置。"
+  },
+  {
+    "file": "backend/src/terminal/state/terminal-state-trace.ts",
+    "kind": "file-io",
+    "expression": "handle.writeFile(serialized)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "以 0600 临时文件+fsync+原子重命名将脱敏终端状态轨迹快照落盘到当前实例隔离数据目录，不触碰 settings.yaml。"
   }
 ]

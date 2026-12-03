@@ -12,6 +12,11 @@ import { createTerminalRuntimeRecorder } from "./recorder";
 import { resolveDefaultTerminalLaunchConfig, resolveTerminalFallbackLaunchConfig } from "./default-shell";
 import { buildAgentResumeCommand, getAgentAdapter } from "./agent-adapters";
 import { isInteractiveHostedShellLaunch, recordTerminalRebuildAttempt, resolveAgentThreadToResume, TerminalRebuildLimitError } from "./recovery-policy";
+import {
+  projectionsEqualForTrace,
+  recordSessionStateTrace,
+  snapshotTraceProjectionForManager,
+} from "../state/terminal-state-trace";
 
 type HostedTerminalOptions = {
   session: TerminalSessionRecord;
@@ -112,7 +117,26 @@ async function launchHostedTerminal(options: HostedTerminalOptions, creating: bo
   const runtime = await createHostedPty({ terminalSessionId: session.id, binding,
     onProgramStatus: status => {
       if (terminalSessionManager.getSession(session.id) === session && session.ptyHost === binding) {
-        terminalSessionManager.setSessionProgramStatus(session.id, status);
+        const previousProjection = snapshotTraceProjectionForManager(terminalSessionManager, session.id);
+        terminalSessionManager.stateCoordinator?.setSessionProgramStatus(session.id, status);
+        const nextProjection = snapshotTraceProjectionForManager(terminalSessionManager, session.id);
+        const changed = !projectionsEqualForTrace(previousProjection, nextProjection);
+        recordSessionStateTrace({
+          manager: terminalSessionManager,
+          terminalSessionId: session.id,
+          input: {
+            kind: "osc_program_status",
+            panelId: null,
+            report: status && status.state !== "starting"
+              ? { state: status.state, id: "", ...(status.kind ? { kind: status.kind } : {}) }
+              : { state: "clear", id: "" },
+          },
+          env: { nowMs: Date.now() },
+          outcome: changed ? "applied" : "noop",
+          previousProjection,
+          nextProjection,
+          emittedEventKinds: changed ? ["terminal_panel_updated"] : [],
+        });
       }
     },
     onLaunch: async launch => {
@@ -166,8 +190,7 @@ async function rebuildHostedTerminal(
     if (thread) {
       const command = buildAgentResumeCommand({ ...thread, sessionFile, shell: session.command });
       await terminalSessionManager.updateSessionMetadata(session.id, { cwd: session.cwd, activeCommand: thread.provider });
-      await terminalSessionManager.updateSessionTerminalState(session.id, { state: "agent_starting", agent: thread.provider });
-      options.terminalStateService?.setAgentStarting(session.id, thread.provider, { projectId: session.projectId, reason: "metadata" });
+      await terminalSessionManager.stateCoordinator?.setAgentStarting(session.id, thread.provider, "metadata");
       await runtime.hosted!.writeSteps([{ type: "text", data: command.replace(/\n$/, "") }, { type: "delay", ms: 200 }, { type: "text", data: "\r" }], `recovery:${session.ptyHost!.sessionInstanceId}`);
       await terminalSessionManager.updateSessionThreadId(session.id, thread.threadId, thread.provider);
     }

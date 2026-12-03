@@ -15,6 +15,29 @@ const COMPLETION_REASONS = new Set([
   "manual",
 ]);
 
+function isCodexSubagentPayload(payload) {
+  if (!payload || typeof payload !== "object") return false;
+  if (payload.is_subagent === true || payload.isSubagent === true || Boolean(payload.parent_thread_id) || Boolean(payload.parentThreadId)) return true;
+  if (payload.source && typeof payload.source === "object" && !Array.isArray(payload.source) && payload.source.subagent) return true;
+  const transcriptPath = payload.transcript_path || payload.transcriptPath;
+  if (typeof transcriptPath !== "string" || !transcriptPath) return false;
+  let fd;
+  try {
+    fd = fs.openSync(transcriptPath, "r");
+    const buf = Buffer.alloc(16 * 1024);
+    const bytes = fs.readSync(fd, buf, 0, buf.length, 0);
+    const firstLine = buf.subarray(0, bytes).toString("utf8").split(/\r?\n/, 1)[0];
+    if (!firstLine) return false;
+    const meta = JSON.parse(firstLine);
+    const src = meta?.type === "session_meta" ? meta?.payload?.source : null;
+    return (typeof src === "string" && src.toLowerCase().includes("subagent")) || Boolean(src && typeof src === "object" && src.subagent);
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
 function isNestedCodexProcess(spawnSync) {
   // A nested CLI inherits terminal/pane identity. Its hook still belongs to
   // the child CLI, even when tmux reports the parent as the foreground command.
@@ -528,6 +551,7 @@ function buildAppServerBaseEvent({
 }
 
 module.exports = {
+  isCodexSubagentPayload,
   isNestedCodexProcess,
   isFeishuAttentionHook,
   STOP_EVENTS,
