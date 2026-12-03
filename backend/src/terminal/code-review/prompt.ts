@@ -1,14 +1,30 @@
 import path from "node:path";
-import type { CodeReviewSnapshot } from "@runweave/shared/terminal/code-review";
+import {
+  CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS,
+  type CodeReviewSnapshot,
+} from "@runweave/shared/terminal/code-review";
 
 import type { ReviewRequirements } from "./requirements";
 import { REVIEW_REPORT_FILENAME } from "./store";
 
 /** Whitelist: frozen code and user requirements, never implementation reasoning. */
 export function buildCodeReviewPrompt(input: {
-  reviewId: string; round: number; snapshot: CodeReviewSnapshot; inputPath: string; outputPath: string; requirements?: ReviewRequirements | null;
+  reviewId: string;
+  round: number;
+  previousReportedRounds?: number;
+  maxAutoRounds?: number;
+  snapshot: CodeReviewSnapshot;
+  inputPath: string;
+  outputPath: string;
+  requirements?: ReviewRequirements | null;
 }): string {
-  return `独立 Review 本轮冻结的代码与用户要求：检查代码风险、原始需求是否达成及证据缺口。只有已实际复现的 Bug 才进入 findings。${input.round === 1 ? "这是首轮审查。" : `这是第 ${input.round} 轮复审，按新快照重新审查全部变更。`}遵循仓库 AGENTS.md，自行选择审查与复现方法。省略例行步骤播报，遇到实际阻塞再简短说明。
+  const previousReportedRounds = input.previousReportedRounds ?? 0;
+  const maxAutoRounds = input.maxAutoRounds ?? CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS;
+  const effectiveRound = previousReportedRounds + 1;
+  const roundGuidance = previousReportedRounds === 0
+    ? `这是第 1 轮有效审查（自动闭环最多 ${maxAutoRounds} 轮）。请系统排查冻结变更中的真实缺陷，同类根因问题在首轮一次性合并报告，不要拆分同类变体分轮提出。`
+    : `这是第 ${effectiveRound} 轮有效审查（本事项第 ${input.round} 次执行；自动闭环最多 ${maxAutoRounds} 轮${effectiveRound >= maxAutoRounds ? "，本轮为自动闭环最后一轮" : ""}）。复审以收敛为首要原则：优先复验上轮 P0/P1 修复是否真正生效，并检查本次修复改动本身是否引入新的正确性回归；不要为了每轮再报新问题而持续构造层层叠加前提的偏门合成对抗变体，仍需在 reviewedChanges 中完整列出全部非 omission 变更项。`;
+  return `独立 Review 本轮冻结的代码与用户要求：检查代码风险、原始需求是否达成及证据缺口。只有已实际复现的 Bug 才进入 findings。${roundGuidance}遵循仓库 AGENTS.md，自行选择审查与复现方法。省略例行步骤播报，遇到实际阻塞再简短说明。
 审查编号：${input.reviewId}
 代码根路径：${JSON.stringify(input.snapshot.rootPath)}
 只读快照：${JSON.stringify(input.inputPath)}
@@ -40,7 +56,7 @@ availability=available 时默认 scope=code_and_goals，同时核验代码与当
  "limitations":[],"coverageComplete":false,"cleanup":"仅清理本轮拥有的资源，保留终端、报告和证据",
  "artifacts":[{"artifactId":"reproduction","path":"输出目录内相对路径","mimeType":"text/plain|application/json|image/png|image/jpeg"}]
 }
-findings 只列已复现的 Bug，合并重复根因；title 简短，impact 说明如何复现及实际影响，行号对应冻结侧。未复现出 Bug 用 []。
+findings 只列已复现的 Bug，合并重复根因；title 简短，impact 说明如何复现及实际影响，行号对应冻结侧。未复现出 Bug 用 []。严重级别严格分级：仅主流程失效、真实常见场景下的严重错误/数据损坏/安全漏洞、关键用户目标未达成、或本次修复引入的明显回归可标为 P0/P1；罕见边缘组合、依赖刻意构造多重冲突前提的合成对抗场景、已有兜底或次要交互瑕疵一律归为 P2/P3 并按根因合并，不得将偏门边缘变体拔高为 P1。
 reviewedChanges 列出所有已审的非 omission 项；不可读项和实际覆盖缺口放 limitations，如实填写 coverageComplete。
 checks 只记录当前仍必要的复现过程与目标检查；资料核对通过也需保存原始来源证据并填写对应冻结范围的 beforeFingerprint/afterFingerprint。无法执行或无法证明同版时记 not_run，并将未验证的疑点简记在 limitations，不进入 findings。没有需要运行的疑点时 checks 可为空。每条 finding 必须关联已执行的同版检查和证据，检查中记录复现步骤、预期与实际结果、辅助代码版本及执行前后范围指纹。
 范围指纹算法为 SHA256(JSON.stringify({head:snapshot.head,rootPath:snapshot.rootPath,entries:snapshot.entries}))，UTF-8、小写十六进制，保留字段顺序。

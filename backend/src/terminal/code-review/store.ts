@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { chmod, mkdir, open, readFile, rename, unlink, lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import type { CodeReviewRun, CreateCodeReviewRequest, CodeReviewSnapshot, CodeReviewReport } from "@runweave/shared/terminal/code-review";
+import { syncCaseReviewBudgetFields } from "./limits";
 
 
 export class CodeReviewError extends Error {
@@ -112,6 +113,12 @@ export class CodeReviewStore {
         record.recovered = true;
         if (record.run.delivery === "writing") { record.run.delivery = "unknown"; record.run.deliveryError = "Backend 重启前回传结果不确定，不自动重复注入"; }
         this.records.set(record.run.reviewId, record);
+      }
+      const seenCases = new Set<string>();
+      for (const record of this.records.values()) {
+        if (seenCases.has(record.run.caseId)) continue;
+        seenCases.add(record.run.caseId);
+        syncCaseReviewBudgetFields(this.records.values(), record.run.caseId);
       }
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     await this.save();

@@ -1,5 +1,10 @@
 import type { TerminalPreviewChangeFile, TerminalPreviewChangeKind, TerminalPreviewContentSide } from "./preview.js";
 
+/** Maximum rounds with a saved report allowed per open case for automatic CLI re-review loops. */
+export const CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS = 3;
+/** Maximum total attempts (including timed-out/failed runs without a report) allowed per open case for automatic CLI loops. */
+export const CODE_REVIEW_AUTO_MAX_TOTAL_ATTEMPTS = 5;
+
 export type CodeReviewScope = "code" | "code_and_goals";
 
 export type CodeReviewPhase = "preparing" | "starting" | "reviewing" | "completed" | "blocked" | "failed" | "cancelled";
@@ -18,6 +23,7 @@ export type CodeReviewErrorCode =
   | "provider_unavailable"
   | "heterogeneous_source_unsupported"
   | "review_in_progress"
+  | "review_round_limit_reached"
   | "delivery_pending"
   | "no_changes"
   | "no_reviewable_changes"
@@ -117,6 +123,10 @@ export interface CodeReviewRun {
   caseId: string;
   caseStatus: CodeReviewCaseStatus;
   round: number;
+  /** Number of rounds in this case that produced a saved report. */
+  caseReportedRounds?: number;
+  /** True when the case has reached the automatic CLI re-review limit. */
+  autoRoundLimitReached?: boolean;
   requestId: string;
   projectId: string;
   phase: CodeReviewPhase;

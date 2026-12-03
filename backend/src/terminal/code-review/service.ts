@@ -1,7 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { chmod, realpath } from "node:fs/promises";
 import path from "node:path";
-import type { CodeReviewDetail, CodeReviewPage, CodeReviewRun, CreateCodeReviewRequest } from "@runweave/shared/terminal/code-review";
+import {
+  CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS,
+  CODE_REVIEW_AUTO_MAX_TOTAL_ATTEMPTS,
+  type CodeReviewDetail,
+  type CodeReviewPage,
+  type CodeReviewRun,
+  type CreateCodeReviewRequest,
+} from "@runweave/shared/terminal/code-review";
 import type { AgentProfilesService } from "../../agent-profiles/service";
 import type { TerminalSessionManager } from "../manager/manager";
 import type { TerminalSessionCreationOptions } from "../application/create-session";
@@ -14,6 +21,7 @@ import { bindReviewReply, deliverCodeReview, isBlockingReviewFinding, readSource
 import { prepareReviewerLaunch } from "./hooks";
 import { readReviewRequirements } from "./requirements";
 import { resolveReviewerSelection } from "./selection";
+import { summarizeCaseReviewBudget, syncCaseReviewBudgetFields } from "./limits";
 
 const active = (run: CodeReviewRun) => ["preparing", "starting", "reviewing"].includes(run.phase);
 /** One Backend owner, serial ticks and request mutations. UI has no scheduling role. */
@@ -82,6 +90,7 @@ export class CodeReviewService {
             record.run.error = { code: error instanceof CodeReviewError ? error.code : "review_unavailable",
               message: error instanceof CodeReviewError ? error.message : "Review 自动推进失败，请查看评审终端" };
             if (record.source.replyTarget) record.run.delivery = "pending";
+            syncCaseReviewBudgetFields(this.store.records.values(), record.run.caseId);
             await this.touch(record);
           }
         }
@@ -173,6 +182,23 @@ export class CodeReviewService {
       }
       if ((continuing || previous?.source.replyTarget) && ["pending", "writing"].includes(previous.run.delivery))
         throw new CodeReviewError(409, "delivery_pending", "本轮结果尚在回传，请等待回传结束后复审");
+      if (continuing && reply && previous) {
+        const budget = summarizeCaseReviewBudget(this.store.records.values(), previous.run.caseId);
+        if (budget.reportedLimitReached) {
+          throw new CodeReviewError(
+            409,
+            "review_round_limit_reached",
+            `当前审查事项已完成 ${budget.reportedRounds} 轮有效 Review，达到自动闭环上限（${CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS} 轮）。请停止自动复审并直接向用户汇报；如需继续可由用户在桌面或手机端手动重新发起，或关闭当前事项后重新开始。`,
+          );
+        }
+        if (budget.attemptLimitReached) {
+          throw new CodeReviewError(
+            409,
+            "review_round_limit_reached",
+            `当前审查事项已累计尝试 ${budget.totalAttempts} 次 Review（含未产出报告的失败或超时轮次），达到自动闭环尝试上限（${CODE_REVIEW_AUTO_MAX_TOTAL_ATTEMPTS} 次）。请停止自动重试并向用户汇报当前阻塞原因。`,
+          );
+        }
+      }
       if (this.tasks.hasActiveDeliverToSourceChildTasks(terminalId)) {
         throw new CodeReviewError(
           409,
@@ -214,6 +240,7 @@ export class CodeReviewService {
           deliveryError: null, summary: null, findingCount: null } };
       if (reply) this.replies.set(record, reply);
       this.store.records.set(id, record);
+      syncCaseReviewBudgetFields(this.store.records.values(), record.run.caseId);
       await this.touch(record); // durable creation intent precedes snapshot or terminal creation
       this.wake();
       return structuredClone(record.run);
@@ -384,11 +411,12 @@ export class CodeReviewService {
           !bootstrap.messages.some((message) => message.role === "assistant" && message.phase === "final" && message.text.trim())) return;
       if (record.recovered || task.control !== "supervisor") throw new CodeReviewError(409, "human_control", "Reviewer 已由人工接管，不自动派发");
       const snapshot = await this.store.snapshot(id);
+      const budget = summarizeCaseReviewBudget(this.store.records.values(), run.caseId);
       record.reviewerThreadId = task.threadId;
       record.reportSource = "file";
       run.phase = "reviewing"; record.startedAt = Date.now(); await this.touch(record);
       await this.tasks.send(task.taskId, { expectedRevision: task.revision, dispatchId: record.dispatchId, delivery: "when_idle",
-        text: buildCodeReviewPrompt({ reviewId: id, round: run.round, snapshot, inputPath: path.join(this.store.input(id), "snapshot.json"), outputPath: this.store.output(id), requirements: await this.store.requirements(id) }) });
+        text: buildCodeReviewPrompt({ reviewId: id, round: run.round, previousReportedRounds: budget.reportedRounds, maxAutoRounds: CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS, snapshot, inputPath: path.join(this.store.input(id), "snapshot.json"), outputPath: this.store.output(id), requirements: await this.store.requirements(id) }) });
       return;
     }
     if (run.phase !== "reviewing" || observation.availability !== "available") return;
@@ -431,6 +459,7 @@ export class CodeReviewService {
     for (const item of this.store.records.values()) {
       if (item.run.caseId === run.caseId) item.run.caseStatus = !hasBlockingFindings && !unverified ? "passed" : "open";
     }
+    syncCaseReviewBudgetFields(this.store.records.values(), run.caseId);
     record.delivery.reportHash = reviewDigest(report);
     await this.touch(record);
     // Deliver on a following serial tick, after the result has been persisted.

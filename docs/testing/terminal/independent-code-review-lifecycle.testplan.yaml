@@ -71,3 +71,13 @@ cases:
       - 分别处理纯文本及文本与二进制混合改动，确认可进入正常启动流程；再对纯文本快照执行同一持久化边界中断与恢复，确认创建及启动请求发生时 input 已为 0500、两个输入文件仍为 0400，快照和需求内容未变，没有误判为全部不可审。
       - 以同一非特权用户尝试通过 rename 替换已封存目录内的输入文件，确认被权限拒绝且原内容不变；再恢复一份在中断后已完成目录封存的有效快照，确认重复封存不影响正常推进。
       - 保留每组账本、快照、目录权限、进程退出信号和任务边界计数，关闭本例进程；注明这是服务恢复门禁验证，不代替真实 Reviewer、模型或 UI 端到端验收。
+  - id: ICL-008
+    name: 自动闭环三轮有效报告上限与手动重审边界
+    required: true
+    description: 同一未关闭事项通过 CLI 自动闭环（带 replyTo）最多允许 3 轮有效报告（不含无报告超时/失败轮次，但累计尝试上限 5 次）；达上限后第 3 轮回传改写为停止并汇报用户，继续自动发起返回 409 review_round_limit_reached，而桌面或手机手动发起（不带 replyTo）与关闭旧事项后新开事项均不受该上限拦截。
+    preconditions:
+      - 使用当前源码的 CodeReviewService、CodeReviewStore 与隔离 Git 项目，可控制各轮产出含 P1 的归档报告或无报告阻塞结果，并可捕获回传给来源会话的文本。
+    steps:
+      - 构造同一 open 事项下第 1 轮因启动超时阻塞无报告、随后 3 轮均产出含 P1 报告的记录，确认第 3 轮有效报告回传文本明确指示已达自动 Review 上限并停止自动复审，且 run.caseReportedRounds 为 3、run.autoRoundLimitReached 为 true。
+      - 以带 replyTo 的新 requestId 调用 CodeReviewService.create 发起下一轮自动复审，确认拒绝并返回 409 review_round_limit_reached；以同一事项下未带 replyTo 的手动请求调用 create，确认允许创建新轮次。
+      - 在另一独立 open 事项中构造连续 5 次无报告阻塞记录，再以带 replyTo 的请求发起第 6 次，确认触发 5 次总尝试兜底上限并返回 409 review_round_limit_reached；关闭事项后再以带 replyTo 发起新请求，确认开启新 caseId 的第 1 轮。

@@ -1,5 +1,11 @@
 import path from "node:path";
-import type { CodeReviewFinding, CodeReviewReport, CreateCodeReviewRequest } from "@runweave/shared/terminal/code-review";
+import {
+  CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS,
+  CODE_REVIEW_AUTO_MAX_TOTAL_ATTEMPTS,
+  type CodeReviewFinding,
+  type CodeReviewReport,
+  type CreateCodeReviewRequest,
+} from "@runweave/shared/terminal/code-review";
 import type { TerminalSessionManager } from "../manager/manager";
 import type { TerminalSessionCreationOptions } from "../application/create-session";
 import { TerminalInputBusyError } from "../runtime/input-admission";
@@ -10,6 +16,7 @@ import {
   writeToSourceConversation,
   type BoundSourceReply,
 } from "../source-reply/index";
+import { summarizeCaseReviewBudget } from "./limits";
 import { CodeReviewError, type CodeReviewStore, type ReviewRecord, type SourceBinding } from "./store";
 
 export { readSourceBinding };
@@ -79,7 +86,11 @@ export async function deliverCodeReview(store: CodeReviewStore, record: ReviewRe
     run.delivery = "writing";
     await store.save();
     try {
-      const header = `[runweave-code-review-feedback:${run.reviewId}]\nReview 反馈 · ${run.reviewId} · 第${run.round}轮${run.stale ? "（代码或需求已变化，仅对应原冻结输入）" : ""}`;
+      const budget = summarizeCaseReviewBudget(store.records.values(), run.caseId);
+      const roundBudgetTag = report
+        ? `（有效审查 ${budget.reportedRounds}/${CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS}）`
+        : `（累计尝试 ${budget.totalAttempts}/${CODE_REVIEW_AUTO_MAX_TOTAL_ATTEMPTS}）`;
+      const header = `[runweave-code-review-feedback:${run.reviewId}]\nReview 反馈 · ${run.reviewId} · 第${run.round}轮${roundBudgetTag}${run.stale ? "（代码或需求已变化，仅对应原冻结输入）" : ""}`;
       const reportPath = path.join(store.saved(run.reviewId), "report.json");
       const entry = report ? `完整报告与证据引用：${JSON.stringify(reportPath)}` : `运行记录：rw terminal review show ${run.reviewId} --json`;
       let text: string;
@@ -87,7 +98,10 @@ export async function deliverCodeReview(store: CodeReviewStore, record: ReviewRe
         const advisoryNote = advisoryFindings.length
           ? `（另有 ${advisoryFindings.length} 项 P2/P3 非阻断建议保留在完整报告中，不阻断，无需自动修复或复审。）`
           : "";
-        const footer = `${entry}${advisoryNote ? `\n${advisoryNote}` : ""}\n请按当前任务已有授权核对、修复并验证上述 P0/P1 阻断 Bug，不要仅确认收到，也无需再次索取修复授权；P2/P3 建议无需自动修复或触发复审。用户最新的只读、等待确认、停止或人工接管限制优先。`;
+        const actionGuidance = budget.autoLimitReached
+          ? `本审查事项已达自动 Review 上限（有效审查 ${budget.reportedRounds}/${CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS} 轮，累计尝试 ${budget.totalAttempts}/${CODE_REVIEW_AUTO_MAX_TOTAL_ATTEMPTS} 次），Backend 将拒绝继续自动复审。请勿再次调用 rw terminal review start，也不要在未获用户确认的情况下继续循环改动；请直接向用户简要汇总已完成的修复、验证结果及上述未决 P0/P1 问题，由用户决定是否继续修改或在桌面/手机端手动重新发起 Review。`
+          : `请按当前任务已有授权核对、修复并验证上述 P0/P1 阻断 Bug，不要仅确认收到，也无需再次索取修复授权；P2/P3 建议无需自动修复或触发复审。本事项剩余自动复审机会：${Math.max(0, CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS - budget.reportedRounds)} 次（自动闭环最多 ${CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS} 轮有效审查）。用户最新的只读、等待确认、停止或人工接管限制优先。`;
+        const footer = `${entry}${advisoryNote ? `\n${advisoryNote}` : ""}\n${actionGuidance}`;
         text = [header, ...blockingFindings.map(formatReviewFinding), footer].join("\n\n");
         if (Buffer.byteLength(text) > 48_000) text = `${header}\n已复现 P0/P1 阻断 Bug ${blockingFindings.length} 项，问题内容超过输入预算，请读取完整报告中的 findings 及其证据。\n${footer}`;
       } else if (advisoryFindings.length) {
@@ -100,7 +114,10 @@ export async function deliverCodeReview(store: CodeReviewStore, record: ReviewRe
       } else {
         const outcome = run.phase === "completed" ? `本轮审查通过，未发现已复现 Bug。${run.scope === "code" ? "本轮范围仅限代码。" : ""}`
           : `${run.phase === "cancelled" ? "审查已中断" : report ? "验收阻塞" : "审查运行失败"}。${run.error?.message ?? "请查看本轮记录。"}`;
-        text = `${header}\n${outcome}\n${entry}\n请向用户简要报告本轮结果。`;
+        const retryLimitNote = !report && budget.attemptLimitReached
+          ? `\n本审查事项已达自动尝试上限（${budget.totalAttempts}/${CODE_REVIEW_AUTO_MAX_TOTAL_ATTEMPTS} 次），请勿继续自动调用 rw terminal review start。`
+          : "";
+        text = `${header}\n${outcome}\n${entry}${retryLimitNote}\n请向用户简要报告本轮结果。`;
       }
       const result = await writeToSourceConversation({
         manager,
