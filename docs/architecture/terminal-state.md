@@ -129,10 +129,15 @@ Backend 通过唯一状态协调器 [TerminalStateCoordinator](../../backend/src
 `scripts/architecture/import-graph.mjs` 禁止 `bootstrap/` 与 `terminal/state/` 以外模块直接导入。
 
 Backend 与 Web 共用纯投影合同 [@runweave/shared/terminal/state-projection](../../packages/shared/src/terminal/runtime/state-projection.ts)，
-在可改变投影的 5 类 WS 事件（`terminal_state_changed`、`terminal_panel_created`、`terminal_panel_updated`、
-`terminal_panel_deleted`、`terminal_session_metadata_changed`）及会话退出事件中携带带单调递增 `revision` 的可选
+在可改变投影的 6 类 WS 事件（`terminal_state_changed`、`terminal_panel_created`、`terminal_panel_updated`、
+`terminal_panel_deleted`、`terminal_panel_focused`、`terminal_session_metadata_changed`）及会话退出事件中携带带单调递增 `revision` 的可选
 `sessionProjection`。Web 与原生 iOS（[TerminalStateProjection.swift](../../packages/app-ios/Sources/RunweaveIOS/Contracts/TerminalStateProjection.swift)）
 仅当 `incoming.revision > currentProjectionRevision` 时原子替换状态投影，丢弃断线 catchup 或乱序旧投影，并在对接旧 Backend 时保留 session 级兼容回退。
+
+CI（`.github/workflows/ci.yml`）与本地质量门禁（`scripts/quality/gate.mjs`）接入 Layer 2 回放门禁
+`pnpm terminal:verify-state -- --require-zero-expected-fail`（macOS 下联动 `pnpm terminal:verify-state:ios`），
+并自动校验 `AGENT_PROVIDER_MANIFEST_LIST` 中全部已注册 CLI 均具备 `running`/`idle`/`guardOrExit` 语料覆盖；
+按需回放与隔离 Dev Session 活体评测统一通过 `rw eval run --suite terminal-state --mode replay|quick|full` 执行并落盘。
 
 Terminal 列表、状态 API、App Home 与 Attention 的 working 判断共用
 [有效状态投影](../../backend/src/terminal/application/terminal-state-projection.ts)：已退出会话恒为 `shell_idle`；

@@ -49,5 +49,8 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - name: Terminal state replay gate
+        run: pnpm terminal:verify-state -- --require-zero-expected-fail
+
       - name: Build website preview
         run: pnpm --filter @runweave/website build

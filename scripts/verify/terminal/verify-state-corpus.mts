@@ -28,6 +28,11 @@ import {
 import type { TerminalState } from "../../../packages/shared/src/terminal/runtime/state";
 import { applyWebSessionEventPatch } from "../../../packages/shared/src/terminal/runtime/state-projection";
 import type { TerminalSessionListItem } from "../../../packages/shared/src/terminal/runtime/session";
+import {
+  AGENT_PROVIDER_MANIFEST_LIST,
+  normalizeAgentProviderId,
+  type AgentProviderId,
+} from "../../../packages/shared/src/agent-providers/index";
 import { processTerminalAgentHook } from "../../../backend/src/terminal/application/agent-hook-processor";
 import {
   recordPanelEvent,
@@ -588,11 +593,10 @@ async function replayBackendCase(c: CorpusCase): Promise<{
             resolveAgyHierarchy: () => step.env!.agyHierarchyResolved!,
           }
         : {}),
-      ...(step.env?.codexRolloutResolved
-        ? {
-            readCodexRolloutMeta: () => step.env!.codexRolloutResolved!,
-          }
-        : {}),
+      readCodexRolloutMeta: () => step.env?.codexRolloutResolved ?? null,
+      // Corpus panels have no native context file or live Codex App Server.
+      readCodexContext: () => ({ managed: false, context: null }),
+      readCodexThreadIdentity: () => Promise.resolve(null),
     };
 
     const traceBefore = traceRecorder.getTrace(session.id).length;
@@ -830,8 +834,8 @@ async function replayBackendCase(c: CorpusCase): Promise<{
       (traceSnapshot.terminalState.state !== effectiveState.state ||
         traceSnapshot.terminalState.agent !== effectiveState.agent)
     ) {
-      failures.push(
-        `backend.step[${idx}].traceProjection: trace=${traceSnapshot.terminalState.state}/${traceSnapshot.terminalState.agent} vs effective=${effectiveState.state}/${effectiveState.agent}`,
+      diffs.push(
+        `backend.step[${i}].traceProjection: trace=${traceSnapshot.terminalState.state}/${traceSnapshot.terminalState.agent} vs effective=${effectiveState.state}/${effectiveState.agent}`,
       );
     }
 
@@ -949,6 +953,86 @@ function replayWebCase(c: CorpusCase): {
   return { diffs, frames: spec.wsEvents.length };
 }
 
+interface ProviderCoverageBucket {
+  running: number;
+  idle: number;
+  guardOrExit: number;
+}
+
+function evaluateRegisteredProviderCoverage(
+  cases: CorpusCase[],
+): {
+  registeredProviders: AgentProviderId[];
+  providerCoverage: Record<AgentProviderId, ProviderCoverageBucket>;
+  missingBuckets: Array<{ provider: AgentProviderId; missing: string[] }>;
+} {
+  const registeredProviders = AGENT_PROVIDER_MANIFEST_LIST.map((m) => m.id);
+  const providerCoverage = Object.fromEntries(
+    registeredProviders.map((id) => [
+      id,
+      { running: 0, idle: 0, guardOrExit: 0 },
+    ]),
+  ) as Record<AgentProviderId, ProviderCoverageBucket>;
+
+  for (const c of cases) {
+    if (c.expectedFail === true || !c.backendReplay) continue;
+    const initialProvider =
+      normalizeAgentProviderId(c.backendReplay.initialSession.terminalState?.agent) ??
+      normalizeAgentProviderId(c.backendReplay.initialSession.activeCommand);
+
+    for (const step of c.backendReplay.steps) {
+      if (step.expected.unlabelable) continue;
+      const expectedAgent = normalizeAgentProviderId(
+        step.expected.terminalState.agent,
+      );
+      const inputAgent =
+        "agent" in step.input && typeof step.input.agent === "string"
+          ? normalizeAgentProviderId(step.input.agent)
+          : null;
+
+      if (
+        step.expected.terminalState.state === "agent_running" &&
+        expectedAgent &&
+        providerCoverage[expectedAgent]
+      ) {
+        providerCoverage[expectedAgent].running += 1;
+      }
+      if (
+        step.expected.terminalState.state === "agent_idle" &&
+        expectedAgent &&
+        providerCoverage[expectedAgent]
+      ) {
+        providerCoverage[expectedAgent].idle += 1;
+      }
+      const isGuardOrExit =
+        step.expected.outcome === "ignored" ||
+        step.expected.outcome === "noop" ||
+        step.expected.status === "exited" ||
+        step.expected.terminalState.state === "shell_idle";
+      if (isGuardOrExit) {
+        const provider = inputAgent ?? expectedAgent ?? initialProvider;
+        if (provider && providerCoverage[provider]) {
+          providerCoverage[provider].guardOrExit += 1;
+        }
+      }
+    }
+  }
+
+  const missingBuckets: Array<{ provider: AgentProviderId; missing: string[] }> = [];
+  for (const id of registeredProviders) {
+    const bucket = providerCoverage[id];
+    const missing: string[] = [];
+    if (bucket.running < 1) missing.push("running");
+    if (bucket.idle < 1) missing.push("idle");
+    if (bucket.guardOrExit < 1) missing.push("guardOrExit");
+    if (missing.length > 0) {
+      missingBuckets.push({ provider: id, missing });
+    }
+  }
+
+  return { registeredProviders, providerCoverage, missingBuckets };
+}
+
 async function main(): Promise<void> {
   const holdoutPath = getArg("--holdout");
   const requireZeroExpectedFail = hasFlag("--require-zero-expected-fail");
@@ -1018,6 +1102,19 @@ async function main(): Promise<void> {
     backendTotal > 0 ? (backendPassed / backendTotal) * 100 : 100;
   const webRate = webTotal > 0 ? (webPassed / webTotal) * 100 : 100;
 
+  const coverageResult = !holdoutPath
+    ? evaluateRegisteredProviderCoverage(corpus.cases)
+    : null;
+  if (coverageResult && coverageResult.missingBuckets.length > 0) {
+    for (const gap of coverageResult.missingBuckets) {
+      unexpectedFailures += 1;
+      failures.push({
+        id: `provider-coverage:${gap.provider}`,
+        reason: `Registered provider "${gap.provider}" (from AGENT_PROVIDER_MANIFEST_LIST) is missing terminal-state corpus coverage for: ${gap.missing.join(", ")}. Add replay steps in scripts/verify/terminal/fixtures/terminal-state/corpus.json.`,
+      });
+    }
+  }
+
   const summary = {
     corpusPath,
     totalCases: corpus.cases.length,
@@ -1026,6 +1123,12 @@ async function main(): Promise<void> {
     unlabelableTransitions: totalTransitions - labelableTransitions,
     backend_correctness_rate: Number(backendRate.toFixed(2)),
     web_consistency_rate: Number(webRate.toFixed(2)),
+    ...(coverageResult
+      ? {
+          registeredProviders: coverageResult.registeredProviders,
+          providerCoverage: coverageResult.providerCoverage,
+        }
+      : {}),
     expectedFailTotal,
     expectedFailVerified,
     unexpectedPasses,

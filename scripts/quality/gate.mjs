@@ -3,6 +3,17 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import {
+  isArchitectureFile,
+  isContextBudgetFile,
+  isCriticalJourneyFile,
+  isDocumentationFile,
+  isE2eFile,
+  isQualityGateFile,
+  isStaticFile,
+  isTerminalStateFile,
+  isToolkitHookFile,
+} from "./gate-matchers.mjs";
 
 const ROOT = process.cwd();
 const ARTIFACT_DIR = path.join(ROOT, "artifacts");
@@ -53,6 +64,22 @@ const ALL_STEPS = [
     critical: true,
   },
   {
+    id: "terminal-state",
+    command: ["pnpm", "terminal:verify-state", "--", "--require-zero-expected-fail"],
+    layers: ["static"],
+    critical: true,
+  },
+  ...(process.platform === "darwin"
+    ? [
+        {
+          id: "terminal-state-ios",
+          command: ["pnpm", "terminal:verify-state:ios"],
+          layers: ["static"],
+          critical: true,
+        },
+      ]
+    : []),
+  {
     id: "e2e",
     command: ["pnpm", "test:e2e"],
     layers: ["e2e"],
@@ -97,103 +124,19 @@ function readGitPathList(args) {
     .filter(Boolean);
 }
 
-function isCriticalJourneyFile(filePath) {
-  return [
-    "backend/src/routes/test.ts",
-    "frontend/src/pages/home/",
-    "frontend/src/App.tsx",
-  ].some((prefix) => filePath.startsWith(prefix));
-}
-
-function isQualityGateFile(filePath) {
-  return filePath === "scripts/quality/gate.mjs";
-}
-
-function isContextBudgetFile(filePath) {
-  return (
-    filePath === "AGENTS.md" ||
-    filePath.endsWith("/AGENTS.md") ||
-    filePath.startsWith("plugins/toolkit/") ||
-    filePath.startsWith("packages/runweave-mcp/") ||
-    filePath.startsWith("scripts/quality/context-budget.") ||
-    filePath === "package.json"
-  );
-}
-
-function isToolkitHookFile(filePath) {
-  return (
-    filePath.startsWith("packages/agent-bridge/hooks/") ||
-    filePath.startsWith("plugins/toolkit/hooks/") ||
-    filePath.startsWith("electron/resources/hooks/") ||
-    filePath.startsWith("electron/src/hooks/") ||
-    filePath.startsWith("scripts/toolkit/verify/") ||
-    filePath.includes("agy-hook") ||
-    filePath.includes("agy-conversation-hierarchy") ||
-    filePath.includes("agent-hook-processor") ||
-    filePath === "backend/src/app-server/handlers/agent-hook.ts" ||
-    filePath === "packages/shared/src/terminal/agy-agent.ts"
-  );
-}
-
-function isDocumentationContentFile(filePath) {
-  return (
-    filePath === "AGENTS.md" ||
-    filePath === "README.md" ||
-    filePath === "README.zh-CN.md" ||
-    filePath.startsWith("docs/") ||
-    filePath.startsWith(".agents/rules/") ||
-    filePath.endsWith("/AGENTS.md")
-  );
-}
-
-function isDocumentationFile(filePath) {
-  return (
-    isDocumentationContentFile(filePath) ||
-    filePath === "package.json" ||
-    filePath === "scripts/quality/docs.mjs"
-  );
-}
-
-function isRootQualityInfraFile(filePath) {
-  return [
-    "eslint.config.mjs",
-    "package.json",
-    "pnpm-lock.yaml",
-    "pnpm-workspace.yaml",
-  ].includes(filePath);
-}
-
-function isArchitectureFile(filePath) {
-  if (isDocumentationContentFile(filePath)) {
-    return false;
+function insertStepAfter(selectedSteps, stepId, afterId, fallbackStart = false) {
+  const step = ALL_STEPS.find((candidate) => candidate.id === stepId);
+  if (!step || selectedSteps.some((existing) => existing.id === step.id)) {
+    return;
   }
-  return (
-    isRootQualityInfraFile(filePath) ||
-    filePath === ".husky/pre-push" ||
-    /^(?:app-server|backend|electron|frontend|packages|plugins|scripts)\//.test(
-      filePath,
-    )
-  );
-}
-
-function isStaticFile(filePath) {
-  if (isDocumentationContentFile(filePath)) {
-    return false;
+  const anchorIndex = selectedSteps.findIndex((existing) => existing.id === afterId);
+  if (anchorIndex >= 0) {
+    selectedSteps.splice(anchorIndex + 1, 0, step);
+  } else if (fallbackStart) {
+    selectedSteps.unshift(step);
+  } else {
+    selectedSteps.push(step);
   }
-  return (
-    isRootQualityInfraFile(filePath) ||
-    /^(?:app-server|backend|electron|frontend|packages)\//.test(filePath)
-  );
-}
-
-function isE2eFile(filePath) {
-  if (isDocumentationContentFile(filePath)) {
-    return false;
-  }
-  return (
-    isRootQualityInfraFile(filePath) ||
-    /^(?:backend|frontend|packages\/(?:common|shared))\//.test(filePath)
-  );
 }
 
 function expandStepsForLayers(layers) {
@@ -244,36 +187,36 @@ export function selectLayersForChangedFiles(changedFiles) {
 
 export function selectStepsForChangedFiles(changedFiles) {
   const selectedLayers = selectLayersForChangedFiles(changedFiles);
+  const touchesQualityGate = changedFiles.some(isQualityGateFile);
   const touchesContextBudget =
     changedFiles.length === 0 ||
     changedFiles.some(isContextBudgetFile) ||
-    changedFiles.some(isQualityGateFile);
+    touchesQualityGate;
   const touchesToolkitHooks =
     changedFiles.length === 0 ||
     changedFiles.some(isToolkitHookFile) ||
-    changedFiles.some(isQualityGateFile);
-  const contextBudgetStep = ALL_STEPS.find(
-    (step) => step.id === "context-budget",
-  );
-  const toolkitHooksStep = ALL_STEPS.find(
-    (step) => step.id === "toolkit-hooks",
-  );
+    touchesQualityGate;
+  const touchesTerminalState =
+    changedFiles.length === 0 ||
+    changedFiles.some(isTerminalStateFile) ||
+    touchesQualityGate;
+
+  const selectedSteps = expandStepsForLayers(selectedLayers);
+  if (touchesContextBudget) {
+    insertStepAfter(selectedSteps, "context-budget", "docs", true);
+  }
+  if (touchesToolkitHooks) {
+    insertStepAfter(selectedSteps, "toolkit-hooks", "lint");
+  }
+  if (touchesTerminalState) {
+    const anchor = selectedSteps.some((step) => step.id === "toolkit-hooks")
+      ? "toolkit-hooks"
+      : "lint";
+    insertStepAfter(selectedSteps, "terminal-state", anchor);
+    insertStepAfter(selectedSteps, "terminal-state-ios", "terminal-state");
+  }
 
   if (changedFiles.length === 0) {
-    const selectedSteps = expandStepsForLayers(selectedLayers);
-    if (
-      contextBudgetStep &&
-      !selectedSteps.some((step) => step.id === contextBudgetStep.id)
-    ) {
-      selectedSteps.splice(1, 0, contextBudgetStep);
-    }
-    if (
-      toolkitHooksStep &&
-      !selectedSteps.some((step) => step.id === toolkitHooksStep.id)
-    ) {
-      const lintIndex = selectedSteps.findIndex((step) => step.id === "lint");
-      selectedSteps.splice(lintIndex >= 0 ? lintIndex + 1 : selectedSteps.length, 0, toolkitHooksStep);
-    }
     return {
       selectedLayers,
       selectedSteps,
@@ -281,32 +224,6 @@ export function selectStepsForChangedFiles(changedFiles) {
         "No changed files detected; ran full docs, architecture, static, and E2E gates.",
       riskLevel: "full",
     };
-  }
-
-  const selectedSteps = expandStepsForLayers(selectedLayers);
-  if (
-    touchesContextBudget &&
-    contextBudgetStep &&
-    !selectedSteps.some((step) => step.id === contextBudgetStep.id)
-  ) {
-    const docsIndex = selectedSteps.findIndex((step) => step.id === "docs");
-    if (docsIndex >= 0) {
-      selectedSteps.splice(docsIndex + 1, 0, contextBudgetStep);
-    } else {
-      selectedSteps.unshift(contextBudgetStep);
-    }
-  }
-  if (
-    touchesToolkitHooks &&
-    toolkitHooksStep &&
-    !selectedSteps.some((step) => step.id === toolkitHooksStep.id)
-  ) {
-    const lintIndex = selectedSteps.findIndex((step) => step.id === "lint");
-    if (lintIndex >= 0) {
-      selectedSteps.splice(lintIndex + 1, 0, toolkitHooksStep);
-    } else {
-      selectedSteps.push(toolkitHooksStep);
-    }
   }
 
   if (selectedLayers.length === 0 && selectedSteps.length === 0) {

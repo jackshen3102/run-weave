@@ -4,6 +4,7 @@ import path from "node:path";
 import { configuration } from "@runweave/config-node";
 import { isCodexConversationContext, type CodexConversationContext } from "@runweave/shared/terminal/codex-context";
 import type { TerminalPanelRecord, TerminalSessionRecord } from "../manager/records";
+import type { TerminalStateObservationPort } from "../state/observation-port";
 import { isCodexConversationThread } from "./codex-thread-identity";
 
 export function codexContextPath(terminalSessionId: string, panelId: string): string {
@@ -45,9 +46,13 @@ export async function codexHookBelongsToPrimary(
   threadId: string | null | undefined,
   initialSessionStart = false,
   session?: Pick<TerminalSessionRecord, "tmuxSocketPath"> | null,
+  observations?: TerminalStateObservationPort,
 ): Promise<boolean> {
-  const { managed, context } = readCodexContext(panel);
-  if (!managed) return !threadId || await isCodexConversationThread(threadId, panel, session) !== false;
+  const { managed, context } = (observations?.readCodexContext ?? readCodexContext)(panel);
+  if (!managed) {
+    const readThreadIdentity = observations?.readCodexThreadIdentity ?? isCodexConversationThread;
+    return !threadId || await readThreadIdentity(threadId, panel, session) !== false;
+  }
   return Boolean(threadId && context && !context.closed &&
     (context.primaryThreadId === threadId || (initialSessionStart && context.primaryThreadId === null)));
 }

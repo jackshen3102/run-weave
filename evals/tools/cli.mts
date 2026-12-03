@@ -24,6 +24,7 @@ import type {
   SuiteExecutionContext,
 } from "../core/types.ts";
 import { runCurate } from "./curate.mts";
+import { runTerminalStateSuite } from "./terminal-state-runner.mts";
 
 function unwrapNs<T extends object>(mod: T): T {
   const rec = mod as Record<string, unknown>;
@@ -254,8 +255,11 @@ async function runSuiteTasksBounded(params: {
 async function handleRun(argv: string[]): Promise<number> {
   const { flags } = parseFlagMap(argv);
   const suiteArg = strFlag(flags, "suite") ?? "";
+  if (suiteArg === "terminal-state") {
+    return runTerminalStateSuite(flags);
+  }
   if (suiteArg !== "all" && !isEvalSuiteName(suiteArg)) {
-    throw new EvalValidationError(`--suite must be one of ${EVAL_SUITES.join(", ")}, or "all" (got "${suiteArg}")`);
+    throw new EvalValidationError(`--suite must be one of ${EVAL_SUITES.join(", ")}, terminal-state, or "all" (got "${suiteArg}")`);
   }
   const modeArg = (strFlag(flags, "mode") ?? "quick") as EvalRunMode;
   if (!["quick", "full", "replay", "ablation"].includes(modeArg)) {

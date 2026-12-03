@@ -50,6 +50,7 @@
     "terminal:audit-state": "pnpm --filter @runweave/backend exec tsx ../scripts/verify/terminal/capture-state-badcase.mts --audit-live",
     "terminal:capture-state": "pnpm --filter @runweave/backend exec tsx ../scripts/verify/terminal/capture-state-badcase.mts",
     "terminal:verify-state": "pnpm --filter @runweave/backend exec tsx ../scripts/verify/terminal/verify-state-corpus.mts",
+    "terminal:verify-state:ios": "node ./scripts/verify/terminal/verify-state-ios.mjs",
     "terminal:eval-state-live": "pnpm --filter @runweave/backend exec tsx ../scripts/verify/terminal/eval-state-live.mts",
     "testplan:validate": "pnpm --dir backend exec tsx ../scripts/testing/validate-plan.ts",
     "testplan:verify": "pnpm --dir backend exec tsx ../scripts/testing/verify-format.ts",

@@ -1724,6 +1724,53 @@
               "displayStatusLabel": "Agent Idle",
               "outcome": "applied"
             }
+          },
+          {
+            "input": {
+              "kind": "lifecycle_control",
+              "action": "session_exit",
+              "panelId": null
+            },
+            "env": {
+              "nowMs": 1764700005000
+            },
+            "expected": {
+              "status": "exited",
+              "terminalState": {
+                "state": "shell_idle",
+                "agent": null
+              },
+              "programStatus": null,
+              "displayStatus": "exited",
+              "displayStatusLabel": "Exited"
+            }
+          },
+          {
+            "input": {
+              "kind": "agent_hook",
+              "agent": "traex",
+              "hookEvent": "Stop",
+              "panelId": "pan-1",
+              "tmuxPaneId": "%1",
+              "operationId": null,
+              "commandName": "traex",
+              "threadIdHash": "666666666666",
+              "threadId": "traex-1"
+            },
+            "env": {
+              "nowMs": 1764700006000
+            },
+            "expected": {
+              "status": "exited",
+              "terminalState": {
+                "state": "shell_idle",
+                "agent": null
+              },
+              "programStatus": null,
+              "displayStatus": "exited",
+              "displayStatusLabel": "Exited",
+              "outcome": "ignored"
+            }
           }
         ]
       },
@@ -1812,6 +1859,34 @@
                 "displayStatusLabel": "Agent Idle"
               }
             }
+          },
+          {
+            "id": "ev-C1-06-traex-single-panel-lifecycle-3",
+            "kind": "terminal_state_changed",
+            "terminalSessionId": "s-c1-06",
+            "projectId": "p-1",
+            "createdAt": "2025-12-02T18:26:45.000Z",
+            "payload": {
+              "previous": {
+                "state": "agent_idle",
+                "agent": "traex"
+              },
+              "next": {
+                "state": "shell_idle",
+                "agent": null
+              },
+              "reason": "exit",
+              "sessionProjection": {
+                "revision": 4,
+                "status": "exited",
+                "terminalState": {
+                  "state": "shell_idle",
+                  "agent": null
+                },
+                "displayStatus": "exited",
+                "displayStatusLabel": "Exited"
+              }
+            }
           }
         ],
         "expectedFrames": [
@@ -1840,6 +1915,16 @@
             },
             "displayStatus": "agent-idle",
             "displayStatusLabel": "Agent Idle"
+          },
+          {
+            "status": "exited",
+            "terminalState": {
+              "state": "shell_idle",
+              "agent": null
+            },
+            "programStatus": null,
+            "displayStatus": "exited",
+            "displayStatusLabel": "Exited"
           }
         ]
       }
