@@ -61,7 +61,8 @@
       "src/config.py",
       "src/core/pipeline.py",
       "frontend/src/components/terminal/preview/search/quick-search.tsx",
-      "scripts/ios-simulators/pool.py"
+      "scripts/ios-simulators/pool.py",
+      "scripts/ios-simulators/pool.previous.json"
     ],
     "homeFiles": [
       "Code/managed-agents/kernel/README.md",
@@ -3295,6 +3296,307 @@
       "resolve": {
         "candidates": ["notes.md"],
         "matchKind": "direct"
+      }
+    },
+    {
+      "id": "holdout-distill-chinese-period-softwrap-path",
+      "phase": 2,
+      "category": "B2b",
+      "source": "codex",
+      "cols": 50,
+      "screenLines": [
+        "     入口为 backend/src/terminal/headless.ts。docs",
+        "/cli/terminal-cli.md:110"
+      ],
+      "wrappedRows": [1],
+      "tap": {
+        "row": 0,
+        "col": 46
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "docs/cli/terminal-cli.md:110",
+        "path": "docs/cli/terminal-cli.md",
+        "line": 110,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["docs/cli/terminal-cli.md"],
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "holdout-distill-table-right-col-bare-with-period",
+      "phase": 2,
+      "category": "B3",
+      "source": "agy",
+      "cols": 48,
+      "screenLines": [
+        "                       │ 给 python3 -B",
+        "                       │ pool.py。",
+        "   scripts/ios-simulat │ 设备池核心：登记、"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 25
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "pool.py",
+        "path": "pool.py"
+      },
+      "resolve": {
+        "candidates": ["scripts/ios-simulators/pool.py"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      }
+    },
+    {
+      "id": "holdout-distill-table-left-col-wrap-with-line",
+      "phase": 2,
+      "category": "B3",
+      "source": "agy",
+      "cols": 48,
+      "screenLines": [
+        "   文件                │ 作用",
+        "  ─────────────────────┼─────────────────────",
+        "   scripts/ios-simulat │ Node",
+        "   ors/cli.mjs:6       │ 入口，原样把参数转"
+      ],
+      "tap": {
+        "row": 2,
+        "col": 5
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "scripts/ios-simulators/cli.mjs:6",
+        "path": "scripts/ios-simulators/cli.mjs",
+        "line": 6,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["scripts/ios-simulators/cli.mjs"],
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "holdout-distill-codex-ran-multi-file-args",
+      "phase": 1,
+      "category": "B8a",
+      "source": "codex",
+      "cols": 50,
+      "screenLines": ["• Ran cat AGENTS.md backend/AGENTS.md"],
+      "tap": {
+        "row": 0,
+        "col": 22
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "backend/AGENTS.md",
+        "path": "backend/AGENTS.md"
+      },
+      "resolve": {
+        "candidates": ["backend/AGENTS.md"],
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "holdout-distill-codex-box-multi-file-pipe",
+      "phase": 2,
+      "category": "B3",
+      "source": "codex",
+      "cols": 50,
+      "screenLines": [
+        "  │ asar' docs/README.md",
+        "  │ backend/AGENTS.md package.json | head",
+        "  │ … +1 line"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 6
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "backend/AGENTS.md",
+        "path": "backend/AGENTS.md"
+      },
+      "resolve": {
+        "candidates": ["backend/AGENTS.md"],
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "holdout-distill-agy-explored-multi-bare-list",
+      "phase": 1,
+      "category": "B1",
+      "source": "agy",
+      "cols": 55,
+      "screenLines": ["● Explored 3 files (README.md, AGENTS.md, cli.mjs)"],
+      "tap": {
+        "row": 0,
+        "col": 33
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "AGENTS.md",
+        "path": "AGENTS.md"
+      },
+      "resolve": {
+        "candidates": ["AGENTS.md", "backend/AGENTS.md"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      }
+    },
+    {
+      "id": "holdout-distill-tree-slash-separated-files",
+      "phase": 1,
+      "category": "B2a",
+      "source": "agy",
+      "cols": 90,
+      "screenLines": ["    ├── README.md / notes.md   # 总说明与笔记"],
+      "tap": {
+        "row": 0,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "README.md",
+        "path": "README.md"
+      },
+      "resolve": {
+        "candidates": [
+          "README.md",
+          "docs/README.md",
+          "generated-release-notes-for-mobile/README.md"
+        ],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      }
+    },
+    {
+      "id": "holdout-distill-dangling-range-nested-bullet",
+      "phase": 2,
+      "category": "B4",
+      "source": "agy",
+      "cols": 55,
+      "screenLines": [
+        "      • backend/src/scheduled-tasks/continuation.ts:29-",
+        "      56：先拿数据目录锁，再调用"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 12
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "backend/src/scheduled-tasks/continuation.ts:29",
+        "path": "backend/src/scheduled-tasks/continuation.ts",
+        "line": 29,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["backend/src/scheduled-tasks/continuation.ts"],
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "holdout-distill-chinese-semicolon-after-line",
+      "phase": 1,
+      "category": "B2a",
+      "source": "agy",
+      "cols": 48,
+      "screenLines": ["      scripts/ios-simulators/pool.py:526；其"],
+      "tap": {
+        "row": 0,
+        "col": 12
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "scripts/ios-simulators/pool.py:526",
+        "path": "scripts/ios-simulators/pool.py",
+        "line": 526,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["scripts/ios-simulators/pool.py"],
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "holdout-distill-home-3row-hard-wrap",
+      "phase": 2,
+      "category": "B5b",
+      "source": "agy",
+      "cols": 22,
+      "screenLines": [
+        "  •",
+        "  ~/.runweave/tasks/up",
+        "  date-RpITay/result.j",
+        "  son"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 6
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "~/.runweave/tasks/update-RpITay/result.json",
+        "path": "~/.runweave/tasks/update-RpITay/result.json"
+      },
+      "resolve": {
+        "candidates": ["~/.runweave/tasks/update-RpITay/result.json"],
+        "base": "filesystem",
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "holdout-distill-multi-dot-split",
+      "phase": 2,
+      "category": "B7",
+      "source": "agy",
+      "cols": 40,
+      "screenLines": [
+        "      • 旧登记备份成 pool.previous.",
+        "      json，再写新的 pool.json。"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 18
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "pool.previous.json",
+        "path": "pool.previous.json"
+      },
+      "resolve": {
+        "candidates": ["scripts/ios-simulators/pool.previous.json"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      }
+    },
+    {
+      "id": "holdout-distill-codex-external-bare-skill",
+      "phase": 1,
+      "category": "B1",
+      "source": "codex",
+      "cols": 50,
+      "screenLines": ["  └ Read SKILL.md (toolkit:demo-skill)"],
+      "tap": {
+        "row": 0,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "SKILL.md",
+        "path": "SKILL.md"
+      },
+      "resolve": {
+        "candidates": [
+          "docs/skills/SKILL.md",
+          "plugins/toolkit/skills/review/SKILL.md"
+        ],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
       }
     }
   ]
