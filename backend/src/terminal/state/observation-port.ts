@@ -1,3 +1,6 @@
+import type { CodexConversationContext } from "@runweave/shared/terminal/codex-context";
+import type { TerminalPanelRecord, TerminalSessionRecord } from "../manager/records";
+
 export interface AgyHierarchyObservation {
   isSubagent: boolean;
   parentConversationId: string | null;
@@ -13,8 +16,8 @@ export interface CodexRolloutMetaObservation {
 
 /**
  * Read-only port for environment observations (clock, AGY hierarchy DB/FS,
- * Codex rollout session_meta). Production code defaults to real system reads;
- * Layer 2 offline corpus replay injects the exact facts captured in trace.env.
+ * Codex rollout and conversation identity). Production defaults to real reads;
+ * Offline replay supplies observations from the corpus environment.
  */
 export interface TerminalStateObservationPort {
   nowMs?: () => number;
@@ -25,4 +28,13 @@ export interface TerminalStateObservationPort {
   readCodexRolloutMeta?: (
     threadId: string,
   ) => CodexRolloutMetaObservation | null;
+  readCodexContext?: (panel: Pick<TerminalPanelRecord, "id" | "terminalSessionId">) => {
+    managed: boolean;
+    context: CodexConversationContext | null;
+  };
+  readCodexThreadIdentity?: (
+    threadId: string,
+    panel?: Pick<TerminalPanelRecord, "tmuxPaneId"> | null,
+    session?: Pick<TerminalSessionRecord, "tmuxSocketPath"> | null,
+  ) => Promise<boolean | null>;
 }

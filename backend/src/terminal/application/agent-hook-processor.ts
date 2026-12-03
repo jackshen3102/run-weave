@@ -165,7 +165,7 @@ async function processTerminalAgentHookCore(
     }
   }
   if (panel && input.agent === "codex" &&
-      !(await codexHookBelongsToPrimary(panel, input.threadId, input.hookEvent === "SessionStart", session))) {
+      !(await codexHookBelongsToPrimary(panel, input.threadId, input.hookEvent === "SessionStart", session, options.observationPort))) {
     return {
       status: "ignored", terminalSessionId: session.id, agent: input.agent,
       hookEvent: input.hookEvent, activeCommand: panel.activeCommand,

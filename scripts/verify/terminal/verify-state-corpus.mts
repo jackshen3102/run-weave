@@ -593,11 +593,10 @@ async function replayBackendCase(c: CorpusCase): Promise<{
             resolveAgyHierarchy: () => step.env!.agyHierarchyResolved!,
           }
         : {}),
-      ...(step.env?.codexRolloutResolved
-        ? {
-            readCodexRolloutMeta: () => step.env!.codexRolloutResolved!,
-          }
-        : {}),
+      readCodexRolloutMeta: () => step.env?.codexRolloutResolved ?? null,
+      // Corpus panels have no native context file or live Codex App Server.
+      readCodexContext: () => ({ managed: false, context: null }),
+      readCodexThreadIdentity: () => Promise.resolve(null),
     };
 
     const traceBefore = traceRecorder.getTrace(session.id).length;
