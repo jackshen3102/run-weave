@@ -1,4 +1,4 @@
-import { getStringOption, requireStringOption, type ParsedArgs } from "../args.js";
+import { getBooleanOption, getStringOption, requireStringOption, type ParsedArgs } from "../args.js";
 import type { TerminalHttpClient } from "../client/terminal-http-client.js";
 import { CliError } from "../errors.js";
 import type { CodeReviewDetail } from "@runweave/shared/terminal/code-review";
@@ -10,7 +10,7 @@ export async function runTerminalReviewCommand(
   const [action, id, extra] = parsed.positionals;
   if (extra) throw new CliError("Unexpected argument; Review uses the source terminal's frozen requirements, not a positional prompt", 2);
   const allowedOptions = new Set(["json", "plain", "profile", "backend-port", "instance", "config-dir",
-    ...(action === "start" ? ["request-id", "panel-id", "agent-profile", "provider"] : action === "list" ? ["before"] : action === "wait" ? ["wait-ms"] : []),
+    ...(action === "start" ? ["request-id", "panel-id", "agent-profile", "provider", "heterogeneous", "no-heterogeneous"] : action === "list" ? ["before"] : action === "wait" ? ["wait-ms"] : []),
   ]);
   for (const option of Object.keys(parsed.options)) {
     if (!allowedOptions.has(option)) throw new CliError(`Unsupported option --${option} for terminal review ${action ?? ""}`, 2);
@@ -33,6 +33,15 @@ export async function runTerminalReviewCommand(
       }
       provider = rawProvider;
     }
+    const heterogeneousFlag = getBooleanOption(parsed.options, "heterogeneous");
+    const noHeterogeneousFlag = getBooleanOption(parsed.options, "no-heterogeneous");
+    if (heterogeneousFlag && noHeterogeneousFlag) {
+      throw new CliError("Cannot combine --heterogeneous and --no-heterogeneous", 2);
+    }
+    if (heterogeneousFlag && (profileId || provider)) {
+      throw new CliError("Cannot combine --heterogeneous with --agent-profile or --provider", 2);
+    }
+    const heterogeneous = heterogeneousFlag ? true : noHeterogeneousFlag ? false : undefined;
     const tmuxPaneId = currentTerminal ? env.TMUX_PANE?.trim() : undefined;
     const inheritedPanel = currentTerminal ? env.RUNWEAVE_TERMINAL_PANEL_ID?.trim() : undefined;
     return client.createCodeReview(terminalId, {
@@ -40,6 +49,7 @@ export async function runTerminalReviewCommand(
       replyTo: panelId ? { panelId } : tmuxPaneId ? { tmuxPaneId } : inheritedPanel ? { panelId: inheritedPanel } : {},
       ...(profileId ? { profileId } : {}),
       ...(provider ? { provider } : {}),
+      ...(heterogeneous !== undefined ? { heterogeneous } : {}),
     });
   }
   if ((action === "show" || action === "wait") && id) {
@@ -71,5 +81,5 @@ export async function runTerminalReviewCommand(
     // Never invent a run when even the first response missed the deadline.
     return { ...(latest ?? { run: null, snapshot: null, report: null }), reviewId: id, waitTimedOut: true };
   }
-  throw new CliError("Usage: rw terminal review <start [terminalSessionId] --request-id ID [--panel-id ID] [--agent-profile ID] [--provider codex|agy]|list [terminalSessionId] [--before ID]|show <reviewId>|wait <reviewId> [--wait-ms 30000]>", 2);
+  throw new CliError("Usage: rw terminal review <start [terminalSessionId] --request-id ID [--panel-id ID] [--agent-profile ID] [--provider codex|agy] [--heterogeneous|--no-heterogeneous]|list [terminalSessionId] [--before ID]|show <reviewId>|wait <reviewId> [--wait-ms 30000]>", 2);
 }

@@ -32,4 +32,5 @@ export interface ResolvedAgentProfile extends ConfiguredAgentProfile {
 export interface AgentProfilesResponse {
   profiles: ResolvedAgentProfile[];
   defaultCodeReviewProfileId: string | null;
+  codeReviewHeterogeneous?: boolean;
 }

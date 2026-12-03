@@ -1285,6 +1285,20 @@ Pi Coding Agent 可执行文件；仅限程序名或绝对路径，不接受命�
 | 约束              | 按字段类型校验             |
 | 显式迁移来源      | new-field:no-legacy-source |
 
+### agents.defaults.codeReviewHeterogeneous
+
+未显式指定预设/Provider 且未配置 codeReviewProfileId 时，独立代码 Review 是否按来源终端当前运行 Agent 自动异构互审（Codex ↔ AGY）
+
+| 属性              | 合同                        |
+| ----------------- | --------------------------- |
+| 类型              | boolean；允许 null 恢复默认 |
+| 默认              | false                       |
+| 所属模块          | backend/agent-profiles      |
+| 生效              | 所属消费者重载              |
+| 敏感 / 远端可修改 | 否 / 是                     |
+| 约束              | 按字段类型校验              |
+| 显式迁移来源      | new-field:no-legacy-source  |
+
 ## 伴随窗口
 
 配置域：`agents.companion`。

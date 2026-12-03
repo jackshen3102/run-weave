@@ -111,7 +111,7 @@ AGY 双态凭据错位（`Antigravity CLI #1336`）：
 
 探测响应（`GET /api/agent-model-catalogs`、`GET /api/agy/quota`）返回当前 `authMode` 与生效分支 `effectiveAuthSource`，不读取、复制或持久化任何原生凭据内容。
 
-`agents.profiles` 在实例 `settings.yaml` 中声明人机共用的轻量命名预设（最多 24 条），每条包含唯一 `id`（`^[a-z0-9][a-z0-9_-]{0,39}$`）、`label`、`provider`（`codex` 或 `agy`）及可选 `model`、`reasoningEffort`、`notes`（不超过 280 字符的适用场景说明）。`agents.defaults.codeReviewProfileId` 可指向其中一条已声明预设作为独立代码 Review 的默认选项；断链引用会被 `rw config validate` 静态拦截（`CONFIG_AGENT_PROFILE_NOT_FOUND`）。
+`agents.profiles` 在实例 `settings.yaml` 中声明人机共用的轻量命名预设（最多 24 条），每条包含唯一 `id`（`^[a-z0-9][a-z0-9_-]{0,39}$`）、`label`、`provider`（`codex` 或 `agy`）及可选 `model`、`reasoningEffort`、`notes`（不超过 280 字符的适用场景说明）。`agents.defaults.codeReviewProfileId` 可指向其中一条已声明预设作为独立代码 Review 的默认选项；断链引用会被 `rw config validate` 静态拦截（`CONFIG_AGENT_PROFILE_NOT_FOUND`）。`agents.defaults.codeReviewHeterogeneous`（默认 `false`，支持热重载）在未显式指定预设/Provider 且未配置 `codeReviewProfileId` 时，启用按来源终端实时运行 Agent 的自动异构互审（Codex ↔ AGY，均使用裸目标 Provider）。
 
 ```bash
 rw agent-profile list --instance stable --profile local --json

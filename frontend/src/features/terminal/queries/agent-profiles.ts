@@ -9,6 +9,7 @@ import { terminalQueryKeys } from "./keys";
 const EMPTY_PROFILES: AgentProfilesResponse = {
   profiles: [],
   defaultCodeReviewProfileId: null,
+  codeReviewHeterogeneous: false,
 };
 
 export function useAgentProfiles() {

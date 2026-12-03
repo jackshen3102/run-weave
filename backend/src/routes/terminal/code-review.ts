@@ -7,6 +7,7 @@ const createSchema = z.object({ requestId: z.string().min(1).max(100), panelId: 
   replyTo: z.object({ panelId: z.string().min(1).max(100).optional(), tmuxPaneId: z.string().regex(/^%\d+$/).max(32).optional() }).strict().optional(),
   profileId: z.string().trim().min(1).max(80).optional(),
   provider: z.enum(["codex", "agy"]).optional(),
+  heterogeneous: z.boolean().optional(),
 }).strict();
 export function registerTerminalCodeReviewRoutes(router: Router, service?: CodeReviewService) {
   const error = (res: Response, caught: unknown) => {
@@ -17,6 +18,10 @@ export function registerTerminalCodeReviewRoutes(router: Router, service?: CodeR
   router.post("/session/:id/code-reviews", async (req, res) => {
     const parsed = createSchema.safeParse(req.body);
     if (!parsed.success) { res.status(400).json({ code: "invalid_request", message: "Review 请求无效" }); return; }
+    if (parsed.data.heterogeneous === true && (parsed.data.profileId || parsed.data.provider)) {
+      res.status(400).json({ code: "invalid_request", message: "heterogeneous=true 不能与 profileId 或 provider 同时指定" });
+      return;
+    }
     try { res.status(202).json(await ready().create(req.params.id, parsed.data)); } catch (caught) { error(res, caught); }
   });
   router.get("/session/:id/code-reviews", (req, res) => {

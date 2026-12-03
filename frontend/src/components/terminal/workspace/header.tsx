@@ -209,6 +209,7 @@ export function TerminalWorkspaceHeader({
   const agentProfilesQuery = useAgentProfiles();
   const agentProfiles = agentProfilesQuery.data?.profiles ?? [];
   const defaultCodeReviewProfileId = agentProfilesQuery.data?.defaultCodeReviewProfileId ?? null;
+  const codeReviewHeterogeneous = Boolean(agentProfilesQuery.data?.codeReviewHeterogeneous);
   const [reviewDialogOpen, setReviewDialogOpen] = useState(false);
   const codeReviewAction = useCodeReviewActionState(activeSessionId);
   const codeReviews = useCodeReviews(activeSessionId);
@@ -216,11 +217,7 @@ export function TerminalWorkspaceHeader({
   const reviewAgain = latestReview?.caseStatus === "open" && Boolean(latestReview.reportId);
   const reviewBusy = !!latestReview && (["preparing", "starting", "reviewing"].includes(latestReview.phase) || ["pending", "writing"].includes(latestReview.delivery));
   const handleSelectCodeReview = useMemoizedFn(() => {
-    if (agentProfiles.length > 0) {
-      setReviewDialogOpen(true);
-      return;
-    }
-    void startCodeReview();
+    setReviewDialogOpen(true);
   });
   const canStartCodeReview = Boolean(
     !loading && activeSession && !codeReviewAction?.pending && !reviewBusy,
@@ -582,17 +579,17 @@ export function TerminalWorkspaceHeader({
           </DropdownMenu>
         ) : null}
       </div>
-      {agentProfiles.length > 0 ? (
-        <CodeReviewLaunchDialog
-          open={reviewDialogOpen}
-          onOpenChange={setReviewDialogOpen}
-          profiles={agentProfiles}
-          defaultProfileId={defaultCodeReviewProfileId}
-          reviewAgain={reviewAgain}
-          pending={Boolean(codeReviewAction?.pending)}
-          onConfirm={startCodeReview}
-        />
-      ) : null}
+      <CodeReviewLaunchDialog
+        open={reviewDialogOpen}
+        onOpenChange={setReviewDialogOpen}
+        profiles={agentProfiles}
+        defaultProfileId={defaultCodeReviewProfileId}
+        codeReviewHeterogeneous={codeReviewHeterogeneous}
+        latestReview={latestReview}
+        reviewAgain={reviewAgain}
+        pending={Boolean(codeReviewAction?.pending)}
+        onConfirm={startCodeReview}
+      />
     </div>
   );
 }

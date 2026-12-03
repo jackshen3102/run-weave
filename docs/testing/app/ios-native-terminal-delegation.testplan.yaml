@@ -1,0 +1,103 @@
+version: 1
+name: 原生 iOS 同工作区子任务交互验收（Phase 2）
+description: >
+  原生 iOS App（packages/app-ios）同工作区子任务父子归组、回执状态条与手动 deliver-now、快捷派发 Sheet 及快照校验父终端关闭确认（Phase 2）的待实现验收合同，不表示能力已上线或已通过验收。
+  基于已合入主干的 Backend Phase 1a/1b 协议验证：纯原生构建安装与 WS terminal_task_changed 实时同步（含路由切换后不冻结）、
+  首页项目区父子默认折叠与角标展开以及关注区仅浮出需人工介入子终端、
+  终端详情页工具栏「子 N」列表 Sheet 切换与子终端 Banner 一键返父、
+  父终端顶部状态条展示 pending 自动送达与 manual_only 完整回执详情/deliver-now/delivery_unknown 二次确认/本地忽略、
+  移动端快捷派发子任务 Sheet 与子终端禁用保护，以及首页与详情页关闭父终端时 409 child_subtasks_changed 快照刷新、解绑保留与一并关闭全量清理。
+  每条用例使用自有隔离 Backend、临时 Git 仓库与共享池 iOS 模拟器（$toolkit:agent-device 真实原生操作）。
+
+cases:
+  - id: IOSTASK-001
+    name: 首页「项目」区默认折叠 deliverToSource 子终端且「关注」区仅浮出需人工介入或待送回执终端
+    required: true
+    description: >
+      验证首页 HomeView 正确解码 HomeTerminal.source、消费 WS terminal_task_changed 实时更新，并通过 AttentionRetentionStore.observeSubtaskAttentionIDs
+      把仅凭回执/人工介入需要关注的终端合入关注候选集合：项目区仅折叠 deliverToSource 子终端到父行角标（不折叠 code-review/context-handoff），点角标原地展开缩进子行；
+      关注区对普通运行中/空闲子终端保持折叠不刷屏，对“无关注槽、已读、空闲、未置顶、不在保留期内”但带 needsDecision 回执的子终端及带未忽略待送回执的父终端稳定浮出且不破坏已有行顺序。
+    preconditions:
+      - 共享池 iOS 模拟器已安装并登录隔离 Backend，临时项目下存在父终端 P1（无关注槽、已读、空闲、未置顶、不在 1 小时保留期内，且带一条未忽略的 manual_only 回执）、两个 deliverToSource 子终端 C1（普通空闲）与 C2（无关注槽、已读、空闲、未置顶、不在保留期内，仅带 needsDecision=true 回执），以及一个独立的 code-review（或 context-handoff）终端 R1。
+    steps:
+      - 在原生 iOS 首页查看项目分组，确认 C1、C2 默认折叠不在顶级列表占行，P1 右侧显示包含子任务数量的角标，而 R1 保持为独立顶级行；点按 P1 角标，确认原地展开显示缩进的 C1、C2 子行，再次点按收起。
+      - 查看首页顶部「关注」区，确认普通空闲的 C1 未独立占行刷屏，而原本无关注槽/已读/空闲/未置顶的 P1（凭待处理回执）与 C2（凭 needsDecision 回执）均合入 orderedIDs 并稳定浮出（C2 附带来自 P1 的来源副标题）；点击 C2 正常进入子终端详情页。
+
+  - id: IOSTASK-002
+    name: 终端详情页工具栏「子 N」列表 Sheet 切换子终端与子终端 Banner 一键返回父终端
+    required: true
+    description: >
+      验证在父终端 TerminalScreen 内可通过工具栏「子 N」角标打开子任务列表 Sheet 查看实时状态、托管/人工接管标记与闲置倒计时并一键跳转子终端，
+      进入子终端后顶部 TerminalSourceBanner 明确展示子任务角色并支持一键返回父终端，且打开/关闭 Sheet 通过 TerminalHostView.covered 保持终端 PTY 尺寸稳定。
+    preconditions:
+      - 隔离 Backend 下父终端 P1 挂有两个存活 deliverToSource 子终端 C1（supervisor）与 C2（已切为 human 接管），原生 iOS App 已打开 P1 详情页。
+    steps:
+      - 在 P1 详情页顶部工具栏确认出现「子 2」角标按钮，点击弹出子任务列表 Sheet；核对 C1、C2 的目标、provider、实时状态及人工接管标均准确显示。
+      - 在列表 Sheet 中点选 C2 跳转进入 C2 详情页；确认顶部 TerminalSourceBanner 显示「子任务（人工接管）· 返回父终端」及 P1 标题，点击 Banner 一键切回 P1，返回后键盘与终端视图布局正常。
+
+  - id: IOSTASK-003
+    name: 父终端忙碌时顶部状态条实时显示「待送入」，空闲后自动送达一次且真实路由替换不冻结同步
+    required: true
+    description: >
+      验证父终端处于 agent_running 时子任务完成，TerminalMonitoringStrips 中的状态条经 WS terminal_task_changed 实时显示「待送入」（无忽略按钮）；
+      父终端回到 agent_idle 后回执自动送达 1 次且状态条消失；且在同一连接实际替换 transport、观测到 AppSession.generation 递增后，不重进页面仍能实时收到其他客户端制造的任务变化。
+    preconditions:
+      - 隔离 Backend（配置至少两条可切换路由或支持触发 replaceRouteTransport）存在运行中的父终端 P1 与一个运行中的 deliverToSource 子终端（绑定后 P1 无新人工输入），原生 iOS App 已打开 P1 详情页。
+    steps:
+      - 保持 P1 处于 agent_running，等待子终端先完成回到 agent_idle；确认无需退出重进详情页，P1 顶部状态条实时出现并显示「待送入」（无忽略按钮）。
+      - 保持 P1 无新人工输入待其回到 agent_idle；确认后台自动将带 [runweave-task-result:*] 标记的回执精确送达 P1 一次，随后顶部「待送入」状态条自动消失。
+      - 对当前连接执行一次真实路由替换（replaceRouteTransport），通过诊断日志/连接状态确认同一连接实际替换了 transport 且 AppSession.generation 已递增；保持停留在 P1 详情页不退出重进，由 CLI 从另一端为 P1 制造一次新子任务创建与状态变更，确认手机端工具栏「子 N」角标与顶部状态条仍实时更新未冻结。
+
+  - id: IOSTASK-004
+    name: 顶部状态条查看 manual_only 完整回执、手动「立即送入」、delivery_unknown 二次确认与本地忽略
+    required: true
+    description: >
+      验证 manual_only 回执在手机端状态条支持查看完整持久化回执详情（含复制）、父终端忙时点击「立即送入」提示等待不丢状态、空闲后点击「立即送入」忽略旧 parent_had_input 送达；
+      delivery_unknown 触发原生 Alert 二次确认，点击「忽略」仅本地隐藏该条提醒不改后端状态。
+    preconditions:
+      - 隔离 Backend 存在父终端 P1 及三条带已落盘回执的 manual_only 派发：M1（parent_had_input）、M2（parent_had_input）、M3（delivery_unknown），原生 iOS App 已打开 P1。
+    steps:
+      - 在 P1 顶部状态条点击 M1 的「查看回执」，确认弹出回执详情 Sheet 完整展示 Git 快照、动作摘要、完整末轮回复与复制按钮；回到状态条，在 P1 忙碌时点「立即送入」确认提示父终端忙碌且 M1 保持 manual_only，待 P1 空闲后点「立即送入」确认送达并转为 delivered。
+      - 对 M2 点击「忽略」，确认状态条隐藏 M2 且杀进程重开 App 后仍保持隐藏，但打开工具栏「子 N」列表 Sheet 及查询后端任务接口仍可见 M2 回执记录。
+      - 对 M3（delivery_unknown）点击「立即送入」，确认先弹出防重复注入原生 Alert 二次确认；点击取消时不发写入，再次点击并在 Alert 中确认后携 confirmPotentialDuplicate=true 成功送达并收敛为 delivered。
+
+  - id: IOSTASK-005
+    name: 双面板 tmux 父终端快捷派发锁定 replyTo.panelId、唤起收起键盘保 PTY 尺寸且子终端禁用入口
+    required: true
+    description: >
+      验证用户在双运行面板 tmux 父终端右上角菜单打开「派发子任务…」表单 Sheet，唤起与收起系统软键盘期间因 TerminalHostView.covered 保护底层 PTY 行列数不发生变化；
+      提交时自动查询并锁定当前活动面板 replyTo.panelId（不报 409 source_panel_unavailable），回执准确送达发起面板，且切入受控子终端后该菜单项禁用。
+    preconditions:
+      - 隔离 Backend 与原生 iOS App 已就绪，临时项目内存在一个含两个运行中 tmux 面板的父终端 P1（当前激活面板运行着 Codex/AGY Agent），已配置至少一个 codex 或 agy 命名预设。
+    steps:
+      - 在打开派发表单前记录父终端 P1 底层 PTY 当前行列数（cols × rows）；打开右上角 TerminalActionsMenu 点击「派发子任务…」，点击表单文本框实际唤起软键盘输入目标与任务说明，再收起软键盘，核对父终端 PTY 行列数未发生变化。
+      - 选择目标预设（或裸 provider）提交；确认请求携带当前活动面板 replyTo.panelId（不报 409 source_panel_unavailable），提交成功后 Sheet 关闭仍停留在 P1 且父 PTY 行列数仍保持一致，工具栏「子 N」角标实时递增，待子任务完成后核对回执准确送达该发起面板。
+      - 通过「子 N」列表切换至新建的子终端，打开其右上角 TerminalActionsMenu；确认「派发子任务…」处于禁用状态并展示禁止在子终端内套娃的说明。
+
+  - id: IOSTASK-006
+    name: 首页与详情页关闭带存活子终端的父终端选「解绑保留」清 source 转独立行且停止闲置回收
+    required: true
+    description: >
+      验证从首页长按删除或详情页菜单删除带存活 deliverToSource 子终端的父终端时均弹出统一关闭确认 Sheet，
+      选择「解绑保留子终端（仅关父终端）」触发 POST /api/terminal/session/:id/close（childSubtasks=unbind）后，父终端关闭、子终端变为首页顶级独立行、详情页不再展示来源 Banner 且切为 human 不被闲置回收误删。
+    preconditions:
+      - 隔离 Backend 已配置短闲置回收阈值（如 1 分钟），父终端 P1 名下有一个存活的 deliverToSource 子终端 C1，原生 iOS App 已打开 P1。
+    steps:
+      - 在 P1 详情页打开右上角菜单点击「删除终端」，确认弹出统一关闭确认 Sheet（包含子终端清单与旁聊一并结束说明），选择「解绑保留子终端（仅关父终端）」。
+      - 确认 P1 详情页自动关闭退回首页且 P1 已删除，C1 立即成为项目下的顶级独立行；点进 C1 确认顶部不再显示 TerminalSourceBanner。
+      - 等待超过配置的闲置回收阈值并查询任务状态，确认 C1 任务 deliverToSource=false、control=human（parent_detached）且 C1 保持存活未被误删。
+
+  - id: IOSTASK-007
+    name: 父终端关闭统一走 POST /close 校验快照（含 0 变 1 拦截与 2 变 3+human 刷新）并全量清理本地缓存
+    required: true
+    description: >
+      验证无论本地看到 0 个还是多个子终端，确认关闭父终端均走 POST /api/terminal/session/:id/close 提交 expectedChildren 快照：
+      打开普通删除确认框时为 0 子终端、确认前被其他客户端新建第 1 个子终端时，409 child_subtasks_changed 拦截删除并自动拉起子终端关闭确认 Sheet；
+      在已展示 2 个子终端弹窗期间新增第 3 个并切 1 个为 human 时同样 409 刷新清单，二次确认「一并关闭」后全量删除并清理所有 closedSessionIds 本地草稿与缓存。
+    preconditions:
+      - 隔离 Backend 存在两个父终端 P0 与 P1：P0 当前无子终端；P1 初始有两个存活且为 supervisor 的 deliverToSource 子终端 C1、C2，且本地为 P1 与 C1 分别保留了未发送输入草稿；原生 iOS App 位于首页。
+    steps:
+      - 在首页长按无子终端的 P0 选「删除终端」打开轻量确认框（此时本地 expectedChildren 为空）；在点击确认前通过 CLI 向 P0 新建第 1 个 deliverToSource 子终端 C0，随后在确认框点击删除；确认提交 POST /api/terminal/session/<P0>/close（expectedChildren=[]）收到 409 child_subtasks_changed、P0 与 C0 均未被删除，且 App 自动弹出 TerminalSubtaskCloseSheet 展示 C0 清单供用户选择解绑或一并关闭（先取消退出）。
+      - 在首页长按 P1 选「删除终端」打开统一关闭确认 Sheet（显示 C1、C2 两个 supervisor 子终端）；在点击确认前通过 CLI 向 P1 新建第 3 个子终端 C3，并向 C2 敲入人工输入使其切为 control=human。
+      - 在旧快照弹窗点击「一并关闭」；确认后端返回 409 child_subtasks_changed，P1/C1/C2/C3 均未被删除，弹窗保持打开并原地刷新出 C1、C2、C3 及「含 1 个已被人工接管的子终端」警示。
+      - 核对刷新后的清单再次点击「一并关闭」确认；确认首页不再显示 P1、C1、C2、C3，且本地草稿与任务缓存已对全部已关闭会话清理完毕。

@@ -52,6 +52,15 @@ export function CodeReviewStatus({ sessionId }: { sessionId: string | null }) {
   const canClose = run && !ended && !["preparing", "starting", "reviewing"].includes(run.phase) && !["pending", "writing"].includes(run.delivery);
   return <div role="status" data-testid="code-review-status" className="flex shrink-0 items-center gap-2 border-b border-border bg-muted px-3 py-1 text-xs text-foreground">
     <span className="min-w-0 flex-1 truncate" title={label}>{label}{query.isError && run ? " · 状态更新失败" : ""}</span>
+    {run?.reviewerSelectionNote ? (
+      <span
+        data-testid="code-review-selection-note"
+        className="max-w-72 truncate text-amber-600 dark:text-amber-300"
+        title={run.reviewerSelectionNote}
+      >
+        {run.reviewerSelectionNote}
+      </span>
+    ) : null}
     {run?.deliveryError ? <span className="max-w-40 truncate text-muted-foreground" title={run.deliveryError}>{run.deliveryError}</span> : null}
     {run ? <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={openReport}>查看报告</Button> : null}
     {run?.reviewerTerminalId ? <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={openTerminal}>评审终端</Button> : null}

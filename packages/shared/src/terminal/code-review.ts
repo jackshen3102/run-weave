@@ -15,6 +15,8 @@ export type CodeReviewErrorCode =
   | "workspace_unavailable"
   | "review_source_unavailable"
   | "profile_not_found"
+  | "provider_unavailable"
+  | "heterogeneous_source_unsupported"
   | "review_in_progress"
   | "delivery_pending"
   | "no_changes"
@@ -40,6 +42,7 @@ export interface CreateCodeReviewRequest {
   replyTo?: { panelId?: string; tmuxPaneId?: string };
   profileId?: string;
   provider?: "codex" | "agy";
+  heterogeneous?: boolean;
 }
 export interface CodeReviewSnapshotSide extends TerminalPreviewContentSide {
   /** Null means unavailable, never an invented empty file. */
@@ -123,6 +126,7 @@ export interface CodeReviewRun {
   reviewerPanelId: string | null;
   reviewerProvider?: "codex" | "agy";
   reviewerProfileId?: string | null;
+  reviewerSelectionNote?: string | null;
   reportId: string | null;
   stale: boolean;
   delivery: CodeReviewDeliveryState;

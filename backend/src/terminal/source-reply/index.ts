@@ -21,7 +21,7 @@ export interface SourceBinding {
   terminalId: string;
   projectId: string;
   rootPath: string;
-  replyTarget?: { panelId: string | null; threadId: string };
+  replyTarget?: { panelId: string | null; threadId: string; provider?: string };
 }
 
 export interface SourceReplyLocator {
@@ -54,7 +54,7 @@ export class SourceReplyBindError extends Error {
 }
 
 export interface BoundSourceReply {
-  target: { panelId: string | null; threadId: string };
+  target: { panelId: string | null; threadId: string; provider: string };
   pane: TmuxPaneTarget | undefined;
   status: () => SourceReplyStatus;
   acquire: () => () => Promise<void>;
@@ -219,7 +219,7 @@ export function bindSourceReply(
         }
       }
     : undefined;
-  return { target: { panelId, threadId: target.threadId }, pane, status, acquire, onDelivered };
+  return { target: { panelId, threadId: target.threadId, provider: target.provider }, pane, status, acquire, onDelivered };
 }
 
 export async function writeToSourceConversation(input: {

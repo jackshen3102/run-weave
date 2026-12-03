@@ -12,7 +12,6 @@ import { DEFAULT_BACKEND_AGENT_PROVIDERS } from "../../agent-providers";
 import { resolveAgyExecutable } from "../../agent-providers/providers/agy/cli-runtime";
 import { resolveProviderBinary } from "../../evolution/providers/launch";
 import { resolveTerminalExecutable } from "../runtime/default-shell";
-import { resolveExecutableFromPath } from "../tmux/internals";
 import { CodeReviewError } from "./store";
 
 const hookList = z.object({ data: z.array(z.object({
@@ -25,6 +24,60 @@ export interface ReviewerLaunchSpec {
   command: string;
   args: string[];
   env?: NodeJS.ProcessEnv;
+}
+
+export interface ResolvedReviewerExecutable {
+  resolved: string | null;
+  binary: string;
+  env?: NodeJS.ProcessEnv;
+  agyGlobalCustomizationsDirectory?: string;
+}
+
+export async function resolveReviewerExecutable(
+  provider: AgentProfileProvider,
+): Promise<ResolvedReviewerExecutable> {
+  if (provider === "agy") {
+    let agyConfig: ReturnType<typeof resolveAgyConfiguration>;
+    let agyEnv: NodeJS.ProcessEnv;
+    try {
+      agyConfig = resolveAgyConfiguration(process.env);
+      agyEnv = buildAgyProcessEnvironment(process.env);
+    } catch {
+      return { resolved: null, binary: "agy" };
+    }
+    const raw =
+      process.platform === "win32"
+        ? resolveTerminalExecutable(agyConfig.binary)
+        : await resolveAgyExecutable(agyConfig.binary, agyEnv);
+    const valid =
+      raw &&
+      /[\\/]/.test(raw) &&
+      (process.platform !== "win32" || /\.exe$/i.test(raw))
+        ? raw
+        : null;
+    return {
+      resolved: valid,
+      binary: agyConfig.binary,
+      env: agyEnv,
+      agyGlobalCustomizationsDirectory: agyConfig.globalCustomizationsDirectory,
+    };
+  }
+  const binary = settingText("agents.codex.binary")?.trim() || "codex";
+  const candidate =
+    process.platform === "win32"
+      ? resolveProviderBinary("codex", binary, process.env)
+      : binary;
+  const raw = resolveTerminalExecutable(candidate, process.env);
+  const valid =
+    raw &&
+    /[\\/]/.test(raw) &&
+    (process.platform !== "win32" || /\.exe$/i.test(raw))
+      ? raw
+      : null;
+  return {
+    resolved: valid,
+    binary,
+  };
 }
 
 /** Metadata only: never starts a thread, reads history or persists hook trust. */
@@ -146,24 +199,16 @@ export async function prepareAgyControlledLaunch(input: {
   model?: string | null;
   reasoningEffort?: string | null;
 }): Promise<ReviewerLaunchSpec> {
-  const agyConfig = resolveAgyConfiguration(process.env);
-  const agyEnv = buildAgyProcessEnvironment(process.env);
-  const resolved =
-    process.platform === "win32"
-      ? resolveTerminalExecutable(agyConfig.binary)
-      : await resolveAgyExecutable(agyConfig.binary, agyEnv);
-  if (
-    !resolved ||
-    !/[\\/]/.test(resolved) ||
-    (process.platform === "win32" && !/\.exe$/i.test(resolved))
-  ) {
+  const { resolved, binary, env, agyGlobalCustomizationsDirectory } =
+    await resolveReviewerExecutable("agy");
+  if (!resolved || !agyGlobalCustomizationsDirectory) {
     throw new CodeReviewError(
       503,
       "reviewer_hooks_unavailable",
-      `无法解析 AGY 可执行文件（${agyConfig.binary}），请检查 agents.agy.binary 或 Backend 的 PATH`,
+      `无法解析 AGY 可执行文件（${binary}），请检查 agents.agy.binary 或 Backend 的 PATH`,
     );
   }
-  await assertManagedAgyHooksReady(agyConfig.globalCustomizationsDirectory);
+  await assertManagedAgyHooksReady(agyGlobalCustomizationsDirectory);
   const command = path.resolve(input.cwd, resolved);
   return {
     command,
@@ -171,7 +216,7 @@ export async function prepareAgyControlledLaunch(input: {
       "--dangerously-skip-permissions",
       ...buildProviderModelArgs("agy", input.model, input.reasoningEffort),
     ],
-    env: agyEnv,
+    env,
   };
 }
 
@@ -180,11 +225,8 @@ export async function prepareCodexReviewerLaunch(input: {
   model?: string | null;
   reasoningEffort?: string | null;
 }): Promise<ReviewerLaunchSpec> {
-  const binary = settingText("agents.codex.binary")?.trim() || "codex";
-  const resolved = process.platform === "win32"
-    ? resolveTerminalExecutable(resolveProviderBinary("codex", binary, process.env))
-    : resolveExecutableFromPath(binary, process.env);
-  if (!resolved || !/[\\/]/.test(resolved) || (process.platform === "win32" && !/\.exe$/i.test(resolved)))
+  const { resolved } = await resolveReviewerExecutable("codex");
+  if (!resolved)
     throw new CodeReviewError(503, "reviewer_hooks_unavailable", "无法解析 Reviewer 的 Codex 可执行文件，未启动交互进程");
   const command = path.resolve(input.cwd, resolved);
   const parsed = hookList.safeParse(await listReviewerHooks(input.cwd));

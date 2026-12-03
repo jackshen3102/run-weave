@@ -237,7 +237,9 @@ export class TerminalTaskService {
       if (sourceTerminalSessionId && this.isDeliverToSourceChildTerminal(sourceTerminalSessionId)) {
         throw new TerminalTaskError(403, "subtask_nested_forbidden", "同工作区自动回传子终端禁止再次创建二级子任务；请将结果回传父终端统一编排");
       }
-      const selection = await resolveTaskExecutionSelection(this.agentProfiles, { profileId: request.profileId, provider: request.provider, model: request.model, reasoningEffort: request.reasoningEffort });
+      const selection = sessionSource?.type === "terminal" && sessionSource.relation === "code-review"
+        ? { provider: request.provider ?? "codex", profileId: request.profileId?.trim() || null, model: request.model?.trim() || null, reasoningEffort: request.reasoningEffort?.trim() || null }
+        : await resolveTaskExecutionSelection(this.agentProfiles, { profileId: request.profileId, provider: request.provider, model: request.model, reasoningEffort: request.reasoningEffort });
       const existing = this.store.tasks.get(request.taskId);
       if (existing) {
         if (!matchesExistingTaskCreation(existing, normalized, selection)) conflict("task_conflict", "Task key already exists with different creation arguments");
@@ -322,7 +324,7 @@ export class TerminalTaskService {
       const { session, panel } = this.target(task);
       if (!panel || panel.terminalState?.state !== "shell_idle") conflict("agent_not_idle", "Task terminal is no longer an idle shell");
       const provider = this.taskProvider(task);
-      if (task.profileId || task.model || task.reasoningEffort) {
+      if (!internal && (task.profileId || task.model || task.reasoningEffort)) {
         await resolveTaskExecutionSelection(this.agentProfiles, { profileId: task.profileId ?? undefined, provider, model: task.model ?? undefined, reasoningEffort: task.reasoningEffort ?? undefined });
       }
       const launchSpec = internal ?? (!request.commandLine?.trim() ? await resolveControlledSubtaskLaunchSpec(task, provider) : undefined);
