@@ -314,6 +314,12 @@ OSC 7501 `blocked` 与 Trae 等待通知统一投影为
 - 侧栏可按项目或跨项目按状态查看，并支持多选。通过安全检查的批量清理在客户端保留 6 秒撤销窗口，撤销发生在服务端删除请求发出前。含风险项的批次进入确认对话框，实际 Worktree 删除仍由后端校验。[侧栏清理入口](../../frontend/src/components/terminal/workspace/use-sidebar-batch-cleanup.ts)
 - 顶栏按当前面板及线程读取 Codex 或 Agy 会话指标，包括可用的上下文用量、缓存命中率和轮次耗时。受管 Codex 面板优先使用当前显示的线程。前台运行时每 10 秒刷新，轮次结束或线程更新时补刷，打开指标弹层也可触发刷新。上下文接近上限时可从指标入口发起交接。[会话指标界面](../../frontend/src/components/terminal/conversation/session-metrics-pill.tsx)
 
+## 原生 iOS 会话指标
+
+终端状态条和会话阅读页展示当前会话可用的上下文用量、缓存命中率与轮次指标。
+终端详情可手动刷新，阅读页的统计随正文快照更新。上下文接近上限且当前用户能编辑该终端时，
+可从指标入口发起上下文交接。交接确认沿用当前会话及面板的来源校验。
+
 ## Web Floating Composer
 
 Web desktop terminal 的 floating composer 是 `TerminalState` 的消费方之一，但不是新的状态来源。它只在受支持 agent 命中、session 仍 running、搜索栏未打开、且终端处于 TUI/agent 场景时启用；Codex 与 Trae family 可以来自 `terminalState.agent`，Claude 首期只通过 `activeCommand` basename 命中。

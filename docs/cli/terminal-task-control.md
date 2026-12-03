@@ -159,7 +159,7 @@ rw terminal task send <taskId> --revision <rev> --dispatch-id <roundId> \
 
 ### 30 分钟静默自动回收与 `403` / `409` 安全门禁
 
-- **30 分钟静默自动回收（`terminal.task.idleRecycleMinutes`）**：默认 `30` 分钟（范围 `0..1440`，设为 `0` 禁用，支持热重载）。当 `task.deliverToSource === true`、`task.control === "supervisor"`、子终端处于非运行空闲态（`agent_idle`，或启动失败/进程退出回落的 `shell_idle`）且全部 `dispatches` 均已进入 `delivered | manual_only` 连续满配置时长后，Backend 自动调用 `deleteTerminalSession` 关闭子 `tmux` 终端释放内存与并发名额，同时完整保留 `TerminalTask` 账本与 `receiptPath` 文件。桌面端子终端沿用 `relation: "task"` 普通终端 Tab 且无回收前横幅提示：若用户仅点开 `supervisor` 子终端 Tab 查看但未敲键，静默满 30 分钟仍会被自动回收；在子终端敲任意键切为 `control = "human"` 或将 `terminal.task.idleRecycleMinutes` 设为 `0` 可阻止自动回收。
+- **30 分钟静默自动回收（`terminal.task.idleRecycleMinutes`）**：默认 `30` 分钟（范围 `0..1440`，设为 `0` 禁用，支持热重载）。当 `task.deliverToSource === true`、`task.control === "supervisor"`、子终端处于非运行空闲态（`agent_idle`，或启动失败/进程退出回落的 `shell_idle`）且全部 `dispatches` 均已进入 `delivered | manual_only` 连续满配置时长后，Backend 自动调用 `deleteTerminalSession` 关闭子 `tmux` 终端释放内存与并发名额，同时完整保留 `TerminalTask` 账本与 `receiptPath` 文件。桌面端仍在终端页签中打开子终端。若用户仅点开 `supervisor` 子终端 Tab 查看但未敲键，静默满 30 分钟仍会被自动回收；在子终端敲任意键切为 `control = "human"` 或将 `terminal.task.idleRecycleMinutes` 设为 `0` 可阻止自动回收。
 - **精确 `403` / `409` 门禁契约**：
   - `403 subtask_nested_forbidden`：发起方终端自身属于 `deliverToSource === true` 的受控子任务（创建时注入 `RUNWEAVE_SUBTASK_DEPTH=1`），禁止再次创建二级子任务。经便携上下文交接（`relation: "context-handoff"`）、会话分叉（`relation: "agent-fork"`）产生的主终端及普通终端完全放行。
   - `403 review_from_subtask_forbidden`：`deliverToSource === true` 子终端或 `relation: "code-review"` Reviewer 终端禁止调用 `rw terminal review start`；`context-handoff` 与 `agent-fork` 主终端完全放行。
@@ -168,6 +168,20 @@ rw terminal task send <taskId> --revision <rev> --dispatch-id <roundId> \
   - `409 terminal_unavailable`：子终端已被闲置自动回收或手动删除后再次对该 `taskId` 调用 `rw terminal task send`，不隐式重建终端；调用方按需创建新 `taskId` 并引用历史 `receiptPath` 继续。
 
 配套行为验收计划见 [同工作区子任务自动回传验收](../testing/terminal/terminal-delegation.testplan.yaml)。
+
+### 桌面与 Web 子任务操作
+
+从父终端菜单发起子任务，从父页签的角标查看子任务及其状态。待送回执和需要人工处理的回执显示在父终端，
+可打开回执详情或选择「立即送入」。手动送入仍要求父面板空闲，已送达的回执会被拒绝。
+如果上次结果不确定，Backend 返回 `409 duplicate_delivery_confirmation_required`，须明确确认后才能重试。
+
+关闭父终端时，可解绑并保留子终端，或一并关闭。客户端在 `POST /api/terminal/session/:id/close`
+提交用户确认时的 `expectedChildren`，包括任务 ID、终端 ID 和控制权。
+清单或控制权变化时，Backend 返回 `409 child_subtasks_changed` 和最新清单，要求重新确认。
+旧版 `DELETE /api/terminal/session/:id` 只删除请求指定的终端。
+
+桌面与 Web 的行为见[子任务交互验收](../testing/terminal/terminal-delegation-web.testplan.yaml)。
+[原生 iOS 子任务验收合同](../testing/app/ios-native-terminal-delegation.testplan.yaml)记录待实现的原生交互。
 
 ## 实现入口
 
@@ -205,9 +219,11 @@ CLI `terminal review` 是发起独立审查，和 `terminal task review` 给任�
 桌面 / Web 与原生 iOS 的终端「更多 → 代码 Review」直接请求 Backend 创建独立的可见
 Reviewer 终端，不需要来源 Agent 调用 CLI。它复用本页的任务执行能力，但**不调用
 `task review` 登记验收**；单轮执行结束表示独立报告已保存，事项是否结束另由审查结果或用户决定，不自动表示需求符合或可发布，需求与验证结果须逐项核对。
-Windows 在专用 PTY 中启动原生 Codex，其他平台通过 tmux 面板启动。Backend 等待
+Windows 在专用 PTY 中启动 Reviewer，其他平台通过 tmux 面板启动。Backend 等待
 原生会话完成初始化并进入空闲，确认仍可控制原终端和同一原生会话后，才发送冻结审查输入。
-Windows 启动要求能解析到 Codex 的 `.exe`，启动前先完成下文的 Hooks 检查。
+Codex Reviewer 在 Windows 要求能解析到 Codex 的 `.exe`，启动前先完成下文的 Hooks 检查。
+桌面与 Web 的异构选模、活跃轮次去重和 CLI 可用性检查见
+[跨 Provider Review 验收](../testing/terminal/code-review-heterogeneous.testplan.yaml)。
 
 [共享合同](../../packages/shared/src/terminal/code-review.ts)与
 [Backend owner](../../backend/src/terminal/code-review/service.ts)定义当前协议。
