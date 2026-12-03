@@ -105,13 +105,17 @@ export function buildPromptPasteSequence(
   submitKey: "Enter" | "Tab" | "M-m",
   attachClipboardImages = false,
 ): TmuxKeySequenceItem[] {
+  const chunks = splitPromptPaste(
+    buildPromptPasteInput(text, attachClipboardImages),
+  );
   return [
-    ...splitPromptPaste(buildPromptPasteInput(text, attachClipboardImages)).map(
-      (value) => ({
-        type: "literal" as const,
-        value,
-      }),
-    ),
+    ...chunks.map((value, index) => ({
+      type: "literal" as const,
+      value,
+      ...(index === chunks.length - 1
+        ? { delayAfterMs: CODEX_COMPOSER_SUBMIT_DELAY_MS }
+        : {}),
+    })),
     { type: "key", key: submitKey },
   ];
 }

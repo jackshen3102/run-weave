@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -254,6 +255,27 @@ def resolve_worker_skill_dir() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+def build_agy_trusted_start_command(
+    agent: str,
+    base_command: str,
+    target_cwd: str,
+    parent_cwd: str | None = None,
+) -> str:
+    if agent != "agy" or re.search(r"(?:^|\s)--settings(?:=|\s|$)", base_command):
+        return base_command
+    trusted: list[str] = []
+    for raw in (target_cwd, parent_cwd):
+        if not raw:
+            continue
+        for candidate in (os.path.realpath(raw), os.path.abspath(raw)):
+            if candidate and candidate not in trusted:
+                trusted.append(candidate)
+    if not trusted:
+        return base_command
+    settings_json = json.dumps({"trustedWorkspaces": trusted}, ensure_ascii=False)
+    return f"{base_command} --settings {shlex.quote(settings_json)}"
+
+
 def dispatch_single_record(
     *,
     rw_bin: str,
@@ -294,9 +316,16 @@ def dispatch_single_record(
         config_path=config_path, env_file_path=env_file_path,
         assigned_worktree=assigned_worktree,
     )
+    target_cwd = assigned_worktree["path"] if assigned_worktree else project["path"]
+    effective_start_command = build_agy_trusted_start_command(
+        agent=agent,
+        base_command=agent_start_command,
+        target_cwd=target_cwd,
+        parent_cwd=project["path"],
+    )
     send_cmd = [
         rw_bin, "terminal", "send", terminal_session_id,
-        "--agent", agent, "--agent-start-command", agent_start_command,
+        "--agent", agent, "--agent-start-command", effective_start_command,
         "--mode", "prompt_paste", "--stdin", "--json", *rw_flags,
     ]
     try:
