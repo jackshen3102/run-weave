@@ -7,6 +7,8 @@ import { CliError } from "../errors.js";
 
 export const EVAL_SUITES = ["task-supervision", "experience-memory", "runtime-status-triage"] as const;
 export type EvalSuiteName = (typeof EVAL_SUITES)[number];
+export const RUN_EVAL_SUITES = [...EVAL_SUITES, "terminal-state"] as const;
+export type RunEvalSuiteName = (typeof RUN_EVAL_SUITES)[number];
 export const EVAL_SPLITS = ["calibration", "regression", "capability"] as const;
 export type EvalSplit = (typeof EVAL_SPLITS)[number];
 export const EVAL_EXECUTION_KINDS = ["live_terminal", "live_service", "snapshot_replay"] as const;
@@ -73,6 +75,11 @@ export interface StoredEntry<T> {
 export function assertSuite(value: string): EvalSuiteName {
   if ((EVAL_SUITES as readonly string[]).includes(value)) return value as EvalSuiteName;
   throw new CliError(`Invalid --suite "${value}". Expected one of: ${EVAL_SUITES.join(", ")}`, 2);
+}
+
+export function assertRunSuite(value: string): RunEvalSuiteName {
+  if ((RUN_EVAL_SUITES as readonly string[]).includes(value)) return value as RunEvalSuiteName;
+  throw new CliError(`Invalid --suite "${value}". Expected one of: ${RUN_EVAL_SUITES.join(", ")}`, 2);
 }
 
 export function resolveEvalHome(env: NodeJS.ProcessEnv = process.env): string {
@@ -536,7 +543,7 @@ async function readJsonOptional(filePath: string): Promise<Record<string, unknow
   catch { return null; }
 }
 
-export async function listEvalRuns(evalHome: string, opts: { suite?: EvalSuiteName; limit?: number }): Promise<Array<Record<string, unknown>>> {
+export async function listEvalRuns(evalHome: string, opts: { suite?: RunEvalSuiteName; limit?: number }): Promise<Array<Record<string, unknown>>> {
   const dir = path.join(evalHome, "runs");
   let entries: string[];
   try { entries = (await readdir(dir)).sort().reverse(); }

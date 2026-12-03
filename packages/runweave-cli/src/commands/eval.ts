@@ -16,6 +16,7 @@ import {
 } from "./eval-capture.js";
 import {
   assertNoAntiLeakage,
+  assertRunSuite,
   assertSuite,
   createEvalStoreContext,
   deleteCase,
@@ -53,7 +54,7 @@ const EVAL_USAGE = [
   "Usage:",
   "  rw eval case <list|show|add|update|delete> --suite <task-supervision|experience-memory|runtime-status-triage> [options]",
   "  rw eval exemplar <list|show|add|update|delete> --suite <suite> [options]",
-  "  rw eval run --suite <suite|all> [--mode quick|full|replay|ablation] [--target stable|<url>] [--concurrency <N>] [--skip-judge] [options]",
+  "  rw eval run --suite <suite|terminal-state|all> [--mode quick|full|replay|ablation] [--target stable|<url>] [--concurrency <N>] [--skip-judge] [options]",
   "  rw eval runs <list|show> [runId] [options]",
   "  rw eval view [--run <runId>] [--port <N>] [--no-open]",
   "  rw eval curate --suite <suite> [--from-logs] [--since-days <N>] [--limit <N>] [--expand-variants <N>] [--json]",
@@ -379,7 +380,7 @@ async function runRunsCommand(args: string[], io: CliIo, ctx: EvalStoreContext):
     const limitRaw = getStringOption(options, "limit");
     const limit = limitRaw ? Number(limitRaw) : undefined;
     if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) throw new CliError("--limit must be a positive integer", 2);
-    const runs = await listEvalRuns(ctx.evalHome, { suite: suiteRaw ? assertSuite(suiteRaw) : undefined, limit });
+    const runs = await listEvalRuns(ctx.evalHome, { suite: suiteRaw ? assertRunSuite(suiteRaw) : undefined, limit });
     const plain = runs.length === 0 ? "No eval runs found." : runs.map((r) => `${String(r.runId)}\t${String(r.suite)}\t${String(r.mode)}\tpassed=${String(r.overallPassed)}\tveto=${String(r.vetoTriggered)}`).join("\n");
     writeOutput(io.stdout, mode, mode === "json" ? { count: runs.length, runs } : plain);
     return 0;

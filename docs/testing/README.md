@@ -43,11 +43,14 @@ Daily Record 的[浏览来源接入计划](./skills/daily-record-browser.testpla
 
 ## 终端状态防劣化与全真评测
 
-终端状态验收与防劣化回归以[终端状态防劣化与全真场景评测计划](./terminal/runtime/terminal-state-eval-and-parity.testplan.yaml)为统一合同，严格零单元测试，分为三层：
+终端状态验收与防劣化回归以[终端状态防劣化与全真场景评测计划](./terminal/runtime/terminal-state-eval-and-parity.testplan.yaml)为统一合同，严格零单元测试，分为三层并接入持续门禁与 `rw eval`：
 
 - **Layer 1 只读体检与脱敏冻结**：`pnpm terminal:audit-state -- --target <url> [--strict-structural] [--json]`（区分结构项 A1/A2/A3/A6/A7/A9 与时间启发式项 A4/A5/A8，远端跳过本机 tmux）与 `pnpm terminal:capture-state -- --capture <terminalSessionId> --out <path>`（`0600` 全白名单脱敏冻结 `inputs[]` + `env` + `wsEvents[]` + 外部真值）。
-- **Layer 2 录制/回放观测端口驱动的 TS 与 Swift 双真源回放**：`pnpm terminal:verify-state` 与 `packages/app-ios/scripts/verify-state-corpus.swift`（`swiftc -O -parse-as-library` 直编真实 iOS 契约与事件补丁源码，覆盖 C1–C9 固定语料及 `--holdout` 独立留出集）。
-- **Layer 3 隔离 Dev Session 全真活体多 Agent 评测与留出集**：`pnpm terminal:eval-state-live -- --target http://127.0.0.1:<dev-port> --mode quick|full`（拒绝 Stable 端口，`S1–S8` 含 `Pass^3`、`inconclusive` 与 4 条 Veto 红线）及 `scripts/verify/terminal/generate-state-holdout.mts`。
+- **Layer 2 录制/回放观测端口驱动的 TS 与 Swift 双真源回放（已接入 CI 与 `quality:gate`）**：
+  - `pnpm terminal:verify-state -- --require-zero-expected-fail`（已接入 `.github/workflows/ci.yml` 与 `scripts/quality/gate.mjs`，覆盖 C1–C9 固定语料及 `--holdout` 独立留出集，并在运行仓库语料时自动校验 `AGENT_PROVIDER_MANIFEST_LIST` 中每个已注册 CLI 的 `running`/`idle`/`guardOrExit` 覆盖）。
+  - `pnpm terminal:verify-state:ios`（封装 `packages/app-ios/scripts/verify-state-corpus.swift`，macOS 下以 `swiftc -O -parse-as-library` 直编真实 iOS 契约与事件补丁源码，非 macOS 自动跳过；已接入 macOS 下的 `scripts/quality/gate.mjs`）。
+- **Layer 3 隔离 Dev Session 全真活体多 Agent 评测与留出集（按需运行，不进 CI）**：`pnpm terminal:eval-state-live -- --target http://127.0.0.1:<dev-port> --mode quick|full`（拒绝 Stable 端口，`S1–S8` 含 `Pass^3`、`inconclusive` 与 4 条 Veto 红线）及 `scripts/verify/terminal/generate-state-holdout.mts`。
+- **统一 `rw eval` 入口**：`rw eval run --suite terminal-state [--mode replay|quick|full]`（默认 `replay` 跑 TS + macOS Swift 双真源回放；`quick`/`full` 要求显式隔离 Dev Session `--target`/`--instance` 并自动留痕到 `~/.runweave/evals/runs/`，可用 `rw eval runs list --suite terminal-state` 与 `rw eval runs show <runId>` 查看；`--suite all` 不包含该 suite）。
 
 ## OSC 7501 终端状态验收
 
