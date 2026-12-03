@@ -119,6 +119,7 @@ export function composeHandoffDeliveryMessage(options: {
         `- 仅当本次计划已全部实施并完成必要验证、且工作区存在实际代码改动时，按 \`$toolkit:review-agent\` 执行 \`"\${RUNWEAVE_CLI_BIN:-rw}" terminal review start --request-id <新UUID>${profileFlag} --json\` 发起一次独立代码 Review（不要自行代替审查，不要改用通用子 Agent 绕过）。`,
         "- 如果中途需要用户确认、缺少关键信息、遇到阻塞，或计划尚未全部完成而暂停向用户汇报，不要发起 Review；等用户确认并彻底完成全部计划后再发起。",
         "- 发起后确认返回 `reviewId` 且 `resultDelivery` 为 `source_conversation`，立即向用户简要汇报完成情况与 `reviewId` 并结束当前轮；切勿调用 `rw terminal review wait`、切勿轮询 `show` 或等待 Reviewer 完成，让独立 Reviewer 异步完成并自动回传结果。",
+        "- 同一审查事项的 CLI 自动复审最多 3 轮有效审查（总尝试兜底 5 次）；收到“已达自动 Review 上限”回传或 `review_round_limit_reached` 后立即停止自动复审并直接汇报用户。",
       ].join("\n"),
     );
   }

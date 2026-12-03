@@ -36,7 +36,12 @@ export function CodeReviewReportView() {
     {query.error ? <p role="alert">{codeReviewError(query.error)}</p> : null}
     {!value ? <p>{query.isFetching ? "读取报告…" : "从来源终端选择一份报告"}</p> : <>
       <p>{codeReviewStatus(value.run)}</p>
-      <p>第 {value.run.round ?? 1} 轮审查 · Reviewer：{value.run.reviewerProfileId ? `${value.run.reviewerProfileId} (${value.run.reviewerProvider ?? "codex"})` : (value.run.reviewerProvider ?? "codex")}</p>
+      <p>第 {value.run.round ?? 1} 轮审查{value.run.caseReportedRounds !== undefined ? `（本事项有效报告 ${value.run.caseReportedRounds} 轮）` : ""} · Reviewer：{value.run.reviewerProfileId ? `${value.run.reviewerProfileId} (${value.run.reviewerProvider ?? "codex"})` : (value.run.reviewerProvider ?? "codex")}</p>
+      {value.run.caseStatus === "open" && value.run.autoRoundLimitReached ? (
+        <p className="text-amber-600 dark:text-amber-300">
+          本事项已达自动复审上限（最多 3 轮有效审查 / 5 次自动尝试）；如需继续可手动重新发起 Review 或关闭当前事项。
+        </p>
+      ) : null}
       {value.run.deliveryError ? <p className="text-muted-foreground">{value.run.deliveryError}</p> : null}
       <p className="break-all text-xs text-muted-foreground">{value.run.createdAt} · {value.snapshot?.fingerprint}</p>
       {value.run.stale ? <p className="text-muted-foreground">审查期间代码或需求已变化，结论仅对应原冻结输入。</p> : null}

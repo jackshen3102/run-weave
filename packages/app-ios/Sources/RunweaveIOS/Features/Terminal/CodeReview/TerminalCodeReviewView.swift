@@ -79,7 +79,13 @@ struct TerminalCodeReviewView: View {
             Text(detail.run.createdAt).font(.caption).foregroundStyle(.secondary)
             if let round = detail.run.round {
               let reviewerText = detail.run.reviewerProfileId.map { "\($0) (\(detail.run.reviewerProvider ?? "codex"))" } ?? (detail.run.reviewerProvider ?? "codex")
-              Text("第 \(round) 轮审查 · Reviewer：\(reviewerText)").font(.caption).foregroundStyle(.secondary)
+              let reportedText = detail.run.caseReportedRounds.map { "（本事项有效报告 \($0) 轮）" } ?? ""
+              Text("第 \(round) 轮审查\(reportedText) · Reviewer：\(reviewerText)").font(.caption).foregroundStyle(.secondary)
+            }
+            if detail.run.caseStatus == "open", detail.run.autoRoundLimitReached == true {
+              Text("本事项已达自动复审上限（最多 3 轮有效审查 / 5 次自动尝试）；如需继续可手动重新发起 Review 或关闭当前事项。")
+                .font(.caption)
+                .foregroundColor(.orange)
             }
             if detail.run.stale { Text("审查期间代码或需求已变化，结论仅对应原冻结输入。").foregroundColor(.orange) }
             if let fingerprint = detail.snapshot?.fingerprint { Text(fingerprint).font(.caption.monospaced()).textSelection(.enabled) }
