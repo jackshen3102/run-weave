@@ -74,6 +74,35 @@ export interface TerminalTaskCommandContext {
   verifyCommands?: string[];
 }
 
+export function formatTerminalTaskHelp(action?: string): string {
+  const examples: Record<string, string> = {
+    list: "Usage: rw terminal task list [--source-terminal <sessionId>] [--deliver-to-source] [--json]",
+    create: [
+      "Usage: rw terminal task create <taskId> --goal <goal> [options]",
+      "Options: --deliver-to-source --dispatch-id <id> --prompt-file <path>|--text <str>|--stdin --verify <cmd> (repeatable)",
+      "         --provider <codex|agy> --agent-profile <id> --model <m> --effort <e> --source-terminal <id> --panel-id <id> --project-id <id> --cwd <dir> --json",
+    ].join("\n"),
+    send: [
+      "Usage: rw terminal task send <taskId> --revision <n> --dispatch-id <id> (--prompt-file <path>|--text <str>|--stdin) [options]",
+      "Options: --delivery <when_idle|queue> --verify <cmd> (repeatable) --panel-id <id> --json",
+    ].join("\n"),
+    observe: "Usage: rw terminal task observe <taskId> [--after-turn <turnId>] [--json]",
+    start: "Usage: rw terminal task start <taskId> --revision <n> [--wait-ms <ms>] [--agent-start-command <cmd>] [--json]",
+    wait: "Usage: rw terminal task wait <taskId> [--cursor <c>] [--wait-ms <ms>] [--after-turn <turnId>] [--json]",
+    control: "Usage: rw terminal task control <taskId> --revision <n> --to <supervisor|human> [--draft-cleared] [--json]",
+    review: "Usage: rw terminal task review <taskId> --revision <n> --dispatch-id <id> --review-id <id> --outcome <accepted|changes_requested|blocked> --summary <text> [--evidence-json <json>] [--json]",
+    interrupt: "Usage: rw terminal task interrupt <taskId> --revision <n> [--scope terminal] [--json]",
+  };
+  if (action && action in examples) return examples[action]!;
+  return [
+    "Usage: rw terminal task <list|create|start|observe|wait|send|control|review|interrupt> [taskId] [options]",
+    "Run `rw terminal task <subcommand> --help` for subcommand options.",
+    "Common subtask dispatch:",
+    "  rw terminal task create <taskId> --deliver-to-source --goal \"<goal>\" --provider codex --dispatch-id r1 --prompt-file /tmp/prompt.md [--verify \"<cmd>\"] --json",
+    "  rw terminal task list --source-terminal \"$RUNWEAVE_TERMINAL_SESSION_ID\" --deliver-to-source --json",
+  ].join("\n");
+}
+
 export async function runTerminalTaskCommand(
   client: TerminalHttpClient,
   parsed: ParsedArgs,

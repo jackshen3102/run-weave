@@ -157,15 +157,18 @@ export function TerminalSessionCloseDialog({
           }
           if (!hadChildren && isUnsupportedCloseRoute) {
             try {
-              const [liveTasks, latestSessions] = await Promise.all([
-                fetchTerminalSubtasks(queryClient, scope, apiBase, token),
-                queryClient.fetchQuery({
-                  queryKey: terminalQueryKeys.sessions(scope),
-                  queryFn: () => listTerminalSessions(apiBase, token),
-                  staleTime: 0,
-                  retry: false,
-                }),
-              ]);
+              const liveTasks = await fetchTerminalSubtasks(
+                queryClient,
+                scope,
+                apiBase,
+                token,
+              );
+              const latestSessions = await queryClient.fetchQuery({
+                queryKey: terminalQueryKeys.sessions(scope),
+                queryFn: () => listTerminalSessions(apiBase, token),
+                staleTime: 0,
+                retry: false,
+              });
               const liveChildren = selectLiveChildSubtaskSnapshots(
                 liveTasks,
                 latestSessions,

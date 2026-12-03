@@ -10,7 +10,10 @@ import { TerminalHttpClient } from "../client/terminal-http-client.js";
 import { CliError } from "../errors.js";
 import { normalizeTerminalProfileOption } from "./agent-profile.js";
 import { resolvePanelIdentifier, runTerminalPanelCommand } from "./terminal-panel.js";
-import { runTerminalTaskCommand } from "./terminal-task.js";
+import {
+  formatTerminalTaskHelp,
+  runTerminalTaskCommand,
+} from "./terminal-task.js";
 import { runTerminalReviewCommand } from "./terminal-review.js";
 import {
   buildOperationId,
@@ -46,11 +49,25 @@ export async function runTerminalCommand(
     env: NodeJS.ProcessEnv;
   },
 ): Promise<void> {
+  const TERMINAL_USAGE =
+    "Usage: rw terminal <create|list|show|rename|snapshot|handoff|send|wait-output|interrupt|state|history|delete|panel|task|review> [options]";
   if (!subcommand) {
-    throw new CliError(
-      "Usage: rw terminal <create|list|show|rename|snapshot|handoff|send|wait-output|interrupt|state|history|delete|panel|task|review>",
-      2,
-    );
+    throw new CliError(TERMINAL_USAGE, 2);
+  }
+  if (subcommand === "--help" || subcommand === "-h" || subcommand === "help") {
+    io.stdout.write(`${TERMINAL_USAGE}\n`);
+    return;
+  }
+  if (
+    subcommand === "task" &&
+    (args.includes("--help") || args.includes("-h") || args[0] === "help")
+  ) {
+    const targetAction =
+      args[0] === "help"
+        ? args[1]
+        : args.find((item) => !item.startsWith("-"));
+    io.stdout.write(`${formatTerminalTaskHelp(targetAction)}\n`);
+    return;
   }
 
   const createArgScan =
@@ -78,6 +95,7 @@ export async function runTerminalCommand(
       "no-unwrap",
       "explain",
       "clear",
+      "help",
     ]),
   );
   const mode = resolveOutputMode(parsed.options);
