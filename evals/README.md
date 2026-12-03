@@ -112,4 +112,4 @@ pnpm eval:calibrate-judge -- --suite task-supervision --judge-provider agy
 
 - `evals/core/`：统一类型、Manifest 与防泄漏校验、统计显著性、Few-Shot 异构 Judge、四维报告与全真执行底座（`live-harness.ts`）
 - `evals/tools/`：`cli.mts`（统一执行入口）与 `curate.mts`（只读采样与 Open/Axial Coding 扩题）
-- `evals/suites/`：三条首批赛道（`task-supervision`、`experience-memory`、`runtime-status-triage`）的脱敏种子场景、Few-Shot 判例库、Promptfoo 配置与执行器
+- `evals/suites/`：三条首批赛道（`task-supervision`、`experience-memory`、`runtime-status-triage`）的脱敏种子场景、Few-Shot 判例库与执行器（Promptfoo 仅用于 `import` / `view` 本地对比 UI）
