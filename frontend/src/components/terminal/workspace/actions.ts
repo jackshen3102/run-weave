@@ -168,10 +168,13 @@ export function useTerminalWorkspaceActions({
                 error.status === 501 ||
                 (error.status === 503 && error.code === "terminal_task_unavailable")
               ) {
-                const [liveTasks] = await Promise.all([
-                  fetchTerminalSubtasks(queryClient, scope, apiBase, token),
-                  loadSessions(),
-                ]);
+                const liveTasks = await fetchTerminalSubtasks(
+                  queryClient,
+                  scope,
+                  apiBase,
+                  token,
+                );
+                await loadSessions();
                 const latestSessions =
                   queryClient.getQueryData<TerminalSessionListItem[]>(
                     terminalQueryKeys.sessions(scope),

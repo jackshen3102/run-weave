@@ -1,11 +1,19 @@
 ---
 name: terminal-subtask
-description: 在 Runweave 托管终端同一 Worktree 非阻塞派发 codex/agy 子任务并接收自动回执、多轮追问与清理。
+description: 在 Runweave 托管终端同 Worktree 非阻塞派发 codex/agy 子任务、接收自动回执、三角色协同与清理。
 ---
 
 # 同工作区终端子任务派发（`rw terminal task --deliver-to-source`）
 
-当主 Agent 运行在 Runweave 托管终端（存在 `RUNWEAVE_TERMINAL_SESSION_ID`）且需要在**当前同一 Worktree** 内拉起独立 `codex` 或 `agy` 子终端并行处理大输出调查、跨 CLI 协作或边界清晰的子模块时使用本技能。独立代码审查仍走 [review-agent](../review-agent/SKILL.md)，不得用子任务代替独立 Review。
+当主 Agent 运行在 Runweave 托管终端（存在 `RUNWEAVE_TERMINAL_SESSION_ID`）且需要在**当前同一 Worktree** 内拉起独立 `codex` 或 `agy` 子终端并行处理大输出调查、跨 CLI 协作、三角色分工或边界清晰的子模块时使用本技能。独立代码审查仍走 [review-agent](../review-agent/SKILL.md)，不得用子任务代替最终独立代码 Review。
+
+## 三角色协同（主 Agent 协调 + Reviewer 审计划/代码 + Worker 开发）
+
+用户要求采用「主 Agent 协调、Worker 开发、Reviewer 审计划与代码」模式时，按三阶段事件驱动推进（每派发完立即结束当前轮，绝不轮询）：
+
+1. **阶段 1 · 方案计划与 Plan Review**：主 Agent 先落盘书面计划（如 `docs/plans/<date>-<topic>.md`），再派发一个**只读**子任务作为 Plan Reviewer（可指定异构 `--agent-profile` / `--model`，提示文件明确零文件修改）审查方案；收到自动回执后采纳修订定稿。
+2. **阶段 2 · Worker 开发与热复用**：主 Agent 按互不冲突的文件边界派发 Worker 子任务（带 `--verify "<自检命令>"`）开发实现；收到回执后复核验收。同一 Worker 需局部返工或追问时，优先通过 `rw terminal task send --revision ...` **复用原热终端**（避免新建子终端约 25–33s 的冷启动握手开销）。
+3. **阶段 3 · 独立 Code Review 闭环**：待所有子任务收口回到空闲并完成本地复核后，调用 `rw terminal review start --request-id <新UUID> --json` 发起独立代码 Review（遵循 [review-agent](../review-agent/SKILL.md)，拿到 `reviewId` 且 `resultDelivery=source_conversation` 后立即结束本轮等自动回传）；仅对回传的 P0/P1 修复（必要时复用 Worker `send`）并复审，无 P0/P1 即交付。
 
 ## 同工作区边界与文件切分
 

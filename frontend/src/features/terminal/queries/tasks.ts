@@ -67,17 +67,20 @@ export function selectLiveChildSubtaskSnapshots(
     sessions.map((item) => item.terminalSessionId),
   );
   return tasks
-    .filter(
-      (task) =>
-        task.deliverToSource === true &&
-        task.sourceTerminalSessionId === parentSessionId &&
-        Boolean(
-          task.terminalSessionId &&
-            (liveSessionIds.size > 0
-              ? liveSessionIds.has(task.terminalSessionId)
-              : task.terminalSessionAlive !== false),
-        ),
-    )
+    .filter((task) => {
+      if (
+        task.deliverToSource !== true ||
+        task.sourceTerminalSessionId !== parentSessionId ||
+        !task.terminalSessionId
+      ) {
+        return false;
+      }
+      if (task.terminalSessionAlive === true) return true;
+      if (task.terminalSessionAlive === false) return false;
+      return liveSessionIds.size > 0
+        ? liveSessionIds.has(task.terminalSessionId)
+        : true;
+    })
     .map((task) => ({
       taskId: task.taskId,
       terminalSessionId: task.terminalSessionId!,
