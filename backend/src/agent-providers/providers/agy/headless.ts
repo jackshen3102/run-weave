@@ -222,8 +222,9 @@ export const agyHeadlessFacet: HeadlessExecutionFacet = {
     const help = await ctx.probeRunner.run(spec.binary, ["--help"], spec.env, {
       timeoutMs: 10_000,
       maxOutputBytes: 256 * 1024,
+      captureStderr: true,
     });
-    const helpOutput = help.stdout;
+    const helpOutput = `${help.stdout}\n${help.stderr}`;
     if (
       help.reason ||
       !helpOutput.includes("--json-schema") ||

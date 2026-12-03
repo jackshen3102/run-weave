@@ -100,6 +100,7 @@ export const BASE_CLI_ENV_ALLOWLIST = [
 
 export interface CliProbeRunResult {
   stdout: string;
+  stderr: string;
   reason: AgentCapabilityReason | null;
   exitCode: number | null;
 }
@@ -126,6 +127,7 @@ export class CliProbeRunner {
     if (this.closed) {
       return Promise.resolve({
         stdout: "",
+        stderr: "",
         reason: "service_closed",
         exitCode: null,
       });
@@ -135,6 +137,7 @@ export class CliProbeRunner {
     let cancel = () => {};
     const result = new Promise<CliProbeRunResult>((resolve) => {
       let stdout = "";
+      let stderr = "";
       let bytes = 0;
       let failure: AgentCapabilityReason | null = null;
       let finished = false;
@@ -157,6 +160,7 @@ export class CliProbeRunner {
         clearTimeout(killDeadline);
         resolve({
           stdout: reason && reason !== "probe_failed" ? "" : stdout,
+          stderr: reason && reason !== "probe_failed" ? "" : stderr,
           reason,
           exitCode,
         });
@@ -192,6 +196,7 @@ export class CliProbeRunner {
       child.stderr.on("data", (chunk: Buffer) => {
         bytes += chunk.length;
         if (bytes > maxOutputBytes) stop("probe_output_limit");
+        else if (options.captureStderr) stderr += chunk.toString("utf8");
       });
       child.once("error", (error: NodeJS.ErrnoException) => {
         finish(
@@ -208,6 +213,7 @@ export class CliProbeRunner {
     }).catch(
       (): CliProbeRunResult => ({
         stdout: "",
+        stderr: "",
         reason: "probe_failed",
         exitCode: null,
       }),
@@ -274,6 +280,27 @@ export function buildSanitizedCliEnv(
     }
   }
   return result;
+}
+
+export function appendPathEntry(
+  targetEnv: NodeJS.ProcessEnv,
+  directory: string | null | undefined,
+): NodeJS.ProcessEnv {
+  if (!directory || directory === ".") return targetEnv;
+  const pathKey =
+    process.platform === "win32"
+      ? (Object.keys(targetEnv)
+          .sort()
+          .find((key) => key.toUpperCase() === "PATH") ?? "PATH")
+      : "PATH";
+  const current = targetEnv[pathKey] ?? "";
+  const entries = [...current.split(path.delimiter), directory]
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  return {
+    ...targetEnv,
+    [pathKey]: Array.from(new Set(entries)).join(path.delimiter),
+  };
 }
 
 export function prependPathEntry(

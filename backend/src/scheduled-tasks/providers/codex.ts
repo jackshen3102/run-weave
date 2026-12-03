@@ -1,4 +1,3 @@
-import { settingText } from "@runweave/config-node";
 import { scheduledBrowserGroupId } from "@runweave/shared/scheduled-tasks";
 import type { AgentProviderRegistry } from "../../agent-providers";
 import { HeadlessScheduledTaskAdapter } from "./headless-adapter";
@@ -13,7 +12,7 @@ export class CodexScheduledTaskProvider implements ScheduledProviderAdapter {
   private readonly adapter: HeadlessScheduledTaskAdapter;
 
   constructor(
-    binary = settingText("agents.codex.binary")?.trim() || "codex",
+    binary?: string,
     autoReviewSupported = false,
     fullAccessSupported = false,
     registry?: AgentProviderRegistry,

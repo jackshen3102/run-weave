@@ -1,7 +1,4 @@
-import {
-  buildAgyProcessEnvironment,
-  resolveAgyConfiguration,
-} from "@runweave/config-node/agy";
+import { buildAgyProcessEnvironment } from "@runweave/config-node/agy";
 import type { AgentProviderRegistry } from "../../agent-providers";
 import { extractAgyStreamEvent } from "../../agent-providers/providers/agy/headless";
 import { codexScheduledEnvironment } from "./codex";
@@ -29,7 +26,7 @@ export class AgyScheduledTaskProvider implements ScheduledProviderAdapter {
   private readonly adapter: HeadlessScheduledTaskAdapter;
 
   constructor(
-    binary = resolveAgyConfiguration().binary,
+    binary?: string,
     autoReviewSupported = false,
     fullAccessSupported = false,
     registry?: AgentProviderRegistry,

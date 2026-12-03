@@ -1,5 +1,3 @@
-import { settingText } from "@runweave/config-node";
-import { resolveAgyConfiguration } from "@runweave/config-node/agy";
 import type {
   ScheduledExecutionPolicy,
   ScheduledTaskCapabilities,
@@ -70,11 +68,10 @@ export async function probeScheduledProviders(
     );
     const codexAvailable = codexProbe.available;
     if (codexAvailable) {
-      const codexBinary = settingText("agents.codex.binary")?.trim() || "codex";
       adapters.set(
         "codex",
         new CodexScheduledTaskProvider(
-          codexBinary,
+          undefined,
           codexPolicies.includes("auto-review"),
           codexPolicies.includes("full-access"),
           registry,
@@ -87,16 +84,10 @@ export async function probeScheduledProviders(
     );
     const agyAvailable = agyProbe.available;
     if (agyAvailable) {
-      let agyBinary = "agy";
-      try {
-        agyBinary = resolveAgyConfiguration(env).binary;
-      } catch {
-        agyBinary = "agy";
-      }
       adapters.set(
         "agy",
         new AgyScheduledTaskProvider(
-          agyBinary,
+          undefined,
           agyPolicies.includes("auto-review"),
           agyPolicies.includes("full-access"),
           registry,
