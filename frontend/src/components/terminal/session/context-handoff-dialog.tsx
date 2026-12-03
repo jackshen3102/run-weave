@@ -31,6 +31,7 @@ import {
   DialogFooter,
 } from "../../ui/dialog";
 import { Button } from "../../ui/button";
+import { Tooltip } from "../../ui/tooltip";
 import { HandoffPostReviewField } from "./handoff-post-review-field";
 
 const EXECUTE_PLAN_PROMPT =
@@ -298,7 +299,7 @@ export function ContextHandoffDialog({
       }}
     >
       <DialogContent
-        className="max-h-[85vh] max-w-lg overflow-y-auto"
+        className="max-h-[90dvh] w-[calc(100%-1rem)] max-w-2xl grid-cols-1 overflow-y-auto p-4 sm:p-6"
         aria-describedby={undefined}
       >
         <DialogHeader>
@@ -313,7 +314,7 @@ export function ContextHandoffDialog({
             </p>
             <div className="flex items-center gap-2 text-xs text-slate-400">
               <progress
-                className="flex-1"
+                className="min-w-0 flex-1"
                 value={preview.handoffBytes}
                 max={preview.budgetBytes}
               />
@@ -322,7 +323,7 @@ export function ContextHandoffDialog({
                 {preview.budgetBytes.toLocaleString()} 字节
               </span>
             </div>
-            <fieldset disabled={busy || unknown} className="grid gap-3 text-sm">
+            <fieldset disabled={busy || unknown} className="grid min-w-0 grid-cols-1 gap-3 text-sm">
               <div className="grid gap-1.5">
                 <span className="text-xs text-slate-300">切换方式</span>
                 <div className="grid grid-cols-2 gap-2">
@@ -369,7 +370,7 @@ export function ContextHandoffDialog({
               <label className="grid gap-1 text-xs text-slate-300">
                 <span>目标 Agent</span>
                 <select
-                  className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100"
+                  className="w-full min-w-0 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100"
                   value={agent}
                   onChange={(e) => {
                     agentTouched.current = true;
@@ -403,7 +404,7 @@ export function ContextHandoffDialog({
                 <label className="grid gap-1 text-xs text-slate-300">
                   <span>目标工作区</span>
                   <select
-                    className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100"
+                    className="w-full min-w-0 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100"
                     value={project}
                     onChange={(e) => selectProject(e.target.value)}
                   >
@@ -417,8 +418,8 @@ export function ContextHandoffDialog({
               ) : null}
 
               {!native && detectedPlanFiles.length > 0 ? (
-                <div className="grid gap-2 rounded-md border border-slate-800 bg-slate-900/60 p-2.5">
-                  <div className="flex items-center justify-between text-xs">
+                <div className="grid grid-cols-1 gap-2 rounded-md border border-slate-800 bg-slate-900/60 p-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 text-xs">
                     <span className="font-medium text-slate-200">
                       原目录计划文件
                     </span>
@@ -426,31 +427,37 @@ export function ContextHandoffDialog({
                       目标 Agent 在当前目录直接读取
                     </span>
                   </div>
-                  <div className="grid gap-1.5">
+                  <div className="grid grid-cols-1 gap-1.5">
                     {detectedPlanFiles.map((file) => {
                       const checked = selectedPlanPaths.includes(
                         file.relativePath,
                       );
                       return (
-                        <label
+                        <Tooltip
                           key={file.relativePath}
-                          className="flex cursor-pointer items-center gap-2 text-xs text-slate-200"
+                          align="start"
+                          className="min-w-0 [&_[role=tooltip]]:max-w-full"
+                          content={<span className="break-all">{file.absolutePath}</span>}
                         >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => togglePlanFile(file.relativePath)}
-                          />
-                          <span className="min-w-0 flex-1 truncate font-mono text-[11px]">
-                            {file.relativePath}
-                          </span>
-                          <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
-                            {file.source === "mentioned"
-                              ? "对话提及"
-                              : "最近计划"}{" "}
-                            · {formatBytes(file.sizeBytes)}
-                          </span>
-                        </label>
+                          <label
+                            className="flex w-full min-w-0 cursor-pointer items-center gap-2 text-xs text-slate-200"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => togglePlanFile(file.relativePath)}
+                            />
+                            <span className="min-w-0 flex-1 truncate font-mono text-[11px]">
+                              {file.relativePath}
+                            </span>
+                            <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                              {file.source === "mentioned"
+                                ? "对话提及"
+                                : "最近计划"}{" "}
+                              · {formatBytes(file.sizeBytes)}
+                            </span>
+                          </label>
+                        </Tooltip>
                       );
                     })}
                   </div>
