@@ -191,16 +191,22 @@ public actor APIClient {
     }
     return value
   }
-  func terminalConversation(id: String, panelID: String?, expectedThreadID: String?) async throws -> TerminalConversation {
+  func terminalConversation(
+    id: String, panelID: String?, expectedThreadID: String?, metricsOnly: Bool = false
+  ) async throws -> TerminalConversation {
     var query: [URLQueryItem] = []
     if let panelID { query.append(URLQueryItem(name: "panelId", value: panelID)) }
     if let expectedThreadID { query.append(URLQueryItem(name: "expectedThreadId", value: expectedThreadID)) }
+    if metricsOnly { query.append(URLQueryItem(name: "metricsOnly", value: "1")) }
     var components = URLComponents()
     components.queryItems = query.isEmpty ? nil : query
     let suffix = components.percentEncodedQuery.map { "?" + $0 } ?? ""
     return try await authorized("/api/terminal/session/\(Self.pathComponent(id))/conversation" + suffix,
       retryUnauthorized: false,
       decodeError: { _, data in try? JSONDecoder().decode(TerminalConversationFailure.self, from: data) })
+  }
+  func terminalPanels(id: String) async throws -> TerminalPanelWorkspace {
+    try await authorized("/api/terminal/session/\(Self.pathComponent(id))/panels", retryUnauthorized: false)
   }
   func terminalAgentSettings(id: String) async throws -> TerminalAgentSettingsResponse {
     try await authorized("/api/terminal/session/\(Self.pathComponent(id))/agent-settings",

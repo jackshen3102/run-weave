@@ -1,6 +1,14 @@
 import Foundation
 
 // Wire contract in packages/shared/src/terminal/context-handoff.ts
+struct ContextHandoffExpectedSource: Equatable, Identifiable {
+  let panelID: String?
+  let threadID: String
+  let provider: String
+
+  var id: String { "\(panelID ?? ""):\(provider):\(threadID)" }
+}
+
 struct ContextHandoffPreview: Decodable {
   struct Project: Decodable { let projectId, name: String }
   struct PlanFile: Decodable, Identifiable {

@@ -18,6 +18,7 @@ private let handoffPromptPresets: [HandoffPromptPreset] = [
 struct ContextHandoffSheet: View {
   @ObservedObject var session: AppSession
   let terminalID: String
+  var expectedSource: ContextHandoffExpectedSource? = nil
   @Environment(\.dismiss) private var dismiss
   @State private var preview: ContextHandoffPreview?
   @State private var agent = "agy"
@@ -279,6 +280,17 @@ struct ContextHandoffSheet: View {
     return String(format: "%.1f KiB", Double(bytes) / 1024.0)
   }
 
+  private func matchesExpectedSource(_ candidate: ContextHandoffPreview) -> Bool {
+    guard let expectedSource else { return true }
+    guard candidate.sourceProvider == expectedSource.provider,
+      candidate.sourceThreadId == expectedSource.threadID
+    else { return false }
+    if let expectedPanel = expectedSource.panelID, !expectedPanel.isEmpty, expectedPanel != "default" {
+      return candidate.sourcePanelId == expectedPanel
+    }
+    return true
+  }
+
   private func load() async {
     guard let api = session.api, epoch == session.generation else { return }
     do {
@@ -290,6 +302,11 @@ struct ContextHandoffSheet: View {
         }
       )
       guard epoch == session.generation, !Task.isCancelled else { return }
+      guard matchesExpectedSource(value) else {
+        preview = nil
+        error = "当前交接预览指向其他会话（后端交接仅支持当前面板主会话），已阻止提交。"
+        return
+      }
       preview = value
       if !agentTouched {
         agent = "agy"
@@ -337,6 +354,11 @@ struct ContextHandoffSheet: View {
 
   private func send(_ source: ContextHandoffPreview) async {
     guard !busy, !unknown, epoch == session.generation, session.canEditTerminal(terminalID), let api = session.api else { return }
+    guard matchesExpectedSource(source) else {
+      preview = nil
+      error = "来源会话已与指标目标不一致，已取消提交。"
+      return
+    }
     busy = true
     defer { busy = false }
     var created: String?

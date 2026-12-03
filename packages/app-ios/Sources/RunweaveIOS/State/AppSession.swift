@@ -49,7 +49,7 @@ final class AppSession: ObservableObject {
   let knowledgeInbox = KnowledgeInboxModel()
   let deviceStatus = DeviceStatusStore()
   let attachmentDrafts = TerminalAttachmentDrafts()
-  let agentSettingsCache = TerminalAgentSettingsStore(); @Published var agentProviders: AgentProvidersCatalog = .fallback; var agentProvidersTask: Task<Void, Never>?
+  let agentSettingsCache = TerminalAgentSettingsStore(); let panelWorkspaces = TerminalPanelWorkspaceStore(); @Published var agentProviders: AgentProvidersCatalog = .fallback; var agentProvidersTask: Task<Void, Never>?
   let draftArchive = ConnectionDraftArchive()
   var draftSaveTask: Task<Void, Never>?
   var changingDraftScope = false
@@ -398,7 +398,7 @@ final class AppSession: ObservableObject {
       guard epoch == generation, !Task.isCancelled else { return }
       setDraft("", terminalID: id)
       attachmentDrafts.clear(terminalID: id)
-      agentSettingsCache.remove(scope: connection?.scope, terminalID: id)
+      agentSettingsCache.remove(scope: connection?.scope, terminalID: id); panelWorkspaces.remove(scope: connection?.scope, terminalID: id)
       overviewRevision += 1
       loadingRequest += 1
       loading = false
@@ -522,7 +522,7 @@ final class AppSession: ObservableObject {
   }
 
   private func apply(_ batch: [TerminalEvent]) {
-    agentSettingsCache.apply(batch, scope: connection?.scope)
+    agentSettingsCache.apply(batch, scope: connection?.scope); panelWorkspaces.apply(batch, scope: connection?.scope)
     // Only the authoritative deletion event ends this route; offline/exit are not deletion.
     if let id = terminal?.id,
       batch.contains(where: {

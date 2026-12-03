@@ -63,6 +63,13 @@ struct HomeTerminal: Codable, Identifiable, Equatable {
   var doneAt: String? = nil
   var title: String
   var subtitle: String
+  var threadId: String? = nil
+  var threadProvider: String? = nil
+  var lastThreadId: String? = nil
+  var lastThreadProvider: String? = nil
+  var lastThreadUpdatedAt: String? = nil
+  var activePanelId: String? = nil
+  var panelCount: Int? = nil
   var conversationKey: String?
   var conversationPreview: HomeConversationPreview?
   // Local invalidation for an open reply assistant; cached Home text is historical.

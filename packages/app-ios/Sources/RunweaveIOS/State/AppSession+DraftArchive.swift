@@ -37,6 +37,7 @@ extension AppSession {
     guard let connection else { return }
     discardDraftContents(connection)
     agentSettingsCache.removeScope(connection.scope)
+    panelWorkspaces.removeScope(connection.scope)
     do {
       try draftArchive.remove(connection.scope)
       unreadableDraftScopes.remove(connection.scope)
