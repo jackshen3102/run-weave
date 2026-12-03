@@ -5,6 +5,8 @@ import path from "node:path";
 import { CliProbeRunner } from "../../../backend/src/agent-providers/probe-runner";
 import { buildSanitizedAgyEnv } from "../../../backend/src/agent-providers/providers/agy/cli-runtime";
 import { probeScheduledProviders } from "../../../backend/src/scheduled-tasks/providers/capabilities";
+import { buildAgentLaunchCommand } from "../../../backend/src/terminal/application/agent-launch-command";
+import { buildPromptPasteSequence } from "../../../backend/src/terminal/application/input-sequences";
 
 export async function verifyAgyProbe(): Promise<void> {
   const runner = new CliProbeRunner();
@@ -91,5 +93,94 @@ export async function verifyAgyProbe(): Promise<void> {
     }
   } finally {
     await rm(binDir, { recursive: true, force: true });
+  }
+
+  verifyAgyTerminalLaunchAndPaste();
+}
+
+function verifyAgyTerminalLaunchAndPaste(): void {
+  const withCustomCmd = buildAgentLaunchCommand(
+    {
+      agent: "agy",
+      commandLine: "agy --dangerously-skip-permissions",
+      prompt: "bootstrap",
+    },
+    "op_trust_1",
+    false,
+    false,
+    { agyTrustedWorkspaces: ["/tmp/wt-1", "/tmp/wt-1", " /tmp/wt-1 "] },
+  );
+  const expectedSettings = `--settings '${JSON.stringify({ trustedWorkspaces: ["/tmp/wt-1"] })}'`;
+  assert.ok(
+    withCustomCmd.includes(
+      `agy --dangerously-skip-permissions ${expectedSettings} -i 'bootstrap'`,
+    ),
+    `Expected session trustedWorkspaces before -i prompt, got: ${withCustomCmd}`,
+  );
+
+  const alreadyHasSettings = buildAgentLaunchCommand(
+    {
+      agent: "agy",
+      commandLine: `agy --settings '{"trustedWorkspaces":["/custom"]}'`,
+      prompt: "bootstrap",
+    },
+    "op_trust_2",
+    false,
+    false,
+    { agyTrustedWorkspaces: ["/tmp/wt-1"] },
+  );
+  assert.equal(
+    (alreadyHasSettings.match(/--settings/g) ?? []).length,
+    1,
+    "Must not duplicate --settings when commandLine already specifies it",
+  );
+
+  const argsHasSettings = buildAgentLaunchCommand(
+    {
+      agent: "agy",
+      args: ["--settings={}"],
+      prompt: "bootstrap",
+    },
+    "op_trust_3",
+    false,
+    false,
+    { agyTrustedWorkspaces: ["/tmp/wt-1"] },
+  );
+  assert.equal(
+    (argsHasSettings.match(/--settings/g) ?? []).length,
+    1,
+    "Must not duplicate --settings when args already specifies it",
+  );
+
+  const codexCmd = buildAgentLaunchCommand(
+    {
+      agent: "codex",
+      prompt: "bootstrap",
+    },
+    "op_trust_4",
+    false,
+    false,
+    { agyTrustedWorkspaces: ["/tmp/wt-1"] },
+  );
+  assert.equal(
+    codexCmd.includes("--settings"),
+    false,
+    "Non-agy agents must not receive agy --settings flag",
+  );
+
+  const longPrompt = "A".repeat(7000);
+  const pasteSeq = buildPromptPasteSequence(longPrompt, "Enter");
+  assert.ok(pasteSeq.length >= 4, "Long prompt must split into multiple literal chunks plus Enter");
+  const lastItem = pasteSeq[pasteSeq.length - 1];
+  const lastLiteral = pasteSeq[pasteSeq.length - 2];
+  assert.deepEqual(lastItem, { type: "key", key: "Enter" });
+  assert.equal(lastLiteral?.type, "literal");
+  assert.ok(
+    typeof lastLiteral.delayAfterMs === "number" && lastLiteral.delayAfterMs > 0,
+    "Final literal paste chunk must wait briefly before submitting Enter",
+  );
+  for (let i = 0; i < pasteSeq.length - 2; i += 1) {
+    assert.equal(pasteSeq[i]?.type, "literal");
+    assert.equal(pasteSeq[i]?.delayAfterMs, undefined);
   }
 }

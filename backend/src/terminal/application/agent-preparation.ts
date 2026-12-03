@@ -1,6 +1,8 @@
 import { getAgentAdapter } from "../runtime/agent-adapters";
 import { terminalShellName } from "@runweave/shared/terminal/shell";
 import { randomUUID } from "node:crypto";
+import { realpath } from "node:fs/promises";
+import path from "node:path";
 import {
   type PrepareTerminalAgentRequest,
   type PrepareTerminalAgentResponse,
@@ -329,11 +331,17 @@ export async function prepareTerminalAgent(
         TMUX_AGENT_PREPARE_EXIT_OPTION,
         `pending:${operationId}`,
       );
+      const effectiveCwd = request.cwd?.trim() || panel.cwd || session.cwd;
+      const agyTrustedWorkspaces =
+        request.agent === "agy" && effectiveCwd
+          ? await resolveAgyTrustedWorkspaces(effectiveCwd)
+          : undefined;
       const launchCommand = buildAgentLaunchCommand(
         request,
         operationId,
         internalOptions?.skipInitialPrompt === true,
         internalOptions?.execInNewPane,
+        { agyTrustedWorkspaces },
       );
       const submit = (command: string) => sendInputToSession(
         terminalSessionManager,
@@ -552,6 +560,12 @@ function readPartialPanelIdentity(
     typeof partialPanel.tmuxPaneId === "string"
     ? { panelId: partialPanel.panelId, tmuxPaneId: partialPanel.tmuxPaneId }
     : null;
+}
+
+async function resolveAgyTrustedWorkspaces(cwd: string): Promise<string[]> {
+  const normalized = path.resolve(cwd);
+  const resolved = await realpath(normalized).catch(() => normalized);
+  return Array.from(new Set([resolved, normalized]));
 }
 
 function delay(ms: number): Promise<void> {

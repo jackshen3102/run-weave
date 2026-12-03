@@ -29,6 +29,7 @@ export function buildAgentLaunchCommand(
   operationId: string,
   skipInitialPrompt = false,
   execInNewPane = false,
+  options?: { agyTrustedWorkspaces?: readonly string[] },
 ): string {
   const command = request.command?.trim() || request.agent;
   const requestedArgs = request.resumeThreadId?.trim()
@@ -53,9 +54,22 @@ export function buildAgentLaunchCommand(
         ? `${promptArgSpec.value} ${shellQuote(request.prompt)}`
         : shellQuote(request.prompt);
   const hasCustomCommandLine = Boolean(request.commandLine?.trim());
+  const agyTrustArg = buildAgyTrustedWorkspacesArg(
+    request.agent,
+    options?.agyTrustedWorkspaces,
+    args,
+    request.commandLine,
+  );
   const invocation = hasCustomCommandLine
-    ? [request.commandLine!.trim(), initialPromptArg].filter(Boolean).join(" ")
-    : [shellQuote(command), ...args.map(shellQuote), initialPromptArg]
+    ? [request.commandLine!.trim(), agyTrustArg, initialPromptArg]
+        .filter(Boolean)
+        .join(" ")
+    : [
+        shellQuote(command),
+        ...args.map(shellQuote),
+        agyTrustArg,
+        initialPromptArg,
+      ]
         .filter(Boolean)
         .join(" ");
   const codexContext =
@@ -108,6 +122,26 @@ function withCodexSkipUpdateOnStartupArgs(
   return args.some((arg) => arg.includes("check_for_update_on_startup"))
     ? args
     : [...CODEX_SKIP_UPDATE_ON_STARTUP_ARGS, ...args];
+}
+
+function buildAgyTrustedWorkspacesArg(
+  agent: LaunchAgent,
+  trustedWorkspaces: readonly string[] | undefined,
+  args: readonly string[],
+  commandLine: string | undefined,
+): string | null {
+  if (agent !== "agy" || !trustedWorkspaces?.length) return null;
+  if (
+    args.some((arg) => arg === "--settings" || arg.startsWith("--settings=")) ||
+    (commandLine && /(?:^|\s)--settings(?:=|\s|$)/.test(commandLine))
+  ) {
+    return null;
+  }
+  const uniqueDirs = Array.from(
+    new Set(trustedWorkspaces.map((dir) => dir.trim()).filter(Boolean)),
+  );
+  if (uniqueDirs.length === 0) return null;
+  return `--settings ${shellQuote(JSON.stringify({ trustedWorkspaces: uniqueDirs }))}`;
 }
 
 function shellQuote(value: string): string {
