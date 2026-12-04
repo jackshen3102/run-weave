@@ -242,7 +242,15 @@ export async function rebuildMissingTmuxSessionRuntime(params: {
       await tmuxService.selectPane(activeEntry.paneTarget).catch(() => undefined);
     }
 
-    if (isShell) {
+    const hasResumablePanels = rebuiltEntries.some(
+      (entry) =>
+        !entry.missingCwd &&
+        Boolean(
+          resolveAgentThreadToResume(entry.panel) ??
+            (rebuiltEntries.length === 1 ? params.singleAgentToResume : null),
+        ),
+    );
+    if (isShell && hasResumablePanels) {
       await tmuxService.waitForPaneReady(target);
     }
     await tmuxOutputWatcher?.watchSession(currentSession);
@@ -335,7 +343,7 @@ export async function rebuildMissingTmuxSessionRuntime(params: {
     };
   }
 
-  if (isShell) {
+  if (isShell && params.singleAgentToResume && !rootCwd.missingCwd) {
     await tmuxService.waitForPaneReady(target);
   }
   if (params.singleAgentToResume && !rootCwd.missingCwd) {

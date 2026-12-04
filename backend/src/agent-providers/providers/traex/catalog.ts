@@ -22,26 +22,25 @@ export const traexModelCatalogFacet: ModelCatalogFacet = {
         cwd: ctx.homedir,
       }),
     );
-    const publicValue = JSON.parse(
-      await ctx.probeRunner.runTextOrThrow(
+    const [publicRaw, debugRaw] = await Promise.all([
+      ctx.probeRunner.runTextOrThrow(
         spec.binary,
         ["models", "--json"],
         spec.env,
-        { cwd: ctx.homedir },
+        { cwd: ctx.homedir, timeoutMs: 30_000 },
       ),
-    ) as unknown;
-    if (!Array.isArray(publicValue)) {
-      throw new Error("traex models --json did not return an array");
-    }
-    const debugPayload = parseJsonObject(
-      await ctx.probeRunner.runTextOrThrow(
+      ctx.probeRunner.runTextOrThrow(
         spec.binary,
         ["debug", "models"],
         spec.env,
-        { cwd: ctx.homedir },
+        { cwd: ctx.homedir, timeoutMs: 30_000 },
       ),
-      "traex debug models",
-    );
+    ]);
+    const publicValue = JSON.parse(publicRaw) as unknown;
+    if (!Array.isArray(publicValue)) {
+      throw new Error("traex models --json did not return an array");
+    }
+    const debugPayload = parseJsonObject(debugRaw, "traex debug models");
     if (!Array.isArray(debugPayload.models)) {
       throw new Error("traex debug models response is missing models");
     }

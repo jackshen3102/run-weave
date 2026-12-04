@@ -97,8 +97,20 @@ export async function prepareGoalEvidence(
   root: string,
   snapshots: SupervisionPlan[] = watch.plans,
 ) {
+  const pinnedGoalIds = new Set<string>([
+    ...(watch.goalDefinition?.sourceMessageIds ?? []),
+    ...(watch.goalDefinition?.plans ?? []).flatMap((p) => [
+      p.sourceMessageId,
+      p.authorizationMessageId,
+    ]),
+  ]);
   const messages = messagesFrom(source).filter(
-    (m) => !isSupervisionPrompt(m.text) && !m.text.startsWith("<hook_prompt"),
+    (m) =>
+      !isSupervisionPrompt(m.text) &&
+      !m.text.startsWith("<hook_prompt") &&
+      (m.phase !== "commentary" ||
+        pinnedGoalIds.has(m.id) ||
+        goalPlanPaths(m, root).length > 0),
   );
   const manualInstruction: ConversationMessage | undefined = watch.goalOverride
     ? {
@@ -112,24 +124,72 @@ export async function prepareGoalEvidence(
   messages.sort((a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? ""));
   const latest = taskCandidates(source).at(-1);
   if (!latest) throw new Error("当前会话尚无可读的用户任务。");
-  const candidates = messages.flatMap((m) =>
+  let candidates = messages.flatMap((m) =>
     goalPlanPaths(m, root).map((p) => ({ path: p, sourceMessageId: m.id })),
   );
-  const plans = await readPlans(
+  const adoptedPaths = new Set(
+    (watch.goalDefinition?.plans ?? []).map((p) => p.path),
+  );
+  let plans = await readPlans(
     root,
     [...new Set(candidates.map((c) => c.path))],
     snapshots,
   );
-  const evidence = {
+  let budgetedMessages = messages;
+  const buildEvidence = () => ({
     previousGoal: watch.goalDefinition ?? null,
     manualInstruction,
     legacyGoal: watch.goalOverride ?? null,
     latestUserMessageId: latest.id,
-    messages,
+    messages: budgetedMessages,
     candidates,
     plans,
     regenerate: false,
-  };
+  });
+
+  // 1) If candidate plan files blow past the 180 KB budget, drop un-adopted plan bodies first,
+  // then remaining plan bodies, before trimming older non-essential messages.
+  let evidence = buildEvidence();
+  if (Buffer.byteLength(JSON.stringify(evidence)) > INPUT_BUDGET_BYTES) {
+    plans = plans.filter((plan) => adoptedPaths.has(plan.path));
+    evidence = buildEvidence();
+  }
+  while (
+    plans.length > 0 &&
+    Buffer.byteLength(JSON.stringify(evidence)) > INPUT_BUDGET_BYTES
+  ) {
+    plans = plans.slice(1);
+    evidence = buildEvidence();
+  }
+  if (Buffer.byteLength(JSON.stringify(evidence)) > INPUT_BUDGET_BYTES) {
+    // Never drop user messages or pinned goal sources; losing original user constraints
+    // can turn a follow-up like "继续" into an ungrounded goal without original scope.
+    const essentialIds = new Set<string>([
+      latest.id,
+      ...pinnedGoalIds,
+      ...(manualInstruction ? [manualInstruction.id] : []),
+      ...budgetedMessages.filter((m) => m.role === "user").map((m) => m.id),
+    ]);
+    const trimmed = [...budgetedMessages];
+    while (Buffer.byteLength(JSON.stringify(evidence)) > INPUT_BUDGET_BYTES) {
+      const candidateSourceIds = new Set(
+        candidates.map((c) => c.sourceMessageId),
+      );
+      let dropIndex = trimmed.findIndex(
+        (m) => !essentialIds.has(m.id) && !candidateSourceIds.has(m.id),
+      );
+      if (dropIndex < 0) {
+        dropIndex = trimmed.findIndex((m) => !essentialIds.has(m.id));
+      }
+      if (dropIndex < 0) break;
+      const [dropped] = trimmed.splice(dropIndex, 1);
+      if (dropped) {
+        candidates = candidates.filter((c) => c.sourceMessageId !== dropped.id);
+      }
+      budgetedMessages = trimmed;
+      evidence = buildEvidence();
+    }
+  }
   if (Buffer.byteLength(JSON.stringify(evidence)) > INPUT_BUDGET_BYTES)
     throw new Error("目标整理的必要原文超过 180000 字节，未生成或自动续接。");
   return evidence;
@@ -138,7 +198,10 @@ export async function prepareGoalEvidence(
 /** A user-requested fresh summary must not depend on the old goal's references or files. */
 export function prepareRegenerationEvidence(watch: TaskWatch, source: ConversationContent): GoalEvidence {
   const recent = messagesFrom(source).filter(
-    (m) => !isSupervisionPrompt(m.text) && !m.text.startsWith("<hook_prompt"),
+    (m) =>
+      m.phase !== "commentary" &&
+      !isSupervisionPrompt(m.text) &&
+      !m.text.startsWith("<hook_prompt"),
   );
   const users = recent.filter((m) => m.role === "user");
   const latest = users.at(-1);

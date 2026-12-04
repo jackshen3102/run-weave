@@ -24,9 +24,14 @@ import {
 const FORCE_TRUNCATE_TRANSPORT_BYTES_MULTIPLIER = 2;
 const COMPACT_TRANSPORT_MAX_BYTES = 64 * 1024;
 const NATIVE_SETTLE_GRACE_MS = 750;
+const PROGRAM_STATUS_METADATA_RECHECK_MS = 3_000;
 const tmuxOutputLogger = logger.child({ component: "terminal" });
 
 export class TmuxOutputPoller {
+  private readonly lastProgramStatusCheckAt = new WeakMap<
+    WatchedTmuxPane,
+    number
+  >();
   constructor(
     private readonly terminalSessionManager: TerminalSessionManager,
     private readonly tmuxService: TmuxService,
@@ -91,6 +96,16 @@ export class TmuxOutputPoller {
         this.invalidatePaneCursor(watched);
       }
       if (fileStat.size === watched.offset) {
+        const now = Date.now();
+        if (
+          watched.programStatusRecords.size > 0 &&
+          now - (this.lastProgramStatusCheckAt.get(watched) ?? 0) >=
+            PROGRAM_STATUS_METADATA_RECHECK_MS
+        ) {
+          this.lastProgramStatusCheckAt.set(watched, now);
+          await this.observeProgramStatus(watched, [], isCurrent);
+          if (!isCurrent()) return false;
+        }
         this.settleProgramStatus(watched);
         // A preceding poll may have found the writer holding the lock. Retry
         // compaction even if no new output arrives after that poll.
@@ -111,6 +126,8 @@ export class TmuxOutputPoller {
           },
         );
         watched.offset = Math.max(0, fileStat.size - this.maxTransportBytes);
+        watched.decoder.end();
+        watched.decoder = new StringDecoder("utf8");
         this.invalidatePaneCursor(watched);
       }
 
@@ -143,15 +160,23 @@ export class TmuxOutputPoller {
         stream.on("error", reject);
         stream.on("end", resolve);
       });
-      if (reports.length || watched.programStatusRecords.size) {
-        await this.observeProgramStatus(watched, reports, isCurrent);
-      }
       if (!isCurrent()) return false;
-      this.settleProgramStatus(watched);
       watched.offset = fileStat.size;
       if (watched.offset >= this.compactTransportThreshold) {
         await this.truncateTransportIfDrained(terminalSessionId, watched);
       }
+      const now = Date.now();
+      const shouldRecheckProgramStatus =
+        reports.length > 0 ||
+        (watched.programStatusRecords.size > 0 &&
+          now - (this.lastProgramStatusCheckAt.get(watched) ?? 0) >=
+            PROGRAM_STATUS_METADATA_RECHECK_MS);
+      if (shouldRecheckProgramStatus) {
+        this.lastProgramStatusCheckAt.set(watched, now);
+        await this.observeProgramStatus(watched, reports, isCurrent);
+      }
+      if (!isCurrent()) return false;
+      this.settleProgramStatus(watched);
       return true;
     } catch (error) {
       const key = resolvePaneWatcherKey(

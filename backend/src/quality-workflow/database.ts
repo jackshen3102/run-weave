@@ -8,10 +8,10 @@ export class QualityError extends Error {
   constructor(readonly status: number, readonly code: string, readonly details?: unknown) { super(code); }
 }
 interface Stream { sourceId: string; streamId: string; client: QualityBatch["client"]; ackThrough: number; lastReceivedAt: string; droppedRanges: QualityRange[] }
-interface State { storageBlocked?: boolean; epoch: string; backendId: string; cleanedThrough: number; streams: Stream[]; gaps: { kind: string; at: string; sourceId?: string }[]; offsets: Record<string, { identity: string; offset: number; missing?: boolean }>; ledger: QualityLedger }
+interface State { storageBlocked?: boolean; epoch: string; backendId: string; cleanedThrough: number; streams: Stream[]; gaps: { kind: string; at: string; sourceId?: string }[]; offsets: Record<string, { identity: string; offset: number; missing?: boolean; fileName?: string; mtimeMs?: number; size?: number }>; ledger: QualityLedger }
 interface Row { receiveId: number; body: string; hash: string; bytes: number }
 interface DurationRow { opKey: string; client: "desktop" | "web" | "ios"; action: "terminal_send" | "connection_recover"; appVersion: string; buildId: string; sourceRevision: string; sourceState: "clean" | "modified" | "unknown"; elapsedMs: number; receiveId: number; at: string; live: number }
-export interface LogCheckpoint { key: string; identity: string; offset: number; gap?: string; missing?: boolean }
+export interface LogCheckpoint { key: string; identity: string; offset: number; gap?: string; missing?: boolean; retired?: boolean; fileName?: string; mtimeMs?: number; size?: number }
 export class QualityDatabase {
   private db: Database.Database;
   constructor(file: string, private backendId: string, private maxBytes: number = QUALITY_LIMITS.storageBytes, private retentionDays: number = QUALITY_LIMITS.retentionDays) {
@@ -160,7 +160,28 @@ export class QualityDatabase {
         }
       }
       stream.lastReceivedAt = receivedAt;
-      if (checkpoint) { state.offsets[checkpoint.key] = { identity: checkpoint.identity, offset: checkpoint.offset, ...(checkpoint.missing ? { missing: true } : {}) }; if (checkpoint.gap) state.gaps.push({ kind: checkpoint.gap, at: receivedAt }); }
+      if (checkpoint) {
+        if (checkpoint.retired) {
+          delete state.offsets[checkpoint.key];
+          state.streams = state.streams.filter(
+            (s) =>
+              !(
+                s.sourceId === batch.sourceId &&
+                (s.streamId === batch.streamId || s.streamId === checkpoint.key)
+              ),
+          );
+        } else {
+          state.offsets[checkpoint.key] = {
+            identity: checkpoint.identity,
+            offset: checkpoint.offset,
+            ...(checkpoint.missing ? { missing: true } : {}),
+            ...(checkpoint.fileName ? { fileName: checkpoint.fileName } : {}),
+            ...(checkpoint.mtimeMs !== undefined ? { mtimeMs: checkpoint.mtimeMs } : {}),
+            ...(checkpoint.size !== undefined ? { size: checkpoint.size } : {}),
+          };
+          if (checkpoint.gap) state.gaps.push({ kind: checkpoint.gap, at: receivedAt });
+        }
+      }
       state.storageBlocked = false; state.gaps = state.gaps.slice(-1000);
       const reserve = incoming.reduce((bytes, item) => bytes + Buffer.byteLength(item.body) + Buffer.byteLength(`${batch.sourceId}:${batch.streamId}:${item.event.seq}`) + item.hash.length + receivedAt.length, 0);
       const durationReserve = (batch.client === "desktop" || batch.client === "web" || batch.client === "ios")

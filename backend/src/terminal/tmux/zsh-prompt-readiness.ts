@@ -41,7 +41,7 @@ export async function waitForTmuxPaneReady(
       if (state.promptReady === "pending") {
         waitingForShellPrompt = true;
         effectiveTimeoutMs = InteractivePaneReadyShellTimeoutMs;
-        await delay(100);
+        await delay(200);
         continue;
       }
     } catch {
@@ -49,7 +49,7 @@ export async function waitForTmuxPaneReady(
     }
 
     if (waitingForShellPrompt) {
-      await delay(100);
+      await delay(200);
       continue;
     }
 
@@ -72,7 +72,7 @@ export async function waitForTmuxPaneReady(
     } catch {
       stableSince = 0;
     }
-    await delay(100);
+    await delay(200);
   }
   tmuxLogger.warn("terminal.tmux.wait-pane-ready.timeout", {
     message: "Tmux pane ready wait timed out",

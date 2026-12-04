@@ -29,16 +29,23 @@ function safeSettingText(key: string): string | undefined {
   }
 }
 
+const AGY_EXPERIENCE_MAX_PROMPT_BYTES = 160_000;
+const AGY_EXPERIENCE_HARD_MAX_PROMPT_BYTES = 179_000;
+const CODEX_EXPERIENCE_MAX_PROMPT_BYTES = 600_000;
+const EXPERIENCE_PROVIDER_WALL_TIME_MS = 180_000;
+
 export interface ExperienceProviderBinding {
   provider: EvolutionProviderAdapter;
   model?: string;
   outputSchemaMode: "native" | "prompt";
   maxWallTimeMs: number;
+  maxPromptBytes: number;
 }
 
 export async function resolveExperienceProviderBinding(
   override?: EvolutionProviderAdapter,
   registry: AgentProviderRegistry = getExperienceRegistry(),
+  promptBytes?: number,
 ): Promise<ExperienceProviderBinding> {
   const agyModel =
     safeSettingText("knowledge.experience.agyModel") || "gemini-4-carbon-low";
@@ -48,7 +55,10 @@ export async function resolveExperienceProviderBinding(
       provider: override,
       model: isAgy ? agyModel : undefined,
       outputSchemaMode: isAgy ? "native" : "prompt",
-      maxWallTimeMs: isAgy ? 120_000 : 90_000,
+      maxWallTimeMs: EXPERIENCE_PROVIDER_WALL_TIME_MS,
+      maxPromptBytes: isAgy
+        ? AGY_EXPERIENCE_MAX_PROMPT_BYTES
+        : CODEX_EXPERIENCE_MAX_PROMPT_BYTES,
     };
   }
   const pref = (
@@ -61,7 +71,8 @@ export async function resolveExperienceProviderBinding(
       provider: new AgyEvolutionProvider(),
       model: agyModel,
       outputSchemaMode: "native",
-      maxWallTimeMs: 120_000,
+      maxWallTimeMs: EXPERIENCE_PROVIDER_WALL_TIME_MS,
+      maxPromptBytes: AGY_EXPERIENCE_MAX_PROMPT_BYTES,
     };
   }
   if (pref === "codex") {
@@ -69,32 +80,46 @@ export async function resolveExperienceProviderBinding(
       provider: new CodexEvolutionProvider(),
       model: undefined,
       outputSchemaMode: "prompt",
-      maxWallTimeMs: 90_000,
+      maxWallTimeMs: EXPERIENCE_PROVIDER_WALL_TIME_MS,
+      maxPromptBytes: CODEX_EXPERIENCE_MAX_PROMPT_BYTES,
     };
   }
 
-  try {
-    const [selected] = await selector.select({
-      mode: "auto",
-      priority: ["agy", "codex"],
-      count: 1,
-    });
-    if (selected?.provider === "agy") {
-      return {
-        provider: new AgyEvolutionProvider(),
-        model: agyModel,
-        outputSchemaMode: "native",
-        maxWallTimeMs: 120_000,
-      };
+  // Agy passes prompts via argv (180 KB hard cap): prefer Agy up to 160 KB, prefer Codex
+  // stdin above 160 KB while still allowing Agy fallback up to 179 KB if Codex is absent.
+  const exceedsAgyHardLimit =
+    promptBytes !== undefined &&
+    promptBytes > AGY_EXPERIENCE_HARD_MAX_PROMPT_BYTES;
+  const prefersCodexForSize =
+    promptBytes !== undefined && promptBytes > AGY_EXPERIENCE_MAX_PROMPT_BYTES;
+  if (!exceedsAgyHardLimit) {
+    try {
+      const [selected] = await selector.select({
+        mode: "auto",
+        priority: prefersCodexForSize ? ["codex", "agy"] : ["agy", "codex"],
+        count: 1,
+      });
+      if (selected?.provider === "agy") {
+        return {
+          provider: new AgyEvolutionProvider(),
+          model: agyModel,
+          outputSchemaMode: "native",
+          maxWallTimeMs: EXPERIENCE_PROVIDER_WALL_TIME_MS,
+          maxPromptBytes: prefersCodexForSize
+            ? AGY_EXPERIENCE_HARD_MAX_PROMPT_BYTES
+            : AGY_EXPERIENCE_MAX_PROMPT_BYTES,
+        };
+      }
+    } catch {
+      /* Fall back to default Codex binding so caller handles unavailability consistently. */
     }
-  } catch {
-    /* Fall back to default Codex binding so caller handles unavailability consistently. */
   }
   return {
     provider: new CodexEvolutionProvider(),
     model: undefined,
     outputSchemaMode: "prompt",
-    maxWallTimeMs: 90_000,
+    maxWallTimeMs: EXPERIENCE_PROVIDER_WALL_TIME_MS,
+    maxPromptBytes: CODEX_EXPERIENCE_MAX_PROMPT_BYTES,
   };
 }
 

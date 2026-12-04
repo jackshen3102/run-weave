@@ -30,12 +30,14 @@ export class ScreenRecordingAnalysisRuntime {
   private closed = false;
   private tickStage = 'cleanup';
   private lastStatusFailureCode?: string;
+  private statusBackoffMs = 60_000;
   constructor(private readonly history: WorkHistoryService) {}
   start(): void {
     if (process.platform !== 'darwin') return;
     this.unregisterConfiguration = configuration().register('screenRecording.analysis', snapshot => {
       this.completedWindow = undefined;
       this.lastStatusFailureCode = undefined;
+      this.statusBackoffMs = 60_000;
       if (readConfigurationPath(snapshot.value, 'screenRecording.analysis.enabled') !== true) this.controller?.abort();
     });
     this.schedule(0);
@@ -43,16 +45,25 @@ export class ScreenRecordingAnalysisRuntime {
   private schedule(delay: number): void {
     if (this.closed) return;
     this.timer = setTimeout(() => {
+      let nextDelay = 60_000;
       this.active = this.tick().catch(error => {
         const code = error instanceof Error && /^[A-Z_]{1,80}$/.test(error.message) ? error.message : 'ANALYSIS_UNAVAILABLE';
         if (this.tickStage === 'analysis_status') {
+          if (code === 'NOT_RUNNING') {
+            nextDelay = this.statusBackoffMs;
+            this.statusBackoffMs = Math.min(this.statusBackoffMs * 2, 10 * 60_000);
+            if (this.lastStatusFailureCode === code) return;
+            this.lastStatusFailureCode = code;
+            logger.debug('screen-analysis.tick.not-running', { code, stage: this.tickStage, nextDelayMs: nextDelay });
+            return;
+          }
           if (this.lastStatusFailureCode === code) return;
           this.lastStatusFailureCode = code;
         } else {
           this.lastStatusFailureCode = undefined;
         }
         logger.warn('screen-analysis.tick.failed', { code,stage: this.tickStage });
-      }).finally(() => { this.active = undefined; this.schedule(60000); });
+      }).finally(() => { this.active = undefined; this.schedule(nextDelay); });
     },delay); this.timer.unref();
   }
   private async tick(): Promise<void> {
@@ -78,6 +89,7 @@ export class ScreenRecordingAnalysisRuntime {
     if (status.deviceID !== deviceID) throw new Error('DEVICE_MISMATCH');
     if (status.dailyScheduleVersion !== 1) throw new Error('UPDATE_REQUIRED');
     this.lastStatusFailureCode = undefined;
+    this.statusBackoffMs = 60_000;
     if ((status.lastDailyRunThroughMs ?? 0) >= throughMs) {
       this.completedWindow = { deviceID, throughMs };
       return;
@@ -161,7 +173,7 @@ export class ScreenRecordingAnalysisRuntime {
     } catch (error) {
       const code = error instanceof Error && /^[A-Z_]{1,80}$/.test(error.message) ? error.message : 'ANALYSIS_FAILED';
       await this.collector.request('failAnalysis',{ ...identity,code }).catch(() => {});
-      logger.warn('screen-analysis.batch.failed',{ code,attempt: claim.attempt });
+      logger.warn('screen-analysis.batch.failed',{ batchID: claim.manifest.batchID, code, attempt: claim.attempt });
     } finally {
       clearInterval(renew); clearTimeout(expiryTimer); parent.removeEventListener('abort',abort);
       // Provider.run resolves/rejects only after its child has exited.

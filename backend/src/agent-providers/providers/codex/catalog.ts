@@ -25,9 +25,9 @@ export const codexModelCatalogFacet: ModelCatalogFacet = {
     const payload = parseJsonObject(
       await ctx.probeRunner.runTextOrThrow(
         spec.binary,
-        ["debug", "models"],
+        [...spec.baseArgs, "debug", "models"],
         spec.env,
-        { cwd: ctx.homedir },
+        { cwd: ctx.homedir, timeoutMs: 30_000 },
       ),
       "codex debug models",
     );

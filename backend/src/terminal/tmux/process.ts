@@ -35,6 +35,7 @@ import {
 } from "./internals";
 
 const execFileAsync = promisify(nodeExecFile) as TmuxExecFile;
+const MAX_CONCURRENT_TMUX_COMMANDS = 8;
 
 export abstract class TmuxProcess {
   readonly execFileImpl: TmuxExecFile;
@@ -44,6 +45,9 @@ export abstract class TmuxProcess {
   protected readonly sessionLocks = new Map<string, Promise<void>>();
   protected readonly rebuildAttempts = new Map<string, number[]>();
   private availability: Promise<TmuxAvailability> | null = null;
+  private socketDirectoryReady: Promise<void> | null = null;
+  private activeTmuxCommands = 0;
+  private readonly tmuxCommandWaiters: Array<() => void> = [];
 
   constructor(options?: TmuxServiceOptions) {
     this.env = sanitizeTerminalProcessEnv(options?.env ?? process.env);
@@ -133,20 +137,57 @@ export abstract class TmuxProcess {
   }
 
   private async ensureSocketDirectory(): Promise<void> {
-    await mkdir(path.dirname(this.socketPath), { recursive: true });
-    await writeFile(
-      this.configPath,
-      [
-        "set-option -g history-limit 5000",
-        "set-option -g mouse on",
-        'set-option -g default-terminal "tmux-256color"',
-        "set-option -as terminal-overrides ',xterm-256color:RGB'",
-        "unbind-key C-b",
-        "set-option -g prefix C-\\\\",
-        "",
-      ].join("\n"),
-      "utf8",
-    );
+    if (this.socketDirectoryReady) {
+      try {
+        await this.socketDirectoryReady;
+        await access(this.configPath, constants.R_OK);
+        return;
+      } catch {
+        this.socketDirectoryReady = null;
+      }
+    }
+    const init = (async () => {
+      await mkdir(path.dirname(this.socketPath), { recursive: true });
+      await writeFile(
+        this.configPath,
+        [
+          "set-option -g history-limit 5000",
+          "set-option -g mouse on",
+          'set-option -g default-terminal "tmux-256color"',
+          "set-option -as terminal-overrides ',xterm-256color:RGB'",
+          "unbind-key C-b",
+          "set-option -g prefix C-\\\\",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+    })();
+    this.socketDirectoryReady = init;
+    try {
+      await init;
+    } catch (error) {
+      if (this.socketDirectoryReady === init) {
+        this.socketDirectoryReady = null;
+      }
+      throw error;
+    }
+  }
+
+  private async acquireTmuxSlot(): Promise<void> {
+    if (this.activeTmuxCommands < MAX_CONCURRENT_TMUX_COMMANDS) {
+      this.activeTmuxCommands += 1;
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      this.tmuxCommandWaiters.push(resolve);
+    });
+    this.activeTmuxCommands += 1;
+  }
+
+  private releaseTmuxSlot(): void {
+    this.activeTmuxCommands = Math.max(0, this.activeTmuxCommands - 1);
+    const next = this.tmuxCommandWaiters.shift();
+    if (next) next();
   }
 
   protected buildServerArgs(socketPath: string): string[] {
@@ -226,6 +267,21 @@ export abstract class TmuxProcess {
     const cdpEndpoint = this.env.PLAYWRIGHT_MCP_CDP_ENDPOINT;
     if (cdpEndpoint) {
       args.push("-e", `PLAYWRIGHT_MCP_CDP_ENDPOINT=${cdpEndpoint}`);
+    }
+    for (const proxyKey of [
+      "HTTP_PROXY",
+      "HTTPS_PROXY",
+      "NO_PROXY",
+      "ALL_PROXY",
+      "http_proxy",
+      "https_proxy",
+      "no_proxy",
+      "all_proxy",
+    ]) {
+      const value = this.env[proxyKey]?.trim();
+      if (value) {
+        args.push("-e", `${proxyKey}=${value}`);
+      }
     }
     const utf8Locale = resolveUtf8Locale(this.env);
     args.push(
@@ -310,6 +366,7 @@ export abstract class TmuxProcess {
       ? this.buildServerArgs(target.socketPath)
       : this.buildServerArgs(this.socketPath);
     const normalizedArgs = args[0] === "-V" ? args : [...serverArgs, ...args];
+    await this.acquireTmuxSlot();
     try {
       return await this.execFileImpl(this.binary, normalizedArgs, {
         env: this.env,
@@ -331,6 +388,8 @@ export abstract class TmuxProcess {
         });
       }
       throw error;
+    } finally {
+      this.releaseTmuxSlot();
     }
   }
 }

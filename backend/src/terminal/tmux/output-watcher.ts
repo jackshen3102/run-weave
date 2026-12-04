@@ -455,7 +455,7 @@ export class TmuxOutputWatcher {
       decoder: new StringDecoder("utf8"),
       filePath,
       generation: this.nextWatcherGeneration,
-      offset: 0,
+      offset: liveProgramOutputOffset > this.maxTransportBytes ? Math.max(0, liveProgramOutputOffset - this.maxTransportBytes) : 0,
       liveProgramOutputOffset,
       programStatusStream: new ProgramStatusStream(),
       programStatusRecords: new Map(),

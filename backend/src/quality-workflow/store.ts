@@ -73,7 +73,7 @@ export class QualityStore {
   resolveKnownTerminals(ids: string[]) { return this.request<Record<string, string | null>>({ op: "resolveKnownTerminals", ids }); }
   recordKnownTerminals(entries: { terminalSessionId: string; projectId: string | null }[]) { return this.request<void>({ op: "recordKnownTerminals", entries }); }
   commit(request: QualityLedgerCommit) { return this.request<{ revision: number; replayed: boolean }>({ op: "commit", request }); }
-  offsets() { return this.request<Record<string, { identity: string; offset: number; missing?: boolean }>>({ op: "offsets" }); }
+  offsets() { return this.request<Record<string, { identity: string; offset: number; missing?: boolean; fileName?: string; mtimeMs?: number; size?: number }>>({ op: "offsets" }); }
   dispose(): Promise<void> { return this.disposal ??= this.close(); }
   private async close() {
     if (!this.failure) void this.request({ op: "close" }).catch(() => undefined);

@@ -21,7 +21,7 @@ import {
 } from "../terminal/state/terminal-state-trace";
 
 const terminalWsLogger = logger.child({ component: "terminal-ws" });
-const TMUX_ACTIVE_COMMAND_RESYNC_DELAY_MS = 1_000;
+const TMUX_ACTIVE_COMMAND_RESYNC_DELAY_MS = 2_000;
 const socketScrollControllers = new WeakMap<
   WebSocket,
   { sync: () => Promise<void> }
@@ -166,7 +166,7 @@ export function createTerminalMetadataSyncController({
       activeCommand: string | null;
     },
     publishOptions?: { forceSend?: boolean },
-  ): Promise<void> => {
+  ): Promise<boolean> => {
     const current = terminalSessionManager.getSession(terminalSessionId);
     const metadataChanged =
       current?.cwd !== metadata.cwd ||
@@ -180,7 +180,7 @@ export function createTerminalMetadataSyncController({
       !clientMetadataChanged &&
       !publishOptions?.forceSend
     ) {
-      return;
+      return false;
     }
 
     if (metadataChanged) {
@@ -244,6 +244,7 @@ export function createTerminalMetadataSyncController({
       activeCommand: metadata.activeCommand,
     };
     await syncScrollStateIfChanged(metadata.activeCommand);
+    return true;
   };
 
   const scheduleTmuxPaneMetadataSync = (
@@ -292,6 +293,7 @@ export function createTerminalMetadataSyncController({
     tmuxMetadataSyncPendingAfterFlight = false;
     try {
       let resolvedActiveCommand: string | null | undefined;
+      let scrollSynced = false;
       if (!shellPromptCommandActive && tmuxPaneMetadataReader) {
         const metadata = await tmuxPaneMetadataReader(
           resolveTmuxTarget(session, tmuxService),
@@ -310,10 +312,12 @@ export function createTerminalMetadataSyncController({
               }
             : metadata;
           resolvedActiveCommand = publishableMetadata.activeCommand;
-          await publishMetadata(publishableMetadata);
+          scrollSynced = await publishMetadata(publishableMetadata);
         }
       }
-      await syncScrollStateIfChanged(resolvedActiveCommand);
+      if (!scrollSynced) {
+        await syncScrollStateIfChanged(resolvedActiveCommand);
+      }
       const activeCommand =
         resolvedActiveCommand ??
         terminalSessionManager.getSession(terminalSessionId)?.activeCommand ??
@@ -348,7 +352,9 @@ export function createTerminalMetadataSyncController({
         tmuxMetadataSyncFireAt = 0;
       }
     },
-    publishMetadata,
+    publishMetadata: async (metadata, publishOptions) => {
+      await publishMetadata(metadata, publishOptions);
+    },
     scheduleTmuxPaneMetadataSync,
     setShellPromptCommandActive: (active) => {
       shellPromptCommandActive = active;
