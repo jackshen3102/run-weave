@@ -313,16 +313,16 @@ Experience 存储根
 
 ### backend.taskSupervision.classificationTimeoutMs
 
-三分类最长等待毫秒，需小于原生 Hook 等待预算
+三分类与目标整理最长等待毫秒
 
 | 属性              | 合同                        |
 | ----------------- | --------------------------- |
 | 类型              | integer；允许 null 恢复默认 |
-| 默认              | 90000                       |
+| 默认              | 180000                      |
 | 所属模块          | backend/task-supervision    |
 | 生效              | 所属消费者重载              |
 | 敏感 / 远端可修改 | 否 / 否                     |
-| 约束              | ≥ 1000；≤ 90000             |
+| 约束              | ≥ 1000；≤ 300000            |
 | 显式迁移来源      | new-field:no-legacy-source  |
 
 ## Backend 服务
