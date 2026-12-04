@@ -17,6 +17,7 @@ export interface ScheduledExecutionResult {
   summary: string | null;
   error: ScheduledRun["error"];
   recovery?: ScheduledRecovery | null;
+  artifacts?: ScheduledRun["artifacts"];
 }
 
 /** Borrows the DB. All execution state changes run in the caller's SQLite worker. */
@@ -178,6 +179,9 @@ export class ScheduledExecutions {
         finishedAt: result.finishedAt,
         outcome: cancelled ? undefined : result.outcome,
         summary: result.summary ?? run.summary,
+        ...(result.artifacts && result.artifacts.length > 0
+          ? { artifacts: result.artifacts }
+          : {}),
         error,
         recoverable: Boolean(run.threadRef),
         ...(run.continuation

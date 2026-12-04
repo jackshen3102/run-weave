@@ -74,7 +74,8 @@ export async function retryContinuation(request: ChangeSupervisionRequest, opera
     const decision = currentSupervisionDecisions(watch).at(-1);
     if (!operations.current(target) || !sameTarget(watch.target, target) || !watch.enabled || watch.waitingFor || watch.revision !== request.expectedRevision ||
       !request.expectedInputVersion || terminalInputAdmission(session).inputVersion !== request.expectedInputVersion ||
-      !decision || decision.decisionId !== request.decisionId || decision.outcome !== "continue" || decision.assessment?.disposition === "hold" ||
+      !decision || decision.decisionId !== request.decisionId ||
+      (decision.verdict ? decision.verdict.loopAction !== "continue" : (decision.outcome !== "continue" || decision.assessment?.disposition === "hold")) ||
       decision.delivery !== "not_requested" || decision.deliveryBlock !== "draft_unconfirmed" || watch.status !== "error" ||
       latestReply?.id !== decision.currentReplyId || owner.terminalState?.state !== "agent_idle")
       throw new SupervisionError("任务或输入已变化，请重新读取并核对后重试。");

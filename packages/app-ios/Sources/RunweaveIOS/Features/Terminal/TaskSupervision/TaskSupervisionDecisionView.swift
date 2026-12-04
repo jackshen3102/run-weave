@@ -11,22 +11,109 @@ struct TaskSupervisionDecisionView: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 24) {
-        section("三分类相对评分") {
-          ForEach(TaskOutcome.allCases, id: \.rawValue) { outcome in
-            HStack(spacing: 12) {
-              Text(outcome.label).frame(maxWidth: .infinity, alignment: .leading)
-              Text(String(format: "%.1f", decision.scores.value(outcome) * 100)).monospacedDigit()
-              ProgressView(value: min(1, max(0, decision.scores.value(outcome)))).frame(width: 70)
-                .accessibilityHidden(true)
-            }.font(.caption)
-              .foregroundColor(outcome == decision.outcome ? TerminalAppearance.accent : .secondary)
+        if let activeVerdict = detail?.verdict ?? decision.verdict {
+          section("四态完成裁决") {
+            HStack(spacing: 8) {
+              Text(activeVerdict.status.label)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(TerminalAppearance.accent.opacity(0.14)).cornerRadius(6)
+              Text("动作：\(activeVerdict.loopAction.label)")
+                .font(.caption)
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(Color.secondary.opacity(0.12)).cornerRadius(6)
+              if let exitReason = activeVerdict.exitReason {
+                Text(exitReason).font(.caption2).foregroundColor(.secondary)
+              }
+            }
+            if let violations = activeVerdict.violations, !violations.isEmpty {
+              VStack(alignment: .leading, spacing: 6) {
+                Text("禁止动作违规拦截（\(violations.count) 项）").font(.caption.weight(.semibold)).foregroundColor(.red)
+                ForEach(Array(violations.enumerated()), id: \.offset) { _, violation in
+                  Text("[\(violation.forbiddenCode)] \(violation.detail)").font(.caption).foregroundColor(.red)
+                }
+              }.padding(10).background(Color.red.opacity(0.08)).cornerRadius(8)
+            }
+            if let questions = activeVerdict.clarificationQuestions, !questions.isEmpty {
+              VStack(alignment: .leading, spacing: 4) {
+                Text("需人工澄清的问题").font(.caption.weight(.semibold)).foregroundColor(.orange)
+                ForEach(Array(questions.enumerated()), id: \.offset) { _, q in
+                  Text("· \(q)").font(.caption).foregroundColor(.orange)
+                }
+              }
+            }
+            if let gaps = activeVerdict.blockingMissingEvidence, !gaps.isEmpty {
+              VStack(alignment: .leading, spacing: 4) {
+                Text("阻断性证据缺口").font(.caption.weight(.semibold)).foregroundColor(.orange)
+                ForEach(Array(gaps.enumerated()), id: \.offset) { _, gap in
+                  Text("· \(gap)").font(.caption).foregroundColor(.orange)
+                }
+              }
+            }
           }
-          Text("评分表示选项的相对倾向，不代表正确率。").font(.caption2).foregroundColor(.secondary)
+        } else {
+          section(decision.legacyArchive == true ? "旧版三分类相对评分（只读归档）" : "三分类相对评分") {
+            ForEach(TaskOutcome.allCases, id: \.rawValue) { outcome in
+              HStack(spacing: 12) {
+                Text(outcome.label).frame(maxWidth: .infinity, alignment: .leading)
+                Text(String(format: "%.1f", decision.scores.value(outcome) * 100)).monospacedDigit()
+                ProgressView(value: min(1, max(0, decision.scores.value(outcome)))).frame(width: 70)
+                  .accessibilityHidden(true)
+              }.font(.caption)
+                .foregroundColor(outcome == decision.outcome ? TerminalAppearance.accent : .secondary)
+            }
+            Text("评分表示选项的相对倾向，不代表正确率。").font(.caption2).foregroundColor(.secondary)
+          }
         }
         section("判断理由") { Text(decision.reason).font(.subheadline).textSelection(.enabled) }
         if let detail {
-          section("完成条件核对") {
-            if let assessment = detail.assessment {
+          section("验收条款与证据核验") {
+            if let verdict = detail.verdict, let criteria = verdict.criteria {
+              let evidenceLookup = Dictionary(
+                uniqueKeysWithValues: (detail.input?.evidenceBundle?.items ?? []).map { ($0.id, $0) }
+              )
+              ForEach(Array(criteria.enumerated()), id: \.offset) { _, row in
+                VStack(alignment: .leading, spacing: 6) {
+                  HStack(spacing: 6) {
+                    Text(row.stateLabel).font(.caption.weight(.semibold))
+                      .foregroundColor(row.state == "verified" ? TerminalAppearance.accent : row.state == "failed" ? .red : .orange)
+                    if row.downgradedFrom != nil {
+                      Text("降级").font(.caption2).foregroundColor(.orange)
+                    }
+                    if let minEv = row.minimumEvidence {
+                      Text("要求：\(minEv.label)").font(.caption2).foregroundColor(.secondary)
+                    }
+                    if let hiEv = row.highestEvidenceLevel {
+                      Text("实得：\(hiEv.label)").font(.caption2).foregroundColor(.secondary)
+                    }
+                  }
+                  Text(row.text).font(.subheadline)
+                  Text(row.note).font(.caption).foregroundColor(.secondary)
+                  if let evIds = row.evidenceIds, !evIds.isEmpty {
+                    ForEach(evIds, id: \.self) { evId in
+                      let desc = evidenceLookup[evId].map { "[\($0.level.label)] \($0.summary)" } ?? evId
+                      Text("· \(desc)").font(.caption2).foregroundColor(.secondary).textSelection(.enabled)
+                    }
+                  }
+                }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                  .background(Color.secondary.opacity(0.06)).cornerRadius(8)
+              }
+              if let notes = verdict.advisoryNotes, !notes.isEmpty {
+                DisclosureGroup("辅助备注（\(notes.count) 条，不阻断完成）") {
+                  VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
+                      Text("· \(note)").font(.caption2).foregroundColor(.secondary)
+                    }
+                  }.padding(.top, 6)
+                }.font(.caption)
+              }
+              if let progress = verdict.progress {
+                Text("续接进展：\(progress.note ?? progress.summary ?? progress.state)").font(.caption)
+              }
+            } else if let assessment = detail.assessment {
+              if detail.legacyArchive == true || decision.legacyArchive == true {
+                Text("旧版三分类归档（只读，不参与四态重算）").font(.caption).foregroundColor(.secondary)
+              }
               Text("依据原会话报告核对，不构成独立验收。").font(.caption).foregroundColor(.secondary)
               Text(detail.outcomeLabel).font(.subheadline)
               ForEach(Array((assessment.criteria ?? []).enumerated()), id: \.offset) { _, row in
@@ -41,6 +128,9 @@ struct TaskSupervisionDecisionView: View {
               }
               if let progress = assessment.progress { Text("续接后报告：\(progress.note)").font(.caption) }
             } else { Text("旧策略，未逐项核对。").font(.caption).foregroundColor(.secondary) }
+          }
+          if let contract = detail.contract ?? detail.input?.contract {
+            TaskContractSummaryDisclosure(contract: contract)
           }
         }
         if let input = detail?.input {

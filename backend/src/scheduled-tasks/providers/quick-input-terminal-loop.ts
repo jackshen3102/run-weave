@@ -355,12 +355,14 @@ async function evaluateIdleTurn(params: {
   continuations: number;
   ctx: {
     classify: QuickInputTurnClassifier;
+    history: AppServerHistoryGateway;
     manager: TerminalSessionManager;
     options: TerminalSessionCreationOptions;
     request: ScheduledProviderRequest;
     sessionId: string;
     target: ReturnType<typeof buildPaneTarget>;
     deadlineAt: number;
+    initialTurnCount: number;
     checkCancelled: () => void;
     assertOwned: () => void;
   };
@@ -447,11 +449,22 @@ async function evaluateIdleTurn(params: {
   }
 
   const session = ctx.manager.getSession(ctx.sessionId)!;
+  const conversationWithActions =
+    typeof ctx.history.getConversation === "function"
+      ? await ctx.history
+          .getConversation(threadId, { provider: "codex", includeActions: true })
+          .catch(() => null)
+      : null;
+  const turnsWithActions =
+    conversationWithActions?.availability === "available"
+      ? conversationWithActions.turns.slice(ctx.initialTurnCount)
+      : undefined;
   const evaluated = await evaluateQuickInputTurn({
     classify: ctx.classify,
     request: ctx.request,
     threadId,
     turns: params.runTurns as Parameters<typeof evaluateQuickInputTurn>[0]["turns"],
+    ...(turnsWithActions ? { turnsWithActions } : {}),
     finalMessage: final as Parameters<typeof evaluateQuickInputTurn>[0]["finalMessage"],
     rawTurnId: turn.id || final.id,
     continuations: params.continuations,

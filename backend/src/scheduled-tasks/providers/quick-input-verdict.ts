@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { settingText } from "@runweave/config-node";
+import type { TaskVerdict } from "@runweave/shared/task-contract";
 import type {
   ConversationMessage,
   ConversationTurn,
@@ -11,6 +12,11 @@ import type {
   SupervisionInput,
   TaskOutcome,
 } from "@runweave/shared/task-supervision";
+import {
+  aggregateWindowTurnActions,
+  buildFallbackTaskContract,
+  buildTaskEvidenceBundle,
+} from "../../task-contract";
 import { TaskSupervisionClassifier } from "../../task-supervision/classifier";
 import {
   buildSupervisionProcessEvidence,
@@ -39,6 +45,7 @@ export interface QuickInputTurnVerdict {
     SupervisionAssessment,
     "disposition" | "holdReason" | "progress" | "backgroundWait"
   >;
+  verdict?: TaskVerdict;
 }
 
 export type QuickInputTurnClassifier = (
@@ -74,6 +81,7 @@ export async function evaluateQuickInputTurn(params: {
   request: ScheduledProviderRequest;
   threadId: string;
   turns: Array<{ id?: string; messages: ConversationMessage[]; actions?: ConversationTurn["actions"] }>;
+  turnsWithActions?: ConversationTurn[];
   finalMessage: ConversationMessage;
   rawTurnId: string;
   continuations: number;
@@ -89,6 +97,7 @@ export async function evaluateQuickInputTurn(params: {
     threadId: params.threadId,
     workingDirectory: params.request.workingDirectory,
     turns: params.turns,
+    turnsWithActions: params.turnsWithActions,
     finalMessage: params.finalMessage,
     rawTurnId: params.rawTurnId,
     previousContinuation: params.previousContinuation,
@@ -139,10 +148,12 @@ export async function evaluateQuickInputTurn(params: {
     };
   }
 
-  if (
-    verdict.outcome === "completed" &&
-    verdict.assessment.disposition === "apply"
-  ) {
+  const v2 = verdict.verdict;
+  const isSucceeded = v2
+    ? v2.status === "succeeded"
+    : verdict.outcome === "completed" && verdict.assessment.disposition === "apply";
+
+  if (isSucceeded) {
     return {
       kind: "complete",
       result: {
@@ -155,23 +166,26 @@ export async function evaluateQuickInputTurn(params: {
     };
   }
 
-  if (
-    verdict.assessment.disposition === "hold" &&
-    verdict.assessment.holdReason === "background_wait"
-  ) {
+  const shouldWait = v2
+    ? v2.loopAction === "wait"
+    : verdict.assessment.disposition === "hold" &&
+      verdict.assessment.holdReason === "background_wait";
+  if (shouldWait) {
     return {
       kind: "wait_background",
       condition:
+        v2?.backgroundWait?.condition ||
         verdict.assessment.backgroundWait?.condition ||
         verdict.reason ||
         "等待后台任务完成通知",
     };
   }
 
-  if (
-    verdict.outcome === "continue" &&
-    verdict.assessment.disposition === "apply"
-  ) {
+  const shouldContinue = v2
+    ? v2.loopAction === "continue"
+    : verdict.outcome === "continue" && verdict.assessment.disposition === "apply";
+
+  if (shouldContinue) {
     const nextNoProgressCount =
       verdict.assessment.progress?.state === "no_new_evidence"
         ? (params.previousContinuation?.noProgressCount ?? 0) + 1
@@ -216,10 +230,24 @@ export async function evaluateQuickInputTurn(params: {
     };
   }
 
-  const reason =
-    verdict.outcome === "blocked"
-      ? `${verdict.guidance.blocker || verdict.reason}${verdict.guidance.requiredUserAction ? `（需处理：${verdict.guidance.requiredUserAction}）` : ""}`
-      : `完成度待人工确认（${verdict.reason}），遵循宁留勿删已保留执行终端。`;
+  const isClarificationOrHuman = v2
+    ? v2.status === "needs_clarification" ||
+      v2.loopAction === "needs_human" ||
+      v2.violations.length > 0
+    : verdict.outcome === "blocked";
+  const violationDetail = v2?.violations.length
+    ? `违规拦截：${v2.violations.map((v) => v.detail).join("；")}`
+    : "";
+  const clarificationDetail = v2?.clarificationQuestions.length
+    ? `待澄清：${v2.clarificationQuestions.join("；")}`
+    : "";
+  const reason = violationDetail
+    ? `${violationDetail}（已保留执行终端供人工核查）`
+    : clarificationDetail
+      ? `${clarificationDetail}（已保留执行终端）`
+      : isClarificationOrHuman
+        ? `${verdict.guidance.blocker || verdict.reason}${verdict.guidance.requiredUserAction ? `（需处理：${verdict.guidance.requiredUserAction}）` : ""}`
+        : `完成度待人工确认（${verdict.reason}），遵循宁留勿删已保留执行终端。`;
   return {
     kind: "retain",
     result: {
@@ -229,13 +257,19 @@ export async function evaluateQuickInputTurn(params: {
       summary: params.finalMessage.text,
       reason,
       recovery:
-        verdict.outcome === "blocked"
+        isClarificationOrHuman
           ? {
               action: "needs-input",
-              category: "input",
-              evidence: verdict.guidance.blocker || verdict.reason,
+              category:
+                v2?.exitReason === "approval_required" ? "permission" : "input",
+              evidence:
+                violationDetail ||
+                clarificationDetail ||
+                verdict.guidance.blocker ||
+                verdict.reason,
               nextStep:
                 verdict.guidance.requiredUserAction ||
+                v2?.clarificationQuestions[0] ||
                 verdict.guidance.remainingWork ||
                 verdict.reason,
               notBefore: null,
@@ -253,6 +287,7 @@ async function buildSupervisionInputForTurn(params: {
   threadId: string;
   workingDirectory: string;
   turns: Array<{ id?: string; messages: ConversationMessage[]; actions?: ConversationTurn["actions"] }>;
+  turnsWithActions?: ConversationTurn[];
   finalMessage: ConversationMessage;
   rawTurnId: string;
   previousContinuation?: PreviousSupervisionContinuation;
@@ -305,18 +340,25 @@ async function buildSupervisionInputForTurn(params: {
       actions: turn.actions,
     })),
   });
+  const currentReply: SupervisionInput["currentReply"] = {
+    ...params.finalMessage,
+    phase: "final",
+    rawTurnId: params.rawTurnId,
+  };
+  const contract = buildFallbackTaskContract({
+    goalText: params.prompt,
+    task,
+    userUpdates,
+  });
   const input: SupervisionInput = {
     task,
     goal: params.prompt,
     goalDefinition,
+    contract,
     plan,
     userUpdates,
     recentExchanges,
-    currentReply: {
-      ...params.finalMessage,
-      phase: "final",
-      rawTurnId: params.rawTurnId,
-    },
+    currentReply,
     ...(params.previousContinuation
       ? { previousContinuation: params.previousContinuation }
       : {}),
@@ -339,6 +381,38 @@ async function buildSupervisionInputForTurn(params: {
       remaining,
       params.signal,
     ).catch(() => ({ items: [], omittedCount: 0 }));
+  }
+  const actionTurns =
+    params.turnsWithActions ??
+    (params.turns.some((t) => Boolean(t.actions))
+      ? params.turns.map((t, idx) => ({
+          id: t.id ?? `turn-${idx}`,
+          messages: t.messages,
+          ...(t.actions ? { actions: t.actions } : {}),
+        }))
+      : undefined);
+  if (actionTurns && actionTurns.length > 0) {
+    const { actions, windowTurnCount } = aggregateWindowTurnActions(
+      actionTurns,
+      task.id,
+      currentReply.id,
+      currentReply.rawTurnId,
+    );
+    input.evidenceBundle = buildTaskEvidenceBundle({
+      currentReply,
+      deliverables: input.deliverables,
+      turnActions: actions,
+      turnActionsAvailable: true,
+      windowTurnCount,
+      provider: "codex",
+    });
+  } else {
+    input.evidenceBundle = buildTaskEvidenceBundle({
+      currentReply,
+      deliverables: input.deliverables,
+      turnActionsAvailable: false,
+      provider: "codex",
+    });
   }
   return input;
 }

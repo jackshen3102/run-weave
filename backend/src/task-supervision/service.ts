@@ -6,7 +6,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { configuration, setting, settingText } from "@runweave/config-node";
-import type { AppServerEventEnvelope } from "@runweave/shared/app-server-events";
+import type { AppServerAgentKind, AppServerEventEnvelope } from "@runweave/shared/app-server-events";
 import type { TerminalEventEnvelope } from "@runweave/shared/terminal/events";
 import type {
   ChangeSupervisionRequest,
@@ -20,6 +20,7 @@ import type {
 } from "@runweave/shared/task-supervision";
 import type { TerminalSessionManager } from "../terminal/manager/manager";
 import type { TerminalEventService } from "../terminal/state/terminal-event-service";
+import { getTerminalSessionAgent } from "../terminal/state/terminal-state-service";
 import type { AppServerHistoryGateway } from "../work-history/app-server-history-gateway";
 import { completionReply, supervisionEvent, type ReplyEvent } from "./events";
 import { updateWaitingState } from "./waiting";
@@ -232,6 +233,26 @@ export class TaskSupervisionService {
   }
   private readContext(id: string, threadId: string, signal?: AbortSignal, recentOnly = false) {
     return readWatchContext(this.find(id), threadId, (thread, ids) => this.history.getSupervisionContext(thread, ids, signal), recentOnly);
+  }
+  private async readConversationWithActions(threadId: string, target: SupervisionTarget) {
+    let provider: AppServerAgentKind | undefined;
+    try {
+      const { owner } = this.resolve(target.terminalSessionId, target.panelId);
+      const agent = getTerminalSessionAgent(owner);
+      if (agent === "codex" || agent === "claude" || agent === "agy") {
+        provider = agent;
+      }
+    } catch {
+      // fall back to provider auto-detection in app-server
+    }
+    try {
+      return await this.history.getConversation(threadId, {
+        ...(provider ? { provider } : {}),
+        includeActions: true,
+      });
+    } catch {
+      return null;
+    }
   }
   async discover(terminalSessionId: string, panelId?: string | null, _expectedThreadId?: string): Promise<SupervisionDiscovery> {
     void _expectedThreadId;
@@ -502,6 +523,8 @@ export class TaskSupervisionService {
   private processReply(id: string, target: SupervisionTarget, event: ReplyEvent, controller: AbortController, inputRevision: object) {
     return processSupervisionReply({
       readContext: (watchId, thread) => this.readContext(watchId, thread),
+      readConversationWithActions: (thread, candidate) =>
+        this.readConversationWithActions(thread, candidate),
       transaction: (operation) => this.transaction(operation), find: (watchId) => this.find(watchId),
       current: (candidate) => this.current(candidate), resolve: (terminal, panel) => this.resolve(terminal, panel),
       manager: this.manager, classifier: this.classifier, store: this.store,

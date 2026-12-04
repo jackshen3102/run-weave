@@ -43,6 +43,8 @@ export function startWatch(journal: SupervisionJournal, request: StartSupervisio
       contextRevision: 1,
       status: "watching",
       outcome: null,
+      verdictStatus: null,
+      loopAction: null,
       continuationLimit: 3,
       continuationCount: 0,
       decisions: [],

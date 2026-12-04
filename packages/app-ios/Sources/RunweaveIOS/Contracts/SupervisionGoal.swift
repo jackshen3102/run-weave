@@ -33,6 +33,7 @@ struct SupervisionGoal: Codable {
   let sourceMessageIds: [String]
   let plans: [Plan]
   let manualInstruction: SupervisionMessage?
+  let contract: TaskContract?
 
   var content: SupervisionGoalContent {
     .init(objective: objective, completionCriteria: completionCriteria, constraints: constraints)

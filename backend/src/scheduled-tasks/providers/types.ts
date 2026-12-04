@@ -1,6 +1,7 @@
 import type {
   ScheduledContinuationPolicy,
   ScheduledExecutionLease,
+  ScheduledRun,
   ScheduledTaskProvider,
   ScheduledExecutionPolicy,
   ScheduledTaskOutcome,
@@ -53,6 +54,7 @@ export interface ScheduledProviderResult {
   outcome: ScheduledTaskOutcome;
   reason: string;
   recovery?: ScheduledRecovery | null;
+  artifacts?: ScheduledRun["artifacts"];
 }
 
 export interface ScheduledProviderAdapter {

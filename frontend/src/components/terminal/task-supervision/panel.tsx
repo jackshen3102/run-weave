@@ -23,6 +23,11 @@ import {
 import { HttpError } from "../../../services/http";
 import { Button } from "../../ui/button";
 import { SupervisionDecisionDetails } from "./decision-details";
+import {
+  LOOP_ACTION_LABEL,
+  VERDICT_STATUS_LABEL,
+  verdictBadgeTone,
+} from "./contract-summary";
 import { useTaskSupervisionQuery } from "../../../features/terminal/queries/task-supervision";
 import { taskSupervisionStatus } from "./status";
 const labels: Record<TaskOutcome, string> = {
@@ -236,7 +241,36 @@ function SupervisionContent({ sessionId }: { sessionId: string }) {
                     : "最新判断"}
                 </h3>
                 <p className="text-sm">{supervisionDecisionLabel(decision)}</p>
-                {decision.outcome === "continue" && decision.assessment?.disposition !== "hold" && (
+                {decision.verdict && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span
+                      className={`rounded border px-2 py-0.5 font-medium ${verdictBadgeTone(decision.verdict.status)}`}
+                    >
+                      {VERDICT_STATUS_LABEL[decision.verdict.status]}
+                    </span>
+                    <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-300">
+                      {LOOP_ACTION_LABEL[decision.verdict.loopAction]}
+                    </span>
+                    {decision.verdict.violationCount > 0 && (
+                      <span className="rounded border border-rose-800/70 bg-rose-950/40 px-2 py-0.5 text-rose-300">
+                        违规 {decision.verdict.violationCount}
+                      </span>
+                    )}
+                    {decision.verdict.blockingMissingEvidence.length > 0 && (
+                      <span className="rounded border border-amber-800/60 bg-amber-950/30 px-2 py-0.5 text-amber-300">
+                        缺口 {decision.verdict.blockingMissingEvidence.length}
+                      </span>
+                    )}
+                    {decision.verdict.advisoryNotes.length > 0 && (
+                      <span className="rounded border border-slate-700 px-2 py-0.5 text-slate-400">
+                        备注 {decision.verdict.advisoryNotes.length}
+                      </span>
+                    )}
+                  </div>
+                )}
+                {(decision.verdict
+                  ? decision.verdict.loopAction === "continue"
+                  : decision.outcome === "continue" && decision.assessment?.disposition !== "hold") && (
                   <div className="space-y-2 text-xs text-amber-300">
                     <p>{decision.delivery === "not_requested" ? "自动续接未发送" : decision.delivery === "observed" ? "原会话已接收续接" : "续接已尝试发送，等待原会话确认"}</p>
                     {!previousDecision && watch.enabled && watch.status === "error" && decision.deliveryBlock === "draft_unconfirmed" && decision.delivery === "not_requested" && (
@@ -247,21 +281,27 @@ function SupervisionContent({ sessionId }: { sessionId: string }) {
                   </div>
                 )}
                 <p className="text-xs leading-6 text-slate-400">
-                  {decision.assessment?.disposition === "hold" ? `${decision.assessment.note} · 候选结果未采用，不会自动续接。` : decision.reason}
+                  {!decision.verdict && decision.assessment?.disposition === "hold"
+                    ? `${decision.assessment.note} · 候选结果未采用，不会自动续接。`
+                    : decision.reason}
                 </p>
-                <p className="text-[11px] text-slate-500">
-                  选项评分 · Codex 相对评分
-                </p>
-                {(["completed", "blocked", "continue"] as const).map(
-                  (option) => (
-                    <div
-                      key={option}
-                      className={`flex justify-between rounded p-2 text-xs ${option === decision.outcome ? "bg-sky-950 text-sky-300" : "text-slate-500"}`}
-                    >
-                      <span>{labels[option]}</span>
-                      <span>{(decision.scores[option] * 100).toFixed(1)}</span>
-                    </div>
-                  ),
+                {!decision.verdict && (
+                  <>
+                    <p className="text-[11px] text-slate-500">
+                      {decision.legacyArchive ? "旧版三分类相对评分（只读归档）" : "选项评分 · Codex 相对评分"}
+                    </p>
+                    {(["completed", "blocked", "continue"] as const).map(
+                      (option) => (
+                        <div
+                          key={option}
+                          className={`flex justify-between rounded p-2 text-xs ${option === decision.outcome ? "bg-sky-950 text-sky-300" : "text-slate-500"}`}
+                        >
+                          <span>{labels[option]}</span>
+                          <span>{(decision.scores[option] * 100).toFixed(1)}</span>
+                        </div>
+                      ),
+                    )}
+                  </>
                 )}
                 <SupervisionDecisionDetails key={decision.decisionId} watchId={watch.watchId} decision={decision} />
               </div>

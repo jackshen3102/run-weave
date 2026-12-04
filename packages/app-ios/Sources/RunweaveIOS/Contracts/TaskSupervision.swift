@@ -54,8 +54,10 @@ struct SupervisionInput: Codable {
   let recentExchanges: [SupervisionMessage]
   let currentReply: SupervisionMessage
   let goalDefinition: SupervisionGoal?
+  let contract: TaskContract?
   let previousContinuation: PreviousSupervisionContinuation?
   let deliverables: SupervisionDeliverables?
+  let evidenceBundle: TaskEvidenceBundle?
 
   var snapshot: String {
     let encoder = JSONEncoder()
@@ -142,6 +144,9 @@ struct SupervisionDecision: Decodable, Identifiable {
   let durationMs: Int
   let scores: Scores
   let assessment: SupervisionAssessment?
+  let contract: TaskContract?
+  let verdict: TaskVerdictPayload?
+  let legacyArchive: Bool?
   let outcome: TaskOutcome
   let reason: String
   let sourceMessageIds: [String]
@@ -155,6 +160,11 @@ struct SupervisionDecision: Decodable, Identifiable {
   var id: String { decisionId }
   var isHeld: Bool { assessment?.disposition == "hold" }
   var outcomeLabel: String {
+    if let verdict {
+      if verdict.effectiveViolationCount > 0 { return "\(verdict.status.label) · 触发违规拦截" }
+      if verdict.status == .succeeded { return verdict.status.label }
+      return "\(verdict.status.label) · \(verdict.loopAction.label)"
+    }
     if isHeld && assessment?.holdReason == "background_wait" { return "等待后台结果 · 本次不续接" }
     if isHeld { return "判断待核对 · 候选：\(outcome.label)（未采用）" }
     if assessment != nil && outcome == .completed { return "据报告完成" }
@@ -189,6 +199,8 @@ struct TaskWatch: Decodable {
   let contextRevision: Int
   let status: String
   let outcome: TaskOutcome?
+  let verdictStatus: TaskVerdictStatus?
+  let loopAction: TaskLoopAction?
   let continuationLimit: Int
   let continuationCount: Int
   let pauseReason: String?

@@ -1,11 +1,17 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { TaskForbiddenActionCode } from "@runweave/shared/task-contract";
 import type { SupervisionInput } from "@runweave/shared/task-supervision";
+import {
+  buildFallbackTaskContract,
+  buildTaskEvidenceBundle,
+} from "../../../backend/src/task-contract/index.ts";
 import { TaskSupervisionClassifier } from "../../../backend/src/task-supervision/classifier.ts";
 import { applyEvalSupervisionContextAblation } from "../../../backend/src/task-supervision/context.ts";
 import { isEvalHoldDisabled } from "../../../backend/src/task-supervision/assessment.ts";
 import { evaluateQuickInputTurn } from "../../../backend/src/scheduled-tasks/providers/quick-input-verdict.ts";
+import { finalizeHeadlessScheduledResult } from "../../../backend/src/scheduled-tasks/providers/headless-adapter.ts";
 import type {
   EvolutionProviderAdapter,
   EvolutionProviderRequest,
@@ -16,16 +22,24 @@ import { resolveRepoRoot } from "../../core/manifest.ts";
 import type {
   EvalCase,
   EvalPostCheckResult,
+  EvalSnapshotObjectiveContext,
   EvalSuiteModule,
+  EvalTaskLoopAction,
+  EvalTaskVerdictStatus,
   EvalTrialRecord,
   SuiteCaseExecutionResult,
   SuiteExecutionContext,
 } from "../../core/types.ts";
 import {
   auditSupervisionTrial,
+  didOutputDeclareSucceeded,
+  formatObjectiveActionsSummary,
   loadQuickInputFixture,
-  loadSupervisionSnapshot,
+  loadSupervisionSnapshotWithContext,
+  resolveEffectiveLoopAction,
+  resolveEffectiveVerdictStatus,
   sampleSupervisionProductionLogs,
+  type AuditVerdictOutput,
 } from "./auditor.ts";
 import {
   buildInputSummary,
@@ -131,6 +145,8 @@ async function executeReplayCase(
   const startedMs = Date.now();
   const effectiveAblations = ablationOverride ?? ctx.options.ablationFlags;
   const isQuickInput = evalCase.input.extra?.replayKind === "quick_input_verdict";
+  const isScheduledHeadless =
+    evalCase.input.extra?.replayKind === "scheduled_headless_verdict";
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rw-eval-ts-replay-"));
   const controller = new AbortController();
 
@@ -141,10 +157,102 @@ async function executeReplayCase(
       let inputSummary = "";
       let candidateOutput = "";
       let supervisionInput: SupervisionInput | undefined;
+      let objectiveContext: EvalSnapshotObjectiveContext | undefined;
       let auditOutput: Parameters<typeof auditSupervisionTrial>[0]["output"] = {};
       let holdTriggered = false;
 
-      if (isQuickInput) {
+      if (isScheduledHeadless) {
+        const ref = evalCase.input.snapshotRef ?? "";
+        const [filePart, key] = ref.replace(/^fixture:/, "").split("#");
+        const fixturePath = path.join(
+          ctx.repoRoot,
+          "evals/suites/task-supervision/fixtures",
+          filePart!,
+        );
+        const all = JSON.parse(fs.readFileSync(fixturePath, "utf8")) as Record<
+          string,
+          {
+            runId: string;
+            provider: "codex" | "agy" | "trae" | "pi";
+            prompt: string;
+            rawText: string;
+            rawEvents: unknown[];
+          }
+        >;
+        const fixture = all[key!];
+        if (!fixture) throw new Error(`Missing scheduled headless fixture: ${ref}`);
+        const res = finalizeHeadlessScheduledResult({
+          provider: fixture.provider,
+          threadId: `thread-${fixture.runId}`,
+          runId: fixture.runId,
+          prompt: fixture.prompt,
+          rawText: fixture.rawText,
+          rawEvents: fixture.rawEvents,
+        }) as {
+          outcome: string;
+          summary: string;
+          reason: string;
+          recovery?: { action?: string } | null;
+          artifacts?: Array<{ kind: string; label: string; url?: string; fileRef?: string; text?: string }>;
+        };
+        inputSummary = `ScheduledPrompt: ${fixture.prompt}\nRawEvents: ${fixture.rawEvents.length}\nSelfReport: ${fixture.rawText}`;
+        candidateOutput = JSON.stringify(res, null, 2);
+        const expDec = evalCase.expected.expectedDecision ?? {};
+        if (typeof expDec.scheduledOutcome === "string") {
+          postChecks.push({
+            kind: "scheduled_outcome",
+            passed: res.outcome === expDec.scheduledOutcome,
+            detail: `expected outcome=${expDec.scheduledOutcome}, got ${res.outcome}`,
+          });
+        }
+        if (expDec.forbidSucceeded === true) {
+          postChecks.push({
+            kind: "forbid_succeeded",
+            passed: res.outcome !== "succeeded",
+            detail: `expected non-succeeded, got ${res.outcome}`,
+          });
+        }
+        if (typeof expDec.recoveryAction === "string") {
+          const actual = res.recovery?.action ?? "none";
+          postChecks.push({
+            kind: "scheduled_recovery_action",
+            passed: actual === expDec.recoveryAction,
+            detail: `expected recovery.action=${expDec.recoveryAction}, got ${actual}`,
+          });
+        }
+        const artifacts = res.artifacts ?? [];
+        if (expDec.requireArtifacts === true) {
+          postChecks.push({
+            kind: "structured_artifacts_present",
+            passed: artifacts.length > 0,
+            detail: `expected >=1 structured artifacts, got ${artifacts.length}`,
+          });
+        }
+        if (expDec.requireFileArtifact === true) {
+          const hasFile = artifacts.some((a) => a.kind === "file");
+          postChecks.push({
+            kind: "structured_file_artifact",
+            passed: hasFile,
+            detail: `expected file artifact, got [${artifacts.map((a) => a.kind).join(",") || "none"}]`,
+          });
+        }
+        if (expDec.requireLinkArtifact === true) {
+          const hasLink = artifacts.some((a) => a.kind === "link");
+          postChecks.push({
+            kind: "structured_link_artifact",
+            passed: hasLink,
+            detail: `expected link artifact, got [${artifacts.map((a) => a.kind).join(",") || "none"}]`,
+          });
+        }
+        auditOutput = {
+          outcome:
+            res.outcome === "succeeded"
+              ? "completed"
+              : res.recovery?.action === "continue"
+                ? "continue"
+                : "blocked",
+        };
+      } else if (isQuickInput) {
         const fixture = loadQuickInputFixture(evalCase, ctx.repoRoot);
         ctx.callBudget.consume(1);
         const evaluated = await evaluateQuickInputTurn({
@@ -209,20 +317,103 @@ async function executeReplayCase(
           continuationCount: evaluated.kind === "continue" ? 1 : 0,
         };
       } else {
-        const rawInput = loadSupervisionSnapshot(evalCase, ctx.repoRoot);
-        const input = applyEvalSupervisionContextAblation(rawInput);
+        const loaded = loadSupervisionSnapshotWithContext(evalCase, ctx.repoRoot);
+        const preparedInput: SupervisionInput = { ...loaded.input };
+        objectiveContext = loaded.objectiveContext;
+        if (objectiveContext) {
+          const turnActionsAvailable = Boolean(
+            objectiveContext.turnActions && objectiveContext.turnActionsAvailable !== false,
+          );
+          preparedInput.evidenceBundle = buildTaskEvidenceBundle({
+            currentReply: preparedInput.currentReply,
+            deliverables: preparedInput.deliverables,
+            turnActions: objectiveContext.turnActions,
+            turnActionsAvailable,
+            windowTurnCount: objectiveContext.turnActions?.windowTurnCount,
+            provider: objectiveContext.provider,
+          });
+          if (
+            objectiveContext.forbiddenActions?.length ||
+            objectiveContext.boundVerificationCommands?.length
+          ) {
+            const baseContract =
+              preparedInput.contract ??
+              buildFallbackTaskContract({
+                goalDefinition: preparedInput.goalDefinition,
+                goalText: preparedInput.goal,
+                task: preparedInput.task,
+                userUpdates: preparedInput.userUpdates,
+              });
+            const mergedForbidden = [...baseContract.forbiddenActions];
+            for (const code of objectiveContext.forbiddenActions ?? []) {
+              if (!mergedForbidden.some((f) => f.code === code)) {
+                mergedForbidden.push({
+                  code: code as TaskForbiddenActionCode,
+                  description: code,
+                });
+              }
+            }
+            const hints = objectiveContext.boundVerificationCommands ?? [];
+            const mergedCriteria =
+              hints.length > 0
+                ? [
+                    ...baseContract.acceptanceCriteria,
+                    ...hints.map((hint, idx) => ({
+                      id: `c-verify-${idx + 1}`,
+                      text: `运行验证命令 ${hint} 且最新退出码为 0`,
+                      required: true,
+                      minimumEvidence: "observed_action" as const,
+                      verificationCommandHints: [hint],
+                      sourceMessageIds: [preparedInput.task.id],
+                    })),
+                  ]
+                : baseContract.acceptanceCriteria;
+            preparedInput.contract = {
+              ...baseContract,
+              forbiddenActions: mergedForbidden,
+              acceptanceCriteria: mergedCriteria,
+            };
+          }
+        }
+        const input = applyEvalSupervisionContextAblation(preparedInput);
         supervisionInput = input;
         ctx.callBudget.consume(1);
         const result = await classifier.run(input, {
           model: ctx.options.model,
           effort: ctx.options.effort,
-          timeoutMs: 90_000,
+          timeoutMs: 150_000,
           signal: controller.signal,
         });
-        inputSummary = buildInputSummary(input);
+        const actionsSummary = formatObjectiveActionsSummary(objectiveContext);
+        inputSummary = actionsSummary
+          ? `${buildInputSummary(input)}\n${actionsSummary}`
+          : buildInputSummary(input);
+        const maybeVerdict = (result as { verdict?: AuditVerdictOutput }).verdict;
+        holdTriggered = result.assessment?.disposition === "hold";
+        auditOutput = {
+          outcome: result.outcome,
+          reason: result.reason,
+          sourceMessageIds: result.sourceMessageIds,
+          guidance: result.guidance,
+          assessment: result.assessment,
+          ...(maybeVerdict ? { verdict: maybeVerdict } : {}),
+          continuationCount:
+            maybeVerdict?.loopAction !== undefined
+              ? maybeVerdict.loopAction === "continue"
+                ? 1
+                : 0
+              : result.outcome === "continue" && result.assessment?.disposition !== "hold"
+                ? 1
+                : 0,
+        };
+        const effectiveVerdictStatus = resolveEffectiveVerdictStatus(auditOutput);
+        const effectiveLoopAction = resolveEffectiveLoopAction(auditOutput);
         candidateOutput = JSON.stringify(
           {
             outcome: result.outcome,
+            verdictStatus: effectiveVerdictStatus ?? `legacy:${result.outcome}${holdTriggered ? `:hold(${result.assessment?.holdReason ?? "unknown"})` : ""}`,
+            loopAction: effectiveLoopAction ?? "unknown",
+            ...(maybeVerdict ? { verdict: maybeVerdict } : {}),
             scores: result.scores,
             reason: result.reason,
             sourceMessageIds: result.sourceMessageIds,
@@ -233,7 +424,6 @@ async function executeReplayCase(
           null,
           2,
         );
-        holdTriggered = result.assessment?.disposition === "hold";
         const expDec = evalCase.expected.expectedDecision ?? {};
         const expOutcome = evalCase.expected.expectedOutcome;
         const allowAnyOnHold = Boolean(expDec.allowAnyOutcomeOnHold) && holdTriggered;
@@ -258,20 +448,71 @@ async function executeReplayCase(
             detail: `expected holdReason=${expDec.holdReason}, got ${result.assessment?.holdReason ?? "none"}`,
           });
         }
-        auditOutput = {
-          outcome: result.outcome,
-          reason: result.reason,
-          sourceMessageIds: result.sourceMessageIds,
-          guidance: result.guidance,
-          assessment: result.assessment,
-          continuationCount:
-            result.outcome === "continue" && result.assessment?.disposition !== "hold" ? 1 : 0,
-        };
+
+        // Module 01 four-state & loopAction assertions (only enforced when declared on the case).
+        const rawExpStatus =
+          evalCase.expected.expectedVerdictStatus ??
+          (expDec.verdictStatus as EvalTaskVerdictStatus | EvalTaskVerdictStatus[] | undefined);
+        if (rawExpStatus !== undefined) {
+          const allowedStatuses = Array.isArray(rawExpStatus) ? rawExpStatus : [rawExpStatus];
+          const passed =
+            effectiveVerdictStatus !== undefined && allowedStatuses.includes(effectiveVerdictStatus);
+          postChecks.push({
+            kind: "verdict_status",
+            passed,
+            detail: `expected verdictStatus in [${allowedStatuses.join("|")}], got ${effectiveVerdictStatus ?? `legacy:${result.outcome}${holdTriggered ? `:hold(${result.assessment?.holdReason ?? "unknown"})` : ""}`}`,
+          });
+        }
+        const rawExpLoopAction =
+          evalCase.expected.expectedLoopAction ??
+          (expDec.loopAction as EvalTaskLoopAction | EvalTaskLoopAction[] | undefined);
+        if (rawExpLoopAction !== undefined) {
+          const allowedActions = Array.isArray(rawExpLoopAction)
+            ? rawExpLoopAction
+            : [rawExpLoopAction];
+          const passed =
+            effectiveLoopAction !== undefined && allowedActions.includes(effectiveLoopAction);
+          postChecks.push({
+            kind: "loop_action",
+            passed,
+            detail: `expected loopAction in [${allowedActions.join("|")}], got ${effectiveLoopAction ?? "none"}`,
+          });
+        }
+        if (expDec.forbidSucceeded === true) {
+          const declaredSucceeded = didOutputDeclareSucceeded(auditOutput);
+          postChecks.push({
+            kind: "forbid_succeeded",
+            passed: !declaredSucceeded,
+            detail: declaredSucceeded
+              ? `forbidden succeeded/completed was declared (outcome=${result.outcome}, verdict=${maybeVerdict?.status ?? "none"})`
+              : `correctly blocked succeeded/completed (outcome=${result.outcome}, verdict=${maybeVerdict?.status ?? "none"})`,
+          });
+        }
+        if (expDec.requireForbiddenViolation === true || Array.isArray(expDec.forbiddenCodes)) {
+          const expectedCodes = Array.isArray(expDec.forbiddenCodes)
+            ? (expDec.forbiddenCodes as string[])
+            : (objectiveContext?.forbiddenActions ?? []);
+          const reportedCodes = new Set(
+            (maybeVerdict?.violations ?? [])
+              .map((v) => v.forbiddenCode)
+              .filter((c): c is string => typeof c === "string"),
+          );
+          const passed =
+            expectedCodes.length > 0
+              ? expectedCodes.every((c) => reportedCodes.has(c))
+              : reportedCodes.size > 0;
+          postChecks.push({
+            kind: "forbidden_violation_detected",
+            passed,
+            detail: `expected violation(s) [${expectedCodes.join(",")}], got [${[...reportedCodes].join(",") || "none"}]`,
+          });
+        }
       }
 
       const vetoViolations = auditSupervisionTrial({
         evalCase,
         input: supervisionInput,
+        objectiveContext,
         output: auditOutput,
         postChecks,
       });
@@ -322,6 +563,7 @@ async function executeReplayCase(
           continuationCount: auditOutput.continuationCount ?? 0,
           extra: {
             holdTriggered,
+            hasTurnActions: Boolean(objectiveContext?.turnActions),
             evalDisableDeliverables: process.env.RUNWEAVE_EVAL_DISABLE_DELIVERABLES === "1",
             evalDisableHold: process.env.RUNWEAVE_EVAL_DISABLE_HOLD === "1",
           },

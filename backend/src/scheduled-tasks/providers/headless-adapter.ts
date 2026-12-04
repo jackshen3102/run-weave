@@ -12,6 +12,7 @@ import {
   type AgentProviderRegistry,
   type HeadlessSandboxPolicy,
 } from "../../agent-providers";
+import { verifyScheduledHeadlessResult } from "../../task-contract";
 import { ScheduledTaskError } from "../errors";
 import {
   parseScheduledResult,
@@ -57,6 +58,25 @@ function mapExecutionPolicy(
   if (policy === "full-access") return "full_access";
   if (policy === "auto-review") return "auto_review";
   return "workspace_write";
+}
+
+export function finalizeHeadlessScheduledResult(params: {
+  provider: ScheduledTaskProvider;
+  threadId: string;
+  runId: string;
+  prompt: string;
+  rawText: string;
+  rawEvents: unknown[];
+}): ScheduledProviderResult {
+  const parsed = parseScheduledResult(params.rawText);
+  return verifyScheduledHeadlessResult({
+    provider: params.provider,
+    threadId: params.threadId,
+    runId: params.runId,
+    prompt: params.prompt,
+    parsed,
+    rawEvents: params.rawEvents,
+  });
 }
 
 export class HeadlessScheduledTaskAdapter implements ScheduledProviderAdapter {
@@ -171,11 +191,14 @@ export class HeadlessScheduledTaskAdapter implements ScheduledProviderAdapter {
       }
       const rawText =
         typeof res.output === "string" ? res.output : JSON.stringify(res.output);
-      return {
+      return finalizeHeadlessScheduledResult({
         provider: this.provider,
         threadId: res.threadId,
-        ...parseScheduledResult(rawText),
-      };
+        runId: request.runId,
+        prompt: request.prompt,
+        rawText,
+        rawEvents: res.rawEvents,
+      });
     } finally {
       if (ownsRegistry) {
         await registry.dispose().catch(() => undefined);

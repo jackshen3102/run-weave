@@ -6,7 +6,10 @@ import type {
   SupervisionTarget,
   TaskWatch,
 } from "@runweave/shared/task-supervision";
-import type { SupervisionConversationResponse } from "@runweave/shared/terminal/conversation";
+import type {
+  AppServerConversationResponse,
+  SupervisionConversationResponse,
+} from "@runweave/shared/terminal/conversation";
 import type { TerminalSessionManager } from "../terminal/manager/manager";
 import { AppServerConversationError } from "../app-server/client";
 import {
@@ -26,6 +29,7 @@ import {
   INPUT_BUDGET_BYTES,
 } from "./context";
 import { collectDeliverables } from "./deliverables";
+import { collectTaskEvidence } from "../task-contract";
 import { reconcileDelivery } from "./delivery";
 import { applyVerdict } from "./verdict";
 import { sendSupervisionOffer } from "./continuation";
@@ -39,6 +43,10 @@ interface ReplyOperations {
     id: string,
     thread: string,
   ) => Promise<SupervisionConversationResponse>;
+  readConversationWithActions?: (
+    thread: string,
+    target: SupervisionTarget,
+  ) => Promise<AppServerConversationResponse | null>;
   transaction: <T>(operation: () => T | Promise<T>) => Promise<T>;
   find: (id: string) => TaskWatch;
   current: (target: SupervisionTarget) => boolean;
@@ -228,6 +236,8 @@ export async function processSupervisionReply(
         w.goalCheckedMessageId = resolved.checkedMessageId;
         if (resolved.needsClarification) {
           w.status = "watching";
+          w.verdictStatus = "needs_clarification";
+          w.loopAction = "needs_human";
           delete w.pendingReply;
         } else if (resolved.changed) {
           w.goalDefinition = resolved.goal;
@@ -275,6 +285,22 @@ export async function processSupervisionReply(
       INPUT_BUDGET_BYTES - Buffer.byteLength(JSON.stringify(input)) - 100,
       controller.signal,
     );
+    input.evidenceBundle = await collectTaskEvidence({
+      threadId: target.threadId,
+      windowStartMessageId: snapshot.contextStartMessageId ?? snapshot.taskStartMessageId,
+      currentReply: reply,
+      deliverables: input.deliverables,
+      fetchConversationWithActions: operations.readConversationWithActions
+        ? (thread) => operations.readConversationWithActions!(thread, target)
+        : undefined,
+    });
+    if (Buffer.byteLength(JSON.stringify(input)) > INPUT_BUDGET_BYTES) {
+      // Conservative trim of observed evidence summaries if near hard byte budget; never drop required context.
+      input.evidenceBundle = {
+        ...input.evidenceBundle,
+        items: input.evidenceBundle.items.slice(0, 32),
+      };
+    }
     if (Buffer.byteLength(JSON.stringify(input)) > INPUT_BUDGET_BYTES)
       throw new Error("交付物读取状态超出上下文预算；本次未自动继续。");
     if (operations.hasPendingAutoSubtask?.(target)) {
@@ -306,7 +332,10 @@ export async function processSupervisionReply(
       ...trace,
       replyMessageId: reply.id,
       outcome: result.outcome,
-      scores: result.scores,
+      verdictStatus: result.verdict.status,
+      loopAction: result.verdict.loopAction,
+      exitReason: result.verdict.exitReason,
+      violationCount: result.verdict.violations.length,
       model: result.model,
       durationMs: result.durationMs,
     });
@@ -343,7 +372,10 @@ export async function processSupervisionReply(
           ...(previous ? [previous.reportMessageId] : []),
         ]),
       ].filter((messageId) => !messageId.startsWith("goal-manual:") && !isRuntimeErrorReply(messageId));
-      if (native.role !== "runtime_error" && result.outcome === "completed" && result.assessment?.disposition !== "hold")
+      if (
+        native.role !== "runtime_error" &&
+        result.verdict.status === "succeeded"
+      )
         w.completedReplyIds = [
           ...new Set([...(w.completedReplyIds ?? []), reply.id]),
         ];

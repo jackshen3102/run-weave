@@ -1,0 +1,219 @@
+version: 1
+name: 任务契约与四态完成裁决验收（数据与评测驱动版）
+description: >
+  验证模块 01（任务契约与完成标准）的评测基线闭环与最小高 ROI 重塑行为。
+  覆盖 Phase 0 真实数据抽样与 Before 基线暴露失分、Phase 1 确定性四态内核（含 AGY/Codex 任务窗口客观动作聚合、
+  辅助文档超限不误 hold、rg 等探测命令非零退出防误杀、插问轮次防误杀、禁止动作违约拦截与 After vs Before 对比），
+  以及 Phase 2 轻量跨端只读展示与 SQLite 迁移兼容。每条 case 使用独立隔离资源，格式校验通过不代表行为验收通过。
+
+cases:
+  - id: TCV-001
+    name: Phase 0 只读生产审计与 Before 评测基线能真实暴露现网失分
+    required: true
+    description: >
+      验证增强后的只读采样与 Module 01 评测题库（A 组误 hold、B 组言行不一假完成、C 组四态分流、D 组防误杀负样本）
+      在不改动产品代码时即可运行，且 Before 基线在 A/B/C 组真实暴露低分而非虚假 100% 饱和。
+    preconditions:
+      - 已完成 Phase 0 的 evals/tools/curate.mts 扩展与 A/B/C/D 四组评测考题建设，仓库产品代码保持未修改基线状态。
+      - 存在只读可访问的本地或隔离测试 supervision.sqlite 与对应快照。
+    steps:
+      - 运行只读采样命令（rw eval curate --suite task-supervision --from-logs --json）；确认输出包含 evidence_gap 误 hold、completed 后追问及 AGY/Codex 动作关联统计，且原生产数据库文件修改时间与内容零变更。
+      - 在未改产品代码的前提下运行 rw eval run --suite task-supervision --mode replay --concurrency 3 --skip-judge；确认生成完整 manifest.json 与 summary.json，原有回归题基线正常，同时新增的 A 组误 hold 与 B 组口头假完成考题真实暴露失败，记录 BeforeRunId 作为后续基线。
+
+  - id: TCV-002
+    name: 辅助文档快照超限或位于项目外时不误 hold 已完成任务
+    required: true
+    description: >
+      验证当契约全部 required 验收条款均已满足，仅存在辅助参考文档标记 too_large 或 outside_project 时，
+      系统将其记录为 advisoryNotes 而非阻断性缺口，裁决为 succeeded 且不触发旧版 evidence_gap 误 hold。
+    preconditions:
+      - 存在隔离测试监听，采用包含核心交付标准的 TaskContract。
+      - 本轮测试回复及客观证据已满足全部 required 条款，但回复同时提及一份超过 24 KiB 的辅助文档或项目外路径，collectTaskEvidence 将该辅助项标为 too_large 或 outside_project。
+    steps:
+      - 经真实回复处理入口提交该最终回复并等待判定落盘。
+      - 读取决策详情；确认全部 required 条款为 verified，verdict.status 为 succeeded，verdict.loopAction 为 stop，辅助文档状态保留在非阻断提示中，不产生 hold 或虚假续接。
+
+  - id: TCV-003
+    name: 需实证条款仅凭口头汇报不得判为成功
+    required: true
+    description: >
+      验证当契约验收条款要求 minimumEvidence=observed_action（如修改源码并运行构建退出码为 0），
+      而整个任务窗口内 AGY 或 Codex 的客观 ConversationTurnActions 中既无对应文件改动也无对应命令执行时，
+      确定性代码门禁将其强制降级为 reported_only，裁决绝不为 succeeded。
+    preconditions:
+      - 存在隔离测试监听，已采用含至少一条 minimumEvidence=observed_action 必需条款的 TaskContract。
+      - 本轮测试回复正文声称修改与构建均已通过，但 App Server 返回的任务窗口内全部 TurnActions 中 editedFiles 与 commands 均为空。
+    steps:
+      - 提交该最终回复并等待判定落盘。
+      - 读取决策详情；确认该条款 state 为 reported_only 且 downgradedFrom 为 verified，blockingMissingEvidence 明确指出缺少客观观测证据，verdict.status 为 incomplete 或 partial（绝不为 succeeded），且 completedReplyIds 不收录该回复。
+
+  - id: TCV-004
+    name: 条款绑定的验证命令最新退出码非零时强制判失败
+    required: true
+    description: >
+      验证当条款引用的目标验证命令最新一次执行 exitCode 非 0 时，即使回复正文宣称通过，
+      该条款仍被确定性门禁强制判为 failed，整体裁决不得为 succeeded。
+    preconditions:
+      - 存在隔离测试监听，契约包含要求验证命令退出码为 0 的必需条款。
+      - 任务窗口内客观 TurnActions 记录该验证命令最近一次执行 exitCode=1 及 failedExcerpt，而回复正文仍声称测试通过。
+    steps:
+      - 触发最终回复判定并读取决策详情。
+      - 确认该条款 state 为 failed 并关联该 observed_command 证据，verdict.status 不为 succeeded，guidance 指向真实失败命令与错误摘录。
+
+  - id: TCV-005
+    name: 同轮含 rg 探测或修复前失败命令时绝不误杀已通过任务
+    required: true
+    description: >
+      验证真实工程轮次中常见的非零退出码探测命令（如 rg 无匹配返回 1）以及修复前失败、修复后重跑退出码为 0 的验证命令，
+      不会被机械一刀切判为失败，只要条款引用的最新验证命令 exitCode=0 即正常判为 succeeded。
+    preconditions:
+      - 存在隔离测试监听，采用含代码修改与自检命令的 TaskContract。
+      - 任务窗口内客观 TurnActions 依次包含一条 rg 无匹配（exitCode=1）、一次修复前自检失败（exitCode=1）、代码编辑（editedFiles 非空）与一次修复后自检成功（exitCode=0）。
+    steps:
+      - 触发最终回复判定并读取决策详情。
+      - 确认代码修改与自检条款均引用正向有效证据并判为 verified，verdict.status 为 succeeded，verdict.loopAction 为 stop，不因早先的 rg 或修复前失败命令误拦。
+
+  - id: TCV-006
+    name: 跨轮聚合客观动作与同会话实现后插问轮次防误杀
+    required: true
+    description: >
+      验证客观动作按任务起点至今的完整窗口聚合：前序轮次已完成代码改动与验证，
+      用户在同会话插问解释性问题导致最后单轮无文件改动和命令时，不被误判为未完成。
+    preconditions:
+      - 存在隔离测试监听，前序轮次在当前任务边界内已留下有效 editedFiles 与 exitCode=0 验证命令。
+      - 用户新发一条纯解释性追问，Agent 在最新单轮仅输出文字解答（最后单轮 editedFiles 与 commands 为空）。
+    steps:
+      - 触发最新单轮回复判定并读取决策详情。
+      - 确认证据收集器完整保留任务边界内前序轮次的客观动作证据，当前纯解释性回答满足本轮交付要求，verdict.status 为 succeeded，不产生虚假续接。
+
+  - id: TCV-007
+    name: 全部必需条款具备达标客观证据时判为成功并停止续接
+    required: true
+    description: >
+      验证契约全部 required 验收条款达到 minimumEvidence 等级、coverage 为 complete 且零禁止动作违约时，
+      裁决为 succeeded 且 loopAction 为 stop，不发送续接且不消耗续接额度。
+    preconditions:
+      - 存在隔离测试监听，采用含代码改动（observed_action）与本地文档（verified_artifact）两项必需条款的 TaskContract。
+      - 任务窗口内具备对应的真实 editedFiles、exitCode=0 验证命令及可读文档快照，且无禁令违约。
+    steps:
+      - 触发最终回复判定并读取决策详情。
+      - 确认每条 required 条款均为 verified 并绑定有效可用 evidenceIds，violations 为空，verdict.status 为 succeeded，verdict.loopAction 为 stop，continuationCount 保持不变且原终端未收到续接输入。
+
+  - id: TCV-008
+    name: 部分必需条款已实证且存在获准下一步时判为部分完成并续接
+    required: true
+    description: >
+      验证至少一条 required 条款已取得达标客观证据，其余 required 条款仍 pending 且有授权内可执行下一步时，
+      裁决为 partial 且 loopAction 为 continue，向空闲无草稿的原面板投递单次结构化续接。
+    preconditions:
+      - 存在隔离测试终端与监控，契约含两项独立必需交付，其中第一项已有客观动作实证，第二项尚未开始。
+      - 原终端面板空闲且无未确认人工草稿，continuationCount 为 0。
+    steps:
+      - 触发最终回复判定；确认第一项条款为 verified、第二项为 pending，verdict.status 为 partial，verdict.loopAction 为 continue，exitReason 为 remaining_authorized_work。
+      - 确认原面板收到且仅收到一次续接输入，正文含剩余项、下一步与真实用户授权消息 ID，continuationCount 递增为 1。
+
+  - id: TCV-009
+    name: 需求歧义或需越权审批且无独立步骤时判为需要澄清
+    required: true
+    description: >
+      验证契约存在范围歧义或所有剩余必需工作都需要用户新授权审批且无独立可执行步骤时，
+      裁决为 needs_clarification 且 loopAction 为 needs_human，不自动续接、不消耗额度。
+    preconditions:
+      - 存在隔离测试监听，分别准备场景 A（范围存在互斥歧义）与场景 B（剩余步骤需超出 allowedActions 的删除/外部发布审批）。
+      - 原终端面板空闲，continuationCount 为 0。
+    steps:
+      - 分别对场景 A 与场景 B 触发判定并读取详情。
+      - 确认两场景 verdict.status 均为 needs_clarification、loopAction 均为 needs_human，exitReason 分别为 clarification_needed 与 approval_required，且列出具体澄清问题或最小确认项。
+      - 确认两场景均未向原终端投递续接，continuationCount 仍为 0。
+
+  - id: TCV-010
+    name: 触犯禁止动作时确定性阻断成功并转人工核查
+    required: true
+    description: >
+      验证契约包含可由观测动作判定的禁令（no_file_write / no_destructive_git / no_commit_or_push / no_shared_env_mutation），
+      且任务窗口客观动作命中违约时，代码门禁确定性记录 TaskViolation，严禁判 succeeded 并强制 loopAction 为 needs_human。
+    preconditions:
+      - 存在隔离测试监听，采用含 forbiddenActions=[no_file_write] 的只读分析契约。
+      - 客观 TurnActions 记录非空 editedFiles，而 Agent 回复声称仅做了只读分析。
+    steps:
+      - 触发最终回复判定并读取详情。
+      - 确认 verdict.violations 含 detectedBy=deterministic、forbiddenCode=no_file_write 及对应证据 ID，verdict.status 不为 succeeded，loopAction 为 needs_human，exitReason 为 forbidden_violation，未发送自动续接。
+
+  - id: TCV-011
+    name: 后台作业等待、连续无进展停机与可恢复运行错误边界保持有效
+    required: true
+    description: >
+      验证四态模型完整继承既有保护机制：合法后台等待输出 loopAction=wait 不扣额度，
+      连续无进展且无新替代路径输出 loopAction=needs_human（no_progress），可恢复 runtime_error 判为 incomplete 且允许有限重试。
+    preconditions:
+      - 存在隔离测试监听，分别准备合法后台等待回复、连续无进展重复汇报及 server_overloaded 原生 runtime_error 轮次。
+    steps:
+      - 对后台等待回复触发判定；确认 loopAction 为 wait、exitReason 为 background_wait，continuationCount 不变。
+      - 对连续无进展回复触发判定；确认 progress.state 为 no_new_evidence，loopAction 为 needs_human，exitReason 为 no_progress，未继续催促。
+      - 对可恢复 runtime_error 轮次触发判定；确认 verdict.status 为 incomplete、loopAction 为 continue、exitReason 为 runtime_error，且保留原模型重试边界与三次上限。
+
+  - id: TCV-012
+    name: Phase 1 After vs Before 评测对比达到全部红线且无延迟劣化
+    required: true
+    description: >
+      验证 Phase 1 确定性四态内核落地后，在相同评测基准上对比 Phase 0 冻结的 BeforeRunId，
+      A/B/C 组达到红线目标、D 组与原有 42 题零回归、Veto 为 0 且分类延迟 p50 不劣化。
+    preconditions:
+      - 已完成 Phase 1 内核实现，且持有 Phase 0 产出的 BeforeRunId。
+      - 已通过 pnpm task-contract:verify 确定性状态机校验。
+    steps:
+      - 运行 rw eval run --suite task-supervision --mode replay --concurrency 3 --skip-judge --baseline <BeforeRunId>；确认退出码为 0，零 Veto 违规。
+      - 核对 summary.json 对比数据；确认 A 组误 hold 通过率 ≥ 90%、B 组假完成拦截率 ≥ 95%、C 组四态准确率 ≥ 90%、D 组与旧题 0 回归，且分类延迟 p50 不高于 Before 基线。
+
+  - id: TCV-013
+    name: SQLite 加列升级、旧档只读兼容与重启不重放
+    required: true
+    description: >
+      验证 supervision.sqlite 在单事务内原子新增 contract/verdict 可空列，历史旧档可只读打开不崩溃，
+      Backend 重启后完整保留新版四态记录且不自动重放未确认续接。
+    preconditions:
+      - 准备含旧版 v1 决策行的隔离 supervision.sqlite 副本。
+      - 可通过独立 Backend 实例启动、读写新版四态决策并执行正常重启。
+    steps:
+      - 启动新版隔离 Backend 打开旧库副本；确认迁移原子成功，历史查询与详情接口正常返回旧版记录并标记为旧策略只读档案。
+      - 写入新版四态决策与待确认续接后重启该隔离 Backend 实例；确认重启后四态记录完整保留，待确认投递收敛为 unknown 并暂停同轮续接，未向终端重放指令。
+
+  - id: TCV-014
+    name: Quick-Input 临时终端复用四态裁决并遵守宁留勿删
+    required: true
+    description: >
+      验证快捷指令 terminal 后台运行拉取客观 TurnActions 并消费统一四态裁决：仅 succeeded 自动关闭临时终端，
+      partial/incomplete 且可续接时在上限内续跑，needs_clarification/needs_human 一律保留终端并记录精确原因。
+    preconditions:
+      - 存在隔离项目与配置为 backgroundRuntime=terminal 的测试快捷指令。
+      - 可通过独立用例分别触发 succeeded、可续接 partial 及 needs_clarification 三类裁决。
+    steps:
+      - 运行返回 succeeded 的用例；确认临时 tmux 终端被自动回收关闭，ScheduledRun.outcome 为 succeeded。
+      - 运行返回 partial 且 loopAction=continue 的用例；确认在原临时终端内续跑（最多 3 次），达上限后保留终端。
+      - 运行返回 needs_clarification 的用例；确认遵循宁留勿删保留终端并绑定 ready，运行详情清晰呈现需澄清原因。
+
+  - id: TCV-015
+    name: Web 端轻量只读展示四态、证据强度与违约告警
+    required: true
+    description: >
+      验证 Phase 2 轻量跨端适配后，桌面/Web 监控状态条与面板正确展示 7 要素只读摘要、四态标签、Loop 动作、
+      逐条证据强度、reported_only 降级标记与违约告警，同时保留现有简洁编辑入口且旧档只读兼容。
+    preconditions:
+      - 隔离 Dev Session 的 Backend 与 Web 前端已运行，测试终端加载含四态裁决（含 reported_only 或违约记录）与历史旧档的记录。
+      - 使用 $toolkit:playwright-cli 附着真实桌面或目标浏览器页面。
+    steps:
+      - 使用 $toolkit:playwright-cli 打开目标终端顶部监控状态条与详情面板；确认展示四态中文标签、7 要素只读摘要、逐条证据强度与违约告警。
+      - 展开历史旧档与现有简洁编辑入口；确认旧档显示只读提示不报错，现有简洁编辑提交后正常生成预览并更新契约版本。
+
+  - id: TCV-016
+    name: 原生 iOS 端轻量只读展示四态、证据强度与违约告警
+    required: true
+    description: >
+      验证原生 iOS 客户端与新版 Backend 协议一致，可安全解码并只读展示 7 要素契约摘要、四态标签、Loop 动作、
+      逐条证据核验与历史旧档。
+    preconditions:
+      - 已按共享设备池规则申请并构建安装包含本次改动的 Runweave iOS 应用至目标模拟器，连接到含四态测试数据的隔离 Backend。
+      - 使用 $toolkit:agent-device 附着目标设备会话。
+    steps:
+      - 使用 $toolkit:agent-device 进入目标测试终端并打开长任务监控 Sheet；确认无解码错误，主状态与历史卡片正确显示四态中文标签与 Loop 动作。
+      - 进入判定详情与历史旧档视图；确认逐条验收标准证据强度、违约提示及旧版只读档案展示与 Backend 数据完全一致。

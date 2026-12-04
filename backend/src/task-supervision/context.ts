@@ -20,6 +20,7 @@ import {
   RUNWEAVE_TASK_RESULT_PREFIX,
 } from "@runweave/shared/terminal/task";
 import { formatTurnActionsDigest } from "../terminal/application/turn-actions-digest";
+import { buildFallbackTaskContract } from "../task-contract";
 
 // Conservative bound for the default Codex model. Required material is never truncated.
 export const INPUT_BUDGET_BYTES = 180_000;
@@ -218,9 +219,20 @@ export function applyEvalSupervisionContextAblation(
   env: NodeJS.ProcessEnv = process.env,
 ): SupervisionInput {
   if (!isEvalDeliverablesDisabled(env)) return input;
-  const { deliverables: _omitted, ...rest } = input;
+  const { deliverables: _omitted, evidenceBundle, ...rest } = input;
   void _omitted;
-  return { ...rest, deliverables: { items: [], omittedCount: 0 } };
+  const strippedBundle = evidenceBundle
+    ? {
+        ...evidenceBundle,
+        items: evidenceBundle.items.filter((item) => item.kind !== "deliverable_snapshot"),
+        omittedDeliverablesCount: 0,
+      }
+    : undefined;
+  return {
+    ...rest,
+    deliverables: { items: [], omittedCount: 0 },
+    ...(strippedBundle ? { evidenceBundle: strippedBundle } : {}),
+  };
 }
 
 /**
@@ -309,10 +321,20 @@ export function buildSupervisionInput(
       m.id !== reply.id && m.role === "assistant" && m.phase !== "commentary",
   );
   const processEvidence = buildSupervisionProcessEvidence(content);
+  const goalText = watch.goalDefinition?.objective ?? watch.goalOverride ?? task.text;
+  const contract =
+    watch.goalDefinition?.contract ??
+    buildFallbackTaskContract({
+      goalDefinition: watch.goalDefinition,
+      goalText,
+      task,
+      userUpdates: updates,
+    });
   const input: SupervisionInput = {
     task,
-    goal: watch.goalDefinition?.objective ?? watch.goalOverride ?? task.text,
+    goal: goalText,
     goalDefinition: watch.goalDefinition,
+    contract,
     plan: watch.plans,
     userUpdates: updates,
     recentExchanges: recent,

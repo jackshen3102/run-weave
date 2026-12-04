@@ -15,6 +15,7 @@ import {
 } from "../../../services/task-supervision";
 import { HttpError } from "../../../services/http";
 import { Button } from "../../ui/button";
+import { TaskContractSummary } from "./contract-summary";
 
 export type GoalView = "edit" | "generate" | "sources";
 const fields = ["objective", "completionCriteria", "constraints"] as const;
@@ -88,6 +89,7 @@ export function SupervisionGoalCard({
               </div>
             </details>
           )}
+          <TaskContractSummary contract={goal.contract} />
         </>
       )}
       {(watch.goalState === "needs_review" ||
