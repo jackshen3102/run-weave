@@ -33,6 +33,7 @@ export const issueSchema = z.object({ issueId: id, groupKey: z.string().max(512)
 }).strict();
 export const commitSchema = z.object({ schemaVersion: z.literal(1), backendId: id, runKey: id, commitKey: id, expectedRevision: integer,
   phase: z.enum(["acquire", "checkpoint", "analysis", "release", "recovery", "mark_fixed", "confirm_close"]), readCursor: z.string().max(512).optional(), analysisCursor: z.string().max(512).optional(),
+  notReproduced: z.object({ version: metadata, result: z.string().trim().min(1).max(7900) }).strict().optional(),
   confirmedIssueIds: z.array(id).min(1).max(20).optional(),
   fixedIssueIds: z.array(id).min(1).max(20).optional(),
   fixVersion: metadata.optional(),

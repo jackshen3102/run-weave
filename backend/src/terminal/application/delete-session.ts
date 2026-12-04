@@ -17,7 +17,7 @@ export async function deleteTerminalSession(
 ): Promise<boolean> {
   const dispose = async () => {
     const session = options.terminalSessionManager.getSession(terminalSessionId);
-    await options.runtimeRegistry?.disposeSessionRuntimes(terminalSessionId);
+    await options.runtimeRegistry?.disposeSessionRuntimes(terminalSessionId, "delete");
     await options.tmuxOutputWatcher?.unwatchSession(terminalSessionId);
     if (session) await killTmuxSessionForTerminal(session, options.tmuxService);
     return options.terminalSessionManager.destroySession(terminalSessionId);

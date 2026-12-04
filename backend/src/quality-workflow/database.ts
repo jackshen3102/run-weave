@@ -376,13 +376,22 @@ export class QualityDatabase {
       const now = new Date().toISOString();
       if (ledger.lease && ledger.lease.runKey !== request.runKey && ledger.lease.expiresAt > now) throw new QualityError(409, "ledger_busy");
       if (!["acquire", "confirm_close", "mark_fixed"].includes(request.phase) && ledger.lease?.runKey !== request.runKey) throw new QualityError(409, "lease_required");
-      if (request.confirmedIssueIds && request.phase !== "confirm_close") throw new QualityError(400, "invalid_confirmation_phase");
+      if ((request.confirmedIssueIds || request.notReproduced) && request.phase !== "confirm_close") throw new QualityError(400, "invalid_confirmation_phase");
       if ((request.fixedIssueIds || request.fixVersion || request.nextReviewAt) && request.phase !== "mark_fixed") throw new QualityError(400, "invalid_mark_fixed_phase");
       if (request.phase === "confirm_close") {
         if (!request.confirmedIssueIds?.length || !request.summary || request.pending || request.issues || request.readCursor || request.analysisCursor) throw new QualityError(400, "invalid_confirmation");
+        if (request.notReproduced && request.confirmedIssueIds.length !== 1) throw new QualityError(400, "single_issue_verification_required");
         for (const id of request.confirmedIssueIds) {
           const issue = ledger.issues.find(item => item.issueId === id);
-          if (!issue || issue.status !== "awaiting_confirmation" || !issue.fixVersion || !issue.verification.length) throw new QualityError(409, "issue_not_ready_for_confirmation");
+          if (!issue) throw new QualityError(409, "issue_not_ready_for_confirmation");
+          if (request.notReproduced) {
+            if (issue.status !== "open" || issue.attribution !== "hypothesis" || issue.fixVersion) throw new QualityError(409, "issue_not_open_hypothesis");
+            if (issue.verification.length >= 100) throw new QualityError(409, "issue_verification_full");
+            issue.verification.push({ at: now, version: request.notReproduced.version, result: `未复现关闭。${request.notReproduced.result}`, evidenceIds: [] });
+            issue.nextReviewAt = null;
+          } else if (issue.status !== "awaiting_confirmation" || !issue.fixVersion || !issue.verification.length) {
+            throw new QualityError(409, "issue_not_ready_for_confirmation");
+          }
           issue.status = "closed";
         }
       } else if (request.phase === "mark_fixed") {
