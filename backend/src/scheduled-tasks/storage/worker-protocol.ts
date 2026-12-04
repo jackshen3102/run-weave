@@ -137,6 +137,7 @@ export type ScheduledTaskWorkerCommand =
       op: "list-quick-input-runs";
       projectId?: string;
       finishedSince?: string;
+      unfinishedOnly?: boolean;
     }
   | { id: number; op: "list-recently-finished-runs"; since: string }
   | {

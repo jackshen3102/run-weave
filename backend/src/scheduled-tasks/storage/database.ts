@@ -314,8 +314,9 @@ export class ScheduledTaskDatabase {
   listQuickInputRuns(
     projectId?: string,
     finishedSince?: string,
+    unfinishedOnly = false,
   ): ScheduledRun[] {
-    return listQuickInputRuns(this.database, projectId, finishedSince, (row) =>
+    return listQuickInputRuns(this.database, projectId, finishedSince, unfinishedOnly, (row) =>
       this.readBackground(row, parseRun),
     );
   }

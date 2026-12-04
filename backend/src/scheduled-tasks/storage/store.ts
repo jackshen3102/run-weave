@@ -193,11 +193,12 @@ export class ScheduledTaskStore {
   listRuns(taskId: string) {
     return this.request<ScheduledRun[]>({ op: "list-runs", taskId });
   }
-  listQuickInputRuns(projectId?: string, finishedSince?: string) {
+  listQuickInputRuns(projectId?: string, finishedSince?: string, unfinishedOnly = false) {
     return this.request<ScheduledRun[]>({
       op: "list-quick-input-runs",
       projectId,
       finishedSince,
+      unfinishedOnly,
     });
   }
   listRecentlyFinishedRuns(since: string) {

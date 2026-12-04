@@ -115,6 +115,12 @@ export function TerminalQuickInputPopover({
     Boolean(
       activeSession && activeSession.projectId === activeProject?.projectId,
     ) && !disabled;
+  const activeCount = runs.dashboardRuns.filter(isQuickInputRunActive).length;
+  const triggerLabel = runs.error
+    ? "快捷指令 · 暂时无法读取运行数量"
+    : runs.loading
+      ? "快捷指令"
+      : `快捷指令 · ${activeCount} 个后台任务进行中`;
   const attentionCount = runs.dashboardRuns.filter(
     quickInputRunNeedsAttention,
   ).length;
@@ -299,16 +305,23 @@ export function TerminalQuickInputPopover({
   return (
     <>
       <Popover open={open} onOpenChange={setOpen}>
-        <Tooltip content="快捷指令">
+        <Tooltip content={triggerLabel}>
           <PopoverTrigger asChild>
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              aria-label="快捷指令"
-              className="h-6 w-6 shrink-0 rounded-md px-0 text-slate-300 hover:bg-slate-800"
+              aria-label={triggerLabel}
+              className="h-6 min-w-6 shrink-0 gap-1 rounded-md px-1 text-slate-300 hover:bg-slate-800"
             >
               <Zap className="h-3.5 w-3.5" />
+              {!runs.error && activeCount > 0 ? (
+                <span aria-hidden="true" className="min-w-4 rounded-full bg-sky-400 px-1 text-center text-[10px] font-bold leading-4 tabular-nums text-slate-950">
+                  {activeCount}
+                </span>
+              ) : runs.error ? (
+                <span aria-hidden="true" className="text-xs text-slate-400">?</span>
+              ) : null}
             </Button>
           </PopoverTrigger>
         </Tooltip>

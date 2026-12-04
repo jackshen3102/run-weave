@@ -46,6 +46,7 @@ export interface StartQuickInputRunRequest {
   backgroundRuntime?: ScheduledQuickInputBackgroundRuntime;
 }
 export interface QuickInputRunFilter {
+  view?: "unfinished";
   source: "quick-input";
   projectId?: string;
   finishedSince?: string;

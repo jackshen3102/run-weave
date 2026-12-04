@@ -106,6 +106,7 @@ const runParams = z.object({ runId: z.string().uuid() }).strict();
 const quickInputRunsSchema = z
   .object({
     source: z.literal("quick-input"),
+    view: z.literal("unfinished").optional(),
     projectId: z.string().trim().min(1).optional(),
     finishedSince: z.string().datetime().optional(),
     cursor: z.string().optional(),
