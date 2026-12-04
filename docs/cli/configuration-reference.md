@@ -265,6 +265,24 @@ Experience 存储根
 | 约束              | 绝对路径，必须属于所选实例                                     |
 | 显式迁移来源      | StoragePaths.terminalQuickInputStoreFile                       |
 
+## 每日大盘
+
+配置域：`backend.dailyOverview`。
+
+### backend.dailyOverview.retiredSourceAliases
+
+每日大盘从历史任务摘要与研判快照中排除的已停用来源名称或别名
+
+| 属性              | 合同                              |
+| ----------------- | --------------------------------- |
+| 类型              | array<string>；允许 null 恢复默认 |
+| 默认              | []                                |
+| 所属模块          | backend/daily-overview            |
+| 生效              | 所属进程重启                      |
+| 敏感 / 远端可修改 | 否 / 否                           |
+| 约束              | 按字段类型校验                    |
+| 显式迁移来源      | new-field:no-legacy-source        |
+
 ## 长任务监控
 
 配置域：`backend.taskSupervision`。

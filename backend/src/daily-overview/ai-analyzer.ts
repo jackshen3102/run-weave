@@ -13,6 +13,7 @@ import {
   HeadlessExecutionService,
 } from "../agent-providers";
 import type { EvolutionProviderAdapter } from "../evolution/providers/types";
+import type { DailyReportingScope } from "./reporting-scope";
 import { logger } from "../logging/index";
 import type { QualityLatencyWindowComparisonItem } from "../quality-workflow/store";
 import type { ScheduledDailyBaselineRun } from "../scheduled-tasks/storage/worker-protocol";
@@ -224,6 +225,7 @@ export class DailyAiAnalysisService {
     private readonly collectBaseline: (
       suijiDailyDigest?: TriggerDailyAiAnalysisRequest["suijiDailyDigest"],
     ) => Promise<DailyAiBaselineInput>,
+    private readonly scope: DailyReportingScope,
     private readonly provider?: EvolutionProviderAdapter,
     private readonly providerId: AgentProviderId = "codex",
   ) {
@@ -233,7 +235,7 @@ export class DailyAiAnalysisService {
 
   async getSnapshot(): Promise<DailyAiAnalysisSnapshot> {
     await this.ensureLoaded();
-    return { ...this.snapshot, anomalies: [...this.snapshot.anomalies] };
+    return this.scope.snapshot({ ...this.snapshot, anomalies: [...this.snapshot.anomalies] });
   }
 
   start(): void {
@@ -385,12 +387,12 @@ export class DailyAiAnalysisService {
         anomalies: parsed.anomalies,
         errorMessage: null,
       };
-      this.snapshot = next;
+      this.snapshot = this.scope.snapshot(next);
       if (trigger === "scheduled") {
         this.lastScheduledShanghaiDate = baseline.shanghaiDate;
       }
       await this.persist();
-      return next;
+      return this.snapshot;
     } catch (error) {
       if (this.disposed) return this.snapshot;
       const message =

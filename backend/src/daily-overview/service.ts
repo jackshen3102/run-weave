@@ -1,3 +1,5 @@
+import { setting } from "@runweave/config-node";
+import { DailyReportingScope } from "./reporting-scope";
 import type {
   DailyOpenQualityIssue,
   DailyOverviewResponse,
@@ -48,6 +50,7 @@ function shanghaiDateString(now = new Date()): string {
 }
 
 export class DailyOverviewService {
+  private readonly scope = new DailyReportingScope(setting<string[]>("backend.dailyOverview.retiredSourceAliases", []) ?? []);
   private readonly aiAnalyzer: DailyAiAnalysisService;
 
   constructor(
@@ -59,6 +62,7 @@ export class DailyOverviewService {
     this.aiAnalyzer = new DailyAiAnalysisService(
       directory,
       (suijiDailyDigest) => this.buildAiBaseline(suijiDailyDigest),
+      this.scope,
       provider,
     );
   }
@@ -99,7 +103,12 @@ export class DailyOverviewService {
         closedOrObservingQualityCount: quality.closedOrObservingCount,
       },
       aiAnalysis,
-      abnormalTasks: taskOverview.abnormalTasks,
+      abnormalTasks: taskOverview.abnormalTasks
+        .filter(task => !this.scope.mentionsRetiredSource(task.name))
+        .map(task => ({ ...task, run: {
+          ...task.run, summary: this.scope.summary(task.run.summary),
+          errorMessage: this.scope.summary(task.run.errorMessage),
+        } })),
       qualityAnomalies: {
         storageFull: quality.storageFull,
         openIssues: quality.openIssues,
@@ -138,13 +147,15 @@ export class DailyOverviewService {
           issue.status === "open" ||
           issue.status === "awaiting_confirmation"
         ) {
+          const summary = this.scope.summary(issue.summary);
+          if (!summary && this.scope.mentionsRetiredSource(issue.summary)) continue;
           openIssues.push({
             issueId: issue.issueId,
             status: issue.status,
             attribution: issue.attribution,
-            summary: issue.summary,
-            impact: issue.impact,
-            nextAction: issue.nextAction,
+            summary: summary ?? issue.summary,
+            impact: this.scope.summary(issue.impact) ?? "",
+            nextAction: this.scope.summary(issue.nextAction) ?? "",
             lastAt: issue.lastAt,
           });
         } else {
@@ -194,7 +205,9 @@ export class DailyOverviewService {
     return {
       generatedAt: new Date(now).toISOString(),
       shanghaiDate: shanghaiDateString(new Date(now)),
-      scheduledTaskRuns7d: taskOverview.baselineRuns,
+      scheduledTaskRuns7d: taskOverview.baselineRuns
+        .filter(run => !this.scope.mentionsRetiredSource(run.taskName))
+        .map(run => ({ ...run, summaryExcerpt: this.scope.summary(run.summaryExcerpt) })),
       qualityLatencyWindows: latencyWindows,
       openQualityIssues: quality.openIssues.map((issue) => ({
         issueId: issue.issueId,
