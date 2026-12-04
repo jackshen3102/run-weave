@@ -341,8 +341,11 @@ interface HeaderCommandCenterRegistrationOptions {
   activeSessionId: string | null;
   canStartCodeReview: boolean;
   reviewAgain: boolean;
+  canStartPlanReview: boolean;
+  planReviewAgain: boolean;
   canDispatchSubtask: boolean;
   onStartCodeReview: () => void;
+  onStartPlanReview: () => void;
   onOpenSubtaskLaunch: () => void;
   onOpenContextHandoff: () => void;
 }
@@ -361,8 +364,11 @@ export function useHeaderCommandCenterRegistration(
     activeSessionId,
     canStartCodeReview,
     reviewAgain,
+    canStartPlanReview,
+    planReviewAgain,
     canDispatchSubtask,
     onStartCodeReview,
+    onStartPlanReview,
     onOpenSubtaskLaunch,
     onOpenContextHandoff,
   } = options;
@@ -376,8 +382,11 @@ export function useHeaderCommandCenterRegistration(
             hasActiveSession: Boolean(activeSessionId),
             canStartCodeReview,
             reviewAgain,
+            canStartPlanReview,
+            planReviewAgain,
             canDispatchSubtask,
             onStartCodeReview,
+            onStartPlanReview,
             onOpenSubtaskLaunch,
             onOpenContextHandoff,
           }
@@ -389,10 +398,13 @@ export function useHeaderCommandCenterRegistration(
       activeSessionId,
       canDispatchSubtask,
       canStartCodeReview,
+      canStartPlanReview,
       isWorkspaceRoute,
       onOpenContextHandoff,
       onOpenSubtaskLaunch,
       onStartCodeReview,
+      onStartPlanReview,
+      planReviewAgain,
       reviewAgain,
     ],
   );

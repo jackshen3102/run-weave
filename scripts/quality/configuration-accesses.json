@@ -1635,6 +1635,14 @@
     "reason": "只读核验 AGY 自有 customizations 目录下的托管 hooks.json 事件注册完整，不读取或复制凭据。"
   },
   {
+    "file": "backend/src/terminal/code-review/plan-snapshot.ts",
+    "kind": "file-io",
+    "expression": "readFile(real)",
+    "count": 1,
+    "category": "project",
+    "reason": "读取用户选定并经工作区路径和文件类型检查的 Markdown，供计划 Review 冻结快照和比对指纹。"
+  },
+  {
     "file": "backend/src/terminal/code-review/report.ts",
     "kind": "file-io",
     "expression": "writeFile(file)",

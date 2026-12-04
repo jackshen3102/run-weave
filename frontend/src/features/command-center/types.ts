@@ -88,12 +88,15 @@ export interface WorkspaceCommandCapabilities {
   hasActiveSession: boolean;
   canStartCodeReview: boolean;
   reviewAgain: boolean;
+  canStartPlanReview: boolean;
+  planReviewAgain: boolean;
   canDispatchSubtask: boolean;
   canCreateWorktree: boolean;
   worktreeRailCollapsed: boolean;
   onSelectWorkspaceTarget?: (target: WorkspaceCommandTarget) => void;
   onCreateWorktree?: () => void;
   onStartCodeReview?: () => void;
+  onStartPlanReview?: () => void;
   onOpenSubtaskLaunch?: () => void;
   onOpenContextHandoff?: () => void;
   onToggleWorktreeRail?: () => void;

@@ -11,6 +11,7 @@ import { reviewDigest } from "./snapshot";
 export async function captureReviewRequirements(
   root: string,
   read: () => Promise<TerminalConversationResponse>,
+  frozenPlanFiles?: ReadonlyMap<string, string>,
 ): Promise<ReviewRequirements> {
   let value: Omit<ReviewRequirements, "digest">;
   try {
@@ -32,7 +33,10 @@ export async function captureReviewRequirements(
     const omissions: string[] = [];
     for (const message of messages) {
       for (const match of message.text.matchAll(/(?:^|[\s`(])((?:\/[^\s`)]+\/)?docs\/(?:plans|testing)\/[^\s`)#]+\.(?:md|testplan\.ya?ml))/g)) {
-        const reference = path.isAbsolute(match[1]!) ? path.relative(root, match[1]!) : path.posix.normalize(match[1]!);
+        const reference = (path.isAbsolute(match[1]!) ? path.relative(root, match[1]!) : path.posix.normalize(match[1]!))
+          .split(path.sep)
+          .join("/")
+          .replace(/^\.\//, "");
         if (!reference.startsWith("docs/plans/") && !reference.startsWith("docs/testing/")) {
           omissions.push("计划引用超出当前项目，未读取"); continue;
         }
@@ -42,6 +46,15 @@ export async function captureReviewRequirements(
     const plans: ReviewRequirements["plans"] = [];
     if (references.size > 5) omissions.push(`计划引用共${references.size}项，仅读取前5项，剩余未核对`);
     for (const [reference, sourceMessageIds] of [...references].slice(0, 5)) {
+      if (frozenPlanFiles?.has(reference)) {
+        const frozenText = frozenPlanFiles.get(reference)!;
+        if (Buffer.byteLength(frozenText, "utf8") > 24_000) {
+          omissions.push(`计划未读取：${reference}，不可读、越界或超过24000字节`);
+        } else {
+          plans.push({ path: reference, sourceMessageIds, digest: reviewDigest(frozenText), text: frozenText });
+        }
+        continue;
+      }
       try {
         const text = new TextDecoder("utf-8", { fatal: true }).decode(await readOwnedFile(root, reference, 24_000));
         plans.push({ path: reference, sourceMessageIds, digest: reviewDigest(text), text });
@@ -63,8 +76,9 @@ export async function captureReviewRequirements(
 }
 
 export function readReviewRequirements(manager: TerminalSessionManager, options: TerminalSessionCreationOptions,
-  terminalId: string, root: string, target?: { panelId: string | null; threadId: string }) {
+  terminalId: string, root: string, target?: { panelId: string | null; threadId: string },
+  frozenPlanFiles?: ReadonlyMap<string, string>) {
   return captureReviewRequirements(root, () => readTerminalConversation(manager, terminalId,
     { panelId: target?.panelId ?? undefined, expectedThreadId: target?.threadId },
-    AbortSignal.timeout(20_000), options.tmuxService));
+    AbortSignal.timeout(20_000), options.tmuxService), frozenPlanFiles);
 }

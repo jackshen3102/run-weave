@@ -59,6 +59,25 @@ export function buildCommandCenterActionItems(
       });
     }
 
+    if (capabilities.onStartPlanReview && capabilities.hasActiveSession) {
+      actions.push({
+        id: "action:plan-review",
+        kind: "action",
+        title: capabilities.planReviewAgain
+          ? "重新发起计划 Review"
+          : "发起独立计划 Review",
+        subtitle: capabilities.activeProjectName
+          ? `选中 Markdown 直接审查 · ${capabilities.activeProjectName}`
+          : "选中 Markdown 计划文件直接发起独立审查，无需代码改动",
+        keywords: ["plan review", "plan", "markdown", "md", "计划审查", "计划", "review"],
+        icon: "notebook",
+        group: "workspace",
+        disabled: !capabilities.canStartPlanReview,
+        takesFocus: true,
+        run: () => capabilities.onStartPlanReview?.(),
+      });
+    }
+
     if (capabilities.onOpenSubtaskLaunch && capabilities.hasActiveSession) {
       actions.push({
         id: "action:dispatch-subtask",
