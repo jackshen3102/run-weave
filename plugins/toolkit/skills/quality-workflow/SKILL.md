@@ -1,6 +1,6 @@
 ---
 name: quality-workflow
-description: 对指定 Runweave Backend 执行每日质量巡检：自动增量取数、解释操作阶段、读取匹配源码、更新同一问题台账并报告覆盖缺口。只读分析产品，写入质量证据与台账。
+description: "对指定 Runweave Backend 执行每日质量巡检：增量取数、读源码归因、更新问题台账并报覆盖缺口。"
 ---
 
 # 每日质量巡检

@@ -1,6 +1,6 @@
 ---
 name: runweave-dev-session
-description: "Use whenever Codex needs to actually plan, start, inspect, open, attach to, recover, or stop a Runweave Dev Session, including any execution of pnpm dev:session, dev:status, dev:open, or dev:stop. Manage exact worktree and Session identity, planner-selected profiles, Beta slots, surfaces, and cleanup. Do not trigger for conceptual discussion that does not operate a runtime Session."
+description: "操作 pnpm dev:session / dev:status / dev:open / dev:stop 规划、启动、打开与清理隔离 Dev Session；不用于概念讨论。"
 ---
 
 # Runweave Dev Session

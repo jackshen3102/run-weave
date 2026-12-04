@@ -370,6 +370,38 @@
     "reason": "Inspect @openai/codex npm package manifest on Windows to resolve the native codex.exe binary directly."
   },
   {
+    "file": "backend/src/agent-providers/providers/agy/terminal.ts",
+    "kind": "file-io",
+    "expression": "readFile(path.join(configDirectory, \"settings.json\"))",
+    "count": 1,
+    "category": "external-protocol",
+    "reason": "Read agy native settings.json as fallback for model/effort in live terminal settings."
+  },
+  {
+    "file": "backend/src/agent-providers/providers/agy/terminal.ts",
+    "kind": "file-io",
+    "expression": "readFile(path.join(directory, \".runweave-agy-meta.json\"))",
+    "count": 1,
+    "category": "external-protocol",
+    "reason": "Read agy session metadata to determine active model for live terminal settings readback."
+  },
+  {
+    "file": "backend/src/agent-providers/providers/agy/terminal.ts",
+    "kind": "file-io",
+    "expression": "readFile(path.join(directory, \".system_generated\", \"logs\", \"transcript.jsonl\"))",
+    "count": 1,
+    "category": "external-protocol",
+    "reason": "Read agy native transcript to determine active model for live terminal settings readback."
+  },
+  {
+    "file": "backend/src/agent-providers/providers/codex/cli-runtime.ts",
+    "kind": "file-io",
+    "expression": "readFile(target)",
+    "count": 1,
+    "category": "external-protocol",
+    "reason": "对目录范围和大小受限的 Toolkit 包文件计算指纹，核对已安装副本。"
+  },
+  {
     "file": "backend/src/agent-providers/providers/codex/control-rpc.ts",
     "kind": "environment-forward",
     "expression": "...sourceEnv",
@@ -384,14 +416,6 @@
     "count": 1,
     "category": "external-protocol",
     "reason": "Forward host runtime environment with resolved binary PATH prefix to singleton traex app-server metadata RPC."
-  },
-  {
-    "file": "backend/src/agent-providers/providers/codex/cli-runtime.ts",
-    "kind": "file-io",
-    "expression": "readFile(target)",
-    "count": 1,
-    "category": "external-protocol",
-    "reason": "对目录范围和大小受限的 Toolkit 包文件计算指纹，核对已安装副本。"
   },
   {
     "file": "backend/src/agent-toolchain/service.ts",
@@ -1058,22 +1082,6 @@
     "reason": "资源监控独立状态与本机通知偏好，不替代 settings.yaml 中现有业务配置。"
   },
   {
-    "file": "backend/src/runtime-status-triage/store.ts",
-    "kind": "file-io",
-    "expression": "handle.writeFile(payload)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "运行异常自动排查状态机持久化（冷却、静默与24小时配额账本），不替代 settings.yaml 业务配置。"
-  },
-  {
-    "file": "backend/src/runtime-status-triage/store.ts",
-    "kind": "file-io",
-    "expression": "readFile(filePath)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "运行异常自动排查状态机持久化（冷却、静默与24小时配额账本），不替代 settings.yaml 业务配置。"
-  },
-  {
     "file": "backend/src/routes/activity/index.ts",
     "kind": "environment",
     "expression": "env.RUNWEAVE_DESKTOP_CHANNEL",
@@ -1129,6 +1137,38 @@
     "count": 1,
     "category": "runtime-context",
     "reason": "RUNWEAVE_HOOK_TOKEN：绑定实例的启动/进程上下文；不作为持久配置默认值；作用仅限此调用点。"
+  },
+  {
+    "file": "backend/src/routes/terminal/state.ts",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_DEV_SESSION_ID",
+    "count": 1,
+    "category": "test",
+    "reason": "隔离 Dev Session 评测双门控标记，仅用于验证 S5c 一次性 Stop Hook 丢失补偿，绝不用于生产配置。"
+  },
+  {
+    "file": "backend/src/routes/terminal/state.ts",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_EVAL_DROP_NEXT_STOP_HOOK_FILE",
+    "count": 1,
+    "category": "test",
+    "reason": "隔离 Dev Session 一次性 Stop Hook 故障注入文件路径，必须与 RUNWEAVE_DEV_SESSION_ID 同时设置才生效。"
+  },
+  {
+    "file": "backend/src/runtime-status-triage/store.ts",
+    "kind": "file-io",
+    "expression": "handle.writeFile(payload)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "运行异常自动排查状态机持久化（冷却、静默与24小时配额账本），不替代 settings.yaml 业务配置。"
+  },
+  {
+    "file": "backend/src/runtime-status-triage/store.ts",
+    "kind": "file-io",
+    "expression": "readFile(filePath)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "运行异常自动排查状态机持久化（冷却、静默与24小时配额账本），不替代 settings.yaml 业务配置。"
   },
   {
     "file": "backend/src/runtime-status/local-services.ts",
@@ -1451,6 +1491,42 @@
     "reason": "复制 Backend 的子进程启动环境，再剔除主终端身份；工具 shell 单独使用 inherit=none 和固定 PATH，不作为 settings.yaml 配置来源。"
   },
   {
+    "file": "backend/src/task-supervision/assessment.ts",
+    "kind": "environment",
+    "expression": "env.RUNWEAVE_EVAL_DISABLE_HOLD",
+    "count": 1,
+    "line": 39,
+    "category": "test",
+    "reason": "仅在 RUNWEAVE_EVAL_MODE=1 离线评测消融时启用 hold 开关，线上零行为变化，不写入 settings.yaml。"
+  },
+  {
+    "file": "backend/src/task-supervision/assessment.ts",
+    "kind": "environment",
+    "expression": "env.RUNWEAVE_EVAL_MODE",
+    "count": 1,
+    "line": 39,
+    "category": "test",
+    "reason": "仅在评测模式下激活任务监控消融开关，生产环境默认关闭，不作为业务配置。"
+  },
+  {
+    "file": "backend/src/task-supervision/assessment.ts",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_EVAL_DISABLE_DELIVERABLES",
+    "count": 1,
+    "line": 59,
+    "category": "test",
+    "reason": "仅在 RUNWEAVE_EVAL_MODE=1 离线评测消融时关闭交付物上下文，线上零变化，不写入 settings.yaml。"
+  },
+  {
+    "file": "backend/src/task-supervision/assessment.ts",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_EVAL_MODE",
+    "count": 1,
+    "line": 58,
+    "category": "test",
+    "reason": "仅在评测模式下激活交付物消融判断，生产环境默认关闭，不作为业务配置。"
+  },
+  {
     "file": "backend/src/task-supervision/classifier.ts",
     "kind": "file-io",
     "expression": "writeFile(outputSchemaPath)",
@@ -1458,6 +1534,24 @@
     "line": 49,
     "category": "runtime-state",
     "reason": "任务监督监听状态或临时 JSON 输出合同，由服务持久化或清理，不是用户业务配置文件。"
+  },
+  {
+    "file": "backend/src/task-supervision/context.ts",
+    "kind": "environment",
+    "expression": "env.RUNWEAVE_EVAL_DISABLE_DELIVERABLES",
+    "count": 1,
+    "line": 203,
+    "category": "test",
+    "reason": "仅在 RUNWEAVE_EVAL_MODE=1 离线评测消融时跳过交付物构建，线上零变化，不写入 settings.yaml。"
+  },
+  {
+    "file": "backend/src/task-supervision/context.ts",
+    "kind": "environment",
+    "expression": "env.RUNWEAVE_EVAL_MODE",
+    "count": 1,
+    "line": 202,
+    "category": "test",
+    "reason": "仅在评测模式下门控任务监控上下文消融开关，生产环境默认关闭，不作为业务配置。"
   },
   {
     "file": "backend/src/task-supervision/context.ts",
@@ -1585,6 +1679,14 @@
     "count": 1,
     "category": "system",
     "reason": "读取当前用户 Linux Codex 进程的原生参数以核对恢复启动身份，不读取或覆盖实例业务配置。"
+  },
+  {
+    "file": "backend/src/terminal/application/handoff-delivery.ts",
+    "kind": "file-io",
+    "expression": "handle.writeFile(verbatimDocument)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "超长交接会话的零丢失完整原文磁盘归档（0600 写入受管附件目录）；业务运行数据，不作为持久配置来源。"
   },
   {
     "file": "backend/src/terminal/attachments/text-attachment-service.ts",
@@ -1803,12 +1905,12 @@
     "reason": "以排他创建的私有文件交付限时输入请求，原生 TUI 验证目标后消费，结束后清理。"
   },
   {
-    "file": "backend/src/terminal/runtime/default-shell.ts",
+    "file": "backend/src/terminal/runtime/codex-rollout-meta.ts",
     "kind": "environment",
-    "expression": "env.ComSpec",
+    "expression": "process.env.CODEX_HOME",
     "count": 1,
-    "category": "system",
-    "reason": "ComSpec：用于执行电脑的系统 Shell 及可执行文件查询，用户覆盖仍由 settings.yaml 保存。"
+    "category": "external-protocol",
+    "reason": "读取外部 Codex CLI 标准 CODEX_HOME 目录以定位原生 rollout JSONL 证据文件，不属于 Runweave 业务配置。"
   },
   {
     "file": "backend/src/terminal/runtime/default-shell.ts",
@@ -1817,6 +1919,14 @@
     "count": 1,
     "category": "system",
     "reason": "COMSPEC：用于执行电脑的系统 Shell 及可执行文件查询，用户覆盖仍由 settings.yaml 保存。"
+  },
+  {
+    "file": "backend/src/terminal/runtime/default-shell.ts",
+    "kind": "environment",
+    "expression": "env.ComSpec",
+    "count": 1,
+    "category": "system",
+    "reason": "ComSpec：用于执行电脑的系统 Shell 及可执行文件查询，用户覆盖仍由 settings.yaml 保存。"
   },
   {
     "file": "backend/src/terminal/runtime/default-shell.ts",
@@ -2091,30 +2201,6 @@
     "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；writeFileSync(path.join(hookDir, \".zshrc\"))"
   },
   {
-    "file": "backend/src/agent-providers/providers/agy/terminal.ts",
-    "kind": "file-io",
-    "expression": "readFile(path.join(configDirectory, \"settings.json\"))",
-    "count": 1,
-    "category": "external-protocol",
-    "reason": "Read agy native settings.json as fallback for model/effort in live terminal settings."
-  },
-  {
-    "file": "backend/src/agent-providers/providers/agy/terminal.ts",
-    "kind": "file-io",
-    "expression": "readFile(path.join(directory, \".runweave-agy-meta.json\"))",
-    "count": 1,
-    "category": "external-protocol",
-    "reason": "Read agy session metadata to determine active model for live terminal settings readback."
-  },
-  {
-    "file": "backend/src/agent-providers/providers/agy/terminal.ts",
-    "kind": "file-io",
-    "expression": "readFile(path.join(directory, \".system_generated\", \"logs\", \"transcript.jsonl\"))",
-    "count": 1,
-    "category": "external-protocol",
-    "reason": "Read agy native transcript to determine active model for live terminal settings readback."
-  },
-  {
     "file": "backend/src/terminal/snapshot-share/store.ts",
     "kind": "file-io",
     "expression": "file.writeFile(randomBytes(32))",
@@ -2145,6 +2231,22 @@
     "count": 2,
     "category": "runtime-state",
     "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；readFile(keyPath)"
+  },
+  {
+    "file": "backend/src/terminal/state/terminal-state-trace.ts",
+    "kind": "file-io",
+    "expression": "handle.writeFile(serialized)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "以 0600 临时文件+fsync+原子重命名将脱敏终端状态轨迹快照落盘到当前实例隔离数据目录，不触碰 settings.yaml。"
+  },
+  {
+    "file": "backend/src/terminal/state/terminal-state-trace.ts",
+    "kind": "file-io",
+    "expression": "readFileSync(this.snapshotFilePath)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "启动时从当前实例隔离数据目录恢复脱敏终端状态轨迹快照，属于运行时诊断数据而非 settings.yaml 配置。"
   },
   {
     "file": "backend/src/terminal/store/lowdb-scrollback-store.ts",
@@ -2717,6 +2819,14 @@
   {
     "file": "electron/resources/hooks/feishu_stop_notify.sh",
     "kind": "native-or-shell",
+    "expression": "LOG_FILE=\"${RUNWEAVE_RUNTIME_CONFIG_ROOT}/runtime/feishu-notify.log\"",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "Hook 使用所属实例的固定 CLI、运行日志路径、终端身份和 Node 启动路径；凭据由 CLI 读取。"
+  },
+  {
+    "file": "electron/resources/hooks/feishu_stop_notify.sh",
+    "kind": "native-or-shell",
     "expression": "[[ -n \"${RUNWEAVE_RUNTIME_CONFIG_ROOT:-}\" && -n \"${RUNWEAVE_RUNTIME_INSTANCE_ID:-}\" ]] || exit 0",
     "count": 1,
     "category": "runtime-context",
@@ -2742,14 +2852,6 @@
     "file": "electron/resources/hooks/feishu_stop_notify.sh",
     "kind": "native-or-shell",
     "expression": "env_session=\"${RUNWEAVE_TMUX_SESSION_NAME:-}\"",
-    "count": 1,
-    "category": "runtime-context",
-    "reason": "Hook 使用所属实例的固定 CLI、运行日志路径、终端身份和 Node 启动路径；凭据由 CLI 读取。"
-  },
-  {
-    "file": "electron/resources/hooks/feishu_stop_notify.sh",
-    "kind": "native-or-shell",
-    "expression": "LOG_FILE=\"${RUNWEAVE_RUNTIME_CONFIG_ROOT}/runtime/feishu-notify.log\"",
     "count": 1,
     "category": "runtime-context",
     "reason": "Hook 使用所属实例的固定 CLI、运行日志路径、终端身份和 Node 启动路径；凭据由 CLI 读取。"
@@ -2813,6 +2915,14 @@
   {
     "file": "electron/resources/hooks/pi/bridge/feishu_stop_notify.sh",
     "kind": "native-or-shell",
+    "expression": "LOG_FILE=\"${RUNWEAVE_RUNTIME_CONFIG_ROOT}/runtime/feishu-notify.log\"",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "Hook 使用所属实例的固定 CLI、运行日志路径、终端身份和 Node 启动路径；凭据由 CLI 读取。"
+  },
+  {
+    "file": "electron/resources/hooks/pi/bridge/feishu_stop_notify.sh",
+    "kind": "native-or-shell",
     "expression": "[[ -n \"${RUNWEAVE_RUNTIME_CONFIG_ROOT:-}\" && -n \"${RUNWEAVE_RUNTIME_INSTANCE_ID:-}\" ]] || exit 0",
     "count": 1,
     "category": "runtime-context",
@@ -2838,14 +2948,6 @@
     "file": "electron/resources/hooks/pi/bridge/feishu_stop_notify.sh",
     "kind": "native-or-shell",
     "expression": "env_session=\"${RUNWEAVE_TMUX_SESSION_NAME:-}\"",
-    "count": 1,
-    "category": "runtime-context",
-    "reason": "Hook 使用所属实例的固定 CLI、运行日志路径、终端身份和 Node 启动路径；凭据由 CLI 读取。"
-  },
-  {
-    "file": "electron/resources/hooks/pi/bridge/feishu_stop_notify.sh",
-    "kind": "native-or-shell",
-    "expression": "LOG_FILE=\"${RUNWEAVE_RUNTIME_CONFIG_ROOT}/runtime/feishu-notify.log\"",
     "count": 1,
     "category": "runtime-context",
     "reason": "Hook 使用所属实例的固定 CLI、运行日志路径、终端身份和 Node 启动路径；凭据由 CLI 读取。"
@@ -2927,7 +3029,7 @@
     "file": "electron/resources/hooks/pi/bridge/runweave-hook-bridge.cjs",
     "kind": "environment",
     "expression": "process.env.RUNWEAVE_HOOK_TOKEN",
-    "count": 2,
+    "count": 4,
     "category": "runtime-context",
     "reason": "使用当前终端绑定的 Hook 令牌为诊断及完成事件请求鉴权。"
   },
@@ -2959,7 +3061,7 @@
     "file": "electron/resources/hooks/pi/bridge/runweave-hook-bridge.cjs",
     "kind": "environment",
     "expression": "process.env.RUNWEAVE_TERMINAL_SESSION_ID",
-    "count": 2,
+    "count": 4,
     "category": "runtime-context",
     "reason": "把诊断及完成事件归属到当前 Hook 所绑定的终端会话。"
   },
@@ -2983,7 +3085,7 @@
     "file": "electron/resources/hooks/pi/bridge/runweave-hook-bridge.cjs",
     "kind": "environment",
     "expression": "process.env.TMUX",
-    "count": 1,
+    "count": 4,
     "category": "system",
     "reason": "TMUX：保留系统合同，不写入实例 YAML；作用仅限此调用点。"
   },
@@ -3066,6 +3168,24 @@
     "count": 1,
     "category": "runtime-state",
     "reason": "Append a failure code to the owning instance notification runtime log; no credentials are recorded."
+  },
+  {
+    "file": "electron/resources/hooks/pi/bridge/runweave-hook-guard.cjs",
+    "kind": "environment",
+    "expression": "env.RUNWEAVE_TERMINAL_SESSION_ID",
+    "count": 1,
+    "line": 339,
+    "category": "runtime-context",
+    "reason": "PreToolUse 硬门禁判断当前是否处于 Runweave 托管终端会话上下文，不作为业务配置来源。"
+  },
+  {
+    "file": "electron/resources/hooks/pi/bridge/runweave-hook-guard.cjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(dotGit)",
+    "count": 1,
+    "line": 107,
+    "category": "runtime-context",
+    "reason": "PreToolUse Worktree 边界门禁读取 .git 指针以定位父项目根路径，不作为业务配置来源。"
   },
   {
     "file": "electron/resources/hooks/pi/bridge/runweave-hook-payload.cjs",
@@ -3170,51 +3290,6 @@
     "count": 1,
     "category": "runtime-context",
     "reason": "从当前 tmux socket/session 刷新 RUNWEAVE 启动上下文及移除过期值；不发现其他实例配置。"
-  },
-  {
-    "file": "electron/resources/hooks/pi/bridge/runweave-task-supervision.cjs",
-    "kind": "environment",
-    "expression": "process.env.CODEX_HOME",
-    "count": 1,
-    "line": 81,
-    "category": "runtime-context",
-    "reason": "Codex 原执行器继承的用户配置根，仅用于原配置探测"
-  },
-  {
-    "file": "electron/resources/hooks/pi/bridge/runweave-task-supervision.cjs",
-    "kind": "environment",
-    "expression": "process.env.RUNWEAVE_CODEX_BINARY",
-    "count": 2,
-    "line": 36,
-    "category": "runtime-context",
-    "reason": "原执行器和所属实例的启动身份上下文，不代替 settings.yaml 业务配置"
-  },
-  {
-    "file": "electron/resources/hooks/pi/bridge/runweave-task-supervision.cjs",
-    "kind": "environment",
-    "expression": "process.env.RUNWEAVE_CODEX_CONFIG_ARGS",
-    "count": 2,
-    "line": 73,
-    "category": "runtime-context",
-    "reason": "原执行器和所属实例的启动身份上下文，不代替 settings.yaml 业务配置"
-  },
-  {
-    "file": "electron/resources/hooks/pi/bridge/runweave-task-supervision.cjs",
-    "kind": "environment",
-    "expression": "process.env.RUNWEAVE_CODEX_EXECUTABLE",
-    "count": 2,
-    "line": 77,
-    "category": "runtime-context",
-    "reason": "原执行器和所属实例的启动身份上下文，不代替 settings.yaml 业务配置"
-  },
-  {
-    "file": "electron/resources/hooks/pi/bridge/runweave-task-supervision.cjs",
-    "kind": "environment",
-    "expression": "process.env.RUNWEAVE_TERMINAL_AGENT_OPERATION_ID",
-    "count": 2,
-    "line": 23,
-    "category": "runtime-context",
-    "reason": "原执行器和所属实例的启动身份上下文，不代替 settings.yaml 业务配置"
   },
   {
     "file": "electron/resources/hooks/pi/runweave.js",
@@ -3357,7 +3432,7 @@
     "file": "electron/resources/hooks/runweave-hook-bridge.cjs",
     "kind": "environment",
     "expression": "process.env.RUNWEAVE_HOOK_TOKEN",
-    "count": 2,
+    "count": 4,
     "category": "runtime-context",
     "reason": "使用当前终端绑定的 Hook 令牌为诊断及完成事件请求鉴权。"
   },
@@ -3389,7 +3464,7 @@
     "file": "electron/resources/hooks/runweave-hook-bridge.cjs",
     "kind": "environment",
     "expression": "process.env.RUNWEAVE_TERMINAL_SESSION_ID",
-    "count": 2,
+    "count": 4,
     "category": "runtime-context",
     "reason": "把诊断及完成事件归属到当前 Hook 所绑定的终端会话。"
   },
@@ -3413,7 +3488,7 @@
     "file": "electron/resources/hooks/runweave-hook-bridge.cjs",
     "kind": "environment",
     "expression": "process.env.TMUX",
-    "count": 1,
+    "count": 4,
     "category": "system",
     "reason": "TMUX：保留系统合同，不写入实例 YAML；作用仅限此调用点。"
   },
@@ -3522,6 +3597,24 @@
     "reason": "RUNWEAVE_HOOK_SOURCE：绑定实例的启动/进程上下文；不作为持久配置默认值；作用仅限此调用点。"
   },
   {
+    "file": "electron/resources/hooks/runweave-hook-guard.cjs",
+    "kind": "environment",
+    "expression": "env.RUNWEAVE_TERMINAL_SESSION_ID",
+    "count": 1,
+    "line": 339,
+    "category": "runtime-context",
+    "reason": "PreToolUse 硬门禁判断当前是否处于 Runweave 托管终端会话上下文，不作为业务配置来源。"
+  },
+  {
+    "file": "electron/resources/hooks/runweave-hook-guard.cjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(dotGit)",
+    "count": 1,
+    "line": 107,
+    "category": "runtime-context",
+    "reason": "PreToolUse Worktree 边界门禁读取 .git 指针以定位父项目根路径，不作为业务配置来源。"
+  },
+  {
     "file": "electron/resources/hooks/runweave-hook-payload.cjs",
     "kind": "environment",
     "expression": "process.env.PWD",
@@ -3624,51 +3717,6 @@
     "count": 1,
     "category": "runtime-context",
     "reason": "从当前 tmux socket/session 刷新 RUNWEAVE 启动上下文及移除过期值；不发现其他实例配置。"
-  },
-  {
-    "file": "electron/resources/hooks/runweave-task-supervision.cjs",
-    "kind": "environment",
-    "expression": "process.env.CODEX_HOME",
-    "count": 1,
-    "line": 81,
-    "category": "runtime-context",
-    "reason": "Codex 原执行器继承的用户配置根，仅用于原配置探测"
-  },
-  {
-    "file": "electron/resources/hooks/runweave-task-supervision.cjs",
-    "kind": "environment",
-    "expression": "process.env.RUNWEAVE_CODEX_BINARY",
-    "count": 2,
-    "line": 36,
-    "category": "runtime-context",
-    "reason": "原执行器和所属实例的启动身份上下文，不代替 settings.yaml 业务配置"
-  },
-  {
-    "file": "electron/resources/hooks/runweave-task-supervision.cjs",
-    "kind": "environment",
-    "expression": "process.env.RUNWEAVE_CODEX_CONFIG_ARGS",
-    "count": 2,
-    "line": 73,
-    "category": "runtime-context",
-    "reason": "原执行器和所属实例的启动身份上下文，不代替 settings.yaml 业务配置"
-  },
-  {
-    "file": "electron/resources/hooks/runweave-task-supervision.cjs",
-    "kind": "environment",
-    "expression": "process.env.RUNWEAVE_CODEX_EXECUTABLE",
-    "count": 2,
-    "line": 77,
-    "category": "runtime-context",
-    "reason": "原执行器和所属实例的启动身份上下文，不代替 settings.yaml 业务配置"
-  },
-  {
-    "file": "electron/resources/hooks/runweave-task-supervision.cjs",
-    "kind": "environment",
-    "expression": "process.env.RUNWEAVE_TERMINAL_AGENT_OPERATION_ID",
-    "count": 2,
-    "line": 23,
-    "category": "runtime-context",
-    "reason": "原执行器和所属实例的启动身份上下文，不代替 settings.yaml 业务配置"
   },
   {
     "file": "electron/scripts/activity-sqlite-runtime-paths.mjs",
@@ -3874,18 +3922,18 @@
   {
     "file": "electron/scripts/prepare-whistle-runtime.mjs",
     "kind": "environment",
-    "expression": "process.env.npm_execpath",
-    "count": 1,
-    "category": "build",
-    "reason": "Use the invoking package manager JavaScript entry to build Whistle on Windows without executing a command shim."
-  },
-  {
-    "file": "electron/scripts/prepare-whistle-runtime.mjs",
-    "kind": "environment",
     "expression": "process.env.RUNWEAVE_WHISTLE_RUNTIME_DIR",
     "count": 2,
     "category": "runtime-context",
     "reason": "RUNWEAVE_WHISTLE_RUNTIME_DIR：绑定实例的启动/进程上下文；不作为持久配置默认值；作用仅限此调用点。"
+  },
+  {
+    "file": "electron/scripts/prepare-whistle-runtime.mjs",
+    "kind": "environment",
+    "expression": "process.env.npm_execpath",
+    "count": 1,
+    "category": "build",
+    "reason": "Use the invoking package manager JavaScript entry to build Whistle on Windows without executing a command shim."
   },
   {
     "file": "electron/scripts/prepare-windows-whistle.mjs",
@@ -3938,14 +3986,6 @@
   {
     "file": "electron/src/activity/emitter.ts",
     "kind": "environment",
-    "expression": "process.env.npm_package_version",
-    "count": 1,
-    "category": "build",
-    "reason": "npm_package_version 是打包/启动的程序版本元数据。"
-  },
-  {
-    "file": "electron/src/activity/emitter.ts",
-    "kind": "environment",
     "expression": "process.env.RUNWEAVE_BACKEND_URL",
     "count": 1,
     "category": "runtime-context",
@@ -3958,6 +3998,14 @@
     "count": 1,
     "category": "runtime-context",
     "reason": "RUNWEAVE_DESKTOP_INSTANCE_ID：绑定实例的启动/进程上下文；不作为持久配置默认值；作用仅限此调用点。"
+  },
+  {
+    "file": "electron/src/activity/emitter.ts",
+    "kind": "environment",
+    "expression": "process.env.npm_package_version",
+    "count": 1,
+    "category": "build",
+    "reason": "npm_package_version 是打包/启动的程序版本元数据。"
   },
   {
     "file": "electron/src/activity/runtime-release.ts",
@@ -5380,6 +5428,14 @@
   {
     "file": "packages/agent-bridge/hooks/feishu_stop_notify.sh",
     "kind": "native-or-shell",
+    "expression": "LOG_FILE=\"${RUNWEAVE_RUNTIME_CONFIG_ROOT}/runtime/feishu-notify.log\"",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "Hook 使用所属实例的固定 CLI、运行日志路径、终端身份和 Node 启动路径；凭据由 CLI 读取。"
+  },
+  {
+    "file": "packages/agent-bridge/hooks/feishu_stop_notify.sh",
+    "kind": "native-or-shell",
     "expression": "[[ -n \"${RUNWEAVE_RUNTIME_CONFIG_ROOT:-}\" && -n \"${RUNWEAVE_RUNTIME_INSTANCE_ID:-}\" ]] || exit 0",
     "count": 1,
     "category": "runtime-context",
@@ -5405,14 +5461,6 @@
     "file": "packages/agent-bridge/hooks/feishu_stop_notify.sh",
     "kind": "native-or-shell",
     "expression": "env_session=\"${RUNWEAVE_TMUX_SESSION_NAME:-}\"",
-    "count": 1,
-    "category": "runtime-context",
-    "reason": "Hook 使用所属实例的固定 CLI、运行日志路径、终端身份和 Node 启动路径；凭据由 CLI 读取。"
-  },
-  {
-    "file": "packages/agent-bridge/hooks/feishu_stop_notify.sh",
-    "kind": "native-or-shell",
-    "expression": "LOG_FILE=\"${RUNWEAVE_RUNTIME_CONFIG_ROOT}/runtime/feishu-notify.log\"",
     "count": 1,
     "category": "runtime-context",
     "reason": "Hook 使用所属实例的固定 CLI、运行日志路径、终端身份和 Node 启动路径；凭据由 CLI 读取。"
@@ -5494,7 +5542,7 @@
     "file": "packages/agent-bridge/hooks/runweave-hook-bridge.cjs",
     "kind": "environment",
     "expression": "process.env.RUNWEAVE_HOOK_TOKEN",
-    "count": 2,
+    "count": 4,
     "category": "runtime-context",
     "reason": "使用当前终端绑定的 Hook 令牌为诊断及完成事件请求鉴权。"
   },
@@ -5526,7 +5574,7 @@
     "file": "packages/agent-bridge/hooks/runweave-hook-bridge.cjs",
     "kind": "environment",
     "expression": "process.env.RUNWEAVE_TERMINAL_SESSION_ID",
-    "count": 2,
+    "count": 4,
     "category": "runtime-context",
     "reason": "把诊断及完成事件归属到当前 Hook 所绑定的终端会话。"
   },
@@ -5550,7 +5598,7 @@
     "file": "packages/agent-bridge/hooks/runweave-hook-bridge.cjs",
     "kind": "environment",
     "expression": "process.env.TMUX",
-    "count": 1,
+    "count": 4,
     "category": "system",
     "reason": "TMUX：保留系统合同，不写入实例 YAML；作用仅限此调用点。"
   },
@@ -5633,6 +5681,24 @@
     "count": 1,
     "category": "runtime-state",
     "reason": "Append a failure code to the owning instance notification runtime log; no credentials are recorded."
+  },
+  {
+    "file": "packages/agent-bridge/hooks/runweave-hook-guard.cjs",
+    "kind": "environment",
+    "expression": "env.RUNWEAVE_TERMINAL_SESSION_ID",
+    "count": 1,
+    "line": 339,
+    "category": "runtime-context",
+    "reason": "PreToolUse 硬门禁判断当前是否处于 Runweave 托管终端会话上下文，不作为业务配置来源。"
+  },
+  {
+    "file": "packages/agent-bridge/hooks/runweave-hook-guard.cjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(dotGit)",
+    "count": 1,
+    "line": 107,
+    "category": "runtime-context",
+    "reason": "PreToolUse Worktree 边界门禁读取 .git 指针以定位父项目根路径，不作为业务配置来源。"
   },
   {
     "file": "packages/agent-bridge/hooks/runweave-hook-payload.cjs",
@@ -5739,57 +5805,20 @@
     "reason": "从当前 tmux socket/session 刷新 RUNWEAVE 启动上下文及移除过期值；不发现其他实例配置。"
   },
   {
-    "file": "packages/agent-bridge/hooks/runweave-task-supervision.cjs",
-    "kind": "environment",
-    "expression": "process.env.CODEX_HOME",
-    "count": 1,
-    "line": 81,
-    "category": "runtime-context",
-    "reason": "Codex 原执行器继承的用户配置根，仅用于原配置探测"
-  },
-  {
-    "file": "packages/agent-bridge/hooks/runweave-task-supervision.cjs",
-    "kind": "environment",
-    "expression": "process.env.RUNWEAVE_CODEX_BINARY",
-    "count": 2,
-    "line": 36,
-    "category": "runtime-context",
-    "reason": "原执行器和所属实例的启动身份上下文，不代替 settings.yaml 业务配置"
-  },
-  {
-    "file": "packages/agent-bridge/hooks/runweave-task-supervision.cjs",
-    "kind": "environment",
-    "expression": "process.env.RUNWEAVE_CODEX_CONFIG_ARGS",
-    "count": 2,
-    "line": 73,
-    "category": "runtime-context",
-    "reason": "原执行器和所属实例的启动身份上下文，不代替 settings.yaml 业务配置"
-  },
-  {
-    "file": "packages/agent-bridge/hooks/runweave-task-supervision.cjs",
-    "kind": "environment",
-    "expression": "process.env.RUNWEAVE_CODEX_EXECUTABLE",
-    "count": 2,
-    "line": 77,
-    "category": "runtime-context",
-    "reason": "原执行器和所属实例的启动身份上下文，不代替 settings.yaml 业务配置"
-  },
-  {
-    "file": "packages/agent-bridge/hooks/runweave-task-supervision.cjs",
-    "kind": "environment",
-    "expression": "process.env.RUNWEAVE_TERMINAL_AGENT_OPERATION_ID",
-    "count": 2,
-    "line": 23,
-    "category": "runtime-context",
-    "reason": "原执行器和所属实例的启动身份上下文，不代替 settings.yaml 业务配置"
-  },
-  {
     "file": "packages/agent-bridge/src/install-pi.mjs",
     "kind": "file-io",
     "expression": "readFile(file)",
     "count": 1,
     "category": "runtime-state",
     "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；readFile(file)"
+  },
+  {
+    "file": "packages/agent-bridge/src/install-pi.mjs",
+    "kind": "file-io",
+    "expression": "readFile(path.join(assetsDir, \"SKILL.md\"))",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；readFile(path.join(assetsDir, \"SKILL.md\"))"
   },
   {
     "file": "packages/agent-bridge/src/install-pi.mjs",
@@ -5810,14 +5839,6 @@
   {
     "file": "packages/agent-bridge/src/install-pi.mjs",
     "kind": "file-io",
-    "expression": "readFile(path.join(assetsDir, \"SKILL.md\"))",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；readFile(path.join(assetsDir, \"SKILL.md\"))"
-  },
-  {
-    "file": "packages/agent-bridge/src/install-pi.mjs",
-    "kind": "file-io",
     "expression": "writeFile(temporary)",
     "count": 1,
     "category": "runtime-state",
@@ -5830,6 +5851,86 @@
     "count": 1,
     "category": "runtime-context",
     "reason": "RUNWEAVE_AGENT_BRIDGE_ROOT：绑定实例的启动/进程上下文；不作为持久配置默认值；作用仅限此调用点。"
+  },
+  {
+    "file": "packages/app-ios/Sources/RunweaveIOS/App/RootView.swift",
+    "kind": "native-or-shell",
+    "expression": "@AppStorage(DevicePreferences.themeKey, store: DevicePreferences.store) private var theme = \"dark\"",
+    "count": 1,
+    "category": "device-adapter",
+    "reason": "设备沙箱偏好通过登记的 DevicePreferences/deviceStorage adapter；@AppStorage(DevicePreferences.themeKey, store: DevicePreferences.store) private var theme = \"dark\""
+  },
+  {
+    "file": "packages/app-ios/Sources/RunweaveIOS/App/ScreenAwakeModifier.swift",
+    "kind": "native-or-shell",
+    "expression": "@AppStorage(DevicePreferences.screenAwakeKey, store: DevicePreferences.store) private var keepScreenAwake = true",
+    "count": 1,
+    "category": "device-adapter",
+    "reason": "设备沙箱偏好通过登记的 DevicePreferences/deviceStorage adapter；@AppStorage(DevicePreferences.screenAwakeKey, store: DevicePreferences.store) private var keepScreenAwake = true"
+  },
+  {
+    "file": "packages/app-ios/Sources/RunweaveIOS/Features/Connections/ConnectionSettingsView.swift",
+    "kind": "native-or-shell",
+    "expression": "@AppStorage(DevicePreferences.screenAwakeKey, store: DevicePreferences.store) private var keepScreenAwake = true",
+    "count": 1,
+    "category": "device-adapter",
+    "reason": "设备沙箱偏好通过登记的 DevicePreferences/deviceStorage adapter；@AppStorage(DevicePreferences.screenAwakeKey, store: DevicePreferences.store) private var keepScreenAwake = true"
+  },
+  {
+    "file": "packages/app-ios/Sources/RunweaveIOS/Features/Connections/ConnectionSettingsView.swift",
+    "kind": "native-or-shell",
+    "expression": "@AppStorage(DevicePreferences.themeKey, store: DevicePreferences.store) private var theme = \"dark\"",
+    "count": 1,
+    "category": "device-adapter",
+    "reason": "设备沙箱偏好通过登记的 DevicePreferences/deviceStorage adapter；@AppStorage(DevicePreferences.themeKey, store: DevicePreferences.store) private var theme = \"dark\""
+  },
+  {
+    "file": "packages/app-ios/Sources/RunweaveIOS/Features/ScreenRecording/ScreenRecordingPlaybackModel.swift",
+    "kind": "native-or-shell",
+    "expression": "let saved = UserDefaults.standard.integer(forKey: \"journalPlaybackSpeed\")",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "原生回放速度的设备本地 UI 偏好，不作为 Backend 配置。"
+  },
+  {
+    "file": "packages/app-ios/Sources/RunweaveIOS/Features/ScreenRecording/ScreenRecordingPlaybackModel.swift",
+    "kind": "native-or-shell",
+    "expression": "speed = value; UserDefaults.standard.set(value, forKey: \"journalPlaybackSpeed\"); lastTick = .now",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "原生回放速度的设备本地 UI 偏好，不作为 Backend 配置。"
+  },
+  {
+    "file": "packages/app-ios/Sources/RunweaveIOS/Features/Terminal/TerminalScreen.swift",
+    "kind": "native-or-shell",
+    "expression": "@AppStorage(DevicePreferences.terminalQuickActionModeKey, store: DevicePreferences.store) private var quickActionMode: TerminalQuickActionMode = .shortcuts",
+    "count": 1,
+    "category": "device-adapter",
+    "reason": "Terminal quick-action mode is a device-local UI preference stored through DevicePreferences in iOS UserDefaults."
+  },
+  {
+    "file": "packages/app-ios/Sources/RunweaveIOS/Features/Terminal/TerminalScreen.swift",
+    "kind": "native-or-shell",
+    "expression": "@AppStorage(DevicePreferences.terminalQuickActionsVisibleKey, store: DevicePreferences.store) private var quickActionsVisible = true",
+    "count": 1,
+    "category": "device-adapter",
+    "reason": "Terminal quick-action visibility is a device-local UI preference stored through DevicePreferences in iOS UserDefaults."
+  },
+  {
+    "file": "packages/app-ios/Sources/RunweaveIOS/Features/Terminal/TerminalScreen.swift",
+    "kind": "native-or-shell",
+    "expression": "@AppStorage(DevicePreferences.themeKey, store: DevicePreferences.store) private var theme = \"dark\"",
+    "count": 1,
+    "category": "device-adapter",
+    "reason": "设备沙箱偏好通过登记的 DevicePreferences/deviceStorage adapter；@AppStorage(DevicePreferences.themeKey, store: DevicePreferences.store) private var theme = \"dark\""
+  },
+  {
+    "file": "packages/app-ios/Sources/RunweaveIOS/State/DevicePreferences.swift",
+    "kind": "native-or-shell",
+    "expression": "static let store = UserDefaults.standard",
+    "count": 1,
+    "category": "device-adapter",
+    "reason": "设备沙箱偏好通过 DevicePreferences adapter；native.remoteHosts.v1 仅存 Host 身份、独立端点、证书 pin、可选 Backend 关联及 credential 引用，远控 secret 独立存 Keychain，不属于 settings.yaml。"
   },
   {
     "file": "packages/app-ios/ios/Diagnostics/TerminalProbe.swift",
@@ -6006,86 +6107,6 @@
     "count": 1,
     "category": "runtime-state",
     "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；writeFileSync(`${file}.tmp`)"
-  },
-  {
-    "file": "packages/app-ios/Sources/RunweaveIOS/App/RootView.swift",
-    "kind": "native-or-shell",
-    "expression": "@AppStorage(DevicePreferences.themeKey, store: DevicePreferences.store) private var theme = \"dark\"",
-    "count": 1,
-    "category": "device-adapter",
-    "reason": "设备沙箱偏好通过登记的 DevicePreferences/deviceStorage adapter；@AppStorage(DevicePreferences.themeKey, store: DevicePreferences.store) private var theme = \"dark\""
-  },
-  {
-    "file": "packages/app-ios/Sources/RunweaveIOS/App/ScreenAwakeModifier.swift",
-    "kind": "native-or-shell",
-    "expression": "@AppStorage(DevicePreferences.screenAwakeKey, store: DevicePreferences.store) private var keepScreenAwake = true",
-    "count": 1,
-    "category": "device-adapter",
-    "reason": "设备沙箱偏好通过登记的 DevicePreferences/deviceStorage adapter；@AppStorage(DevicePreferences.screenAwakeKey, store: DevicePreferences.store) private var keepScreenAwake = true"
-  },
-  {
-    "file": "packages/app-ios/Sources/RunweaveIOS/Features/Connections/ConnectionSettingsView.swift",
-    "kind": "native-or-shell",
-    "expression": "@AppStorage(DevicePreferences.screenAwakeKey, store: DevicePreferences.store) private var keepScreenAwake = true",
-    "count": 1,
-    "category": "device-adapter",
-    "reason": "设备沙箱偏好通过登记的 DevicePreferences/deviceStorage adapter；@AppStorage(DevicePreferences.screenAwakeKey, store: DevicePreferences.store) private var keepScreenAwake = true"
-  },
-  {
-    "file": "packages/app-ios/Sources/RunweaveIOS/Features/Connections/ConnectionSettingsView.swift",
-    "kind": "native-or-shell",
-    "expression": "@AppStorage(DevicePreferences.themeKey, store: DevicePreferences.store) private var theme = \"dark\"",
-    "count": 1,
-    "category": "device-adapter",
-    "reason": "设备沙箱偏好通过登记的 DevicePreferences/deviceStorage adapter；@AppStorage(DevicePreferences.themeKey, store: DevicePreferences.store) private var theme = \"dark\""
-  },
-  {
-    "file": "packages/app-ios/Sources/RunweaveIOS/Features/ScreenRecording/ScreenRecordingPlaybackModel.swift",
-    "kind": "native-or-shell",
-    "expression": "let saved = UserDefaults.standard.integer(forKey: \"journalPlaybackSpeed\")",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "原生回放速度的设备本地 UI 偏好，不作为 Backend 配置。"
-  },
-  {
-    "file": "packages/app-ios/Sources/RunweaveIOS/Features/ScreenRecording/ScreenRecordingPlaybackModel.swift",
-    "kind": "native-or-shell",
-    "expression": "speed = value; UserDefaults.standard.set(value, forKey: \"journalPlaybackSpeed\"); lastTick = .now",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "原生回放速度的设备本地 UI 偏好，不作为 Backend 配置。"
-  },
-  {
-    "file": "packages/app-ios/Sources/RunweaveIOS/Features/Terminal/TerminalScreen.swift",
-    "kind": "native-or-shell",
-    "expression": "@AppStorage(DevicePreferences.terminalQuickActionModeKey, store: DevicePreferences.store) private var quickActionMode: TerminalQuickActionMode = .shortcuts",
-    "count": 1,
-    "category": "device-adapter",
-    "reason": "Terminal quick-action mode is a device-local UI preference stored through DevicePreferences in iOS UserDefaults."
-  },
-  {
-    "file": "packages/app-ios/Sources/RunweaveIOS/Features/Terminal/TerminalScreen.swift",
-    "kind": "native-or-shell",
-    "expression": "@AppStorage(DevicePreferences.terminalQuickActionsVisibleKey, store: DevicePreferences.store) private var quickActionsVisible = true",
-    "count": 1,
-    "category": "device-adapter",
-    "reason": "Terminal quick-action visibility is a device-local UI preference stored through DevicePreferences in iOS UserDefaults."
-  },
-  {
-    "file": "packages/app-ios/Sources/RunweaveIOS/Features/Terminal/TerminalScreen.swift",
-    "kind": "native-or-shell",
-    "expression": "@AppStorage(DevicePreferences.themeKey, store: DevicePreferences.store) private var theme = \"dark\"",
-    "count": 1,
-    "category": "device-adapter",
-    "reason": "设备沙箱偏好通过登记的 DevicePreferences/deviceStorage adapter；@AppStorage(DevicePreferences.themeKey, store: DevicePreferences.store) private var theme = \"dark\""
-  },
-  {
-    "file": "packages/app-ios/Sources/RunweaveIOS/State/DevicePreferences.swift",
-    "kind": "native-or-shell",
-    "expression": "static let store = UserDefaults.standard",
-    "count": 1,
-    "category": "device-adapter",
-    "reason": "设备沙箱偏好通过 DevicePreferences adapter；native.remoteHosts.v1 仅存 Host 身份、独立端点、证书 pin、可选 Backend 关联及 credential 引用，远控 secret 独立存 Keychain，不属于 settings.yaml。"
   },
   {
     "file": "packages/browser-history/scripts/verify-outbox.mjs",
@@ -6922,18 +6943,18 @@
   {
     "file": "packages/remote-desktop-host/Sources/RunweaveRemoteHost/HostModel.swift",
     "kind": "native-or-shell",
-    "expression": "selectedInterface = UserDefaults.standard.string(forKey: HostRuntime.interfacePreferenceKey) ?? \"\"",
-    "count": 1,
-    "category": "device-adapter",
-    "reason": "独立 Mac Host 读取本机用户选择的 LAN 接口；设备偏好不属于 Backend 实例配置。"
-  },
-  {
-    "file": "packages/remote-desktop-host/Sources/RunweaveRemoteHost/HostModel.swift",
-    "kind": "native-or-shell",
     "expression": "UserDefaults.standard.set(selected.name, forKey: HostRuntime.interfacePreferenceKey)",
     "count": 1,
     "category": "device-adapter",
     "reason": "仅在 Host 监听成功后保存本机接口，更新失败回退沿用最后成功选择；模拟器配置键独立。"
+  },
+  {
+    "file": "packages/remote-desktop-host/Sources/RunweaveRemoteHost/HostModel.swift",
+    "kind": "native-or-shell",
+    "expression": "selectedInterface = UserDefaults.standard.string(forKey: HostRuntime.interfacePreferenceKey) ?? \"\"",
+    "count": 1,
+    "category": "device-adapter",
+    "reason": "独立 Mac Host 读取本机用户选择的 LAN 接口；设备偏好不属于 Backend 实例配置。"
   },
   {
     "file": "packages/remote-desktop-host/Sources/RunweaveRemoteHost/HostStartup.swift",
@@ -7062,6 +7083,51 @@
     "count": 1,
     "category": "migration",
     "reason": "用户显式指定的配置导入或字段值输入；解析校验后只由 ConfigurationStore 写入。"
+  },
+  {
+    "file": "packages/runweave-cli/src/commands/eval-store.ts",
+    "kind": "environment",
+    "expression": "env.RUNWEAVE_EVAL_HOME",
+    "count": 1,
+    "line": 79,
+    "category": "tooling",
+    "reason": "覆盖 rw eval 本地评测资产目录（默认 ~/.runweave/evals/），用于评测工具隔离，不作为实例业务配置。"
+  },
+  {
+    "file": "packages/runweave-cli/src/commands/eval-store.ts",
+    "kind": "environment",
+    "expression": "env.RUNWEAVE_REPO_ROOT",
+    "count": 1,
+    "line": 84,
+    "category": "tooling",
+    "reason": "显式指定 rw eval 定位仓内种子题库与执行脚本的仓库根目录，属于 CLI 工具参数而非业务配置。"
+  },
+  {
+    "file": "packages/runweave-cli/src/commands/eval-store.ts",
+    "kind": "file-io",
+    "expression": "handle.writeFile(content)",
+    "count": 1,
+    "line": 124,
+    "category": "runtime-state",
+    "reason": "以临时文件+fsync+原子重命名写入 ~/.runweave/evals/ 下的评测用例、Few-Shot 判例与现场快照，不触碰 settings.yaml。"
+  },
+  {
+    "file": "packages/runweave-cli/src/commands/eval-store.ts",
+    "kind": "file-io",
+    "expression": "readFile(filePath)",
+    "count": 2,
+    "line": 353,
+    "category": "runtime-state",
+    "reason": "读取仓内脱敏种子与 ~/.runweave/evals/ 本地评测用例、Few-Shot 判例及历史跑批归档，不作为业务配置来源。"
+  },
+  {
+    "file": "packages/runweave-cli/src/commands/eval.ts",
+    "kind": "file-io",
+    "expression": "readFile(filePath)",
+    "count": 1,
+    "line": 100,
+    "category": "tooling",
+    "reason": "读取 rw eval --file 显式传入的外部 YAML/JSON 用例或判例补丁文件，属于 CLI 命令输入而非业务配置。"
   },
   {
     "file": "packages/runweave-cli/src/commands/experience-inbox.ts",
@@ -7234,6 +7300,14 @@
   {
     "file": "packages/runweave-cli/src/commands/server.ts",
     "kind": "file-io",
+    "expression": "writeFileSync(path.join(ctx.home, \"rw\"))",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读写本机服务管理令牌、稳定入口和运行日志；业务配置仍由 ConfigurationStore 及已有初始化合同管理。"
+  },
+  {
+    "file": "packages/runweave-cli/src/commands/server.ts",
+    "kind": "file-io",
     "expression": "writeFileSync(path.join(ctx.home, \"rw.cjs\"))",
     "count": 1,
     "category": "distribution",
@@ -7246,14 +7320,6 @@
     "count": 1,
     "category": "distribution",
     "reason": "Write the Windows batch entry for the installed CLI beside the managed server; runtime launch metadata, not business configuration."
-  },
-  {
-    "file": "packages/runweave-cli/src/commands/server.ts",
-    "kind": "file-io",
-    "expression": "writeFileSync(path.join(ctx.home, \"rw\"))",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "读写本机服务管理令牌、稳定入口和运行日志；业务配置仍由 ConfigurationStore 及已有初始化合同管理。"
   },
   {
     "file": "packages/runweave-cli/src/commands/server.ts",
@@ -7880,6 +7946,14 @@
     "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；readFile(targetPath)"
   },
   {
+    "file": "packages/suiji-ios/Sources/SuijiIOS/State/DevicePreferences.swift",
+    "kind": "native-or-shell",
+    "expression": "private static let store = UserDefaults.standard",
+    "count": 1,
+    "category": "device-adapter",
+    "reason": "设备沙箱偏好通过登记的 DevicePreferences/deviceStorage adapter；private static let store = UserDefaults.standard"
+  },
+  {
     "file": "packages/suiji-ios/scripts/check-mapping.mjs",
     "kind": "environment",
     "expression": "process.env.SUIJI_VERIFY_FOLLOWUP_RECORD_ID",
@@ -8014,14 +8088,6 @@
     "count": 3,
     "category": "runtime-state",
     "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；writeFile(path.join(artifacts, name + \".json\"))"
-  },
-  {
-    "file": "packages/suiji-ios/Sources/SuijiIOS/State/DevicePreferences.swift",
-    "kind": "native-or-shell",
-    "expression": "private static let store = UserDefaults.standard",
-    "count": 1,
-    "category": "device-adapter",
-    "reason": "设备沙箱偏好通过登记的 DevicePreferences/deviceStorage adapter；private static let store = UserDefaults.standard"
   },
   {
     "file": "packages/suiji-server/scripts/admin.ts",
@@ -8464,6 +8530,206 @@
     "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；readFileSync(path.join(directory, \"package.json\"))"
   },
   {
+    "file": "plugins/toolkit/skills/browse-record/scripts/browse_job.py",
+    "kind": "native-or-shell",
+    "expression": "require(not os.environ.get(\"RUNWEAVE_SCHEDULED_TASK_RUN_ID\"), \"INTERACTIVE_HTTP_AUTHORIZATION_REQUIRED\")",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "检查 Backend 注入的运行身份，禁止后台定时任务执行需要用户明确授权的连接注册与本机会话导出。"
+  },
+  {
+    "file": "plugins/toolkit/skills/browse-record/scripts/browse_job.py",
+    "kind": "native-or-shell",
+    "expression": "require(transport in (\"http\", \"youtube-http\") and not os.environ.get(\"RUNWEAVE_SCHEDULED_TASK_RUN_ID\"), \"INTERACTIVE_HTTP_AUTHORIZATION_REQUIRED\")",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "检查 Backend 注入的运行身份，禁止后台定时任务执行需要用户明确授权的本机会话导出。"
+  },
+  {
+    "file": "plugins/toolkit/skills/browse-record/scripts/browse_job.py",
+    "kind": "native-or-shell",
+    "expression": "resolution = json.loads(command([os.environ.get(\"RUNWEAVE_CLI_BIN\", \"rw\"), \"browser\", \"profile\", \"resolve\", \"--profile\", c[\"profile\"].split(\"-\")[-1], \"--group-id\", group, \"--json\"]))",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "从运行上下文取得已安装 rw 的可执行入口，解析绑定 Profile 和本次浏览器组，不作为持久业务配置来源。"
+  },
+  {
+    "file": "plugins/toolkit/skills/browse-record/scripts/browse_job.py",
+    "kind": "native-or-shell",
+    "expression": "resolution = json.loads(command([os.environ.get(\"RUNWEAVE_CLI_BIN\", \"rw\"), \"browser\", \"profile\", \"resolve\", \"--profile\", profile.split(\"-\")[-1], \"--group-id\", group, \"--json\"]))",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "从运行上下文取得当前实例 rw 可执行入口，解析显式授权的原 Profile 和 Group，不读取其他实例身份。"
+  },
+  {
+    "file": "plugins/toolkit/skills/browse-record/scripts/browse_job.py",
+    "kind": "native-or-shell",
+    "expression": "scheduled_run = os.environ.get(\"RUNWEAVE_SCHEDULED_TASK_RUN_ID\")",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "使用 Backend 注入的真实运行身份解析本次专属浏览器组，受私有配置显式授权，不借用交互终端身份。"
+  },
+  {
+    "file": "plugins/toolkit/skills/browse-record/scripts/browse_job.py",
+    "kind": "native-or-shell",
+    "expression": "write(path / \"http-binding.json\", {\"machine\": c[\"machine\"], \"profile\": c[\"profile\"], \"transport\": transport, \"scheduledRunId\": os.environ.get(\"RUNWEAVE_SCHEDULED_TASK_RUN_ID\")})",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "仅记录 Backend 注入的真实定时运行身份到私有批次绑定回执，不作为业务配置或凭据来源。"
+  },
+  {
+    "file": "plugins/toolkit/skills/daily-record/scripts/feishu.py",
+    "kind": "native-or-shell",
+    "expression": "env = {**os.environ, \"TZ\": self.zone.key,",
+    "count": 1,
+    "category": "external-protocol",
+    "reason": "仅向明确请求的只读lark-cli子进程传递现有环境、时区和关闭通知标志；不新增实例配置或扩大渠道权限。"
+  },
+  {
+    "file": "plugins/toolkit/skills/daily-refactor/scripts/compare-architecture-reports.mjs",
+    "kind": "file-io",
+    "expression": "readFile(resolved)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；readFile(resolved)"
+  },
+  {
+    "file": "plugins/toolkit/skills/quality-workflow/scripts/daily.mjs",
+    "kind": "file-io",
+    "expression": "readFile(options.file ?? path.join(options.out,'assessments.json'))",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取用户指定的质量台账提交或本工作流私有运行材料，通过已认证 CLI 提交，不直接操作在线数据库或实例配置。"
+  },
+  {
+    "file": "plugins/toolkit/skills/quality-workflow/scripts/daily.mjs",
+    "kind": "file-io",
+    "expression": "readFile(path.join(options.out,'input.json'))",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取用户指定的质量台账提交或本工作流私有运行材料，通过已认证 CLI 提交，不直接操作在线数据库或实例配置。"
+  },
+  {
+    "file": "plugins/toolkit/skills/quality-workflow/scripts/daily.mjs",
+    "kind": "file-io",
+    "expression": "readFile(sessionFile)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取用户指定的质量台账提交或本工作流私有运行材料，通过已认证 CLI 提交，不直接操作在线数据库或实例配置。"
+  },
+  {
+    "file": "plugins/toolkit/skills/quality-workflow/scripts/daily.mjs",
+    "kind": "file-io",
+    "expression": "writeFile(file)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取用户指定的质量台账提交或本工作流私有运行材料，通过已认证 CLI 提交，不直接操作在线数据库或实例配置。"
+  },
+  {
+    "file": "plugins/toolkit/skills/quality-workflow/scripts/daily.mjs",
+    "kind": "file-io",
+    "expression": "writeFile(path.join(options.out,'input.json'))",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取用户指定的质量台账提交或本工作流私有运行材料，通过已认证 CLI 提交，不直接操作在线数据库或实例配置。"
+  },
+  {
+    "file": "plugins/toolkit/skills/quality-workflow/scripts/daily.mjs",
+    "kind": "file-io",
+    "expression": "writeFile(path.join(options.out,'phase-outcomes.json'))",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "Write the deterministic phase-outcome receipt in this quality run private directory; no online database or instance configuration access."
+  },
+  {
+    "file": "plugins/toolkit/skills/quality-workflow/scripts/daily.mjs",
+    "kind": "file-io",
+    "expression": "writeFile(sessionFile)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取用户指定的质量台账提交或本工作流私有运行材料，通过已认证 CLI 提交，不直接操作在线数据库或实例配置。"
+  },
+  {
+    "file": "plugins/toolkit/skills/review-with-runtime-evidence/scripts/classify-runtime-verdict.mjs",
+    "kind": "file-io",
+    "expression": "readFile(options.input)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；readFile(options.input)"
+  },
+  {
+    "file": "plugins/toolkit/skills/review-with-runtime-evidence/scripts/classify-runtime-verdict.mjs",
+    "kind": "file-io",
+    "expression": "writeFile(options.output)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；writeFile(options.output)"
+  },
+  {
+    "file": "plugins/toolkit/skills/review-with-runtime-evidence/scripts/run-static-review.mjs",
+    "kind": "environment-forward",
+    "expression": "...process.env",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "子进程启动环境拷贝；持久配置由配置库读取，凭据过滤由终端/Agent 启动边界负责。"
+  },
+  {
+    "file": "plugins/toolkit/skills/review-with-runtime-evidence/scripts/run-static-review.mjs",
+    "kind": "file-io",
+    "expression": "readFile(options.manifest)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；readFile(options.manifest)"
+  },
+  {
+    "file": "plugins/toolkit/skills/review-with-runtime-evidence/scripts/run-static-review.mjs",
+    "kind": "file-io",
+    "expression": "readFile(outputPath)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；readFile(outputPath)"
+  },
+  {
+    "file": "plugins/toolkit/skills/review-with-runtime-evidence/scripts/run-static-review.mjs",
+    "kind": "file-io",
+    "expression": "readFile(testCase.patchPath)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；readFile(testCase.patchPath)"
+  },
+  {
+    "file": "plugins/toolkit/skills/review-with-runtime-evidence/scripts/run-static-review.mjs",
+    "kind": "file-io",
+    "expression": "writeFile(filePath)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；writeFile(filePath)"
+  },
+  {
+    "file": "plugins/toolkit/skills/runweave-change-validation/scripts/assert-dev-session-status.mjs",
+    "kind": "file-io",
+    "expression": "readFileSync(args.file)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；readFileSync(args.file)"
+  },
+  {
+    "file": "plugins/toolkit/skills/suiji-auto-todo/scripts/dispatch.py",
+    "kind": "native-or-shell",
+    "expression": "run_parser.add_argument(\"--rw-bin\", default=os.environ.get(\"RUNWEAVE_CLI_BIN\") or \"rw\", help=\"Runweave CLI binary\")",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "定时派发优先使用调度进程提供的实例绑定 CLI，显式参数可指定 CLI 路径。"
+  },
+  {
+    "file": "plugins/toolkit/skills/suiji-auto-todo/scripts/run-review.py",
+    "kind": "native-or-shell",
+    "expression": "env = dict(os.environ)",
+    "count": 1,
+    "category": "system",
+    "reason": "只读 Git 远端查询继承现有系统环境，仅为子进程关闭交互式凭证提示。"
+  },
+  {
     "file": "plugins/toolkit/hooks/app-server-client.cjs",
     "kind": "environment",
     "expression": "process.env.RUNWEAVE_APP_SERVER_TOKEN",
@@ -8522,6 +8788,14 @@
   {
     "file": "plugins/toolkit/hooks/feishu_stop_notify.sh",
     "kind": "native-or-shell",
+    "expression": "LOG_FILE=\"${RUNWEAVE_RUNTIME_CONFIG_ROOT}/runtime/feishu-notify.log\"",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "Hook 使用所属实例的固定 CLI、运行日志路径、终端身份和 Node 启动路径；凭据由 CLI 读取。"
+  },
+  {
+    "file": "plugins/toolkit/hooks/feishu_stop_notify.sh",
+    "kind": "native-or-shell",
     "expression": "[[ -n \"${RUNWEAVE_RUNTIME_CONFIG_ROOT:-}\" && -n \"${RUNWEAVE_RUNTIME_INSTANCE_ID:-}\" ]] || exit 0",
     "count": 1,
     "category": "runtime-context",
@@ -8547,14 +8821,6 @@
     "file": "plugins/toolkit/hooks/feishu_stop_notify.sh",
     "kind": "native-or-shell",
     "expression": "env_session=\"${RUNWEAVE_TMUX_SESSION_NAME:-}\"",
-    "count": 1,
-    "category": "runtime-context",
-    "reason": "Hook 使用所属实例的固定 CLI、运行日志路径、终端身份和 Node 启动路径；凭据由 CLI 读取。"
-  },
-  {
-    "file": "plugins/toolkit/hooks/feishu_stop_notify.sh",
-    "kind": "native-or-shell",
-    "expression": "LOG_FILE=\"${RUNWEAVE_RUNTIME_CONFIG_ROOT}/runtime/feishu-notify.log\"",
     "count": 1,
     "category": "runtime-context",
     "reason": "Hook 使用所属实例的固定 CLI、运行日志路径、终端身份和 Node 启动路径；凭据由 CLI 读取。"
@@ -8636,7 +8902,7 @@
     "file": "plugins/toolkit/hooks/runweave-hook-bridge.cjs",
     "kind": "environment",
     "expression": "process.env.RUNWEAVE_HOOK_TOKEN",
-    "count": 2,
+    "count": 4,
     "category": "runtime-context",
     "reason": "使用当前终端绑定的 Hook 令牌为诊断及完成事件请求鉴权。"
   },
@@ -8668,7 +8934,7 @@
     "file": "plugins/toolkit/hooks/runweave-hook-bridge.cjs",
     "kind": "environment",
     "expression": "process.env.RUNWEAVE_TERMINAL_SESSION_ID",
-    "count": 2,
+    "count": 4,
     "category": "runtime-context",
     "reason": "把诊断及完成事件归属到当前 Hook 所绑定的终端会话。"
   },
@@ -8692,7 +8958,7 @@
     "file": "plugins/toolkit/hooks/runweave-hook-bridge.cjs",
     "kind": "environment",
     "expression": "process.env.TMUX",
-    "count": 1,
+    "count": 4,
     "category": "system",
     "reason": "TMUX：保留系统合同，不写入实例 YAML；作用仅限此调用点。"
   },
@@ -8801,6 +9067,24 @@
     "reason": "RUNWEAVE_HOOK_SOURCE：绑定实例的启动/进程上下文；不作为持久配置默认值；作用仅限此调用点。"
   },
   {
+    "file": "plugins/toolkit/hooks/runweave-hook-guard.cjs",
+    "kind": "environment",
+    "expression": "env.RUNWEAVE_TERMINAL_SESSION_ID",
+    "count": 1,
+    "line": 339,
+    "category": "runtime-context",
+    "reason": "PreToolUse 硬门禁判断当前是否处于 Runweave 托管终端会话上下文，不作为业务配置来源。"
+  },
+  {
+    "file": "plugins/toolkit/hooks/runweave-hook-guard.cjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(dotGit)",
+    "count": 1,
+    "line": 107,
+    "category": "runtime-context",
+    "reason": "PreToolUse Worktree 边界门禁读取 .git 指针以定位父项目根路径，不作为业务配置来源。"
+  },
+  {
     "file": "plugins/toolkit/hooks/runweave-hook-payload.cjs",
     "kind": "environment",
     "expression": "process.env.PWD",
@@ -8905,51 +9189,6 @@
     "reason": "从当前 tmux socket/session 刷新 RUNWEAVE 启动上下文及移除过期值；不发现其他实例配置。"
   },
   {
-    "file": "plugins/toolkit/hooks/runweave-task-supervision.cjs",
-    "kind": "environment",
-    "expression": "process.env.CODEX_HOME",
-    "count": 1,
-    "line": 81,
-    "category": "runtime-context",
-    "reason": "Codex 原执行器继承的用户配置根，仅用于原配置探测"
-  },
-  {
-    "file": "plugins/toolkit/hooks/runweave-task-supervision.cjs",
-    "kind": "environment",
-    "expression": "process.env.RUNWEAVE_CODEX_BINARY",
-    "count": 2,
-    "line": 36,
-    "category": "runtime-context",
-    "reason": "原执行器和所属实例的启动身份上下文，不代替 settings.yaml 业务配置"
-  },
-  {
-    "file": "plugins/toolkit/hooks/runweave-task-supervision.cjs",
-    "kind": "environment",
-    "expression": "process.env.RUNWEAVE_CODEX_CONFIG_ARGS",
-    "count": 2,
-    "line": 73,
-    "category": "runtime-context",
-    "reason": "原执行器和所属实例的启动身份上下文，不代替 settings.yaml 业务配置"
-  },
-  {
-    "file": "plugins/toolkit/hooks/runweave-task-supervision.cjs",
-    "kind": "environment",
-    "expression": "process.env.RUNWEAVE_CODEX_EXECUTABLE",
-    "count": 2,
-    "line": 77,
-    "category": "runtime-context",
-    "reason": "原执行器和所属实例的启动身份上下文，不代替 settings.yaml 业务配置"
-  },
-  {
-    "file": "plugins/toolkit/hooks/runweave-task-supervision.cjs",
-    "kind": "environment",
-    "expression": "process.env.RUNWEAVE_TERMINAL_AGENT_OPERATION_ID",
-    "count": 2,
-    "line": 23,
-    "category": "runtime-context",
-    "reason": "原执行器和所属实例的启动身份上下文，不代替 settings.yaml 业务配置"
-  },
-  {
     "file": "plugins/toolkit/skills/acceptance/scripts/preview.py",
     "kind": "native-or-shell",
     "expression": "token = os.environ[args.token_env]",
@@ -8972,70 +9211,6 @@
     "count": 1,
     "category": "test",
     "reason": "共享 iOS 设备池/交互工具继承系统环境，构建参数只影响本次验收产物。"
-  },
-  {
-    "file": "plugins/toolkit/skills/browse-record/scripts/browse_job.py",
-    "kind": "native-or-shell",
-    "expression": "require(not os.environ.get(\"RUNWEAVE_SCHEDULED_TASK_RUN_ID\"), \"INTERACTIVE_HTTP_AUTHORIZATION_REQUIRED\")",
-    "count": 1,
-    "category": "runtime-context",
-    "reason": "检查 Backend 注入的运行身份，禁止后台定时任务执行需要用户明确授权的连接注册与本机会话导出。"
-  },
-  {
-    "file": "plugins/toolkit/skills/browse-record/scripts/browse_job.py",
-    "kind": "native-or-shell",
-    "expression": "require(transport in (\"http\", \"youtube-http\") and not os.environ.get(\"RUNWEAVE_SCHEDULED_TASK_RUN_ID\"), \"INTERACTIVE_HTTP_AUTHORIZATION_REQUIRED\")",
-    "count": 1,
-    "category": "runtime-context",
-    "reason": "检查 Backend 注入的运行身份，禁止后台定时任务执行需要用户明确授权的本机会话导出。"
-  },
-  {
-    "file": "plugins/toolkit/skills/browse-record/scripts/browse_job.py",
-    "kind": "native-or-shell",
-    "expression": "resolution = json.loads(command([os.environ.get(\"RUNWEAVE_CLI_BIN\", \"rw\"), \"browser\", \"profile\", \"resolve\", \"--profile\", profile.split(\"-\")[-1], \"--group-id\", group, \"--json\"]))",
-    "count": 1,
-    "category": "runtime-context",
-    "reason": "从运行上下文取得当前实例 rw 可执行入口，解析显式授权的原 Profile 和 Group，不读取其他实例身份。"
-  },
-  {
-    "file": "plugins/toolkit/skills/browse-record/scripts/browse_job.py",
-    "kind": "native-or-shell",
-    "expression": "resolution = json.loads(command([os.environ.get(\"RUNWEAVE_CLI_BIN\", \"rw\"), \"browser\", \"profile\", \"resolve\", \"--profile\", c[\"profile\"].split(\"-\")[-1], \"--group-id\", group, \"--json\"]))",
-    "count": 1,
-    "category": "runtime-context",
-    "reason": "从运行上下文取得已安装 rw 的可执行入口，解析绑定 Profile 和本次浏览器组，不作为持久业务配置来源。"
-  },
-  {
-    "file": "plugins/toolkit/skills/browse-record/scripts/browse_job.py",
-    "kind": "native-or-shell",
-    "expression": "scheduled_run = os.environ.get(\"RUNWEAVE_SCHEDULED_TASK_RUN_ID\")",
-    "count": 1,
-    "category": "runtime-context",
-    "reason": "使用 Backend 注入的真实运行身份解析本次专属浏览器组，受私有配置显式授权，不借用交互终端身份。"
-  },
-  {
-    "file": "plugins/toolkit/skills/browse-record/scripts/browse_job.py",
-    "kind": "native-or-shell",
-    "expression": "write(path / \"http-binding.json\", {\"machine\": c[\"machine\"], \"profile\": c[\"profile\"], \"transport\": transport, \"scheduledRunId\": os.environ.get(\"RUNWEAVE_SCHEDULED_TASK_RUN_ID\")})",
-    "count": 1,
-    "category": "runtime-context",
-    "reason": "仅记录 Backend 注入的真实定时运行身份到私有批次绑定回执，不作为业务配置或凭据来源。"
-  },
-  {
-    "file": "plugins/toolkit/skills/daily-record/scripts/feishu.py",
-    "kind": "native-or-shell",
-    "expression": "env = {**os.environ, \"TZ\": self.zone.key,",
-    "count": 1,
-    "category": "external-protocol",
-    "reason": "仅向明确请求的只读lark-cli子进程传递现有环境、时区和关闭通知标志；不新增实例配置或扩大渠道权限。"
-  },
-  {
-    "file": "plugins/toolkit/skills/daily-refactor/scripts/compare-architecture-reports.mjs",
-    "kind": "file-io",
-    "expression": "readFile(resolved)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；readFile(resolved)"
   },
   {
     "file": "plugins/toolkit/skills/github-pr/scripts/github-access.mjs",
@@ -9166,126 +9341,6 @@
     "reason": "只读用户显式指定的 browser doctor JSON 报告或标准输入，用于临时终端验收准备分类，不读取或替代业务配置。"
   },
   {
-    "file": "plugins/toolkit/skills/quality-workflow/scripts/daily.mjs",
-    "kind": "file-io",
-    "expression": "readFile(options.file ?? path.join(options.out,'assessments.json'))",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "读取用户指定的质量台账提交或本工作流私有运行材料，通过已认证 CLI 提交，不直接操作在线数据库或实例配置。"
-  },
-  {
-    "file": "plugins/toolkit/skills/quality-workflow/scripts/daily.mjs",
-    "kind": "file-io",
-    "expression": "readFile(path.join(options.out,'input.json'))",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "读取用户指定的质量台账提交或本工作流私有运行材料，通过已认证 CLI 提交，不直接操作在线数据库或实例配置。"
-  },
-  {
-    "file": "plugins/toolkit/skills/quality-workflow/scripts/daily.mjs",
-    "kind": "file-io",
-    "expression": "readFile(sessionFile)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "读取用户指定的质量台账提交或本工作流私有运行材料，通过已认证 CLI 提交，不直接操作在线数据库或实例配置。"
-  },
-  {
-    "file": "plugins/toolkit/skills/quality-workflow/scripts/daily.mjs",
-    "kind": "file-io",
-    "expression": "writeFile(file)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "读取用户指定的质量台账提交或本工作流私有运行材料，通过已认证 CLI 提交，不直接操作在线数据库或实例配置。"
-  },
-  {
-    "file": "plugins/toolkit/skills/quality-workflow/scripts/daily.mjs",
-    "kind": "file-io",
-    "expression": "writeFile(path.join(options.out,'input.json'))",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "读取用户指定的质量台账提交或本工作流私有运行材料，通过已认证 CLI 提交，不直接操作在线数据库或实例配置。"
-  },
-  {
-    "file": "plugins/toolkit/skills/quality-workflow/scripts/daily.mjs",
-    "kind": "file-io",
-    "expression": "writeFile(path.join(options.out,'phase-outcomes.json'))",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "Write the deterministic phase-outcome receipt in this quality run private directory; no online database or instance configuration access."
-  },
-  {
-    "file": "plugins/toolkit/skills/quality-workflow/scripts/daily.mjs",
-    "kind": "file-io",
-    "expression": "writeFile(sessionFile)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "读取用户指定的质量台账提交或本工作流私有运行材料，通过已认证 CLI 提交，不直接操作在线数据库或实例配置。"
-  },
-  {
-    "file": "plugins/toolkit/skills/review-with-runtime-evidence/scripts/classify-runtime-verdict.mjs",
-    "kind": "file-io",
-    "expression": "readFile(options.input)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；readFile(options.input)"
-  },
-  {
-    "file": "plugins/toolkit/skills/review-with-runtime-evidence/scripts/classify-runtime-verdict.mjs",
-    "kind": "file-io",
-    "expression": "writeFile(options.output)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；writeFile(options.output)"
-  },
-  {
-    "file": "plugins/toolkit/skills/review-with-runtime-evidence/scripts/run-static-review.mjs",
-    "kind": "environment-forward",
-    "expression": "...process.env",
-    "count": 1,
-    "category": "runtime-context",
-    "reason": "子进程启动环境拷贝；持久配置由配置库读取，凭据过滤由终端/Agent 启动边界负责。"
-  },
-  {
-    "file": "plugins/toolkit/skills/review-with-runtime-evidence/scripts/run-static-review.mjs",
-    "kind": "file-io",
-    "expression": "readFile(options.manifest)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；readFile(options.manifest)"
-  },
-  {
-    "file": "plugins/toolkit/skills/review-with-runtime-evidence/scripts/run-static-review.mjs",
-    "kind": "file-io",
-    "expression": "readFile(outputPath)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；readFile(outputPath)"
-  },
-  {
-    "file": "plugins/toolkit/skills/review-with-runtime-evidence/scripts/run-static-review.mjs",
-    "kind": "file-io",
-    "expression": "readFile(testCase.patchPath)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；readFile(testCase.patchPath)"
-  },
-  {
-    "file": "plugins/toolkit/skills/review-with-runtime-evidence/scripts/run-static-review.mjs",
-    "kind": "file-io",
-    "expression": "writeFile(filePath)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；writeFile(filePath)"
-  },
-  {
-    "file": "plugins/toolkit/skills/runweave-change-validation/scripts/assert-dev-session-status.mjs",
-    "kind": "file-io",
-    "expression": "readFileSync(args.file)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；readFileSync(args.file)"
-  },
-  {
     "file": "plugins/toolkit/skills/suiji/scripts/suiji.py",
     "kind": "native-or-shell",
     "expression": "existing = os.environ.get(key)",
@@ -9308,22 +9363,6 @@
     "count": 1,
     "category": "external-protocol",
     "reason": "随记 MCP helper 的显式 tokenEnv 客户端授权合同；凭据不复制到 Runweave 主机配置。"
-  },
-  {
-    "file": "plugins/toolkit/skills/suiji-auto-todo/scripts/dispatch.py",
-    "kind": "native-or-shell",
-    "expression": "run_parser.add_argument(\"--rw-bin\", default=os.environ.get(\"RUNWEAVE_CLI_BIN\") or \"rw\", help=\"Runweave CLI binary\")",
-    "count": 1,
-    "category": "runtime-context",
-    "reason": "定时派发优先使用调度进程提供的实例绑定 CLI，显式参数可指定 CLI 路径。"
-  },
-  {
-    "file": "plugins/toolkit/skills/suiji-auto-todo/scripts/run-review.py",
-    "kind": "native-or-shell",
-    "expression": "env = dict(os.environ)",
-    "count": 1,
-    "category": "system",
-    "reason": "只读 Git 远端查询继承现有系统环境，仅为子进程关闭交互式凭证提示。"
   },
   {
     "file": "scripts/agents/agy-guard-storage.mjs",
@@ -9896,18 +9935,18 @@
   {
     "file": "scripts/dev-session/registry.mjs",
     "kind": "file-io",
-    "expression": "handle.writeFile(`${JSON.stringify({ pid: process.pid, acquiredAt: new Date().toISOString() })}\\n`)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；handle.writeFile(`${JSON.stringify({ pid: process.pid, acquiredAt: new Date().toISOString() })}\\n`)"
-  },
-  {
-    "file": "scripts/dev-session/registry.mjs",
-    "kind": "file-io",
     "expression": "handle.writeFile(`${JSON.stringify(value, null, 2)}\\n`)",
     "count": 1,
     "category": "runtime-state",
     "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；handle.writeFile(`${JSON.stringify(value, null, 2)}\\n`)"
+  },
+  {
+    "file": "scripts/dev-session/registry.mjs",
+    "kind": "file-io",
+    "expression": "handle.writeFile(`${JSON.stringify({ pid: process.pid, acquiredAt: new Date().toISOString() })}\\n`)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；handle.writeFile(`${JSON.stringify({ pid: process.pid, acquiredAt: new Date().toISOString() })}\\n`)"
   },
   {
     "file": "scripts/dev-session/services/beta.mjs",
@@ -10920,14 +10959,6 @@
   {
     "file": "scripts/electron/dist-retry.mjs",
     "kind": "environment",
-    "expression": "process.env.npm_execpath",
-    "count": 2,
-    "category": "build",
-    "reason": "Use the invoking pnpm entry for Windows build subprocesses; this is build context rather than user configuration."
-  },
-  {
-    "file": "scripts/electron/dist-retry.mjs",
-    "kind": "environment",
     "expression": "process.env.RUNWEAVE_DESKTOP_CHANNEL",
     "count": 1,
     "line": 402,
@@ -10990,6 +11021,14 @@
     "count": 1,
     "category": "system",
     "reason": "XDG_CACHE_HOME：保留系统合同，不写入实例 YAML；作用仅限此调用点。"
+  },
+  {
+    "file": "scripts/electron/dist-retry.mjs",
+    "kind": "environment",
+    "expression": "process.env.npm_execpath",
+    "count": 2,
+    "category": "build",
+    "reason": "Use the invoking pnpm entry for Windows build subprocesses; this is build context rather than user configuration."
   },
   {
     "file": "scripts/electron/dist-retry.mjs",
@@ -11744,6 +11783,24 @@
     "count": 1,
     "category": "runtime-state",
     "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；writeFile(REPORT_PATH)"
+  },
+  {
+    "file": "scripts/quality/skills-check.mjs",
+    "kind": "file-io",
+    "expression": "readFileSync(absSkillMd)",
+    "count": 1,
+    "line": 103,
+    "category": "tooling",
+    "reason": "质量门禁脚本读取 SKILL.md 核对 frontmatter 与渐进式披露体积预算。"
+  },
+  {
+    "file": "scripts/quality/skills-check.mjs",
+    "kind": "file-io",
+    "expression": "readFileSync(readmeAbs)",
+    "count": 1,
+    "line": 91,
+    "category": "tooling",
+    "reason": "质量门禁脚本读取插件 README.md 核对技能清单同步。"
   },
   {
     "file": "scripts/quality/verify-architecture.mjs",
@@ -12553,6 +12610,46 @@
     "reason": "CODEX_HOME：保留外部工具自有配置，仅显式引用；作用仅限此调用点。"
   },
   {
+    "file": "scripts/toolkit/verify/agy-hook-bridge.mjs",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_AGY_CONFIG_DIR",
+    "count": 4,
+    "category": "test",
+    "reason": "隔离 AGY hook-bridge 验证脚本在临时目录切换 AGY 配置根目录并在结束后恢复。"
+  },
+  {
+    "file": "scripts/toolkit/verify/agy-hook-bridge.mjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(hooksPath)",
+    "count": 3,
+    "category": "test",
+    "reason": "隔离验证临时 AGY hooks.json 安装幂等性与损坏文件保护；fs.readFileSync(hooksPath)"
+  },
+  {
+    "file": "scripts/toolkit/verify/agy-hook-bridge.mjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(path.join(brainDir, c1, \".runweave-agy-meta.json\"))",
+    "count": 1,
+    "category": "test",
+    "reason": "隔离验证 hook-bridge 写入的临时 AGY 会话元数据；fs.readFileSync(.runweave-agy-meta.json)"
+  },
+  {
+    "file": "scripts/toolkit/verify/agy-hook-bridge.mjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(readyFile)",
+    "count": 1,
+    "category": "test",
+    "reason": "读取隔离验证脚本临时 agy runner 的本地端口就绪文件；fs.readFileSync(readyFile)"
+  },
+  {
+    "file": "scripts/toolkit/verify/agy-hook-bridge.mjs",
+    "kind": "file-io",
+    "expression": "fs.writeFileSync(target)",
+    "count": 1,
+    "category": "test",
+    "reason": "隔离验证 fixture 写入临时 AGY hook、会话转录与消息文件；fs.writeFileSync(target)"
+  },
+  {
     "file": "scripts/toolkit/verify/agy-lifecycle.mjs",
     "kind": "file-io",
     "expression": "fs.writeFileSync(target)",
@@ -12761,6 +12858,24 @@
     "reason": "隔离验证 fixture 的进程参数或证据文件；writeFile(path.join(stateDir, \"app-server.lock.json\"))"
   },
   {
+    "file": "scripts/toolkit/verify/pretool-guard.mjs",
+    "kind": "environment",
+    "expression": "process.env.HOME",
+    "count": 1,
+    "line": 32,
+    "category": "tooling",
+    "reason": "Hook 验证脚本向受测子进程传递 HOME 环境变量。"
+  },
+  {
+    "file": "scripts/toolkit/verify/pretool-guard.mjs",
+    "kind": "environment",
+    "expression": "process.env.PATH",
+    "count": 1,
+    "line": 31,
+    "category": "tooling",
+    "reason": "Hook 验证脚本向受测子进程传递 PATH 环境变量。"
+  },
+  {
     "file": "scripts/update/cli.mjs",
     "kind": "environment",
     "expression": "env.RUNWEAVE_CLI_BUNDLE_OUTFILE",
@@ -12863,6 +12978,38 @@
     "count": 1,
     "category": "runtime-context",
     "reason": "RUNWEAVE_DESKTOP_INSTANCE_ID：绑定实例的启动/进程上下文；不作为持久配置默认值；作用仅限此调用点。"
+  },
+  {
+    "file": "scripts/update/guard-cases.mjs",
+    "kind": "environment",
+    "expression": "process.env.ELECTRON_RUN_AS_NODE",
+    "count": 4,
+    "category": "test",
+    "reason": "更新器回归测试验证桌面启动环境会剥离继承的 ELECTRON_RUN_AS_NODE 变量。"
+  },
+  {
+    "file": "scripts/update/guard-cases.mjs",
+    "kind": "environment",
+    "expression": "process.env.FRONTEND_DIST_DIR",
+    "count": 4,
+    "category": "test",
+    "reason": "更新器回归测试验证桌面启动环境会剥离继承的 FRONTEND_DIST_DIR 变量。"
+  },
+  {
+    "file": "scripts/update/guard-cases.mjs",
+    "kind": "environment",
+    "expression": "process.env.npm_config_user_agent",
+    "count": 4,
+    "category": "test",
+    "reason": "更新器回归测试验证桌面启动环境会剥离继承的 npm_* 环境变量。"
+  },
+  {
+    "file": "scripts/update/guard-cases.mjs",
+    "kind": "file-io",
+    "expression": "fs.writeFile(lockPath)",
+    "count": 1,
+    "category": "test",
+    "reason": "更新器回归测试在临时目录写入过期锁文件，用于验证死锁进程自动回收。"
   },
   {
     "file": "scripts/update/index.mjs",
@@ -13167,6 +13314,62 @@
     "count": 1,
     "category": "test",
     "reason": "隔离验证 fixture 的进程参数或证据文件；...process.env"
+  },
+  {
+    "file": "scripts/verify/agy/contract.ts",
+    "kind": "environment",
+    "expression": "process.env.HOME",
+    "count": 1,
+    "category": "test",
+    "reason": "AGY 真实二进制契约验证构造受控环境变量样本；process.env.HOME"
+  },
+  {
+    "file": "scripts/verify/agy/contract.ts",
+    "kind": "environment",
+    "expression": "process.env.PATH",
+    "count": 1,
+    "category": "test",
+    "reason": "AGY 真实二进制契约验证构造受控环境变量样本；process.env.PATH"
+  },
+  {
+    "file": "scripts/verify/agy/contract.ts",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_AGY_CONFIG_DIR",
+    "count": 4,
+    "category": "test",
+    "reason": "AGY 真实二进制契约验证在临时目录切换隔离 brain 目录并在结束后恢复。"
+  },
+  {
+    "file": "scripts/verify/agy/contract.ts",
+    "kind": "file-io",
+    "expression": "fs.writeFileSync(path.join(configRoot, \"settings.yaml\"))",
+    "count": 1,
+    "category": "test",
+    "reason": "AGY 契约验证在临时隔离配置根目录写入空配置；fs.writeFileSync(settings.yaml)"
+  },
+  {
+    "file": "scripts/verify/agy/contract.ts",
+    "kind": "file-io",
+    "expression": "fs.writeFileSync(path.join(directory, \"README.md\"))",
+    "count": 1,
+    "category": "test",
+    "reason": "AGY 契约验证初始化临时 Git 仓库提交样本；fs.writeFileSync(README.md)"
+  },
+  {
+    "file": "scripts/verify/agy/contract.ts",
+    "kind": "file-io",
+    "expression": "fs.writeFileSync(path.join(isolatedConvDir, \".runweave-agy-meta.json\"))",
+    "count": 1,
+    "category": "test",
+    "reason": "AGY 契约验证为隔离真实转录目录写入测试 cwd 元数据；fs.writeFileSync(.runweave-agy-meta.json)"
+  },
+  {
+    "file": "scripts/verify/agy/contract.ts",
+    "kind": "file-io",
+    "expression": "fs.writeFileSync(schemaFile)",
+    "count": 1,
+    "category": "test",
+    "reason": "AGY 契约验证写入临时 JSON Schema 供真实 agy --json-schema 读取；fs.writeFileSync(schemaFile)"
   },
   {
     "file": "scripts/verify/app-server/cli-start.mjs",
@@ -14807,272 +15010,5 @@
     "count": 1,
     "category": "test",
     "reason": "隔离验证 fixture 的进程参数或证据文件；writeFile(path.join(root, \"README.md\"))"
-  },
-  {
-    "file": "scripts/update/guard-cases.mjs",
-    "kind": "environment",
-    "expression": "process.env.ELECTRON_RUN_AS_NODE",
-    "count": 4,
-    "category": "test",
-    "reason": "更新器回归测试验证桌面启动环境会剥离继承的 ELECTRON_RUN_AS_NODE 变量。"
-  },
-  {
-    "file": "scripts/update/guard-cases.mjs",
-    "kind": "environment",
-    "expression": "process.env.FRONTEND_DIST_DIR",
-    "count": 4,
-    "category": "test",
-    "reason": "更新器回归测试验证桌面启动环境会剥离继承的 FRONTEND_DIST_DIR 变量。"
-  },
-  {
-    "file": "scripts/update/guard-cases.mjs",
-    "kind": "environment",
-    "expression": "process.env.npm_config_user_agent",
-    "count": 4,
-    "category": "test",
-    "reason": "更新器回归测试验证桌面启动环境会剥离继承的 npm_* 环境变量。"
-  },
-  {
-    "file": "scripts/update/guard-cases.mjs",
-    "kind": "file-io",
-    "expression": "fs.writeFile(lockPath)",
-    "count": 1,
-    "category": "test",
-    "reason": "更新器回归测试在临时目录写入过期锁文件，用于验证死锁进程自动回收。"
-  },
-  {
-    "file": "scripts/toolkit/verify/agy-hook-bridge.mjs",
-    "kind": "environment",
-    "expression": "process.env.RUNWEAVE_AGY_CONFIG_DIR",
-    "count": 4,
-    "category": "test",
-    "reason": "隔离 AGY hook-bridge 验证脚本在临时目录切换 AGY 配置根目录并在结束后恢复。"
-  },
-  {
-    "file": "scripts/toolkit/verify/agy-hook-bridge.mjs",
-    "kind": "file-io",
-    "expression": "fs.readFileSync(hooksPath)",
-    "count": 3,
-    "category": "test",
-    "reason": "隔离验证临时 AGY hooks.json 安装幂等性与损坏文件保护；fs.readFileSync(hooksPath)"
-  },
-  {
-    "file": "scripts/toolkit/verify/agy-hook-bridge.mjs",
-    "kind": "file-io",
-    "expression": "fs.readFileSync(path.join(brainDir, c1, \".runweave-agy-meta.json\"))",
-    "count": 1,
-    "category": "test",
-    "reason": "隔离验证 hook-bridge 写入的临时 AGY 会话元数据；fs.readFileSync(.runweave-agy-meta.json)"
-  },
-  {
-    "file": "scripts/toolkit/verify/agy-hook-bridge.mjs",
-    "kind": "file-io",
-    "expression": "fs.readFileSync(readyFile)",
-    "count": 1,
-    "category": "test",
-    "reason": "读取隔离验证脚本临时 agy runner 的本地端口就绪文件；fs.readFileSync(readyFile)"
-  },
-  {
-    "file": "scripts/toolkit/verify/agy-hook-bridge.mjs",
-    "kind": "file-io",
-    "expression": "fs.writeFileSync(target)",
-    "count": 1,
-    "category": "test",
-    "reason": "隔离验证 fixture 写入临时 AGY hook、会话转录与消息文件；fs.writeFileSync(target)"
-  },
-  {
-    "file": "scripts/verify/agy/contract.ts",
-    "kind": "environment",
-    "expression": "process.env.HOME",
-    "count": 1,
-    "category": "test",
-    "reason": "AGY 真实二进制契约验证构造受控环境变量样本；process.env.HOME"
-  },
-  {
-    "file": "scripts/verify/agy/contract.ts",
-    "kind": "environment",
-    "expression": "process.env.PATH",
-    "count": 1,
-    "category": "test",
-    "reason": "AGY 真实二进制契约验证构造受控环境变量样本；process.env.PATH"
-  },
-  {
-    "file": "scripts/verify/agy/contract.ts",
-    "kind": "environment",
-    "expression": "process.env.RUNWEAVE_AGY_CONFIG_DIR",
-    "count": 4,
-    "category": "test",
-    "reason": "AGY 真实二进制契约验证在临时目录切换隔离 brain 目录并在结束后恢复。"
-  },
-  {
-    "file": "scripts/verify/agy/contract.ts",
-    "kind": "file-io",
-    "expression": "fs.writeFileSync(path.join(configRoot, \"settings.yaml\"))",
-    "count": 1,
-    "category": "test",
-    "reason": "AGY 契约验证在临时隔离配置根目录写入空配置；fs.writeFileSync(settings.yaml)"
-  },
-  {
-    "file": "scripts/verify/agy/contract.ts",
-    "kind": "file-io",
-    "expression": "fs.writeFileSync(path.join(directory, \"README.md\"))",
-    "count": 1,
-    "category": "test",
-    "reason": "AGY 契约验证初始化临时 Git 仓库提交样本；fs.writeFileSync(README.md)"
-  },
-  {
-    "file": "scripts/verify/agy/contract.ts",
-    "kind": "file-io",
-    "expression": "fs.writeFileSync(path.join(isolatedConvDir, \".runweave-agy-meta.json\"))",
-    "count": 1,
-    "category": "test",
-    "reason": "AGY 契约验证为隔离真实转录目录写入测试 cwd 元数据；fs.writeFileSync(.runweave-agy-meta.json)"
-  },
-  {
-    "file": "scripts/verify/agy/contract.ts",
-    "kind": "file-io",
-    "expression": "fs.writeFileSync(schemaFile)",
-    "count": 1,
-    "category": "test",
-    "reason": "AGY 契约验证写入临时 JSON Schema 供真实 agy --json-schema 读取；fs.writeFileSync(schemaFile)"
-  },
-  {
-    "file": "backend/src/task-supervision/assessment.ts",
-    "kind": "environment",
-    "expression": "env.RUNWEAVE_EVAL_DISABLE_HOLD",
-    "count": 1,
-    "line": 39,
-    "category": "test",
-    "reason": "仅在 RUNWEAVE_EVAL_MODE=1 离线评测消融时启用 hold 开关，线上零行为变化，不写入 settings.yaml。"
-  },
-  {
-    "file": "backend/src/task-supervision/assessment.ts",
-    "kind": "environment",
-    "expression": "env.RUNWEAVE_EVAL_MODE",
-    "count": 1,
-    "line": 39,
-    "category": "test",
-    "reason": "仅在评测模式下激活任务监控消融开关，生产环境默认关闭，不作为业务配置。"
-  },
-  {
-    "file": "backend/src/task-supervision/assessment.ts",
-    "kind": "environment",
-    "expression": "process.env.RUNWEAVE_EVAL_DISABLE_DELIVERABLES",
-    "count": 1,
-    "line": 59,
-    "category": "test",
-    "reason": "仅在 RUNWEAVE_EVAL_MODE=1 离线评测消融时关闭交付物上下文，线上零变化，不写入 settings.yaml。"
-  },
-  {
-    "file": "backend/src/task-supervision/assessment.ts",
-    "kind": "environment",
-    "expression": "process.env.RUNWEAVE_EVAL_MODE",
-    "count": 1,
-    "line": 58,
-    "category": "test",
-    "reason": "仅在评测模式下激活交付物消融判断，生产环境默认关闭，不作为业务配置。"
-  },
-  {
-    "file": "backend/src/task-supervision/context.ts",
-    "kind": "environment",
-    "expression": "env.RUNWEAVE_EVAL_DISABLE_DELIVERABLES",
-    "count": 1,
-    "line": 203,
-    "category": "test",
-    "reason": "仅在 RUNWEAVE_EVAL_MODE=1 离线评测消融时跳过交付物构建，线上零变化，不写入 settings.yaml。"
-  },
-  {
-    "file": "backend/src/task-supervision/context.ts",
-    "kind": "environment",
-    "expression": "env.RUNWEAVE_EVAL_MODE",
-    "count": 1,
-    "line": 202,
-    "category": "test",
-    "reason": "仅在评测模式下门控任务监控上下文消融开关，生产环境默认关闭，不作为业务配置。"
-  },
-  {
-    "file": "packages/runweave-cli/src/commands/eval-store.ts",
-    "kind": "environment",
-    "expression": "env.RUNWEAVE_EVAL_HOME",
-    "count": 1,
-    "line": 79,
-    "category": "tooling",
-    "reason": "覆盖 rw eval 本地评测资产目录（默认 ~/.runweave/evals/），用于评测工具隔离，不作为实例业务配置。"
-  },
-  {
-    "file": "packages/runweave-cli/src/commands/eval-store.ts",
-    "kind": "environment",
-    "expression": "env.RUNWEAVE_REPO_ROOT",
-    "count": 1,
-    "line": 84,
-    "category": "tooling",
-    "reason": "显式指定 rw eval 定位仓内种子题库与执行脚本的仓库根目录，属于 CLI 工具参数而非业务配置。"
-  },
-  {
-    "file": "packages/runweave-cli/src/commands/eval-store.ts",
-    "kind": "file-io",
-    "expression": "handle.writeFile(content)",
-    "count": 1,
-    "line": 124,
-    "category": "runtime-state",
-    "reason": "以临时文件+fsync+原子重命名写入 ~/.runweave/evals/ 下的评测用例、Few-Shot 判例与现场快照，不触碰 settings.yaml。"
-  },
-  {
-    "file": "packages/runweave-cli/src/commands/eval-store.ts",
-    "kind": "file-io",
-    "expression": "readFile(filePath)",
-    "count": 2,
-    "line": 353,
-    "category": "runtime-state",
-    "reason": "读取仓内脱敏种子与 ~/.runweave/evals/ 本地评测用例、Few-Shot 判例及历史跑批归档，不作为业务配置来源。"
-  },
-  {
-    "file": "packages/runweave-cli/src/commands/eval.ts",
-    "kind": "file-io",
-    "expression": "readFile(filePath)",
-    "count": 1,
-    "line": 100,
-    "category": "tooling",
-    "reason": "读取 rw eval --file 显式传入的外部 YAML/JSON 用例或判例补丁文件，属于 CLI 命令输入而非业务配置。"
-  },
-  {
-    "file": "backend/src/routes/terminal/state.ts",
-    "kind": "environment",
-    "expression": "process.env.RUNWEAVE_DEV_SESSION_ID",
-    "count": 1,
-    "category": "test",
-    "reason": "隔离 Dev Session 评测双门控标记，仅用于验证 S5c 一次性 Stop Hook 丢失补偿，绝不用于生产配置。"
-  },
-  {
-    "file": "backend/src/routes/terminal/state.ts",
-    "kind": "environment",
-    "expression": "process.env.RUNWEAVE_EVAL_DROP_NEXT_STOP_HOOK_FILE",
-    "count": 1,
-    "category": "test",
-    "reason": "隔离 Dev Session 一次性 Stop Hook 故障注入文件路径，必须与 RUNWEAVE_DEV_SESSION_ID 同时设置才生效。"
-  },
-  {
-    "file": "backend/src/terminal/runtime/codex-rollout-meta.ts",
-    "kind": "environment",
-    "expression": "process.env.CODEX_HOME",
-    "count": 1,
-    "category": "external-protocol",
-    "reason": "读取外部 Codex CLI 标准 CODEX_HOME 目录以定位原生 rollout JSONL 证据文件，不属于 Runweave 业务配置。"
-  },
-  {
-    "file": "backend/src/terminal/state/terminal-state-trace.ts",
-    "kind": "file-io",
-    "expression": "readFileSync(this.snapshotFilePath)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "启动时从当前实例隔离数据目录恢复脱敏终端状态轨迹快照，属于运行时诊断数据而非 settings.yaml 配置。"
-  },
-  {
-    "file": "backend/src/terminal/state/terminal-state-trace.ts",
-    "kind": "file-io",
-    "expression": "handle.writeFile(serialized)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "以 0600 临时文件+fsync+原子重命名将脱敏终端状态轨迹快照落盘到当前实例隔离数据目录，不触碰 settings.yaml。"
   }
 ]

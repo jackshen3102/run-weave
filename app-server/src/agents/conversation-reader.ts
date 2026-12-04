@@ -63,8 +63,10 @@ export class ConversationReader {
     thread: AppServerThreadRef | { agent: "codex"; threadId: string },
     requiredIds: string[],
   ) {
-    if (thread.agent !== "codex")
-      return { ...(await this.read(thread)), indexing: false };
+    if (thread.agent !== "codex") {
+      const raw = await this.read(thread, undefined, undefined, { includeActions: true });
+      return { ...windowNonCodexSupervision(raw, requiredIds), indexing: false };
+    }
     if (!this.supervision)
       throw new ConversationReadError(
         503,
@@ -109,17 +111,22 @@ export class ConversationReader {
         const revision = createHash("sha256")
           .update(JSON.stringify(response.turns))
           .digest("hex");
+        const projected = budgetHandoff(
+          response.turns,
+          response.provider,
+          response.threadId,
+          handoffCwd,
+        );
         return {
           ...response,
           turns: [],
           handoff: {
             revision,
-            ...budgetHandoff(
-              response.turns,
-              response.provider,
-              response.threadId,
-              handoffCwd,
-            ),
+            document: projected.document,
+            coverage: projected.coverage,
+            ...(projected.verbatimDocument
+              ? { verbatimDocument: projected.verbatimDocument }
+              : {}),
           },
         };
       } catch (error) {
@@ -182,4 +189,75 @@ function recentConversation(
     break;
   }
   return { ...response, partial: true, turns: turns.reverse() };
+}
+
+const NON_CODEX_SUPERVISION_BUDGET_BYTES = 160_000;
+
+/**
+ * Bounded supervision window for non-Codex providers (AGY, Claude, Pi, Traex).
+ * Always preserves turns containing `requiredIds`, the first user task turn, and
+ * newest turns within the 160 KiB supervision budget instead of failing on >180 KiB dialogs.
+ */
+export function windowNonCodexSupervision(
+  response: AppServerConversationResponse,
+  requiredIds: readonly string[],
+  maxBytes = NON_CODEX_SUPERVISION_BUDGET_BYTES,
+): AppServerConversationResponse {
+  if (response.availability !== "available" || !response.turns.length) {
+    return response;
+  }
+  const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
+  if (size(response) <= maxBytes) return response;
+
+  const requiredSet = new Set(requiredIds);
+  const firstUserTurnIdx = response.turns.findIndex((turn) =>
+    turn.messages.some((m) => m.role === "user"),
+  );
+  const pinnedIndices = new Set<number>();
+  if (firstUserTurnIdx >= 0) pinnedIndices.add(firstUserTurnIdx);
+  for (let i = 0; i < response.turns.length; i++) {
+    if (response.turns[i]!.messages.some((m) => requiredSet.has(m.id))) {
+      pinnedIndices.add(i);
+    }
+  }
+  const baseOverhead = size({ ...response, partial: false, turns: [] }) + 64;
+  let used = baseOverhead;
+  const selected = new Set<number>();
+
+  // First reserve all pinned turns (first task + requiredIds).
+  for (const idx of [...pinnedIndices].sort((a, b) => a - b)) {
+    const cost = size(response.turns[idx]!) + 1;
+    if (used + cost <= maxBytes || selected.size === 0) {
+      selected.add(idx);
+      used += cost;
+    }
+  }
+
+  // Fill remaining budget from the newest turns backwards.
+  for (let i = response.turns.length - 1; i >= 0; i--) {
+    if (selected.has(i)) continue;
+    const cost = size(response.turns[i]!) + 1;
+    if (used + cost > maxBytes) {
+      if (i === response.turns.length - 1) {
+        // Ensure latest turn is always present (without actions if actions pushed it over).
+        const stripped = { ...response.turns[i]!, actions: undefined };
+        if (used + size(stripped) + 1 <= maxBytes) {
+          selected.add(i);
+          used += size(stripped) + 1;
+        }
+      }
+      continue;
+    }
+    selected.add(i);
+    used += cost;
+  }
+
+  const ordered = [...selected]
+    .sort((a, b) => a - b)
+    .map((idx) => response.turns[idx]!);
+  return {
+    ...response,
+    partial: false,
+    turns: ordered,
+  };
 }

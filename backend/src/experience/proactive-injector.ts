@@ -9,8 +9,31 @@ import type {
   AgentHookExperienceInjection,
   AgentHookStateRequest,
 } from "@runweave/shared/terminal/events";
-import { RUNWEAVE_TASK_RESULT_PREFIX } from "@runweave/shared/terminal/task";
+import {
+  isRunweaveSystemUserPrompt,
+  RUNWEAVE_TASK_RESULT_PREFIX,
+} from "@runweave/shared/terminal/task";
+
+const TASK_READY_BOOTSTRAP_PREFIX = "初始化任务终端。只回复 RW_TASK_READY_";
+const TASK_DISPATCH_MARKER_LINE_RE = /^任务投递标识：rw:[a-f0-9]+\b[^\n]*(?:\r?\n)*/i;
+const SCHEDULED_ATTEMPT_MARKER_LINE_RE = /^RW_SCHEDULED_ATTEMPT_[0-9a-f-]+\b[^\n]*(?:\r?\n)*/i;
+const SCHEDULED_RUN_CONTEXT_BLOCK_RE = /<scheduled_run_context>[\s\S]*?<\/scheduled_run_context>\s*/gi;
+
+export function extractSearchablePromptQuery(rawQuery: string): string {
+  return rawQuery
+    .trim()
+    .replace(TASK_DISPATCH_MARKER_LINE_RE, "")
+    .replace(SCHEDULED_ATTEMPT_MARKER_LINE_RE, "")
+    .replace(SCHEDULED_RUN_CONTEXT_BLOCK_RE, "")
+    .trim();
+}
 import { classifyExperienceTier, detectMemoryPoisoning } from "./anchors";
+import {
+  AUTO_ATTRIBUTION_WINDOW_MS,
+  isCompatibleToolResolution,
+  normalizeSymptomKey,
+  type ActivePostToolInjection,
+} from "./auto-attribution";
 import type { ExperienceService } from "./service";
 
 const MAX_SESSION_ENTRIES = 500;
@@ -31,7 +54,10 @@ interface SessionInjectionState {
   pendingToolFailure: {
     lookupId: string;
     matches: ExperienceSearchResult["matches"];
+    toolName: string;
+    symptomKey: string;
   } | null;
+  activePostToolInjections: ActivePostToolInjection[];
   attributedLookups: string[];
   updatedAt: number;
 }
@@ -93,6 +119,7 @@ function stringifyBounded(value: unknown, maxChars: number): string {
 
 export class ExperienceProactiveInjector {
   private readonly sessions = new Map<string, SessionInjectionState>();
+  private pendingAttribution: Promise<unknown> = Promise.resolve();
   private readonly hotIndexCache = new Map<
     string,
     {
@@ -103,6 +130,68 @@ export class ExperienceProactiveInjector {
   >();
 
   constructor(private readonly service: ExperienceService) {}
+
+  /** Wait for any detached automatic trajectory-attributed feedback writes to settle. */
+  async flushPendingAttribution(): Promise<void> {
+    await this.pendingAttribution.catch(() => undefined);
+  }
+
+  private scheduleAutoAttribution(
+    entry: ActivePostToolInjection,
+    result: "succeeded" | "failed",
+    toolName: string,
+  ): void {
+    entry.attributed = true;
+    if (typeof this.service.recordAutoTrajectoryFeedback !== "function") return;
+    const reason =
+      result === "succeeded"
+        ? `主动注入经验后同类工具调用恢复成功（${toolName} exit 0）`
+        : `主动注入经验后同类工具错误连续复现 ${entry.repeatFailures} 次（${toolName}）`;
+    const action = `ToolCompleted:${toolName}`;
+    const outcome =
+      result === "succeeded"
+        ? "error_resolved_after_injection"
+        : "error_persisted_after_injection";
+    const work = Promise.allSettled(
+      entry.items.map((item) =>
+        this.service.recordAutoTrajectoryFeedback(entry.cwd, {
+          lookupId: entry.lookupId,
+          id: item.id,
+          revision: item.revision,
+          result,
+          reason,
+          action,
+          outcome,
+        }),
+      ),
+    );
+    this.pendingAttribution = this.pendingAttribution
+      .catch(() => undefined)
+      .then(() => work);
+  }
+
+  private trackPostToolInjection(
+    state: SessionInjectionState,
+    cwd: string,
+    lookupId: string,
+    items: Array<{ id: string; revision: string }>,
+    toolName: string,
+    symptomKey: string,
+  ): void {
+    state.activePostToolInjections.push({
+      cwd,
+      lookupId,
+      items,
+      toolName,
+      symptomKey,
+      injectedAt: Date.now(),
+      repeatFailures: 0,
+      attributed: false,
+    });
+    if (state.activePostToolInjections.length > 4) {
+      state.activePostToolInjections.shift();
+    }
+  }
 
   isProactiveEnabled(): boolean {
     if (process.env.RUNWEAVE_EXPERIENCE_PROACTIVE === "false") return false;
@@ -128,6 +217,7 @@ export class ExperienceProactiveInjector {
         deliveredKeys: new Set<string>(),
         lastQueryText: null,
         pendingToolFailure: null,
+        activePostToolInjections: [],
         attributedLookups: [],
         updatedAt: Date.now(),
       };
@@ -142,8 +232,10 @@ export class ExperienceProactiveInjector {
   async resolve(
     hook: AgentHookStateRequest,
     cwd: string | undefined,
+    options?: { signal?: AbortSignal },
   ): Promise<AgentHookExperienceInjection | undefined> {
     if (!cwd || !this.isProactiveEnabled()) return undefined;
+    if (options?.signal?.aborted) return undefined;
     const rawEvent = hook.rawHookEvent?.toLowerCase() ?? "";
     if (rawEvent.includes("subagent")) return undefined;
 
@@ -153,7 +245,7 @@ export class ExperienceProactiveInjector {
       if (hook.sessionSource === "resume") return undefined;
       if (state.deliveredKeys.has("__L0_HOT_INDEX__")) return undefined;
       const indexResult = await this.buildSessionStartHotIndex(cwd);
-      if (!indexResult) return undefined;
+      if (options?.signal?.aborted || !indexResult) return undefined;
       state.deliveredKeys.add("__L0_HOT_INDEX__");
       return indexResult;
     }
@@ -163,10 +255,27 @@ export class ExperienceProactiveInjector {
         hook.toolExecution?.isError === true ||
         (hook.toolExecution?.exitCode !== undefined &&
           hook.toolExecution.exitCode !== 0);
-      if (!failed) return undefined;
+      const toolName = hook.toolName?.trim() || "tool";
+      const nowMs = Date.now();
+      state.activePostToolInjections = state.activePostToolInjections.filter(
+        (entry) => !entry.attributed && nowMs - entry.injectedAt <= AUTO_ATTRIBUTION_WINDOW_MS,
+      );
+      if (!failed) {
+        const explicitlySucceeded =
+          hook.toolExecution?.exitCode === 0 ||
+          hook.toolExecution?.isError === false;
+        if (explicitlySucceeded) {
+          for (const entry of state.activePostToolInjections) {
+            if (!entry.attributed && isCompatibleToolResolution(entry.toolName, toolName)) {
+              this.scheduleAutoAttribution(entry, "succeeded", toolName);
+            }
+          }
+        }
+        return undefined;
+      }
 
       const symptom = [
-        hook.toolName ?? "",
+        toolName,
         stringifyBounded(hook.toolInput, 240),
         stringifyBounded(hook.toolResult, 800),
       ]
@@ -174,11 +283,21 @@ export class ExperienceProactiveInjector {
         .join("\n")
         .trim();
       if (symptom.length < 4) return undefined;
+      const symptomKey = normalizeSymptomKey(toolName, symptom);
+      for (const entry of state.activePostToolInjections) {
+        if (!entry.attributed && entry.symptomKey === symptomKey) {
+          entry.repeatFailures += 1;
+          if (entry.repeatFailures >= 2) {
+            this.scheduleAutoAttribution(entry, "failed", toolName);
+          }
+        }
+      }
 
       const searchRes = await this.service.search(cwd, symptom, {
         allowProbationStatic: false,
         limit: 2,
       });
+      if (options?.signal?.aborted) return undefined;
       const freshMatches = searchRes.matches.filter(
         (m) =>
           !state.deliveredKeys.has(`${m.record.id}@${m.record.revision}`) &&
@@ -191,43 +310,58 @@ export class ExperienceProactiveInjector {
         state.pendingToolFailure = {
           lookupId: searchRes.lookupId,
           matches: freshMatches,
+          toolName,
+          symptomKey,
         };
         return undefined;
       }
 
-      return this.commitAndFormatInjection(
+      const committed = this.commitAndFormatInjection(
         state,
         "PostToolUse",
         searchRes.lookupId,
         freshMatches,
       );
+      if (committed) {
+        this.trackPostToolInjection(state, cwd, committed.lookupId, committed.items, toolName, symptomKey);
+      }
+      return committed;
     }
 
     if (hook.hookEvent === "UserPromptSubmit") {
-      const query = hook.query?.trim() ?? "";
-      if (query.startsWith(RUNWEAVE_TASK_RESULT_PREFIX)) {
+      const rawQuery = hook.query?.trim() ?? "";
+      if (
+        rawQuery.startsWith(TASK_READY_BOOTSTRAP_PREFIX) ||
+        isRunweaveSystemUserPrompt(rawQuery) ||
+        rawQuery.startsWith(RUNWEAVE_TASK_RESULT_PREFIX)
+      ) {
         return undefined;
       }
       const staged = state.pendingToolFailure;
-      state.pendingToolFailure = null;
+      const searchableQuery = extractSearchablePromptQuery(rawQuery);
 
       let promptLookupId: string | undefined;
       let promptMatches: ExperienceSearchResult["matches"] = [];
+      let searchedQuery: string | undefined;
 
       if (
-        query.length >= 4 &&
-        query !== state.lastQueryText &&
-        !query.startsWith("[runweave-task-supervision:") &&
-        !query.startsWith("[runweave-code-review-feedback:") &&
-        !query.startsWith(RUNWEAVE_TASK_RESULT_PREFIX)
+        searchableQuery.length >= 4 &&
+        searchableQuery !== state.lastQueryText
       ) {
-        state.lastQueryText = query;
-        const res = await this.service.search(cwd, query, {
+        const res = await this.service.search(cwd, searchableQuery, {
           allowProbationStatic: false,
           limit: 2,
         });
+        if (options?.signal?.aborted) return undefined;
+        searchedQuery = searchableQuery;
         promptLookupId = res.lookupId;
         promptMatches = res.matches;
+      }
+
+      if (options?.signal?.aborted) return undefined;
+      if (searchedQuery !== undefined) state.lastQueryText = searchedQuery;
+      if (staged && state.pendingToolFailure === staged) {
+        state.pendingToolFailure = null;
       }
 
       const mergedById = new Map<string, ExperienceSearchResult["matches"][number]>();
@@ -244,12 +378,16 @@ export class ExperienceProactiveInjector {
       if (selected.length === 0) return undefined;
 
       const lookupId = staged?.lookupId ?? promptLookupId ?? randomUUID();
-      return this.commitAndFormatInjection(
+      const committed = this.commitAndFormatInjection(
         state,
         "UserPromptSubmit",
         lookupId,
         selected,
       );
+      if (committed && staged) {
+        this.trackPostToolInjection(state, cwd, committed.lookupId, committed.items, staged.toolName, staged.symptomKey);
+      }
+      return committed;
     }
 
     return undefined;

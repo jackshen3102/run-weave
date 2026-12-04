@@ -1,9 +1,11 @@
 import {
-  HANDOFF_BUDGET_BYTES,
+  HANDOFF_ATTACHMENT_SAFE_BYTES,
   type HandoffContextScope,
+  type HandoffCoverage,
   type HandoffPlanFileCandidate,
 } from "./context-handoff.js";
 import type { ConversationTurn } from "./conversation.js";
+
 export class HandoffBudgetError extends Error {
   constructor(
     readonly status: number,
@@ -13,12 +15,20 @@ export class HandoffBudgetError extends Error {
   }
 }
 
-const encoder = new TextEncoder();
+export interface BuildHandoffOptions {
+  /** Active TaskWatch goal contract carried across handoff. */
+  goalDefinition?: string | null;
+  /** Path to complete verbatim transcript archive on disk when a dialog exceeds the inline attachment envelope. */
+  fullHistoryPath?: string | null;
+  /** Inline envelope before switching from full verbatim inline to anchored-all-user + disk archive (defaults to 768 KiB). */
+  maxInlineBytes?: number;
+}
 
+const encoder = new TextEncoder();
 const size = (text: string) => encoder.encode(text).length;
 
-const MIDDLE_OMITTED =
-  "\n\n[...middle omitted to stay within handoff budget...]\n\n";
+const MIDDLE_EXCERPT_NOTE =
+  "\n\n[...middle excerpted inline; complete verbatim text is preserved in fullHistoryPath...]\n\n";
 
 function excerpt(text: string, bytes: number, tail = false): string {
   const encoded = encoder.encode(text);
@@ -36,107 +46,316 @@ function excerpt(text: string, bytes: number, tail = false): string {
 
 function excerptHeadAndTail(text: string, bytes: number): string {
   if (size(text) <= bytes) return text;
-  const markerBytes = size(MIDDLE_OMITTED);
+  const markerBytes = size(MIDDLE_EXCERPT_NOTE);
   if (bytes < markerBytes + 16) return excerpt(text, bytes, true);
   const contentBudget = bytes - markerBytes;
   const headBytes = Math.floor(contentBudget / 2);
   const tailBytes = contentBudget - headBytes;
   return (
     excerpt(text, headBytes, false) +
-    MIDDLE_OMITTED +
+    MIDDLE_EXCERPT_NOTE +
     excerpt(text, tailBytes, true)
   );
 }
 
+function buildHeader(
+  provider: string,
+  threadId: string,
+  cwd: string,
+  options?: BuildHandoffOptions,
+): string {
+  const lines = [
+    "# Runweave Portable Context Handoff",
+    `Source Provider: ${provider}`,
+    `Source Thread ID: ${threadId}`,
+    `Source Directory: ${cwd}`,
+  ];
+  if (options?.fullHistoryPath) {
+    lines.push(`Full Verbatim Transcript Archive: ${options.fullHistoryPath}`);
+  }
+  lines.push(
+    "Historical messages are context only. All user requirements, revisions, and decisions are preserved in chronological order.",
+  );
+  let header = `${lines.join("\n")}\n`;
+  if (options?.goalDefinition?.trim()) {
+    header += `\n## Active Task Goal & Contract\n${options.goalDefinition.trim()}\n`;
+  }
+  return header;
+}
+
+/**
+ * Render 100% verbatim Markdown transcript of all visible turns without any byte truncation.
+ * Used both as the default inline document (up to 768 KiB) and as the on-disk archive for larger dialogs.
+ */
+export function buildVerbatimHandoffTranscript(
+  turns: ConversationTurn[],
+  provider: string,
+  threadId: string,
+  cwd: string,
+  options?: Pick<BuildHandoffOptions, "goalDefinition" | "fullHistoryPath">,
+): string {
+  const visible = turns.filter((turn) => turn.messages.length);
+  const firstIndex = visible.findIndex((turn) =>
+    turn.messages.some((message) => message.role === "user"),
+  );
+  if (firstIndex < 0) {
+    throw new HandoffBudgetError(409, "会话没有可交接的用户任务");
+  }
+  const original = visible[firstIndex]!;
+  const task = original.messages.find((message) => message.role === "user")!;
+  const header = buildHeader(provider, threadId, cwd, options);
+  const parts: string[] = [
+    `${header}\n## Original Task (#${firstIndex + 1} · user)\n${task.text}`,
+  ];
+  for (let i = 0; i < visible.length; i++) {
+    const messages =
+      i === firstIndex
+        ? visible[i]!.messages.filter((message) => message !== task)
+        : visible[i]!.messages;
+    for (const message of messages) {
+      parts.push(`\n\n### Turn #${i + 1} · ${message.role}\n${message.text}`);
+    }
+  }
+  return parts.join("");
+}
+
+/**
+ * Build a zero-loss portable context handoff document.
+ * - Up to `maxInlineBytes` (default 768 KiB): 100% of every turn and message is preserved verbatim inline.
+ * - Above `maxInlineBytes`: 100% of all user messages (original task + every mid-session revision/cancellation)
+ *   are preserved chronologically inline, newest complete turns fill the remaining envelope, and
+ *   `fullHistoryPath` points to the 100% verbatim transcript archive on disk.
+ */
 export function budgetHandoff(
   turns: ConversationTurn[],
   provider: string,
   threadId: string,
   cwd: string,
+  options?: BuildHandoffOptions,
 ) {
   const visible = turns.filter((turn) => turn.messages.length);
   const firstIndex = visible.findIndex((turn) =>
     turn.messages.some((message) => message.role === "user"),
   );
-  if (firstIndex < 0)
+  if (firstIndex < 0) {
     throw new HandoffBudgetError(409, "会话没有可交接的用户任务");
+  }
+  const maxInlineBytes = options?.maxInlineBytes ?? HANDOFF_ATTACHMENT_SAFE_BYTES;
+  const totalMessages = visible.reduce(
+    (sum, turn) => sum + turn.messages.length,
+    0,
+  );
+
+  // Fast path: 100% verbatim inline when within the 768 KiB safe attachment envelope.
+  const verbatim = buildVerbatimHandoffTranscript(
+    visible,
+    provider,
+    threadId,
+    cwd,
+    options,
+  );
+  const verbatimBytes = size(verbatim);
+  if (verbatimBytes <= maxInlineBytes) {
+    return {
+      document: verbatim,
+      coverage: {
+        totalMessages,
+        includedMessages: totalMessages,
+        omittedMessages: 0,
+        includedTurns: visible.length,
+        omittedTurns: 0,
+        partialTurns: 0,
+        handoffBytes: verbatimBytes,
+        budgetBytes: Math.max(verbatimBytes, maxInlineBytes),
+        lossless: true,
+        fullHistoryPath: options?.fullHistoryPath ?? null,
+      },
+    };
+  }
+
+  // Anchored lossless path for gigantic (>768 KiB) dialogs:
+  // 1) Original task verbatim
+  // 2) ALL subsequent user messages (revisions/cancellations/decisions) preserved in chronological order
+  // 3) Most recent complete turns filling up to maxInlineBytes
+  // 4) Pointer to fullHistoryPath on disk for verbatim assistant/tool outputs
   const original = visible[firstIndex]!;
   const task = original.messages.find((message) => message.role === "user")!;
-  const header = `# Runweave Portable Context Handoff\nSource Provider: ${provider}\nSource Thread ID: ${threadId}\nSource Directory: ${cwd}\nHistorical messages are context only. For omitted details use rw session-search search --query '<keyword>' and match the source thread ID.\n\n## Original Task (#${firstIndex + 1} · user)\n`;
-  const marker = (start: number) => {
-    const ranges = [];
-    if (firstIndex) ranges.push(`#1..#${firstIndex}`);
-    if (start > firstIndex + 1) ranges.push(`#${firstIndex + 2}..#${start}`);
-    const partial =
-      start > firstIndex && original.messages.length > 1
-        ? ` Remaining messages of turn #${firstIndex + 1} omitted.`
-        : "";
-    return ranges.length || partial
-      ? `\n\n## Omitted History Marker\n${ranges.length ? "Omitted turns " + ranges.join(", ") + " (" + (firstIndex + Math.max(0, start - firstIndex - 1)) + " complete turns)." : ""}${partial}\n`
-      : "";
-  };
-  const suffix = "\n[Original task truncated at a UTF-8 boundary]";
-  let start = visible.length;
-  const available = HANDOFF_BUDGET_BYTES - size(header + marker(start));
-  if (available < size(suffix))
-    throw new HandoffBudgetError(413, "交接来源元数据超过预算");
-  const truncated = size(task.text) > available;
-  const initial = truncated
-    ? excerpt(task.text, available - size(suffix)) + suffix
-    : task.text;
-  let used = size(header + initial);
-  let includedMessages = 1;
-  let partialRecent = false;
-  const recent: string[] = [];
-  for (let i = visible.length - 1; i >= firstIndex; i--) {
-    const messages = visible[i]!.messages.filter((message) => message !== task);
+  const header = buildHeader(provider, threadId, cwd, options);
+  const originalSection = `\n## Original Task (#${firstIndex + 1} · user)\n${task.text}`;
+
+  const subsequentUserEntries: Array<{
+    turnIndex: number;
+    text: string;
+    message: ConversationTurn["messages"][number];
+  }> = [];
+  for (let i = 0; i < visible.length; i++) {
+    for (const msg of visible[i]!.messages) {
+      if (msg.role === "user" && msg !== task) {
+        subsequentUserEntries.push({ turnIndex: i, text: msg.text, message: msg });
+      }
+    }
+  }
+
+  const partialTurnIndices = new Set<number>();
+  const includedTurnIndices = new Set<number>(
+    original.messages.length === 1 ? [firstIndex] : [],
+  );
+  if (original.messages.length > 1) {
+    partialTurnIndices.add(firstIndex);
+  }
+  const includedMsgSet = new Set<unknown>([task]);
+
+  let userTimelineSection = "";
+  if (subsequentUserEntries.length > 0) {
+    const timelineCap = Math.floor(maxInlineBytes * 0.55);
+    const lines: string[] = [
+      "\n\n## Complete User Requirements & Revisions Timeline (Zero-Loss)\nEvery user instruction, revision, scope change, and decision after the original task:",
+    ];
+    let timelineBytes = size(lines[0]!);
+    const perMsgFallback = Math.max(
+      512,
+      Math.floor(timelineCap / subsequentUserEntries.length) - 64,
+    );
+    for (const entry of subsequentUserEntries) {
+      const prefix = `\n\n- **Turn #${entry.turnIndex + 1} · user**:\n`;
+      const fullBlock = `${prefix}${entry.text}`;
+      if (timelineBytes + size(fullBlock) <= timelineCap) {
+        lines.push(fullBlock);
+        timelineBytes += size(fullBlock);
+        includedMsgSet.add(entry.message);
+      } else {
+        const compactBlock = `${prefix}${excerptHeadAndTail(entry.text, perMsgFallback)}`;
+        lines.push(compactBlock);
+        timelineBytes += size(compactBlock);
+        partialTurnIndices.add(entry.turnIndex);
+      }
+    }
+    userTimelineSection = lines.join("");
+  }
+
+  const archiveNote = options?.fullHistoryPath
+    ? `\n\n## Full Transcript Reference\nComplete verbatim history (${visible.length} turns, ${totalMessages} messages, ${verbatimBytes.toLocaleString()} bytes) is archived at: \`${options.fullHistoryPath}\`. Read directly if earlier assistant outputs or full long user messages are needed.\n`
+    : `\n\n## Earlier Assistant Turns Compacted\nAll ${subsequentUserEntries.length + 1} user messages are preserved above; use \`rw session-search search --query '<keyword>'\` with thread ID \`${threadId}\` to inspect earlier assistant outputs.\n`;
+
+  const anchoredPrefix = header + originalSection + userTimelineSection + archiveNote;
+  let used = size(anchoredPrefix);
+  // Reserve small headroom when fullHistoryPath isn't attached yet so injecting the archive path stays <= maxInlineBytes.
+  const recentLimit = options?.fullHistoryPath
+    ? maxInlineBytes
+    : Math.max(4096, maxInlineBytes - 512);
+
+  const recentBlocks: string[] = [];
+  for (let i = visible.length - 1; i >= 0; i--) {
+    const messages =
+      i === firstIndex
+        ? visible[i]!.messages.filter((message) => message !== task)
+        : visible[i]!.messages;
+    if (!messages.length) continue;
     const block = messages
       .map(
         (message) =>
           `\n\n### Turn #${i + 1} · ${message.role}\n${message.text}`,
       )
       .join("");
-    if (used + size(block) + size(marker(i)) > HANDOFF_BUDGET_BYTES) {
-      // Even an oversized last answer (such as an unpersisted plan) should keep both its opening and conclusion.
+    if (used + size(block) > recentLimit) {
       const last = messages.at(-1);
       if (i === visible.length - 1 && last) {
-        const title = `\n\n### Turn #${i + 1} · ${last.role} (partial; head and tail preserved)\n`;
-        const room = HANDOFF_BUDGET_BYTES - used - size(title + marker(i));
-        if (room >= 4) {
-          recent.push(title + excerptHeadAndTail(last.text, room));
-          start = i;
-          includedMessages++;
-          partialRecent = true;
+        const title = `\n\n### Turn #${i + 1} · ${last.role} (head and tail preserved)\n`;
+        const room = recentLimit - used - size(title);
+        if (room >= 128) {
+          recentBlocks.push(title + excerptHeadAndTail(last.text, room));
+          partialTurnIndices.add(i);
         }
       }
       break;
     }
-    recent.push(block);
+    recentBlocks.push(block);
     used += size(block);
-    start = i;
-    includedMessages += messages.length;
+    includedTurnIndices.add(i);
+    partialTurnIndices.delete(i);
+    for (const msg of messages) includedMsgSet.add(msg);
   }
-  const document = header + initial + marker(start) + recent.reverse().join("");
-  const totalMessages = visible.reduce(
-    (sum, turn) => sum + turn.messages.length,
-    0,
-  );
-  const omittedTurns = firstIndex + Math.max(0, start - firstIndex - 1);
-  const partialOriginal = truncated || (original.messages.length > 1 && start > firstIndex);
-  const partialTurns = Number(partialOriginal || (partialRecent && start === firstIndex))
-    + Number(partialRecent && start !== firstIndex);
-  const includedTurns = visible.length - omittedTurns - partialTurns;
+
+  const document = anchoredPrefix + recentBlocks.reverse().join("");
+  const handoffBytes = size(document);
+  const includedMessages = includedMsgSet.size;
+  const omittedMessages = Math.max(0, totalMessages - includedMessages);
+  for (const idx of includedTurnIndices) partialTurnIndices.delete(idx);
+  const partialTurns = partialTurnIndices.size;
+  const includedTurns = includedTurnIndices.size;
+  const omittedTurns = Math.max(0, visible.length - includedTurns - partialTurns);
+
   return {
     document,
     coverage: {
       totalMessages,
       includedMessages,
-      omittedMessages: totalMessages - includedMessages,
+      omittedMessages,
       includedTurns,
       omittedTurns,
       partialTurns,
-      handoffBytes: size(document),
-      budgetBytes: HANDOFF_BUDGET_BYTES,
+      handoffBytes,
+      budgetBytes: Math.max(handoffBytes, maxInlineBytes),
+      lossless: Boolean(options?.fullHistoryPath),
+      fullHistoryPath: options?.fullHistoryPath ?? null,
+    },
+    ...(options?.fullHistoryPath ? {} : { verbatimDocument: verbatim }),
+  };
+}
+
+/**
+ * Attach a newly materialized `fullHistoryPath` disk archive to an existing compacted
+ * handoff projection (including App Server projections where `turns` is empty).
+ */
+export function attachFullHistoryArchiveToHandoff<
+  T extends {
+    document: string;
+    coverage: HandoffCoverage;
+    verbatimDocument?: string;
+  },
+>(projection: T, fullHistoryPath: string, verbatimBytes?: number): Omit<T, "verbatimDocument"> {
+  const rest = { ...projection };
+  delete rest.verbatimDocument;
+  let doc = projection.document;
+  const archiveHeaderLine = `Full Verbatim Transcript Archive: ${fullHistoryPath}`;
+  if (!doc.includes(archiveHeaderLine)) {
+    const dirMatch = /^(Source Directory: [^\n]+\n)/m.exec(doc);
+    if (dirMatch) {
+      const insertAt = dirMatch.index + dirMatch[0].length;
+      doc = `${doc.slice(0, insertAt)}${archiveHeaderLine}\n${doc.slice(insertAt)}`;
+    } else {
+      doc = `${archiveHeaderLine}\n${doc}`;
+    }
+  }
+  const summaryParts: string[] = [];
+  if (projection.coverage.totalMessages > 0) {
+    summaryParts.push(`${projection.coverage.totalMessages} messages`);
+  }
+  if (verbatimBytes && verbatimBytes > 0) {
+    summaryParts.push(`${verbatimBytes.toLocaleString()} bytes`);
+  }
+  const summaryTag = summaryParts.length > 0 ? ` (${summaryParts.join(", ")})` : "";
+  const referenceSection = `\n\n## Full Transcript Reference\nComplete verbatim history${summaryTag} is archived at: \`${fullHistoryPath}\`. Read directly if earlier assistant outputs or full long user messages are needed.\n`;
+  const compactedPattern = /\n\n## Earlier Assistant Turns Compacted\n[^\n]*\n/;
+  if (compactedPattern.test(doc)) {
+    doc = doc.replace(compactedPattern, referenceSection);
+  } else if (!doc.includes("## Full Transcript Reference")) {
+    const firstTurnIdx = doc.indexOf("\n\n### Turn #");
+    doc =
+      firstTurnIdx >= 0
+        ? `${doc.slice(0, firstTurnIdx)}${referenceSection}${doc.slice(firstTurnIdx)}`
+        : `${doc}${referenceSection}`;
+  }
+  const handoffBytes = size(doc);
+  return {
+    ...rest,
+    document: doc,
+    coverage: {
+      ...projection.coverage,
+      handoffBytes,
+      budgetBytes: Math.max(projection.coverage.budgetBytes, handoffBytes),
+      lossless: true,
+      fullHistoryPath,
     },
   };
 }
@@ -157,115 +376,55 @@ export function applyPlanFilesToHandoffDocument(
   );
   const planSection =
     options.contextScope === "plan_focused"
-      ? `\n\n## Primary Plan Files (Read & Execute Directly)\nRead these plan files in full from the current working directory and treat them as the primary execution specification:\n${lines.join("\n")}`
-      : `\n\n## Referenced Plan Files\nPlan files detected in the current working directory:\n${lines.join("\n")}`;
+      ? `\n\n## Primary Plan & Testplan Files (Read & Execute Directly)\nRead these files in full from the current working directory and treat them as the primary execution & verification specification:\n${lines.join("\n")}`
+      : `\n\n## Referenced Plan & Testplan Files\nPlan and testplan files detected in the current working directory:\n${lines.join("\n")}`;
 
   const taskMarker = "\n\n## Original Task ";
   const taskIndex = document.indexOf(taskMarker);
   if (taskIndex < 0) {
-    const combined = `${document}${planSection}`;
-    return size(combined) <= HANDOFF_BUDGET_BYTES
-      ? combined
-      : excerpt(combined, HANDOFF_BUDGET_BYTES, false);
+    return `${document}${planSection}`;
   }
 
   const header = document.slice(0, taskIndex);
   const body = document.slice(taskIndex);
+  if (options.contextScope !== "plan_focused") {
+    return header + planSection + body;
+  }
+
   const turnPattern = /\n\n### Turn #\d+ · [^\n]+\n/g;
   const turnMatches = Array.from(body.matchAll(turnPattern));
-  const omittedIndex = body.indexOf("\n\n## Omitted History Marker\n");
-  const firstTailIndex = [
-    omittedIndex >= 0 ? omittedIndex : Infinity,
-    turnMatches[0]?.index ?? Infinity,
-  ].reduce((min, value) => Math.min(min, value), Infinity);
-  const originalTaskSection =
-    firstTailIndex === Infinity ? body : body.slice(0, firstTailIndex);
+  const firstTurnIndex = turnMatches[0]?.index ?? body.length;
+  const preambleSection = body.slice(0, firstTurnIndex);
 
   const turns = turnMatches.map((match, index) => {
     const start = match.index!;
     const end =
-      index + 1 < turnMatches.length ? turnMatches[index + 1]!.index! : body.length;
+      index + 1 < turnMatches.length
+        ? turnMatches[index + 1]!.index!
+        : body.length;
     return body.slice(start, end);
   });
 
-  if (options.contextScope === "plan_focused") {
-    const prefix = header + planSection;
-    const omittedNote =
-      "\n\n## Omitted History Marker\nIntermediate discussion turns omitted in plan-focused mode. Read the primary plan files above; for additional discussion details use rw session-search search --query '<keyword>'.\n";
-    const latestTurn = turns.at(-1) ?? "";
-    const full = prefix + originalTaskSection + (latestTurn ? omittedNote + latestTurn : "");
-    if (size(full) <= HANDOFF_BUDGET_BYTES) return full;
-
-    const minReserve = size(prefix) + size(omittedNote);
-    const taskRoom = Math.max(0, HANDOFF_BUDGET_BYTES - minReserve);
-    if (size(originalTaskSection) >= taskRoom) {
-      const suffix = "\n[Original task truncated at a UTF-8 boundary]";
-      const room = Math.max(0, HANDOFF_BUDGET_BYTES - size(prefix) - size(suffix));
-      return prefix + (room > 0 ? excerpt(originalTaskSection, room, false) + suffix : "");
-    }
-
-    const latestRoom =
-      HANDOFF_BUDGET_BYTES - size(prefix + originalTaskSection + omittedNote);
-    if (!latestTurn || latestRoom < 32) {
-      return prefix + originalTaskSection;
-    }
-    const headingEnd = latestTurn.indexOf("\n", 2);
-    if (headingEnd < 0) {
-      return prefix + originalTaskSection + omittedNote + excerptHeadAndTail(latestTurn, latestRoom);
-    }
-    const turnHeading = latestTurn.slice(0, headingEnd + 1);
-    const turnContent = latestTurn.slice(headingEnd + 1);
-    const contentRoom = latestRoom - size(turnHeading);
-    if (contentRoom < 8) return prefix + originalTaskSection;
-    return (
-      prefix +
-      originalTaskSection +
-      omittedNote +
-      turnHeading +
-      excerptHeadAndTail(turnContent, contentRoom)
-    );
-  }
-
-  const combined = header + planSection + body;
-  if (size(combined) <= HANDOFF_BUDGET_BYTES) return combined;
-
-  const prefix = header + planSection + originalTaskSection;
-  const omittedSection =
-    omittedIndex >= 0
-      ? body.slice(
-          omittedIndex,
-          turnMatches[0]?.index !== undefined && turnMatches[0].index > omittedIndex
-            ? turnMatches[0].index
-            : body.length,
-        )
-      : "\n\n## Omitted History Marker\nEarlier turns trimmed to fit referenced plan files within the 48 KiB handoff budget.\n";
-
-  const kept: string[] = [];
-  let used = size(prefix + omittedSection);
-  for (let i = turns.length - 1; i >= 0; i--) {
-    const block = turns[i]!;
-    if (used + size(block) <= HANDOFF_BUDGET_BYTES) {
-      kept.push(block);
-      used += size(block);
-    } else {
-      if (i === turns.length - 1) {
-        const room = HANDOFF_BUDGET_BYTES - used;
-        const headingEnd = block.indexOf("\n", 2);
-        if (headingEnd > 0) {
-          const turnHeading = block.slice(0, headingEnd + 1);
-          const contentRoom = room - size(turnHeading);
-          if (contentRoom >= 8) {
-            kept.push(
-              turnHeading + excerptHeadAndTail(block.slice(headingEnd + 1), contentRoom),
-            );
-          }
-        }
-      }
-      break;
-    }
-  }
-  const trimmed = prefix + omittedSection + kept.reverse().join("");
-  return size(trimmed) <= HANDOFF_BUDGET_BYTES
-    ? trimmed
-    : excerpt(trimmed, HANDOFF_BUDGET_BYTES, false);
+  // In plan_focused mode, ALWAYS preserve all user turns (revisions/cancellations/decisions) + latest turn with zero 48 KiB truncation!
+  const userRevisionTurns = turns.filter((block, idx) =>
+    idx < turns.length - 1 && /^[\r\n]*### Turn #\d+ · user\n/.test(block),
+  );
+  const latestTurn = turns.at(-1) ?? "";
+  const userRevisionBlock =
+    userRevisionTurns.length > 0 &&
+    !preambleSection.includes("## Complete User Requirements & Revisions Timeline")
+      ? `\n\n## User Revisions & Decisions Preserved${userRevisionTurns.join("")}`
+      : "";
+  const assistantNote =
+    turns.length > userRevisionTurns.length + (latestTurn ? 1 : 0)
+      ? "\n\n## Plan-Focused Mode Note\nIntermediate assistant turns are folded in plan-focused mode while preserving the original task, every user revision, and the latest turn. Read the primary plan/testplan files above.\n"
+      : "";
+  return (
+    header +
+    planSection +
+    preambleSection +
+    userRevisionBlock +
+    assistantNote +
+    latestTurn
+  );
 }

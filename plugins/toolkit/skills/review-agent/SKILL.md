@@ -1,6 +1,6 @@
 ---
 name: review-agent
-description: CLI 的 @review、@review-agent 或独立代码审查请求，代发给独立 Reviewer 并收取结果。
+description: "CLI 的 @review / @review-agent 或独立代码/计划审查唯一入口，代发给独立 Reviewer 收取结果。"
 ---
 
 # 代发独立 Review
@@ -19,13 +19,11 @@ Agent 自己代替审查，也不要启动通用子 Agent 来绕过该流程。�
   不根据 cwd、最近活跃记录或相似名称猜来源。
 - 为这次用户请求生成一个 UUID，记录它和来源 ID，再发起。相同请求恢复查询时保留原 ID；
   用户明确要求新一轮复审才生成新 ID。用户不需要手填编号。
-- 本入口审查来源终端所属项目的当前 staged、working、untracked 改动，Backend 冻结原生
-  用户要求及明确引用的计划。不传入完整对话、实现者自评或 Skill 编造的需求。若用户指定
-  任意 PR、分支、其他工作区或只审某个文件，先说明范围不匹配，不擅自改成全工作区审查。
+- 本入口默认审查来源终端所属项目的当前 staged、working、untracked 代码改动；需要独立审查计划文档时可显式传入 `--plan <路径>`（可重复），由 Backend 冻结对应计划文本与原生用户要求。不传入完整对话、实现者自评或 Skill 编造的需求。若用户指定任意 PR、分支、其他工作区或只审某个代码文件，先说明范围不匹配，不擅自改成全工作区审查。
 
 ```sh
 "${RUNWEAVE_CLI_BIN:-rw}" terminal review start --request-id <本次UUID> --json
-# 可按要求附带 --agent-profile <id>；外部终端显式传入 terminalSessionId，多面板来源另加 --panel-id <id>。
+# 独立计划审查：追加 --plan docs/plans/<file>.md（可多次）；可按要求附带 --agent-profile <id>；外部终端显式传入 terminalSessionId，多面板来源另加 --panel-id <id>。
 ```
 
 若本轮是实现计划后的后置 Review，只在整个计划已实施并完成必要验证且工作区有实际改动时发起；中途需要用户确认、遇到阻塞或计划未完成而暂停时不要提前发起。

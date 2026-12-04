@@ -76,3 +76,32 @@ cases:
     steps:
       - 要求调用独立 Review 并等待已复现 Bug 回传，读取来源 Agent 的原生回复与工具记录。
       - 确认来源只回报已复现问题且未修改业务代码；保存执行前后差异及原始消息，清理自有资源。
+  - id: RSD-008
+    name: Web 端代码审查 P0/P1 回传遵守空闲与草稿安全门禁
+    required: true
+    description: 不带 replyTo 的 Web 端代码审查在产出 P0/P1 阻断问题时，必须绑定来源终端回传守卫；来源终端忙碌时暂缓不强插，存在人工输入或会话变化时停止自动写入并将问题保留在报告中。
+    preconditions:
+      - 使用自有隔离项目、当前源码 Backend 与来源 Agent 终端，项目存在可复现的 P1 代码缺陷。
+      - 能够从 Web/菜单入口（不带 replyTo）发起代码 Review，并在审查完成前向来源面板制造忙碌态、未提交人工草稿或会话切换，同时记录来源 PTY/会话写入计数。
+    steps:
+      - 在来源终端空闲时从不带 replyTo 的代码审查入口发起 Review，确认记录持久化了 deliveryGuard；在 Reviewer 输出含 P1 的有效报告前使来源终端处于忙碌状态，观察调度周期确认未向忙碌会话强行写入反馈且 delivery 保持待投递。
+      - 在独立隔离来源上重复发起并使来源面板产生未确认人工输入或切换会话，等待 P1 报告保存，确认 delivery 收敛为 target_changed 或 unavailable、写入计数未增加、P1 问题完整保留在报告中；清理自有资源。
+  - id: RSD-009
+    name: 审查超时自动终止未人工接管的孤儿 Reviewer 终端
+    required: true
+    description: 独立审查达到超时上限并标记 review_timeout 阻塞时，对仍由系统控制的 Reviewer 终端自动执行安全终止以防后台继续操作工作区；若该 Reviewer 已被用户人工接管，则保留终端不强制关闭。
+    preconditions:
+      - 使用当前源码 CodeReviewService、CodeReviewStore 与隔离项目，可将单轮审查超时阈值配置或注入为可快速触发的短窗口，并可观察 Reviewer 终端存活状态与进程退出记录。
+    steps:
+      - 启动一轮系统受控（control 为 supervisor）的审查并使其在 reviewing 阶段触达超时阈值，确认记录阶段转为 blocked、错误码为 review_timeout、错误说明标明已停止超时 Reviewer，且对应 Reviewer 终端与进程已安全终止，同时已写入的账本与 output 目录证据保留。
+      - 在独立隔离项目启动另一轮审查，超时前模拟人工接管使 Reviewer 控制权变为 human，待触发超时后确认记录仍标记阻塞，但系统未强制终止该人工接管终端；清理全部自有资源。
+  - id: RSD-010
+    name: sourceReply 持久化重绑、草稿宽限、422 单轮自修复与超长需求零丢失
+    required: true
+    description: 验证 Backend 重启后同终端同线程的 CLI/Web Review 自动重绑不丢回传、未提交误按键走有界草稿宽限不立即失败而提交新消息立即中止、422 报告结构错误触发至多 1 轮原线程自修复，以及超过 64 条/48 KB 的超长对话需求零丢失归档。
+    preconditions:
+      - 使用隔离 CodeReviewStore 与当前源码 CodeReviewService/deliverCodeReview/captureReviewRequirements，不触碰生产数据。
+    steps:
+      - 对带持久化 replyTarget 或 deliveryGuard 的待回传记录模拟 Backend 重启（内存 WeakMap 清空），确认同终端同线程自动重绑并按空闲门禁回传，若线程或终端已切换则安全降级 unavailable 且零写入。
+      - 在来源面板制造未提交编辑（draft_active），确认宽限窗口内暂缓且清空草稿后恢复可写、超时后收敛 target_changed 且零写入；再制造已提交新消息或中断（human），确认立即收敛 target_changed 且零写入。
+      - 对 422 report_invalid 触发单轮自修复派发，确认仅重试 1 次且第二次仍失败时正常阻塞；对 >64 条、>128 KB 用户对话执行需求冻结，确认 availability 为 available 且完整原文归档至 requirements-full.json。

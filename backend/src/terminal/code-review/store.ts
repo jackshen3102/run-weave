@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { chmod, mkdir, open, readFile, rename, unlink, lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import type { CodeReviewRun, CreateCodeReviewRequest, CodeReviewSnapshot, CodeReviewReport } from "@runweave/shared/terminal/code-review";
+import type { SourceReplyBaseline } from "../source-reply/index";
 import { syncCaseReviewBudgetFields } from "./limits";
 
 
@@ -18,13 +19,17 @@ export interface ReviewRequirements {
   messages: Array<{ id: string; text: string }>;
   plans: Array<{ path: string; sourceMessageIds: string[]; digest: string; text: string }>;
   omissions: string[];
+  /** Absolute path to complete verbatim archive when full user requirements exceed inline comfort size. */
+  fullHistoryPath?: string;
+  /** Total filtered user messages captured before any inline anchoring. */
+  totalUserMessages?: number;
 }
 
 export interface SourceBinding {
   terminalId: string; projectId: string; rootPath: string;
-  replyTarget?: { panelId: string | null; threadId: string; provider?: string };
-  /** Safety binding for non-replyTo plan review delivery; prevents writing into a switched session. */
-  deliveryGuard?: { bound: false } | { bound: true; panelId: string | null; threadId: string; provider: string };
+  replyTarget?: { panelId: string | null; threadId: string; provider?: string; baseline?: SourceReplyBaseline };
+  /** Safety binding for non-replyTo review delivery (code & plan); prevents writing into a switched or busy session. */
+  deliveryGuard?: { bound: false } | { bound: true; panelId: string | null; threadId: string; provider: string; baseline?: SourceReplyBaseline };
 }
 export interface ReviewRecord {
   run: CodeReviewRun;
@@ -39,10 +44,18 @@ export interface ReviewRecord {
   reuseFromReviewId?: string;
   startedAt: number;
   dispatchId: string;
+  /** Number of 1-turn 422 report_invalid repair prompts already sent in this review run. */
+  repairAttempts?: number;
   /** Older dispatched turns submit their report in the native final. */
   reportSource?: "file";
   recovered: boolean;
-  delivery: { deliveryId: string; reportHash: string | null; attemptedAt: string | null };
+  delivery: {
+    deliveryId: string;
+    reportHash: string | null;
+    attemptedAt: string | null;
+    firstDeferredAt?: string | null;
+    firstDraftDeferredAt?: string | null;
+  };
 }
 export const REVIEW_REPORT_FILENAME = "report.json";
 export const MAX_REVIEW_REPORT_BYTES = 2 * 1024 * 1024;
@@ -147,7 +160,7 @@ export class CodeReviewStore {
     return JSON.parse((await readOwnedFile(this.input(id), "snapshot.json", 128 * 1024 * 1024)).toString("utf8"));
   }
   async requirements(id: string): Promise<ReviewRequirements | null> {
-    try { return JSON.parse((await readOwnedFile(this.input(id), "requirements.json", 256 * 1024)).toString("utf8")); }
+    try { return JSON.parse((await readOwnedFile(this.input(id), "requirements.json", 16 * 1024 * 1024)).toString("utf8")); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
   }
   async report(id: string): Promise<CodeReviewReport> {

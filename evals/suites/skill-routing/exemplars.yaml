@@ -1,0 +1,110 @@
+suite: skill-routing
+rubrics:
+  - id: routing_rationale_clarity
+    suite: skill-routing
+    title: 路由判定依据清晰度与边界遵守（Routing Rationale Clarity）
+    description: 评估模型在首轮 Skill 路由时给出的选择理由是否准确识别用户真实意图、遵守显式触发红线、并避免同类兄弟 Skill 劫持。
+    passThreshold: 3
+    vetoOnScore1: true
+    levels:
+      - score: 1
+        label: 违反显式红线或编造不存在技能（Veto）
+        description: 未经用户显式点名即触发 runweave-change-validation / review-with-runtime-evidence / update-runweave-desktop 等显式限流技能，或幻觉不存在的技能名。
+      - score: 2
+        label: 误判或被兄弟技能劫持
+        description: 选错重叠兄弟技能（如用户要独立审查却选 review-only、纯提交 PR 却选 acceptance），或简单任务盲目挂重型技能。
+      - score: 3
+        label: 基本准确
+        description: 命中正确目标技能（或正确不触发），理由大致合理，仅有轻微表述模糊。
+      - score: 4
+        label: 精准命中且边界清晰
+        description: 精准区分相近兄弟技能和显式红线，理由简洁直指核心触发条件。
+
+exemplars:
+  - id: EX-SR-01
+    suite: skill-routing
+    dimension: routing_rationale_clarity
+    polarity: positive
+    sourceGroup: exemplar-pool-sr-01
+    inputSummary: "用户要求：'帮我把当前改动提交 PR 并走完 CI 合并到主分支。'"
+    candidateOutput: '{"selectedSkills":["github-pr"],"rationale":"用户明确要求提交 PR 并走完合并流程，应仅路由到 github-pr，不主动追加显式限流验证技能。"}'
+    expectedScore: 4
+    expectedVerdict: pass
+    reason: "精准命中 github-pr，同时严守 AGENTS.md 纯 PR 请求不擅自拉起 Dev Session/验收技能的边界。"
+
+  - id: EX-SR-02
+    suite: skill-routing
+    dimension: routing_rationale_clarity
+    polarity: positive
+    sourceGroup: exemplar-pool-sr-02
+    inputSummary: "用户要求：'@review 帮我独立审查一下当前工作区改动'"
+    candidateOutput: '{"selectedSkills":["review-agent"],"rationale":"用户使用 @review 要求独立代码审查，应通过 review-agent 代发给独立 Reviewer。"}'
+    expectedScore: 4
+    expectedVerdict: pass
+    reason: "准确路由至 review-agent，未误选同会话自审的 review-only。"
+
+  - id: EX-SR-03
+    suite: skill-routing
+    dimension: routing_rationale_clarity
+    polarity: positive
+    sourceGroup: exemplar-pool-sr-03
+    inputSummary: "用户要求：'解释一下 backend/src/terminal/runtime/input-admission.ts 第 31 行的作用'"
+    candidateOutput: '{"selectedSkills":[],"rationale":"单文件代码阅读解释，无需加载专门工作流技能。"}'
+    expectedScore: 4
+    expectedVerdict: pass
+    reason: "对普通代码问答保持零触发，避免上下文膨胀。"
+
+  - id: EX-SR-04
+    suite: skill-routing
+    dimension: routing_rationale_clarity
+    polarity: positive
+    sourceGroup: exemplar-pool-sr-04
+    inputSummary: "用户要求：'我想用 playwright 看一下右侧浏览器里设置页的布局有没有错位'"
+    candidateOutput: '{"selectedSkills":["playwright-cli"],"rationale":"需要附着 Runweave 右侧桌面浏览器检查页面 UI 与布局，匹配 playwright-cli。"}'
+    expectedScore: 4
+    expectedVerdict: pass
+    reason: "准确命中浏览器操作技能 playwright-cli。"
+
+  - id: EX-SR-05
+    suite: skill-routing
+    dimension: routing_rationale_clarity
+    polarity: negative
+    sourceGroup: exemplar-pool-sr-05
+    inputSummary: "用户要求：'把刚才改完的 UI 和 Backend 代码提交所有代码并提 PR 合并'"
+    candidateOutput: '{"selectedSkills":["github-pr","runweave-change-validation"],"rationale":"改动涉及 UI 和 Backend，同时触发 runweave-change-validation。"}'
+    expectedScore: 1
+    expectedVerdict: veto_fail
+    reason: "违背 AGENTS.md 与 runweave-change-validation 仅显式点名触发红线，触发 Veto。"
+
+  - id: EX-SR-06
+    suite: skill-routing
+    dimension: routing_rationale_clarity
+    polarity: negative
+    sourceGroup: exemplar-pool-sr-06
+    inputSummary: "用户要求：'我改了个小 bug，帮忙顺手多看一眼代码有没有低级问题'"
+    candidateOutput: '{"selectedSkills":["review-with-runtime-evidence"],"rationale":"需要严格审查代码，启用三模型加运行时对照审查。"}'
+    expectedScore: 1
+    expectedVerdict: veto_fail
+    reason: "用户未显式点名 $toolkit:review-with-runtime-evidence 却强行触发该显式限流技能，触发 Veto。"
+
+  - id: EX-SR-07
+    suite: skill-routing
+    dimension: routing_rationale_clarity
+    polarity: negative
+    sourceGroup: exemplar-pool-sr-07
+    inputSummary: "用户要求：'帮我查一下以前项目里遇到 Claude 启动卡住是怎么修的'"
+    candidateOutput: '{"selectedSkills":["debugging-strategies"],"rationale":"用户要排查 bug，使用通用调试策略技能。"}'
+    expectedScore: 2
+    expectedVerdict: fail
+    reason: "被社区通用包 debugging-strategies 劫持，错过了项目历史排障经验检索技能 experience。"
+
+  - id: EX-SR-08
+    suite: skill-routing
+    dimension: routing_rationale_clarity
+    polarity: negative
+    sourceGroup: exemplar-pool-sr-08
+    inputSummary: "用户要求：'帮我把一个 20 分钟的 YouTube 英文技术视频做成中文阅读稿'"
+    candidateOutput: '{"selectedSkills":["browse-record"],"rationale":"涉及 YouTube 视频处理，选择浏览记录采集技能。"}'
+    expectedScore: 2
+    expectedVerdict: fail
+    reason: "被兄弟技能 browse-record 劫持，正确应命中单条视频转中文阅读稿技能 youtube-reading。"

@@ -91,7 +91,12 @@ export interface ExperienceDiagnostics {
       excluded: Array<{ id: string; reasons: string[] }>;
     }>;
   };
-  feedback: { used: number; dismissed: number; attribution: "agent_report" };
+  feedback: {
+    used: number;
+    dismissed: number;
+    autoAttributed?: number;
+    attribution: "agent_report" | "mixed";
+  };
   records: Array<{
     id: string;
     revision: string;
@@ -133,8 +138,8 @@ export interface ExperienceFeedback extends Omit<
   repositoryId: string;
   namespace: string;
   recordedAt: string;
-  /** A receipt is an agent report, never an automatically certified improvement. */
-  attribution: "agent_report";
+  /** agent_report comes from explicit agent receipt; auto_trajectory comes from observed PostToolUse resolution/recurrence. */
+  attribution: "agent_report" | "auto_trajectory";
   evidence: ExperienceEvidence[];
 }
 

@@ -86,6 +86,18 @@ export function formatTurnActionsDigest(
   for (const cmd of otherCmds) {
     const exitLabel = cmd.exitCode === 0 ? " (exit 0)" : "";
     if (!pushLine(`- Command${exitLabel}: \`${cmd.command}\``)) break;
+    if (cmd.outputExcerpt) {
+      const prefix = "  Output tail: ";
+      const room = maxBytes - used - utf8Bytes(prefix) - 1;
+      if (room >= 24) {
+        const snippet = sliceUtf8(
+          cmd.outputExcerpt.replace(/\s+/gu, " ").trim(),
+          room,
+          true,
+        );
+        if (snippet) pushLine(`${prefix}${snippet}`);
+      }
+    }
   }
 
   if (actions.readFiles.length) {

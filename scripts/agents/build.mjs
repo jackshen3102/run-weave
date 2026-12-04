@@ -1,4 +1,4 @@
-import { copyFile, mkdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -12,6 +12,7 @@ const { build } = createRequire(path.join(root, "electron/package.json"))(
 export async function buildAgentAssets() {
   const piDist = path.join(root, "plugins/pi/dist");
   const electronPi = path.join(root, "electron/resources/hooks/pi");
+  const retiredBridgeAssets = ["runweave-task-supervision.cjs"];
   const destinations = [
     "plugins/toolkit/hooks",
     "electron/resources/hooks",
@@ -20,6 +21,9 @@ export async function buildAgentAssets() {
   ];
   for (const destination of destinations) {
     await mkdir(path.join(root, destination), { recursive: true });
+    for (const retired of retiredBridgeAssets) {
+      await rm(path.join(root, destination, retired), { force: true });
+    }
     for (const asset of bridgeAssets) {
       await copyFile(
         path.join(root, "packages/agent-bridge/hooks", asset),

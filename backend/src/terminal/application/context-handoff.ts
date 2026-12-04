@@ -3,12 +3,12 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { settingText } from "@runweave/config-node";
 import { logger } from "../../logging/index";
-import type {
-  CreateTerminalContextHandoffRequest as Request,
-  CreateTerminalContextHandoffResponse as Result,
-  HandoffContextScope,
-  HandoffPlacement,
-  TerminalContextHandoffPreview,
+import {
+  type CreateTerminalContextHandoffRequest as Request,
+  type CreateTerminalContextHandoffResponse as Result,
+  type HandoffContextScope,
+  type HandoffPlacement,
+  type TerminalContextHandoffPreview,
 } from "@runweave/shared/terminal/context-handoff";
 import { applyPlanFilesToHandoffDocument } from "@runweave/shared/terminal/handoff-budgeter";
 import type { TerminalTextAttachmentDelivery } from "../attachments/text-attachment-delivery";
@@ -25,7 +25,10 @@ import {
   createTerminalSession,
   type TerminalSessionCreationOptions,
 } from "./create-session";
-import { handoffSnapshot } from "./handoff-budgeter";
+import {
+  handoffSnapshot,
+  materializePortableHandoffDocument,
+} from "./handoff-budgeter";
 import { deliverHandoff } from "./handoff-delivery";
 import { detectPlanFiles, validatePlanFilePaths } from "./handoff-plan-files";
 import { getSessionOrThrow, TerminalPanelError } from "./panel-common";
@@ -96,6 +99,7 @@ export class TerminalContextHandoffService {
     private readonly manager: TerminalSessionManager,
     private readonly options: TerminalSessionCreationOptions,
     private readonly attachments?: TerminalTextAttachmentDelivery,
+    private readonly goalSummaryProvider?: (terminalSessionId: string) => string | null,
   ) {
     this.nativeFork = new TerminalAgentForkService(manager, options, true);
   }
@@ -135,12 +139,15 @@ export class TerminalContextHandoffService {
     const target = conversation.target;
     if (!target || conversation.availability !== "available")
       throw new TerminalPanelError(409, "当前面板没有可读取的来源会话");
-    const { document, coverage, revision } = handoffSnapshot(
+    const goalDefinition = this.goalSummaryProvider?.(id) ?? null;
+    const handoff = handoffSnapshot(
       conversation,
       target.provider,
       target.threadId,
       cwd,
+      { goalDefinition },
     );
+    const { document, coverage, revision } = handoff;
     const native =
       target.provider === "codex"
         ? await this.nativeFork.target(id).catch(() => null)
@@ -150,7 +157,7 @@ export class TerminalContextHandoffService {
     );
     const panel = this.manager.getPanel(panelId);
     const eligibility = evaluateInPlaceEligibility(session, panel, tmuxAvailable);
-    const detectedPlanFiles = await detectPlanFiles(cwd, document);
+    const detectedPlanFiles = await detectPlanFiles(cwd, document, { includeTestPlans: true });
     const preview: TerminalContextHandoffPreview = {
       sourceTerminalId: id,
       sourcePanelId: panelId,
@@ -175,7 +182,7 @@ export class TerminalContextHandoffService {
       detectedPlanFiles,
       ...coverage,
     };
-    return { preview, document, cwd, contexts, native, eligibility };
+    return { preview, document, handoff, conversation, goalDefinition, cwd, contexts, native, eligibility };
   }
 
   async preview(id: string) {
@@ -251,9 +258,37 @@ export class TerminalContextHandoffService {
         ? await validatePlanFilePaths(source.cwd, planFilePaths)
         : [];
     const planRelativePaths = planFiles.map((file) => file.relativePath);
+    let baseDocument = source.document;
+    let fullHistoryPath: string | null = preview.fullHistoryPath ?? null;
+    if (mode === "portable_handoff" && this.attachments) {
+      const materialized = await materializePortableHandoffDocument({
+        conversation: source.conversation,
+        snapshot: source.handoff,
+        provider: preview.sourceProvider,
+        threadId: preview.sourceThreadId,
+        cwd: source.cwd,
+        goalDefinition: source.goalDefinition,
+        operationId: request.operationId,
+        attachmentsRoot: this.attachments.files.root,
+        assertManagedDirectory,
+        fallbackReadRawTurns: () =>
+          readTerminalConversation(
+            this.manager,
+            id,
+            {
+              panelId: request.panelId === "default" ? undefined : request.panelId,
+              expectedThreadId: request.expectedThreadId,
+            },
+            AbortSignal.timeout(25_000),
+            this.options.tmuxService,
+          ),
+      });
+      baseDocument = materialized.document;
+      fullHistoryPath = materialized.fullHistoryPath;
+    }
     const handoffDocument =
       mode === "portable_handoff"
-        ? applyPlanFilesToHandoffDocument(source.document, {
+        ? applyPlanFilesToHandoffDocument(baseDocument, {
             contextScope,
             planFiles,
           })
@@ -345,6 +380,7 @@ export class TerminalContextHandoffService {
           handoffDocument,
           started.operationId,
           planRelativePaths,
+          { fullHistoryPath },
         );
         return {
           terminalSessionId: id,
@@ -477,6 +513,7 @@ export class TerminalContextHandoffService {
         handoffDocument,
         generation,
         planRelativePaths,
+        { fullHistoryPath },
       );
       return {
         terminalSessionId: createdId,

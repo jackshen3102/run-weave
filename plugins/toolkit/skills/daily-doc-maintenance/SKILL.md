@@ -1,6 +1,6 @@
 ---
 name: daily-doc-maintenance
-description: 仅当用户明确要求使用 daily-doc-maintenance skill，或调度器触发“每日文档整理/文档保鲜/文档保持最新”流程时使用；用于根据最新文档与代码变更更新或删除 Runweave 文档，并强制清理 docs/plans 与 docs/review 过程材料；禁止修改代码、配置和测试；验证通过后调用 toolkit:github-pr 提交并合并 PR。
+description: "仅显式指定或调度器触发“每日文档整理/保鲜”时用：按最新代码更新文档并清理 docs/plans 与 docs/review，不改代码，经 github-pr 合并。"
 ---
 
 # 每日文档整理
@@ -12,8 +12,8 @@ description: 仅当用户明确要求使用 daily-doc-maintenance skill，或调
 ## 硬边界
 
 - 只允许改 `docs/**/*.md`、`README.md` 中的文档入口、文档引用的图片/草图资产，以及本 skill 自身被明确要求更新时的 skill 文档。删除过程文档造成 `docs/testing/**/*.testplan.yaml` 或 `packages/**/README.md` 中的路径或说明引用失效时，可仅修正这些过期文档引用；不得改用例行为、步骤、预期、验收门槛或任何代码/配置。
-- 禁止修改 `src/`、`server/`、`electron/`、`packages/`、`scripts/`、其他测试、配置、lockfile、构建产物。
-- 不新增前端单测、Vitest、coverage 配置；文档整理不触发前端 TDD。
+- 禁止修改 `frontend/`、`backend/`、`app-server/`、`electron/`、`packages/`、`scripts/`、其他测试、配置、lockfile、构建产物。
+- 不新增单元测试文件或测试框架配置。
 - 不因为文档发现代码问题就顺手修代码；只在最终报告里列出“代码侧待处理”。
 - 不创建长期新文档，除非用户明确要求。默认把新增或零散文档合并进已有权威文档，然后删除冗余文档。
 - `docs/plans/**` 和 `docs/review/**` 是过程材料，不上车做长期维护；每日文档整理必须清空这两个目录下的文档和资产，不能把它们作为可长期保留的例外。
@@ -105,10 +105,10 @@ description: 仅当用户明确要求使用 daily-doc-maintenance skill，或调
 
 7. 验证。
    - 运行 `git diff --check`。
-   - 运行 `git diff --name-only`，确认只有允许的文档范围变化及上述测试计划引用修正。
+   - 运行 `pnpm docs:check`、`pnpm context:budget` 与受影响的 `pnpm testplan:validate <path>`。
+   - 运行 `git diff --name-only`，确认只有允许的文档范围变化及上述测试计划引用修正（若遇历史测试计划坏 YAML 无法通过仅改路径修复，记录阻塞并停止，不陷入死锁）。
    - 运行 `find docs/plans docs/review -type f` 或等价命令，确认两个目录下不再有文件；如果目录不存在，记录为已清理。
    - 删除文档或资产后，用 `rg` 检查仓库内没有残留链接或过期引用。
-   - 不为纯文档整理运行前端单测；只有用户要求或文档工具链需要时才补充更重验证。
 
 8. 调用 `toolkit:github-pr` 提交并合并 PR。
    - 验证通过后调用 `toolkit:github-pr`，由该 skill 负责提交、push、创建 PR、等待门禁和合并。

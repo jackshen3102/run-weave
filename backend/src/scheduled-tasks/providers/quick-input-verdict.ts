@@ -1,14 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { settingText } from "@runweave/config-node";
-import type { ConversationMessage } from "@runweave/shared/terminal/conversation";
+import type {
+  ConversationMessage,
+  ConversationTurn,
+} from "@runweave/shared/terminal/conversation";
 import type {
   PreviousSupervisionContinuation,
   SupervisionAssessment,
+  SupervisionGoal,
   SupervisionInput,
   TaskOutcome,
 } from "@runweave/shared/task-supervision";
 import { TaskSupervisionClassifier } from "../../task-supervision/classifier";
 import {
+  buildSupervisionProcessEvidence,
   INPUT_BUDGET_BYTES,
   isSupervisionPrompt,
   readPlans,
@@ -30,7 +35,10 @@ export interface QuickInputTurnVerdict {
     blocker: string;
     requiredUserAction: string;
   };
-  assessment: Pick<SupervisionAssessment, "disposition" | "holdReason">;
+  assessment: Pick<
+    SupervisionAssessment,
+    "disposition" | "holdReason" | "progress" | "backgroundWait"
+  >;
 }
 
 export type QuickInputTurnClassifier = (
@@ -58,13 +66,14 @@ export type EvaluatedQuickInputTurn =
       followUpPrompt: string;
       nextPreviousContinuation: PreviousSupervisionContinuation;
     }
+  | { kind: "wait_background"; condition: string }
   | { kind: "retain"; result: ScheduledProviderResult };
 
 export async function evaluateQuickInputTurn(params: {
   classify: QuickInputTurnClassifier;
   request: ScheduledProviderRequest;
   threadId: string;
-  turns: Array<{ id?: string; messages: ConversationMessage[] }>;
+  turns: Array<{ id?: string; messages: ConversationMessage[]; actions?: ConversationTurn["actions"] }>;
   finalMessage: ConversationMessage;
   rawTurnId: string;
   continuations: number;
@@ -77,6 +86,7 @@ export async function evaluateQuickInputTurn(params: {
   const supervisionInput = await buildSupervisionInputForTurn({
     prompt: params.request.prompt,
     runId: params.request.runId,
+    threadId: params.threadId,
     workingDirectory: params.request.workingDirectory,
     turns: params.turns,
     finalMessage: params.finalMessage,
@@ -146,12 +156,30 @@ export async function evaluateQuickInputTurn(params: {
   }
 
   if (
+    verdict.assessment.disposition === "hold" &&
+    verdict.assessment.holdReason === "background_wait"
+  ) {
+    return {
+      kind: "wait_background",
+      condition:
+        verdict.assessment.backgroundWait?.condition ||
+        verdict.reason ||
+        "等待后台任务完成通知",
+    };
+  }
+
+  if (
     verdict.outcome === "continue" &&
     verdict.assessment.disposition === "apply"
   ) {
+    const nextNoProgressCount =
+      verdict.assessment.progress?.state === "no_new_evidence"
+        ? (params.previousContinuation?.noProgressCount ?? 0) + 1
+        : 0;
     const canContinue =
       params.request.continuationPolicy?.mode !== "off" &&
       params.continuations < MAX_IN_PLACE_CONTINUATIONS &&
+      nextNoProgressCount < 2 &&
       !params.hasPendingUserInput;
     if (canContinue) {
       const decisionId = randomUUID();
@@ -169,7 +197,7 @@ export async function evaluateQuickInputTurn(params: {
           remainingWork: verdict.guidance.remainingWork,
           nextAction: verdict.guidance.nextAction,
           authorizationMessageIds: verdict.guidance.authorizationMessageIds,
-          noProgressCount: 0,
+          noProgressCount: nextNoProgressCount,
         },
       };
     }
@@ -222,8 +250,9 @@ export async function evaluateQuickInputTurn(params: {
 async function buildSupervisionInputForTurn(params: {
   prompt: string;
   runId: string;
+  threadId: string;
   workingDirectory: string;
-  turns: Array<{ id?: string; messages: ConversationMessage[] }>;
+  turns: Array<{ id?: string; messages: ConversationMessage[]; actions?: ConversationTurn["actions"] }>;
   finalMessage: ConversationMessage;
   rawTurnId: string;
   previousContinuation?: PreviousSupervisionContinuation;
@@ -253,9 +282,33 @@ async function buildSupervisionInputForTurn(params: {
     params.workingDirectory,
     referencedPlans([task, ...userUpdates]),
   ).catch(() => []);
+  const goalDefinition: SupervisionGoal = {
+    threadId: params.threadId || `quick-input:${params.runId}`,
+    revisionId: `quick-input-goal:${params.runId}`,
+    version: 1,
+    origin: "conversation",
+    createdAt: task.createdAt ?? new Date().toISOString(),
+    objective: params.prompt,
+    completionCriteria: "完成定时/快捷指令中已明确授权的全部交付项与必要验证，未获授权操作不得擅自执行。",
+    constraints: "遵循原始指令范围与只读/确认边界；遇到真实外部依赖或权限受阻时明确汇报并保留终端。",
+    sourceMessageIds: [task.id, ...userUpdates.map((m) => m.id)],
+    plans: plan.map((item) => ({
+      path: item.path,
+      sourceMessageId: task.id,
+      authorizationMessageId: task.id,
+    })),
+  };
+  const processEvidence = buildSupervisionProcessEvidence({
+    turns: params.turns.map((turn, idx) => ({
+      id: turn.id ?? `turn-${idx + 1}`,
+      messages: turn.messages,
+      actions: turn.actions,
+    })),
+  });
   const input: SupervisionInput = {
     task,
     goal: params.prompt,
+    goalDefinition,
     plan,
     userUpdates,
     recentExchanges,
@@ -268,6 +321,15 @@ async function buildSupervisionInputForTurn(params: {
       ? { previousContinuation: params.previousContinuation }
       : {}),
   };
+  if (
+    processEvidence &&
+    Buffer.byteLength(JSON.stringify(input), "utf8") +
+      Buffer.byteLength(processEvidence, "utf8") +
+      64 <=
+      INPUT_BUDGET_BYTES
+  ) {
+    input.processEvidence = processEvidence;
+  }
   const remaining =
     INPUT_BUDGET_BYTES - Buffer.byteLength(JSON.stringify(input)) - 512;
   if (remaining > 1_024) {

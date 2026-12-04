@@ -297,7 +297,7 @@ export class TerminalTaskService {
       }
       if (deliverToSource && request.initialDispatch && boundReply) {
         const parentStatus = boundReply.status();
-        const sourceDelivery: TaskDispatchSourceDelivery = parentStatus === "ready" || parentStatus === "busy"
+        const sourceDelivery: TaskDispatchSourceDelivery = parentStatus === "ready" || parentStatus === "busy" || parentStatus === "draft_active"
           ? { state: "not_ready" }
           : { state: "manual_only", manualReason: parentStatus === "human" ? "parent_had_input" : "parent_target_changed" };
         const verifyCommands = request.initialDispatch.verifyCommands?.map((c) => c.trim()).filter(Boolean);

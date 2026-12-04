@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* global Buffer, __filename, process, require, URL */
+/* global Buffer, __filename, module, process, require, URL */
 /* eslint-disable @typescript-eslint/no-require-imports */
 
 const { spawn, spawnSync } = require("node:child_process");
@@ -39,6 +39,7 @@ const {
   toAgentHookStateEvent,
 } = require("./runweave-hook-payload.cjs");
 const { normalizeTmuxSocketPath, parseTmuxSocketPath, readTmuxPaneContext, readTmuxSessionEnv } = require("./runweave-hook-tmux.cjs");
+const { evaluatePreToolGuard } = require("./runweave-hook-guard.cjs");
 const {
   discoverAppServer,
   postAppServerEvent,
@@ -128,13 +129,21 @@ function readStdin() {
   });
 }
 
-async function main() {
-  const args = parseArgs(process.argv.slice(2));
+async function runHookBridge(options = {}) {
+  const argv = Array.isArray(options.argv) ? options.argv : process.argv.slice(2);
+  const writeStdout = typeof options.writeStdout === "function"
+    ? options.writeStdout
+    : (chunk) => process.stdout.write(chunk);
+  const args = parseArgs(argv);
   let source = normalizeSource(args.source);
   let normalizedEvent = "unknown";
   let experienceInjection = null;
+  let preToolDecision = null;
   try {
-    const payload = parsePayload(await readStdin());
+    const rawStdin = typeof options.stdinText === "string"
+      ? options.stdinText
+      : await readStdin();
+    const payload = parsePayload(rawStdin);
     const rawEvent = readHookEvent(payload);
     normalizedEvent = normalizeEventName(rawEvent);
     // Subagents inherit the parent pane/thread identity, but do not end its turn.
@@ -142,6 +151,36 @@ async function main() {
       appendDebugLog("hook bridge skipped subagent stop", {
         threadId: readThreadId(payload),
       });
+      return;
+    }
+    // Fail-closed PreToolUse guard runs synchronously in <1ms before any tmux/ps/HTTP I/O.
+    if (normalizedEvent === "pretooluse" || normalizedEvent === "pre_tool_use") {
+      preToolDecision = evaluatePreToolGuard(payload, { env: process.env });
+      if (preToolDecision?.decision === "deny") {
+        appendDebugLog("hook bridge denied tool via PreToolUse guard", {
+          source,
+          rule: preToolDecision.rule,
+        });
+        if (source !== "agy") {
+          writeStdout(
+            `${JSON.stringify({
+              hookSpecificOutput: {
+                hookEventName: "PreToolUse",
+                permissionDecision: "deny",
+                permissionDecisionReason: preToolDecision.reason,
+              },
+            })}\n`,
+          );
+        }
+        return;
+      }
+    }
+    // Fast-path: external non-tmux, non-Runweave terminals need zero tmux/ps/HTTP work.
+    if (
+      !process.env.RUNWEAVE_HOOK_TOKEN &&
+      !process.env.RUNWEAVE_TERMINAL_SESSION_ID &&
+      !process.env.TMUX
+    ) {
       return;
     }
     const expectedTmuxSession = process.env.RUNWEAVE_TMUX_SESSION_NAME;
@@ -152,8 +191,18 @@ async function main() {
       actualTmuxSocket &&
       actualTmuxSocket !== expectedTmuxSocket,
     );
+    const isToolHotPath =
+      normalizedEvent === "pretooluse" ||
+      normalizedEvent === "pre_tool_use" ||
+      normalizedEvent === "posttooluse" ||
+      normalizedEvent === "post_tool_use";
+    const hasWarmRunweaveEnv = Boolean(
+      process.env.RUNWEAVE_HOOK_TOKEN && process.env.RUNWEAVE_TERMINAL_SESSION_ID,
+    );
     const tmuxEnvRefresh =
-      normalizedEvent === "interrupt" || isForeignSocket
+      normalizedEvent === "interrupt" ||
+      isForeignSocket ||
+      (isToolHotPath && hasWarmRunweaveEnv)
         ? { refreshed: false }
         : readTmuxSessionEnv(spawnSync);
     const tmuxPaneContext =
@@ -422,7 +471,7 @@ async function main() {
       ) {
         const hookEventName =
           stateHookEvent === "ToolCompleted" ? "PostToolUse" : stateHookEvent;
-        process.stdout.write(
+        writeStdout(
           `${JSON.stringify({
             hookSpecificOutput: {
               hookEventName,
@@ -517,15 +566,21 @@ async function main() {
     }
   } finally {
     if (source === "agy") {
-      writeAgyHookStdout(normalizedEvent, experienceInjection);
+      writeAgyHookStdout(normalizedEvent, experienceInjection, preToolDecision, writeStdout);
     }
   }
 }
 
-const run = process.platform === "win32" && process.argv.includes("--feishu-notify-worker") ? async () => notifyFeishuOnWindows(await readStdin()) : main;
-run().catch((error) => {
-  appendDebugLog("hook bridge failed", {
-    error: error instanceof Error ? error.message : String(error),
+module.exports = { runHookBridge };
+
+if (require.main === module) {
+  const run = process.platform === "win32" && process.argv.includes("--feishu-notify-worker")
+    ? async () => notifyFeishuOnWindows(await readStdin())
+    : () => runHookBridge();
+  run().catch((error) => {
+    appendDebugLog("hook bridge failed", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    process.exitCode = 0;
   });
-  process.exitCode = 0;
-});
+}

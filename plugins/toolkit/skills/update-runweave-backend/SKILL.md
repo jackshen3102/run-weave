@@ -1,6 +1,6 @@
 ---
 name: update-runweave-backend
-description: 通过 npm 更新 Linux 机器上的 Runweave CLI、Backend、Web 与 App Server，检查服务、登录、任务保活和开机自启；旧源码部署先迁移到 npm。用于“升级远程机器到最新版”“更新服务器 CLI 和服务”及无桌面后台；发布 npm 新版本使用 publish-runweave-server，不用于 macOS、桌面端、手机端或 Dev Session。
+description: "通过 npm 更新 Linux 机器 Runweave CLI/Backend/Web/App Server 并查服务保活与自启；发包用 publish-runweave-server，不用于 macOS/iOS。"
 ---
 
 # 更新 Runweave Linux 后台

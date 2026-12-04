@@ -36,6 +36,20 @@ rw eval run --suite runtime-status-triage --mode quick --target stable
 # 可选：增加 read-only @ full-access 纯提示词自律探针臂
 rw eval run --suite runtime-status-triage --mode quick --target stable --unrestricted-read-only-probe
 
+# 技能触发路由与上下文预算（105 条 replay 路由快筛 / live 触发抽验 / 消融对比）
+rw eval run --suite skill-routing --mode replay --concurrency 3 --skip-judge
+pnpm eval:run -- --suite skill-routing --mode quick --case SR-LIVE-001,SR-LIVE-002 --skip-judge
+
+# 独立 Review 闭环（38 条确定性契约/重启重绑/草稿宽限/422 修复/超时回放 + 隔离临时仓库全真 full-access Reviewer 实测）
+rw eval run --suite code-review-loop --mode replay --concurrency 3 --skip-judge
+pnpm eval:run -- --suite code-review-loop --mode quick --case CRL-LIVE-001,CRL-LIVE-002 --skip-judge
+
+# 零丢失交接连续性（10 条 >100KB/>900KB 磁盘归档、plan/testplan 识别、TaskWatch 目标继承与质量工单交接回放）
+rw eval run --suite handoff-continuity --mode replay --skip-judge
+
+# 子任务编排与长周期监督内核（12 条 exit-0 输出尾、actions_unavailable 显式标记、误按键草稿宽限、互锁与 Phase 3 自动归因/冻结验证）
+rw eval run --suite subtask-orchestration --mode replay --skip-judge
+
 # 离线快筛 / 消融 / 指定单题快速调试 / 对比基线
 rw eval run --suite task-supervision --mode replay --few-shot 3 --baseline <prior-run-id>
 rw eval run --suite task-supervision --case TS-LIVE-001,TS-LIVE-002 --skip-judge --max-calls 20
@@ -104,12 +118,23 @@ rw eval calibrate-judge --suite task-supervision --judge-provider agy
 pnpm eval:calibrate-judge -- --suite task-supervision --judge-provider agy
 ```
 
-### 5. 可选：按需导入每日定时运行草稿
+### 5. 模型升级时的脚手架消融验证规程（Model-Upgrade Scaffold Ablation SOP）
 
-`evals/daily-eval-scheduled-task.draft.json` 提供了一份默认关闭（`enabled: false`）的每日定时任务草稿模板，待手动跑稳后可按需导入 Runweave 定时任务系统。
+当底层主力模型升级（例如新版本 Codex / Claude / AGY 发布）时，必须验证现有脚手架（提示词规则、主动经验注入、deliverables 快照、Review 轮次提示、Hook 软提醒）哪些仍带来可量化的正增益，哪些已被模型原生能力吸收、应下线删减以减少上下文与延迟开销：
+
+1. **固定基准**：在同一工作区与同一批 Case 上先跑完整脚手架基线：`pnpm eval:run -- --suite <suite> --mode quick --target stable --json`（记录 `runId-base`）。
+2. **定向消融**：使用显式评测消融开关（如 `RUNWEAVE_EVAL_MODE=1 RUNWEAVE_EVAL_DISABLE_DELIVERABLES=1`、Skill 禁用臂、或对照分支移除目标脚手架）重跑配对实验：`pnpm eval:run -- --suite <suite> --mode quick --target stable --baseline <runId-base> --json`。
+3. **统计裁决**：查看报告中的 McNemar / 10,000 次分组 Bootstrap 95% CI 与 Veto 红线：
+   - **保留**：移除后 `regression` 掉分、新增 Veto 违例、或 95% CI 显著劣于基线；
+   - **精简/下线**：移除后 `regression` 零退化、`capability` 持平或提升、0 Veto 且延迟/Token 下降，即可安全删减对应脚手架。
+4. **注意边界**：确定性机械硬门禁（零单测门禁、Worktree 边界、Hook `PreToolUse`、`sourceReply` 空闲与草稿门禁）属于工程不变量，不随模型升级消融拆除。
+
+### 6. 可选：按需导入每日定时运行草稿
+
+`evals/daily-eval-scheduled-task.draft.json` 提供了一份默认关闭（`enabled: false`）的每日只读回放基线草稿模板，待手动跑稳后可按需导入 Runweave 定时任务系统。
 
 ## 目录结构
 
 - `evals/core/`：统一类型、Manifest 与防泄漏校验、统计显著性、Few-Shot 异构 Judge、四维报告与全真执行底座（`live-harness.ts`）
-- `evals/tools/`：`cli.mts`（统一执行入口）与 `curate.mts`（只读采样与 Open/Axial Coding 扩题）
-- `evals/suites/`：三条首批赛道（`task-supervision`、`experience-memory`、`runtime-status-triage`）的脱敏种子场景、Few-Shot 判例库与执行器（Promptfoo 仅用于 `import` / `view` 本地对比 UI）
+- `evals/tools/`：`cli.mts`（统一执行入口）与 `curate.mts`（只读多源生产库采样与 Open/Axial Coding 扩题，覆盖 `task-supervision`、`experience-memory`、`code-review-loop`、`skill-routing`、`handoff-continuity`、`subtask-orchestration`、`runtime-status-triage`）
+- `evals/suites/`：七条评测赛道（`task-supervision`、`experience-memory`、`runtime-status-triage`、`skill-routing`、`code-review-loop`、`handoff-continuity`、`subtask-orchestration`）的脱敏种子场景、Few-Shot 判例库与执行器（Promptfoo 仅用于 `import` / `view` 本地对比 UI）

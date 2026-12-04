@@ -7,4 +7,4 @@
 - 只有 exact certificate pin + 当前有效期 + 指定唯一 anchor + 系统 trust 成功才允许继续。
 - 控制与媒体必须独立连接；媒体包含 session / display / revision。每条输入必须绑定同一身份，不能恢复或重放历史输入。
 - framing 在分配大消息前检查长度；取消读取关闭底层连接，不能留下孤立接收任务。
-- 不新增单元测试；遵循根规则用运行探针或既有验证，禁止以 `swift build` 代替 iOS UI 验收。
+- 用运行探针或既有验证核对协议，禁止以 `swift build` 代替 iOS UI 验收。

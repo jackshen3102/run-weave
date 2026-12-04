@@ -1,6 +1,6 @@
 ---
 name: daily-refactor
-description: 仅当用户明确要求使用 daily-refactor skill 时使用；用于每天先确保 main 已更新到最新 origin/main，再审计 main 分支上一天 00:00 到当前的业务代码提交，执行架构防劣化检查、必要的行为保持重构和独立复核，最后调用 toolkit:github-pr 提交并合并 PR；没有安全且高价值的重构点时允许无代码结束。
+description: "仅显式指定时用：同步 origin/main，审计前日至今业务提交做架构防劣化与行为保持重构，经 github-pr 提交合并。"
 ---
 
 # 每日重构

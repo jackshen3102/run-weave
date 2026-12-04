@@ -158,6 +158,13 @@ export async function observeQuickInputTerminalLoop(ctx: {
             });
             continue;
           }
+          if (outcome.waitingBackground) {
+            expectedTurnIndex = detail.turns.length;
+            await delay(1_000, undefined, { signal: loopSignal }).catch(() => {
+              ctx.checkCancelled();
+            });
+            continue;
+          }
         } else {
           unsettledSince = null;
         }
@@ -373,6 +380,7 @@ async function evaluateIdleTurn(params: {
     result: ScheduledProviderResult;
   };
   continued?: { nextPreviousContinuation: PreviousSupervisionContinuation };
+  waitingBackground?: boolean;
 }> {
   const { ctx, currentPanel, latestAssistantText, threadId, turn } = params;
   if (
@@ -467,6 +475,12 @@ async function evaluateIdleTurn(params: {
     return {
       unsettledSince: null,
       done: { threadId, retainTerminal: true, result: evaluated.result },
+    };
+  }
+  if (evaluated.kind === "wait_background") {
+    return {
+      unsettledSince: null,
+      waitingBackground: true,
     };
   }
   const release = beginSupervisorDelivery(session);

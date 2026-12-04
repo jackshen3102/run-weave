@@ -1,6 +1,6 @@
 ---
 name: sync-branch-hard-reset
-description: 当用户给出一个 Git 分支名，并要求先 fetch、切换到该分支、如有本地代码先 stash、再用 reset --hard 将该分支更新到 origin/main 最新代码，最后还原之前 stash 的本地改动时使用。
+description: "按指定分支名 fetch、切换分支、stash 本地改动、reset --hard origin/main 并恢复 stash。"
 ---
 
 # 同步分支到 origin/main 最新

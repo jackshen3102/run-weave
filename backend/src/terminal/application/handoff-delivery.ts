@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
+import { chmod, mkdir, open, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import type {
-  CreateTerminalContextHandoffRequest,
-  HandoffPostReviewOptions,
+import {
+  HANDOFF_ATTACHMENT_SAFE_BYTES,
+  type CreateTerminalContextHandoffRequest,
+  type HandoffPostReviewOptions,
 } from "@runweave/shared/terminal/context-handoff";
+import { attachFullHistoryArchiveToHandoff } from "@runweave/shared/terminal/handoff-budgeter";
 import type {
   TerminalSessionManager,
   TerminalSessionRecord,
@@ -126,6 +129,71 @@ export function composeHandoffDeliveryMessage(options: {
   return sections.join("\n\n");
 }
 
+export async function writeManagedHandoffArchive(
+  attachmentsRoot: string,
+  operationId: string,
+  verbatimDocument: string,
+): Promise<string> {
+  const archiveDir = path.join(attachmentsRoot, "handoff-archives");
+  await mkdir(archiveDir, { recursive: true, mode: 0o700 });
+  const safeOp = operationId.replace(/[^a-zA-Z0-9._-]+/g, "-").slice(0, 80) || randomUUID();
+  const targetPath = path.join(archiveDir, `${safeOp}-full.md`);
+  const tmpPath = `${targetPath}.${randomUUID()}.tmp`;
+  const handle = await open(tmpPath, "wx", 0o600);
+  try {
+    await handle.writeFile(verbatimDocument, "utf8");
+    await handle.chmod(0o600);
+    await handle.sync();
+    await handle.close();
+    await rename(tmpPath, targetPath);
+    await chmod(targetPath, 0o600);
+    return targetPath;
+  } finally {
+    await handle.close().catch(() => undefined);
+    await unlink(tmpPath).catch(() => undefined);
+  }
+}
+
+function sliceUtf8Head(text: string, maxBytes: number): string {
+  const buf = Buffer.from(text, "utf8");
+  if (buf.length <= maxBytes) return text;
+  let end = Math.max(0, maxBytes);
+  while (end > 0 && (buf[end]! & 0xc0) === 0x80) end--;
+  return buf.subarray(0, end).toString("utf8");
+}
+
+function sliceUtf8Tail(text: string, maxBytes: number): string {
+  const buf = Buffer.from(text, "utf8");
+  if (buf.length <= maxBytes) return text;
+  let start = Math.max(0, buf.length - maxBytes);
+  while (start < buf.length && (buf[start]! & 0xc0) === 0x80) start++;
+  return buf.subarray(start).toString("utf8");
+}
+
+export function fitDocumentToAttachmentEnvelope(
+  document: string,
+  archivePath: string,
+  maxBytes = HANDOFF_ATTACHMENT_SAFE_BYTES,
+): string {
+  const totalBytes = Buffer.byteLength(document, "utf8");
+  if (totalBytes <= maxBytes) return document;
+  const notice = `\n\n> [Zero-Loss Archive] 完整无截断交接原文（${totalBytes.toLocaleString()} bytes）已归档至：\`${archivePath}\`，如需查看中段完整细节请直接读取该文件。\n\n`;
+  const noticeBytes = Buffer.byteLength(notice, "utf8");
+  const room = Math.max(1024, maxBytes - noticeBytes);
+  const headBytes = Math.floor(room * 0.6);
+  const tailBytes = room - headBytes;
+  const head = sliceUtf8Head(document, headBytes);
+  const tail = sliceUtf8Tail(document, tailBytes);
+  return `${head}${notice}${tail}`;
+}
+
+export interface DeliverHandoffArchiveOptions {
+  /** Pre-materialized verbatim archive path on disk (must not be overwritten by compacted text). */
+  fullHistoryPath?: string | null;
+  /** Complete verbatim transcript to archive if not yet written to disk. */
+  verbatimDocument?: string | null;
+}
+
 export async function deliverHandoff(
   manager: TerminalSessionManager,
   options: TerminalSessionCreationOptions,
@@ -136,6 +204,7 @@ export async function deliverHandoff(
   document: string | null,
   generation?: string,
   planRelativePaths: readonly string[] = [],
+  archiveOptions?: DeliverHandoffArchiveOptions,
 ) {
   const panel = manager.getPanel(panelId);
   const pane =
@@ -241,6 +310,51 @@ export async function deliverHandoff(
     );
     return null;
   }
+  let attachmentText = document;
+  let archivePath = archiveOptions?.fullHistoryPath ?? null;
+  if (!archivePath && archiveOptions?.verbatimDocument) {
+    archivePath = await writeManagedHandoffArchive(
+      delivery.files.root,
+      request.operationId,
+      archiveOptions.verbatimDocument,
+    );
+    const patched = attachFullHistoryArchiveToHandoff(
+      {
+        document: attachmentText,
+        coverage: {
+          totalMessages: 0,
+          includedMessages: 0,
+          omittedMessages: 0,
+          includedTurns: 0,
+          omittedTurns: 0,
+          partialTurns: 0,
+          handoffBytes: Buffer.byteLength(attachmentText, "utf8"),
+          budgetBytes: HANDOFF_ATTACHMENT_SAFE_BYTES,
+        },
+      },
+      archivePath,
+      Buffer.byteLength(archiveOptions.verbatimDocument, "utf8"),
+    );
+    attachmentText = patched.document;
+  }
+  if (Buffer.byteLength(attachmentText, "utf8") > HANDOFF_ATTACHMENT_SAFE_BYTES) {
+    if (!archivePath) {
+      const existingMatch = /^Full Verbatim Transcript Archive: (.+)$/m.exec(attachmentText);
+      const candidate = existingMatch?.[1]?.trim();
+      const archiveRoot = path.resolve(delivery.files.root, "handoff-archives") + path.sep;
+      if (candidate && path.resolve(candidate).startsWith(archiveRoot)) {
+        archivePath = candidate;
+      }
+    }
+    if (!archivePath) {
+      archivePath = await writeManagedHandoffArchive(
+        delivery.files.root,
+        request.operationId,
+        attachmentText,
+      );
+    }
+    attachmentText = fitDocumentToAttachmentEnvelope(attachmentText, archivePath);
+  }
   const preparation = delivery.prepare(session.id, panelId);
   const file = await delivery.create(session.id, {
     operationId: randomUUID(),
@@ -248,7 +362,7 @@ export async function deliverHandoff(
     purpose: "composer",
     panelId,
     expectedThreadId: threadId,
-    text: document,
+    text: attachmentText,
   });
   validate();
   await delivery.composer(

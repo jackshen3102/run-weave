@@ -1,10 +1,7 @@
 ---
 name: react-best-practices
-description: React and Next.js performance optimization guidelines from Vercel Engineering. This skill should be used when writing, reviewing, or refactoring React/Next.js code to ensure optimal performance patterns. Triggers on tasks involving React components, Next.js pages, data fetching, bundle optimization, or performance improvements.
+description: "Vercel React 性能优化指南（组件、请求、包体积、重渲染）；Runweave 前端遵循 eslint.config.mjs 用 useMemoizedFn 替 useCallback。"
 license: MIT
-metadata:
-  author: vercel
-  version: "1.0.0"
 ---
 
 # Vercel React Best Practices
@@ -140,4 +137,6 @@ Each rule file contains:
 
 ## Full Compiled Document
 
-For the complete guide with all rules expanded: `AGENTS.md`
+For the complete guide with all rules expanded: [references/compiled-rules.md](references/compiled-rules.md)
+
+> **Runweave Repo Override**: `frontend/` uses Vite + React (not Next.js/SWR) and enforces `eslint.config.mjs` disallowing `useCallback` in favor of `ahooks`'s `useMemoizedFn`. Apply only React rendering/bundle/JS rules compatible with repository lint gates.

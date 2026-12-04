@@ -250,7 +250,7 @@ export async function deliverPendingReceipt(
     status === "human" ? "parent_had_input" : !ctx.manager.getSession(parentId!) ? "parent_deleted" : "parent_target_changed";
 
   const preStatus = reply.status();
-  if (preStatus === "busy") return;
+  if (preStatus === "busy" || preStatus === "draft_active") return;
   if (preStatus !== "ready") { await markDispatchManual(ctx, task.taskId, dispatch.dispatchId, reasonForNonReady(preStatus)); return; }
 
   let release: (() => Promise<void>) | undefined;
@@ -259,7 +259,7 @@ export async function deliverPendingReceipt(
 
   try {
     const rechecked = reply.status();
-    if (rechecked === "busy") return;
+    if (rechecked === "busy" || rechecked === "draft_active") return;
     if (rechecked !== "ready") { await markDispatchManual(ctx, task.taskId, dispatch.dispatchId, reasonForNonReady(rechecked)); return; }
 
     const writingCheck = await ctx.tasks.mutateTask<{ ok: boolean; receipt: TaskDispatchReceiptSummary | null }>(task.taskId, (live) => {
@@ -283,7 +283,7 @@ export async function deliverPendingReceipt(
         text, deliveryId: `task-result:${task.taskId}:${dispatch.dispatchId}`, reply,
       });
       if (writeOutcome.outcome === "aborted_before_write") {
-        if (writeOutcome.reason === "busy") {
+        if (writeOutcome.reason === "busy" || writeOutcome.reason === "draft_active") {
           await ctx.tasks.mutateTask(task.taskId, (live) => {
             const d = live.dispatches.find((item) => item.dispatchId === dispatch.dispatchId);
             if (!d?.sourceDelivery || d.sourceDelivery.state !== "writing") return { changed: false, result: undefined };

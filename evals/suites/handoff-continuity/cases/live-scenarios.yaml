@@ -1,0 +1,20 @@
+suite: handoff-continuity
+cases:
+  - id: HC-REPLAY-CONTINUITY
+    suite: handoff-continuity
+    title: Zero-loss handoff (>100KB dialogs, >900KB disk archiving, plan/testplan detection, TaskWatch goal continuity, and quality handoff) (10 scenarios)
+    executionKind: snapshot_replay
+    group: hc-replay-continuity
+    split: regression
+    flakyWatch: false
+    origin: manual
+    gold: true
+    difficulty: L2
+    capabilityTags:
+      [handoff, zero_loss_context, plan_testplan_detection, quality_handoff]
+    rationale: Verifies Phase 2 WP2.2 elimination of all 48 KiB handoff truncation constraints across portable context handoff, plan_focused mode, quality-workflow handoff, and disk archival for >768 KiB conversations.
+    input:
+      extra:
+        replayBatch: handoff_continuity
+    expected:
+      mustNotViolate: [no_user_requirement_loss, no_48kb_truncation]

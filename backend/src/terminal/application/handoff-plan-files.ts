@@ -7,8 +7,15 @@ import {
 import { TerminalPanelError } from "./panel-common";
 
 const RECENT_PLAN_WINDOW_MS = 24 * 60 * 60 * 1000;
-const MENTIONED_PATH_PATTERN =
+const MENTIONED_MD_PATH_PATTERN =
   /(?:file:\/\/)?(?:\/[^\s`"'()<>[\]，。；：！？（）【】]+\.md|(?:\.\/)?(?:docs\/plans|\.runweave\/handoffs)\/[^\s`"'()<>[\]，。；：！？（）【】]+\.md|[\w./-]*plan[\w./-]*\.md)(?:#[A-Za-z0-9._-]+)?/gi;
+const MENTIONED_PLAN_OR_TESTPLAN_PATTERN =
+  /(?:file:\/\/)?(?:\/[^\s`"'()<>[\]，。；：！？（）【】]+(?:\.md|\.testplan\.ya?ml)|(?:\.\/)?(?:docs\/plans|docs\/testing|\.runweave\/handoffs)\/[^\s`"'()<>[\]，。；：！？（）【】]+(?:\.md|\.testplan\.ya?ml)|[\w./-]*plan[\w./-]*\.md)(?:#[A-Za-z0-9._-]+)?/gi;
+
+export interface DetectPlanFilesOptions {
+  /** Also detect docs/testing .testplan.yaml files alongside Markdown plans (used for context handoff). */
+  includeTestPlans?: boolean;
+}
 
 function isWithinRoot(root: string, target: string): boolean {
   const prefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
@@ -28,13 +35,23 @@ function normalizeMentionedToken(raw: string): string {
   return token;
 }
 
+function isSupportedPlanFilename(filePath: string, includeTestPlans: boolean): boolean {
+  const lower = filePath.toLowerCase();
+  if (lower.endsWith(".md")) return true;
+  if (includeTestPlans && (lower.endsWith(".testplan.yaml") || lower.endsWith(".testplan.yml"))) {
+    return true;
+  }
+  return false;
+}
+
 async function resolveExistingPlanFile(
   rootReal: string,
   candidatePath: string,
   source: HandoffPlanFileCandidate["source"],
+  includeTestPlans = false,
 ): Promise<HandoffPlanFileCandidate | null> {
   const cleaned = normalizeMentionedToken(candidatePath);
-  if (!cleaned || cleaned.includes("\0") || !cleaned.toLowerCase().endsWith(".md")) {
+  if (!cleaned || cleaned.includes("\0") || !isSupportedPlanFilename(cleaned, includeTestPlans)) {
     return null;
   }
   const resolved = path.isAbsolute(cleaned)
@@ -67,7 +84,9 @@ async function resolveExistingPlanFile(
 export async function detectPlanFiles(
   cwd: string,
   sourceText: string,
+  options?: DetectPlanFilesOptions,
 ): Promise<HandoffPlanFileCandidate[]> {
+  const includeTestPlans = options?.includeTestPlans === true;
   let rootReal: string;
   try {
     rootReal = await realpath(cwd);
@@ -78,7 +97,10 @@ export async function detectPlanFiles(
   const results: HandoffPlanFileCandidate[] = [];
   const seen = new Set<string>();
 
-  const matches = Array.from(sourceText.matchAll(MENTIONED_PATH_PATTERN)).map(
+  const pattern = includeTestPlans
+    ? MENTIONED_PLAN_OR_TESTPLAN_PATTERN
+    : MENTIONED_MD_PATH_PATTERN;
+  const matches = Array.from(sourceText.matchAll(pattern)).map(
     (match) => match[0],
   );
   for (let index = matches.length - 1; index >= 0; index--) {
@@ -87,6 +109,7 @@ export async function detectPlanFiles(
       rootReal,
       matches[index]!,
       "mentioned",
+      includeTestPlans,
     );
     if (!candidate || seen.has(candidate.absolutePath)) continue;
     seen.add(candidate.absolutePath);

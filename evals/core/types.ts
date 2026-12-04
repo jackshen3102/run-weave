@@ -7,6 +7,10 @@ export const EVAL_SUITES = [
   "task-supervision",
   "experience-memory",
   "runtime-status-triage",
+  "skill-routing",
+  "code-review-loop",
+  "handoff-continuity",
+  "subtask-orchestration",
 ] as const;
 
 export type EvalSuiteName = (typeof EVAL_SUITES)[number];

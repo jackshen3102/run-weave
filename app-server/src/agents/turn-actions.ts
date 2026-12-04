@@ -10,6 +10,7 @@ const MAX_ERRORS = 4;
 const MAX_COMMAND_CHARS = 240;
 const MAX_ERROR_CHARS = 240;
 const MAX_FAILED_EXCERPT_BYTES = 512;
+const MAX_SUCCESS_EXCERPT_BYTES = 384;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true, fatal: false });
@@ -124,6 +125,9 @@ export class TurnActionsCollector {
     if (failedOutput && exitCode !== 0) {
       const excerpt = tailUtf8(failedOutput, MAX_FAILED_EXCERPT_BYTES);
       if (excerpt) entry.failedExcerpt = excerpt;
+    } else if (failedOutput && exitCode === 0) {
+      const excerpt = tailUtf8(failedOutput, MAX_SUCCESS_EXCERPT_BYTES);
+      if (excerpt) entry.outputExcerpt = excerpt;
     }
     this.commands.push(entry);
     return this.commands.length - 1;
@@ -142,6 +146,9 @@ export class TurnActionsCollector {
     if (failed && output) {
       const excerpt = tailUtf8(output, MAX_FAILED_EXCERPT_BYTES);
       if (excerpt) entry.failedExcerpt = excerpt;
+    } else if (!failed && exitCode === 0 && output) {
+      const excerpt = tailUtf8(output, MAX_SUCCESS_EXCERPT_BYTES);
+      if (excerpt) entry.outputExcerpt = excerpt;
     }
   }
 

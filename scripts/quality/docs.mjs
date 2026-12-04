@@ -52,7 +52,9 @@ function isDocumentationFile(filePath) {
     filePath.startsWith("packages/app-ios/docs/") ||
     filePath === "packages/app-ios/README.md" ||
     filePath.startsWith(".agents/rules/") ||
-    filePath.endsWith("/AGENTS.md")
+    filePath.endsWith("/AGENTS.md") ||
+    filePath === "plugins/toolkit/README.md" ||
+    filePath.startsWith("plugins/toolkit/skills/")
   );
 }
 

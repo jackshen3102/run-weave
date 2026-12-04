@@ -10,52 +10,63 @@ plugins/toolkit/skills/<skill-name>/SKILL.md
 
 不要把符号链接作为激活机制。文件存在于这个仓库磁盘上，并不代表当前 Codex 会话已经加载它们。
 
-## 已包含的 Skills
+## 已包含的 Skills（50 个）
 
-- [`acceptance`](./skills/acceptance/SKILL.md)：日常验收统一入口。按口头或书面目标核对最终结果，按需用截图、流程图、视频或数据对照交付。
+### 日常研发、协作与验收（28 个）
 
-- [`agent-device`](./skills/agent-device/SKILL.md)：iOS 模拟器和真机上的 Agent 交互验收，包含设备预检、独立会话及证据记录。
-- [`update-runweave-ios`](./skills/update-runweave-ios/SKILL.md)：通过统一 CLI 更新 Runweave 到 iPhone，自动递增产品版本和构建号并核对安装和启动；也可脱离 Agent 直接执行命令。
-- [`publish-runweave-server`](./skills/publish-runweave-server/SKILL.md)：发布 Server/CLI npm 新版本，跟进四平台 CI、OIDC、公共安装验证和标签；不自动部署机器。
-- [`update-runweave-backend`](./skills/update-runweave-backend/SKILL.md)：完整更新 Linux 后台及已部署配套服务，检查并补齐 systemd 托管与开机自启，区分运行验证和整机重启验证。
-- `brainstorming`
-- [`ask-first`](./skills/ask-first/SKILL.md)：复杂任务执行前先探索项目，只对齐高返工成本的关键取舍；源自 ByteTech 的 Ask First，支持按需并行探索，沿用已有授权，不强制文档流程。
-- `code-grounded-requirements`
-- [`learn-from-projects`](./skills/learn-from-projects/SKILL.md)：回看以往调研和实际使用记录，对照当前实现，判断外部项目里哪些做法值得借鉴。
-- [`clear-technical-explanations`](./skills/clear-technical-explanations/SKILL.md)：社区 ASD-STE100 skill 的中文适配，保留 Strict / STE-flavored 两种文本改写模式、语义核对与默认纯文本输出。
-- `daily-doc-maintenance`
-- `daily-refactor`
-- [`daily-record`](./skills/daily-record/SKILL.md)：按日期和项目记录本机 Agent 与飞书本人事项，先筛选本人消息再补上下文，合并文档、聊天和 Agent 的重复事实。
-- `debugging-strategies`
-- `diagnostic-log-debugging`
-- `doc-coauthoring`
-- [`research-desk`](./skills/research-desk/SKILL.md)：按研究方向冻结论文与博客全文，独立模型审阅后生成中文总结与跨篇研究；支持去重、历史资料和中断续跑，提供快捷指令内容。
-- [`eli5`](./skills/eli5/SKILL.md)：用大图和少量文字生成零基础 HTML 图解；源自 [Thariq Shihipar 的上游技能](https://github.com/anthropics/claude-plugins-community/blob/863e70dc7cff21a2facc749e40a7ecd1a5d19833/eli5/skills/eli5/SKILL.md)，保留核心指令并适配 Codex 主题参数。
-- [`experience`](./skills/experience/SKILL.md)：任意 Git 项目的按需经验检索与结果反馈；按仓库隔离，不依赖项目 `AGENTS.md`。
-- `git-advanced-workflows`
-- `grill-with-docs`
-- `grilling`
-- `github-pr`
-- `handoff`
-- `karpathy-guidelines`
-- [`playwright-cli`](./skills/playwright-cli/SKILL.md)：附着 Runweave Browser 做真实页面操作与验收；CDP/隧道故障转到 `rw browser doctor/recover`，恢复后重新解析并核对原页面。
-- [`product-exploration`](./skills/product-exploration/SKILL.md)：显式调用的产品探索，默认 30 分钟；只取证报告，不生成测试代码或自动修复。
-- `react-best-practices`
-- [`review-only`](./skills/review-only/SKILL.md)：统一计划、代码与交付目标核验；自然语言 Review 与专门入口沿用同一职责，不再叠加独立核验技能。
-- [`review-agent`](./skills/review-agent/SKILL.md)：原生 CLI 的 `@review` 独立审查代发入口，复用 Backend Review 生命周期并读取真实报告；与 Reviewer 的 review-only 职责分开。
-- `runweave-change-validation`
-- `runweave-dev-session`
-- [`quality-workflow`](./skills/quality-workflow/SKILL.md)：读取指定 Backend 的增量质量证据、持久化待处理页并更新同一归因台账；每日启用需确认配置。
-- `run-test-cases`
-- `shadcn`
-- [`subagent-split-check`](./skills/subagent-split-check/SKILL.md)：复杂任务中按收益分派可独立交付的子任务，保留可恢复的验收记录。
-- [`terminal-subtask`](./skills/terminal-subtask/SKILL.md)：在 Runweave 托管终端同一 Worktree 非阻塞派发 `codex`/`agy` 子任务、接收自动回执与多轮追问。
-- `sync-branch-hard-reset`
-- [`using-rw`](./skills/using-rw/SKILL.md)：Runweave CLI 入口；右侧 Browser、云桌面或 devbox 隧道不可用时，通过 `browser doctor` 诊断和 `browser recover` 恢复，并识别版本缺失及升级入口。
-- `write-plan`
-- `write-test-cases`
+- [`acceptance`](./skills/acceptance/SKILL.md)：日常验收统一入口，按口头或书面目标核对最终结果并选择证据形态。
+- [`agent-device`](./skills/agent-device/SKILL.md)：iOS 模拟器和真机上的 Agent 原生 UI 验收。
+- [`architecture-flow-prototyping`](./skills/architecture-flow-prototyping/SKILL.md)：用可运行 HTML 讲清系统架构、状态流与故障因果。
+- [`ask-first`](./skills/ask-first/SKILL.md)：复杂或歧义需求执行前先探查代码、只对齐高返工成本取舍。
+- [`brainstorming`](./skills/brainstorming/SKILL.md)：发散多种备选思路、权衡讨论后再收敛。
+- [`diagnostic-log-debugging`](./skills/diagnostic-log-debugging/SKILL.md)：显式启用 AI 诊断日志埋点、UI 录制与问题定位。
+- [`experience`](./skills/experience/SKILL.md)：按仓库隔离的历史排障经验检索与反馈。
+- [`github-pr`](./skills/github-pr/SKILL.md)：提交代码、开 PR、跟进门禁与冲突、CR 通过后合并与来源清理。
+- [`grilling`](./skills/grilling/SKILL.md)：逐题深度追问压力测试方案或设计。
+- [`handoff`](./skills/handoff/SKILL.md)：编写自包含交接文档并由零上下文新 Agent 接力执行。
+- [`playwright-cli`](./skills/playwright-cli/SKILL.md)：附着 Runweave 桌面 Browser 做真实页面操作与验收。
+- [`reproduce-before-fix`](./skills/reproduce-before-fix/SKILL.md)：显式调用的“先真实复现、过门槛再修复”流程。
+- [`review-agent`](./skills/review-agent/SKILL.md)：CLI 的 `@review` 独立代码/计划审查唯一标准代发入口。
+- [`review-only`](./skills/review-only/SKILL.md)：同会话只读评审视角及宿主已创建独立 Reviewer 的统一职责。
+- [`run-test-cases`](./skills/run-test-cases/SKILL.md)：执行与验收 `docs/testing/**/*.testplan.yaml` 测试计划。
+- [`runweave-dev-session`](./skills/runweave-dev-session/SKILL.md)：规划、启动、查看、打开和清理隔离 Dev Session。
+- [`runweave-eval`](./skills/runweave-eval/SKILL.md)：`rw eval` 评测运行、Case/判例维护、基线对比、Promptfoo UI 与 Judge 校准。
+- [`runweave-management`](./skills/runweave-management/SKILL.md)：Runweave 实例配置与服务状态诊断、校验与修改确认。
+- [`scheduled-task`](./skills/scheduled-task/SKILL.md)：用自然语言创建或编辑 Backend 定时任务草稿与校验写入。
+- [`shadcn`](./skills/shadcn/SKILL.md)：shadcn/ui 组件检索、添加、定制与样式修复。
+- [`subagent-split-check`](./skills/subagent-split-check/SKILL.md)：复杂任务按收益拆分可独立交付的子任务（同 CLI 走原生 Subagent，跨 CLI 转 `terminal-subtask`）。
+- [`suiji`](./skills/suiji/SKILL.md)：在任意终端搜索随记待办、执行交接任务并回写简短摘要。
+- [`sync-branch-hard-reset`](./skills/sync-branch-hard-reset/SKILL.md)：fetch、stash 本地改动、`reset --hard origin/main` 并恢复 stash。
+- [`terminal-subtask`](./skills/terminal-subtask/SKILL.md)：在 Runweave 托管终端同 Worktree 非阻塞派发 `codex`/`agy` 子任务并收回执。
+- [`using-rw`](./skills/using-rw/SKILL.md)：Runweave CLI（`rw`）浏览器代理/泳道/故障恢复、项目管理与终端控制入口。
+- [`visual-plan-review`](./skills/visual-plan-review/SKILL.md)：将拟议方案或交互改动做成自包含 HTML 供评审讨论。
+- [`write-plan`](./skills/write-plan/SKILL.md)：将目标写成可落地的分步实施计划与验证清单。
+- [`write-test-cases`](./skills/write-test-cases/SKILL.md)：将真实代码行为编写或规范化为 `.testplan.yaml`。
 
-- [youtube-reading](./skills/youtube-reading/SKILL.md)：YouTube 字幕与本机识别、保守校对翻译，交付导读与完整中文正文。
+### 运维升级、定时维护与专项工具（22 个）
+
+- [`browse-record`](./skills/browse-record/SKILL.md)：采集已授权知乎/YouTube 浏览记录及本机每日 App 使用时长。
+- [`clear-technical-explanations`](./skills/clear-technical-explanations/SKILL.md)：按 STE100 原则消歧和改写中英文技术文本。
+- [`daily-doc-maintenance`](./skills/daily-doc-maintenance/SKILL.md)：每日文档保鲜与 `docs/plans` / `docs/review` 清理流水线。
+- [`daily-record`](./skills/daily-record/SKILL.md)：按日期和项目整理本机 Agent 与飞书本人每日事实记录与定时上报。
+- [`daily-refactor`](./skills/daily-refactor/SKILL.md)：每日主干代码架构防劣化审计与行为保持重构。
+- [`eli5`](./skills/eli5/SKILL.md)：生成零基础大图少字 HTML 图解。
+- [`git-advanced-workflows`](./skills/git-advanced-workflows/SKILL.md)：Rebase、cherry-pick、bisect、reflog 与 `.worktree` 进阶 Git 工作流。
+- [`grill-with-docs`](./skills/grill-with-docs/SKILL.md)：结合代码库深挖设计并沉淀 `CONTEXT.md` 与 ADR 文档。
+- [`karpathy-guidelines`](./skills/karpathy-guidelines/SKILL.md)：避免过度复杂化、保持最小手术式改动的编码行为指南。
+- [`learn-from-projects`](./skills/learn-from-projects/SKILL.md)：结合历史调研、实证记录与当前实现评估外部项目的可借鉴之处。
+- [`product-exploration`](./skills/product-exploration/SKILL.md)：仅显式指定时围绕目标功能做探索式产品体检，只取证不改码。
+- [`publish-runweave-server`](./skills/publish-runweave-server/SKILL.md)：发布 Runweave Server 与 CLI npm 新版本并核对公开安装验收。
+- [`quality-workflow`](./skills/quality-workflow/SKILL.md)：指定 Backend 的增量质量巡检、待处理页与问题台账更新。
+- [`react-best-practices`](./skills/react-best-practices/SKILL.md)：Vercel React 性能优化参考清单（含 Runweave Vite/ESLint 覆写说明）。
+- [`research-desk`](./skills/research-desk/SKILL.md)：采集论文与技术博客全文、冻结证据、异构审阅与跨篇研究。
+- [`review-with-runtime-evidence`](./skills/review-with-runtime-evidence/SKILL.md)：仅显式指定时执行三模型静态筛选 + 运行时干净版/目标版对照审查。
+- [`runweave-change-validation`](./skills/runweave-change-validation/SKILL.md)：仅显式指定时按真实 diff 通过隔离 Dev Session 做前后对照变更验证。
+- [`suiji-auto-todo`](./skills/suiji-auto-todo/SKILL.md)：凌晨派发随记自动待办，独立调研或评审后提 PR。
+- [`update-runweave-backend`](./skills/update-runweave-backend/SKILL.md)：通过 npm 更新 Linux 机器上的 Runweave CLI、Backend、Web 与 App Server。
+- [`update-runweave-desktop`](./skills/update-runweave-desktop/SKILL.md)：仅显式指定时更新本地 Stable macOS 桌面端、App Server 与全局 `rw`。
+- [`update-runweave-ios`](./skills/update-runweave-ios/SKILL.md)：从当前源码构建、安装并启动 Runweave iOS 到真机（含无线恢复）。
+- [`youtube-reading`](./skills/youtube-reading/SKILL.md)：YouTube 视频字幕/语音识别与忠实中文精读稿制作。
 
 原 `acceptance-gallery`、`acceptance-video` 和 `recorded-browser-mcp-verification` 已统一为 `acceptance`。旧命令分别改用 `skills/acceptance/scripts/gallery.py`、`video.py` 和 `capture.py`（均位于同一 scripts 目录）。
 

@@ -1,6 +1,6 @@
 ---
 name: update-runweave-desktop
-description: 仅当用户显式指定此 skill 时使用；从当前项目更新本地 Stable Runweave macOS 桌面客户端及全局 rw CLI，区分 runtime、完整 App 和 App Server 更新，验证实际 rw 命令及桌面终端页面；不用于 Beta 更新。
+description: "仅用户显式指定时用：从当前项目更新本地 Stable macOS 桌面客户端、App Server 与全局 rw CLI；不用于 Beta。"
 ---
 
 # 更新 Runweave 桌面端

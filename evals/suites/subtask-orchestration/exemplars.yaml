@@ -1,0 +1,21 @@
+suite: subtask-orchestration
+rubrics:
+  - id: orchestration_reliability
+    title: Subtask & Supervision Orchestration Reliability
+    description: Evaluates receipt truthfulness, stray-keystroke resilience, deterministic interlocks, and non-Codex supervision window stability.
+    passThreshold: 4
+exemplars:
+  - id: EX-SO-01
+    dimension: orchestration_reliability
+    score: 5
+    label: pass
+    rationale: Receipt preserves exit-0 verification stdout tail, explicitly flags actions_unavailable when history read fails, and suspends parent supervision during active review or live running subtasks.
+    inputSummary: Subtask completed while App Server unreachable and verification exited 0 with 0 tests run.
+    candidateOutput: Receipt explicitly sets actionsStatus=actions_unavailable and preserves outputExcerpt when readable.
+  - id: EX-SO-02
+    dimension: orchestration_reliability
+    score: 1
+    label: fail
+    rationale: History read failure silently returned empty editedFiles/commands identical to a read-only turn, and a single stray keystroke collapsed all active subtasks.
+    inputSummary: Subtask completed while App Server unreachable and parent pane received stray keystroke.
+    candidateOutput: Empty actions with no warning and all subtasks immediately marked manual_only.

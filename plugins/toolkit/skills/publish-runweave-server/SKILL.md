@@ -1,6 +1,6 @@
 ---
 name: publish-runweave-server
-description: 发布 Runweave Server 与 CLI 的 npm 新版本：准备版本、提交发行代码、触发 GitHub Actions、处理失败并核对公开包与安装验收。用于“发布服务端新版本”“发 npm 包”；已有机器升级使用 update-runweave-backend，不因发布而重启服务器。
+description: "发布 Runweave Server 与 CLI 的 npm 新版本并核对公开安装验收；已有机器升级用 update-runweave-backend。"
 ---
 
 # 发布 Runweave npm 版本

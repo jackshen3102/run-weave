@@ -1,3 +1,7 @@
 pnpm docs:check
+pnpm skills:check
+pnpm context:budget
+pnpm quality:no-unit-tests
+pnpm testplan:validate:all
 pnpm architecture:check
 pnpm typecheck

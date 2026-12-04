@@ -1,6 +1,6 @@
 ---
 name: product-exploration
-description: "仅在用户明确调用本技能或要求围绕指定功能、用户目标做探索式产品体检时使用。通过真实操作发现缺陷和体验问题，提供复现证据与建议；不用于日常改代码后的自动验收、固定用例执行或测试代码生成。"
+description: "仅显式调用或要求围绕功能做探索式产品体检时用：真实操作发现体验缺陷与复现证据，不改码、不用于日常验收。"
 ---
 
 # 产品探索
@@ -16,8 +16,8 @@ description: "仅在用户明确调用本技能或要求围绕指定功能、用
 
 ## 环境与权限
 
-- 浏览器探索使用同插件的 [playwright-cli](../playwright-cli/SKILL.md)，先读取其完整指令并遵循页面、Profile、附着和 detach 规则。工具不可用时报告阻塞，不拿静态阅读代替真实操作。
-- 可复用已确认身份的真实环境。需要操作 Runweave Dev Session 时，先读取并使用 [runweave-dev-session](../runweave-dev-session/SKILL.md)；不得按旧端口、窗口外观或 ambient endpoint 猜目标，不默认升级为完整打包。
+- 浏览器探索使用同插件的 [playwright-cli](../../../toolkit/skills/playwright-cli/SKILL.md)，先读取其完整指令并遵循页面、Profile、附着和 detach 规则。工具不可用时报告阻塞，不拿静态阅读代替真实操作。
+- 可复用已确认身份的真实环境。需要操作 Runweave Dev Session 时，先读取并使用 [runweave-dev-session](../../../toolkit/skills/runweave-dev-session/SKILL.md)；不得按旧端口、窗口外观或 ambient endpoint 猜目标，不默认升级为完整打包。
 - 只做必要的环境准备，不趁机修基础设施、安装整套 Test Agents 或扩充工具权限。没有新的诊断线索时，不反复重试同一个准备失败。
 - 真实数据默认只读。写操作只作用于可证明属于本轮的临时数据；更改真实数据或账号配置、发布提交内容、发送消息等外部动作，须单独说明对象和影响并取得授权。
 - 写操作归属或副作用不确定时，先停下该路径请求确认，或继续独立的只读路径。不得为了复现重复制造有风险的副作用。

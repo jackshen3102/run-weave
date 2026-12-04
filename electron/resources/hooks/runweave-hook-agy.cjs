@@ -283,9 +283,23 @@ function writeAgySessionMeta(payload) {
   }
 }
 
-function writeAgyHookStdout(normalizedEvent, experienceInjection) {
+function writeAgyHookStdout(
+  normalizedEvent,
+  experienceInjection,
+  preToolDecision,
+  writeFn = (chunk) => process.stdout.write(chunk),
+) {
   if (normalizedEvent === "pretooluse" || normalizedEvent === "pre_tool_use") {
-    process.stdout.write('{"decision":"allow"}\n');
+    if (preToolDecision?.decision === "deny") {
+      writeFn(
+        `${JSON.stringify({
+          decision: "deny",
+          reason: preToolDecision.reason,
+        })}\n`,
+      );
+      return;
+    }
+    writeFn('{"decision":"allow"}\n');
     return;
   }
   // Agy PostToolUse strictly requires {} on stdout; staged failures are delivered on PreInvocation.
@@ -300,7 +314,7 @@ function writeAgyHookStdout(normalizedEvent, experienceInjection) {
     ) &&
     Buffer.byteLength(experienceInjection.formattedBlock, "utf8") <= 4096
   ) {
-    process.stdout.write(
+    writeFn(
       `${JSON.stringify({
         injectSteps: [
           {
@@ -313,7 +327,7 @@ function writeAgyHookStdout(normalizedEvent, experienceInjection) {
     );
     return;
   }
-  process.stdout.write("{}\n");
+  writeFn("{}\n");
 }
 
 function stripAgyPromptTags(text) {

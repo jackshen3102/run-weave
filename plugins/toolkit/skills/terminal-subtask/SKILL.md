@@ -1,6 +1,6 @@
 ---
 name: terminal-subtask
-description: 在 Runweave 托管终端同 Worktree 非阻塞派发 codex/agy 子任务、接收自动回执、三角色协同与清理。
+description: "在 Runweave 托管终端同 Worktree 非阻塞派发 codex/agy 子任务、收回执、三角色协同与清理。"
 ---
 
 # 同工作区终端子任务派发（`rw terminal task --deliver-to-source`）

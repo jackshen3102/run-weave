@@ -9,19 +9,36 @@ import {
   beginSupervisorDelivery,
   captureTerminalPaneInput,
   captureTerminalPaneReset,
+  captureTerminalPaneSubmittedInput,
   clearTerminalDraft,
   hasPendingTerminalInput,
+  INPUT_ADMISSION_RUNTIME_ID,
+  snapshotTerminalPaneSequences,
   TerminalInputBusyError,
+  type TerminalPaneSequenceSnapshot,
 } from "../runtime/input-admission";
 import type { TmuxPaneTarget } from "../tmux/service";
 
 export { TerminalInputBusyError };
 
+export interface SourceReplyBaseline extends TerminalPaneSequenceSnapshot {
+  operationId?: string | null;
+  /** Optional last ordinary user message ID observed when binding/preparing (for cross-process restart checks). */
+  lastUserMessageId?: string | null;
+  /** Optional count of ordinary user messages observed when binding/preparing (for cross-process restart checks). */
+  userMessageCount?: number | null;
+}
+
 export interface SourceBinding {
   terminalId: string;
   projectId: string;
   rootPath: string;
-  replyTarget?: { panelId: string | null; threadId: string; provider?: string };
+  replyTarget?: {
+    panelId: string | null;
+    threadId: string;
+    provider?: string;
+    baseline?: SourceReplyBaseline;
+  };
 }
 
 export interface SourceReplyLocator {
@@ -35,7 +52,26 @@ export interface BindSourceReplyOptions {
   draftCheckMode?: SourceReplyDraftCheckMode;
 }
 
-export type SourceReplyStatus = "ready" | "busy" | "human" | "changed";
+export type SourceReplyStatus = "ready" | "busy" | "draft_active" | "human" | "changed";
+
+export interface PersistedSourceReplyTarget {
+  panelId: string | null;
+  threadId: string;
+  provider?: string | null;
+  baseline?: SourceReplyBaseline;
+}
+
+export function sameSourceReplyTargetIdentity(
+  a: Pick<PersistedSourceReplyTarget, "panelId" | "threadId" | "provider"> | null | undefined,
+  b: Pick<PersistedSourceReplyTarget, "panelId" | "threadId" | "provider"> | null | undefined,
+): boolean {
+  if (!a || !b) return a === b;
+  return (
+    (a.panelId ?? null) === (b.panelId ?? null) &&
+    a.threadId === b.threadId &&
+    (a.provider ?? null) === (b.provider ?? null)
+  );
+}
 
 export type SourceReplyBindErrorCode =
   | "source_panel_unavailable"
@@ -54,7 +90,12 @@ export class SourceReplyBindError extends Error {
 }
 
 export interface BoundSourceReply {
-  target: { panelId: string | null; threadId: string; provider: string };
+  target: {
+    panelId: string | null;
+    threadId: string;
+    provider: string;
+    baseline: SourceReplyBaseline;
+  };
   pane: TmuxPaneTarget | undefined;
   status: () => SourceReplyStatus;
   acquire: () => () => Promise<void>;
@@ -148,8 +189,13 @@ export function bindSourceReply(
     draftCheckMode === "post_bind_when_running" &&
     (owner.terminalState?.state === "agent_running" ||
       Boolean(context?.managed && context.context?.displayedRunning));
+  const baseline: SourceReplyBaseline = {
+    ...snapshotTerminalPaneSequences(session, paneId),
+    operationId: operationId ?? null,
+  };
   const paneReset = captureTerminalPaneReset(session, paneId);
   const inputChanged = captureTerminalPaneInput(session, paneId);
+  const submittedInputChanged = captureTerminalPaneSubmittedInput(session, paneId);
   const status = (): SourceReplyStatus => {
     if (
       manager.getSession(session.id) !== session ||
@@ -189,12 +235,12 @@ export function bindSourceReply(
         return "changed";
       }
     }
-    if (
-      hasHumanControl() ||
-      inputChanged() ||
-      (!ignoreInitialPendingDraft && hasPendingTerminalInput(session, paneId))
-    ) {
+    if (hasHumanControl() || submittedInputChanged()) {
       return "human";
+    }
+    const pendingDraft = hasPendingTerminalInput(session, paneId);
+    if (pendingDraft && (!ignoreInitialPendingDraft || inputChanged())) {
+      return "draft_active";
     }
     if (observed?.managed) {
       if (
@@ -219,7 +265,94 @@ export function bindSourceReply(
         }
       }
     : undefined;
-  return { target: { panelId, threadId: target.threadId, provider: target.provider }, pane, status, acquire, onDelivered };
+  return {
+    target: { panelId, threadId: target.threadId, provider: target.provider, baseline },
+    pane,
+    status,
+    acquire,
+    onDelivered,
+  };
+}
+
+/**
+ * Rebind a persisted source reply target after Backend restart (or cache miss)
+ * only when the exact terminal, panel, threadId, and provider still match.
+ */
+export function rebindPersistedSourceReply(
+  manager: TerminalSessionManager,
+  options: TerminalSessionCreationOptions,
+  source: SourceBinding,
+  persistedTarget: PersistedSourceReplyTarget | null | undefined,
+  hasHumanControl: () => boolean = () => false,
+  bindOptions?: BindSourceReplyOptions,
+): BoundSourceReply | undefined {
+  if (!persistedTarget?.threadId) return undefined;
+  const locator: SourceReplyLocator =
+    persistedTarget.panelId && persistedTarget.panelId !== "default"
+      ? { panelId: persistedTarget.panelId }
+      : {};
+  let rebound: BoundSourceReply;
+  try {
+    rebound = bindSourceReply(
+      manager,
+      options,
+      source,
+      locator,
+      hasHumanControl,
+      bindOptions,
+    );
+  } catch {
+    return undefined;
+  }
+  if (
+    rebound.target.threadId !== persistedTarget.threadId ||
+    rebound.target.panelId !== (persistedTarget.panelId ?? null) ||
+    (persistedTarget.provider && rebound.target.provider !== persistedTarget.provider)
+  ) {
+    return undefined;
+  }
+  const baseline = persistedTarget.baseline;
+  if (!baseline) {
+    return rebound;
+  }
+  const liveSession = manager.getSession(source.terminalId);
+  if (!liveSession) return undefined;
+  const paneId = rebound.pane?.paneId ?? null;
+  const panelKey = rebound.target.panelId ?? "default";
+  const sameRuntime = baseline.runtimeId === INPUT_ADMISSION_RUNTIME_ID;
+  const status = (): SourceReplyStatus => {
+    const base = rebound.status();
+    if (base === "changed") return "changed";
+    if (baseline.operationId !== undefined) {
+      const currentOpId =
+        manager.getPanelAgentOperationGeneration(liveSession.id, panelKey)?.operationId ?? null;
+      if (currentOpId !== baseline.operationId) {
+        return "changed";
+      }
+    }
+    if (sameRuntime) {
+      const currentSeq = snapshotTerminalPaneSequences(liveSession, paneId);
+      if (
+        currentSeq.resetPaneSeq !== baseline.resetPaneSeq ||
+        currentSeq.resetUnknownSeq !== baseline.resetUnknownSeq
+      ) {
+        return "changed";
+      }
+      if (
+        base === "human" ||
+        currentSeq.submittedPaneSeq !== baseline.submittedPaneSeq ||
+        currentSeq.submittedUnknownSeq !== baseline.submittedUnknownSeq
+      ) {
+        return "human";
+      }
+    }
+    return base;
+  };
+  return {
+    ...rebound,
+    target: { ...rebound.target, baseline },
+    status,
+  };
 }
 
 export async function writeToSourceConversation(input: {

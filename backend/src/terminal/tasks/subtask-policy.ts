@@ -481,7 +481,7 @@ export function prepareRoundSourceDelivery(input: {
     return {
       boundReply,
       sourceDelivery:
-        replyState === "ready" || replyState === "busy"
+        replyState === "ready" || replyState === "busy" || replyState === "draft_active"
           ? { state: "not_ready" }
           : {
               state: "manual_only",

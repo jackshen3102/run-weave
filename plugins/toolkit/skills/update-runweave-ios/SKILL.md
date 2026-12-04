@@ -1,6 +1,6 @@
 ---
 name: update-runweave-ios
-description: 从当前源码通过统一 CLI 构建、安装并启动 Runweave iOS 到指定或已保存的手机，支持 Wi-Fi 更新及通过 CUA 检查和恢复无线连接。用户要求更新或安装 Runweave 到 iPhone 时使用；页面交互验收使用 agent-device。
+description: "从当前源码通过统一 CLI 构建、安装并启动 Runweave iOS 到真机（含 Wi-Fi 无线恢复）；UI 验收用 agent-device。"
 ---
 
 # 更新 Runweave iOS
