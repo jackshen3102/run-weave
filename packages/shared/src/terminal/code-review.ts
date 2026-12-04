@@ -1,11 +1,16 @@
+import type { HandoffPlanFileCandidate } from "./context-handoff.js";
 import type { TerminalPreviewChangeFile, TerminalPreviewChangeKind, TerminalPreviewContentSide } from "./preview.js";
 
 /** Maximum rounds with a saved report allowed per open case for automatic CLI re-review loops. */
 export const CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS = 3;
 /** Maximum total attempts (including timed-out/failed runs without a report) allowed per open case for automatic CLI loops. */
 export const CODE_REVIEW_AUTO_MAX_TOTAL_ATTEMPTS = 5;
+/** Maximum Markdown plan files allowed in a single independent plan review run. */
+export const PLAN_REVIEW_MAX_FILES = 5;
 
-export type CodeReviewScope = "code" | "code_and_goals";
+export type CodeReviewKind = "code" | "plan";
+export type CodeReviewScope = "code" | "code_and_goals" | "plan" | "plan_and_goals";
+export type CodeReviewSnapshotChangeKind = TerminalPreviewChangeKind | "plan";
 
 export type CodeReviewPhase = "preparing" | "starting" | "reviewing" | "completed" | "blocked" | "failed" | "cancelled";
 export type CodeReviewDeliveryState = "not_ready" | "skipped" | "pending" | "writing" | "written" | "target_changed" | "unavailable" | "unknown";
@@ -36,6 +41,8 @@ export type CodeReviewErrorCode =
   | "final_unavailable"
   | "review_goal_failed"
   | "review_incomplete"
+  | "review_stale"
+  | "invalid_plan_files"
   | (string & {});
 export interface CodeReviewExpectedTarget {
   projectId: string;
@@ -44,11 +51,22 @@ export interface CodeReviewExpectedTarget {
 }
 export interface CreateCodeReviewRequest {
   requestId: string;
+  /** Defaults to "code" when omitted. */
+  kind?: CodeReviewKind;
+  /** Workspace-relative Markdown plan file paths when kind === "plan". */
+  planFilePaths?: string[];
+  /** Optional originating panel ID from Web UI for binding delivery target safety. */
+  panelId?: string | null;
   /** CLI completion delivery. An omitted locator requires an unambiguous source. */
   replyTo?: { panelId?: string; tmuxPaneId?: string };
   profileId?: string;
   provider?: "codex" | "agy";
   heterogeneous?: boolean;
+}
+export interface PlanReviewCandidatesResponse {
+  projectId: string;
+  rootPath: string;
+  candidates: HandoffPlanFileCandidate[];
 }
 export interface CodeReviewSnapshotSide extends TerminalPreviewContentSide {
   /** Null means unavailable, never an invented empty file. */
@@ -56,13 +74,15 @@ export interface CodeReviewSnapshotSide extends TerminalPreviewContentSide {
   stamp: string;
 }
 export interface CodeReviewSnapshotEntry extends TerminalPreviewChangeFile {
-  changeKind: TerminalPreviewChangeKind;
+  changeKind: CodeReviewSnapshotChangeKind;
   old: CodeReviewSnapshotSide;
   new: CodeReviewSnapshotSide;
   omission: string | null;
 }
 export interface CodeReviewSnapshot {
   schemaVersion: 1;
+  /** Absent in historical snapshots (defaults to "code"). */
+  kind?: CodeReviewKind;
   snapshotId: string;
   head: string | null;
   rootPath: string;
@@ -75,7 +95,7 @@ export interface CodeReviewFinding {
   severity: "P0" | "P1" | "P2" | "P3";
   title: string;
   path: string;
-  changeKind: TerminalPreviewChangeKind;
+  changeKind: CodeReviewSnapshotChangeKind;
   side: "old" | "new";
   lineStart: number;
   lineEnd: number;
@@ -109,13 +129,17 @@ export interface CodeReviewReport {
   summary: string;
   findings: CodeReviewFinding[];
   checks: CodeReviewCheck[];
-  reviewedChanges: Array<{ path: string; changeKind: TerminalPreviewChangeKind }>;
+  reviewedChanges: Array<{ path: string; changeKind: CodeReviewSnapshotChangeKind }>;
   limitations: string[];
   coverageComplete: boolean;
   cleanup: string;
   artifacts: CodeReviewArtifact[];
 }
 export interface CodeReviewRun {
+  /** Absent in historical runs (defaults to "code"). */
+  kind?: CodeReviewKind;
+  /** Canonical workspace-relative Markdown paths frozen for plan review runs. */
+  planFilePaths?: string[];
   scope?: CodeReviewScope;
   resultDelivery?: "source_conversation";
   reviewId: string;

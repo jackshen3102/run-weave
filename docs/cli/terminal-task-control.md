@@ -227,21 +227,29 @@ Codex Reviewer 在 Windows 要求能解析到 Codex 的 `.exe`，启动前先完
 
 [共享合同](../../packages/shared/src/terminal/code-review.ts)与
 [Backend owner](../../backend/src/terminal/code-review/service.ts)定义当前协议。
-`POST /api/terminal/session/:id/code-reviews` 按 requestId 去重，同来源正在执行的一轮不会重复派发；
-GET 同一路径返回最近 20 条记录和 before 游标；
+`POST /api/terminal/session/:id/code-reviews` 按 requestId 去重，同来源同一审查泳道（代码 Review 与计划 Review 严格隔离，计划 Review 再按规范化后的计划文件集合隔离）正在执行的一轮不会重复派发；
+`GET /api/terminal/session/:id/code-reviews` 返回最近 20 条记录和 before 游标，支持可选 `?kind=code|plan` 过滤；
+`GET /api/terminal/session/:id/code-reviews/plan-candidates` 返回当前终端会话提及及最近修改的候选 Markdown 计划文件，供桌面/Web 独立计划 Review 入口复用；
 `GET /api/terminal/code-reviews/:reviewId` 返回状态、快照摘要和独立报告。
-每轮有独立 reviewId、快照和报告，同一事项共用 caseId。零 Bug 且覆盖完整时 caseStatus 为 passed。
-有 Bug 时事项保持 open，回传只列已复现问题的级别、位置、标题、影响及完整报告路径。
-来源实现 Agent 按原任务已有授权核对、修复并验证，用户最新的只读、等待确认、停止或人工接管限制优先。
-零 Bug 但有必需验证缺口时，阶段为 blocked，完整报告保留未执行项和缺失证据。
-菜单入口与发送旧请求的客户端回传已复现 Bug，其他结果从 Review 记录读取。
-此时再次点击 Review 会复用该事项的独立 Reviewer，在新快照上执行新一轮全范围审查，保留旧报告。
-仅复用原会话仍可用、空闲、保有自动控制权且未切换 `provider / profileId` 的 Reviewer；复审显式切换预设、重启后或人工接管时为同一事项新建对应 Reviewer 并保留旧报告，不夺回人工控制权。
-`POST /api/terminal/code-reviews/:reviewId/close` 由用户主动结束当前事项，caseStatus 为 closed；
-不修改问题结论，不代表 Bug 已修复。结束后再次发起 Review 必须新建事项和 Reviewer。
-正在执行或等待回传的一轮不能开始复审或关闭事项；跨端共享 Backend 状态，报告仍可从菜单读取。
-产物通过该路径下 `artifacts/:artifactId` 鉴权读取，客户端不提交文件系统绝对路径。
-旧 Backend 的 404/501 显示能力不支持，不回退为向来源 Agent 发指令。
+
+**独立计划 Review（`kind: "plan"` / CLI `--plan <relative.md>`）**：
+
+- 选中工作区内 1～5 份 Markdown（`.md`）文件即可发起审查，不依赖 Git diff，即使工作区完全干净或计划已提交也可单独审查。
+- 发起请求返回 `202` 前即同步冻结所选 Markdown 全文与 SHA-256 指纹写入只读 `snapshot.json`（`changeKind: "plan"`）。发审后再原地编辑计划文件，Reviewer 仍严格审查发审时的冻结版本；完成审查或后续读取时比对磁盘指纹，一旦发生变化即标记 `stale: true` 且禁止将旧报告的 `caseStatus` 置为 `passed`（已通过的旧报告在磁盘变更后亦降级为 `open` 并标记 `review_stale`）。
+- 计划 Review 允许基于冻结计划行号与只读代码库/需求核查提交 `P0/P1` 阻断问题（`basis: "static"` 或 `"runtime"`，须附同版指纹核查与产物证据）。发现 `P0/P1` 后自动回传来源终端要求主 Agent 定位并修复计划，主 Agent 修复后可通过 `rw terminal review start --plan <relative.md> --request-id <新UUID> --json` 发起下一轮计划复审完成闭环（沿用同一事项最多 3 轮有效报告 / 5 次自动尝试上限）。
+- 计划 Review 与代码 Review 拥有独立入口、独立 `caseId` 与独立 Reviewer 会话复用边界，不会相互串用。
+  每轮有独立 reviewId、快照和报告，同一事项共用 caseId。零 Bug 且覆盖完整时 caseStatus 为 passed。
+  有 Bug 时事项保持 open，回传只列已复现问题的级别、位置、标题、影响及完整报告路径。
+  来源实现 Agent 按原任务已有授权核对、修复并验证，用户最新的只读、等待确认、停止或人工接管限制优先。
+  零 Bug 但有必需验证缺口时，阶段为 blocked，完整报告保留未执行项和缺失证据。
+  菜单入口与发送旧请求的客户端回传已复现 Bug，其他结果从 Review 记录读取。
+  此时再次点击 Review 会复用该事项的独立 Reviewer，在新快照上执行新一轮全范围审查，保留旧报告。
+  仅复用原会话仍可用、空闲、保有自动控制权且未切换 `provider / profileId` 的 Reviewer；复审显式切换预设、重启后或人工接管时为同一事项新建对应 Reviewer 并保留旧报告，不夺回人工控制权。
+  `POST /api/terminal/code-reviews/:reviewId/close` 由用户主动结束当前事项，caseStatus 为 closed；
+  不修改问题结论，不代表 Bug 已修复。结束后再次发起 Review 必须新建事项和 Reviewer。
+  正在执行或等待回传的一轮不能开始复审或关闭事项；跨端共享 Backend 状态，报告仍可从菜单读取。
+  产物通过该路径下 `artifacts/:artifactId` 鉴权读取，客户端不提交文件系统绝对路径。
+  旧 Backend 的 404/501 显示能力不支持，不回退为向来源 Agent 发指令。
 
 审查范围与项目变更页一致：staged 是 HEAD→index，working 是 index→working，包含未跟踪
 文件，不自动审整个分支。快照对两侧内容和版本进行两次读取核对，最多重捕获一次；

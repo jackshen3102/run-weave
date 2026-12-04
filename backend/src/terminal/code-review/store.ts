@@ -23,12 +23,15 @@ export interface ReviewRequirements {
 export interface SourceBinding {
   terminalId: string; projectId: string; rootPath: string;
   replyTarget?: { panelId: string | null; threadId: string; provider?: string };
+  /** Safety binding for non-replyTo plan review delivery; prevents writing into a switched session. */
+  deliveryGuard?: { bound: false } | { bound: true; panelId: string | null; threadId: string; provider: string };
 }
 export interface ReviewRecord {
   run: CodeReviewRun;
   requests: Array<{ terminalId: string; request: CreateCodeReviewRequest }>;
   source: SourceBinding;
   snapshotId: string | null;
+  snapshotFingerprint?: string | null;
   reviewerTaskId: string;
   reviewerThreadId: string | null;
   reviewerModel?: string | null;
@@ -104,6 +107,7 @@ export class CodeReviewStore {
       if (typeof ledger.backendIdentity === "string") this.backendIdentity = ledger.backendIdentity;
       for (const record of ledger.records as ReviewRecord[]) {
         if (!/^[a-f0-9-]{36}$/.test(record.run.reviewId) || this.records.has(record.run.reviewId)) throw new Error("Invalid code review ID");
+        record.run.kind ??= "code";
         record.run.caseId ??= record.run.reviewId;
         record.run.round ??= 1;
         record.run.caseStatus ??= record.run.phase === "completed" && record.run.findingCount === 0 ? "passed" : "open";

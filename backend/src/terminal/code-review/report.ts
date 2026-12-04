@@ -5,10 +5,10 @@ import type { CodeReviewReport, CodeReviewSnapshot } from "@runweave/shared/term
 import { atomicJson, CodeReviewError, CodeReviewStore, MAX_REVIEW_REPORT_BYTES, readOwnedFile, REVIEW_REPORT_FILENAME } from "./store";
 import type { ReviewRequirements } from "./requirements";
 const text = z.string().min(1).max(16000);
-const kind = z.enum(["staged", "working"]);
+const kind = z.enum(["staged", "working", "plan"]);
 const refs = z.array(z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/)).max(100);
 export const codeReviewReportSchema = z.object({
-  scope: z.enum(["code", "code_and_goals"]).optional(),
+  scope: z.enum(["code", "code_and_goals", "plan", "plan_and_goals"]).optional(),
   schemaVersion: z.literal(1), reviewId: z.string(), snapshotId: z.string(), fingerprint: z.string(),
   summary: text, findings: z.array(z.object({
     severity: z.enum(["P0", "P1", "P2", "P3"]), title: text, path: text, changeKind: kind,
@@ -35,6 +35,7 @@ export async function saveReviewReport(store: CodeReviewStore, reviewId: string,
   const invalid = (message: string): never => { throw new CodeReviewError(422, "report_invalid", message); };
   if (report.reviewId !== reviewId || report.snapshotId !== snapshot.snapshotId || report.fingerprint !== snapshot.fingerprint)
     invalid("报告身份或快照指纹不匹配");
+  const isPlan = snapshot.kind === "plan";
   const key = (item: { path: string; changeKind: string }) => JSON.stringify([item.changeKind, item.path]);
   const entries = new Map(snapshot.entries.map((entry) => [key(entry), entry]));
   const reviewed = new Set(report.reviewedChanges.map(key));
@@ -43,7 +44,14 @@ export async function saveReviewReport(store: CodeReviewStore, reviewId: string,
     if (!entry.omission && !reviewed.has(key(entry))) invalid("报告未逐项交代受审文件");
   }
   for (const finding of report.findings) {
-    if (finding.basis !== "runtime") invalid("只接受已实际复现的问题，静态推断不能作为问题提交");
+    if (isPlan) {
+      if (finding.changeKind !== "plan" || finding.side !== "new") {
+        invalid("计划 Review 问题必须定位到冻结计划文件（changeKind=plan, side=new）");
+      }
+    } else {
+      if (finding.changeKind === "plan") invalid("代码 Review 不允许使用 changeKind=plan");
+      if (finding.basis !== "runtime") invalid("只接受已实际复现的问题，静态推断不能作为问题提交");
+    }
     const entry = entries.get(key(finding));
     const content = entry?.[finding.side].content;
     if (content === null || content === undefined || finding.lineEnd < finding.lineStart || finding.lineEnd > content.split("\n").length)
@@ -64,14 +72,29 @@ export async function saveReviewReport(store: CodeReviewStore, reviewId: string,
     .flatMap((check) => check.evidenceRefs));
   for (const finding of report.findings) {
     if (!finding.evidenceRefs.every((id) => executedEvidence.has(id)))
-      invalid("运行时问题缺少关联的同版已执行检查");
+      invalid(isPlan ? "计划问题缺少关联的同版已执行核查" : "运行时问题缺少关联的同版已执行检查");
   }
-  report.scope = requirements?.availability === "available" ? report.scope ?? "code_and_goals" : "code";
-  if (report.scope === "code") {
-    report.summary = `仅代码审查，未核验用户目标。${report.summary}`;
+  if (isPlan) {
+    if (report.scope && !["plan", "plan_and_goals"].includes(report.scope)) {
+      invalid("计划 Review 报告 scope 必须为 plan 或 plan_and_goals");
+    }
+    report.scope = requirements?.availability === "available" ? report.scope ?? "plan_and_goals" : "plan";
+    if (report.scope === "plan") {
+      report.summary = `仅计划文档审查，未核验用户目标。${report.summary}`;
+    } else if (!report.checks.some((check) => check.description.startsWith("目标核验："))) {
+      report.limitations.push("未逐项交代目标核验，仅有计划审查结果。");
+    }
   } else {
-    if (!report.checks.some((check) => check.description.startsWith("目标核验：")))
-      report.limitations.push("未逐项交代目标核验，仅有代码审查结果。");
+    if (report.scope && !["code", "code_and_goals"].includes(report.scope)) {
+      invalid("代码 Review 报告 scope 必须为 code 或 code_and_goals");
+    }
+    report.scope = requirements?.availability === "available" ? report.scope ?? "code_and_goals" : "code";
+    if (report.scope === "code") {
+      report.summary = `仅代码审查，未核验用户目标。${report.summary}`;
+    } else {
+      if (!report.checks.some((check) => check.description.startsWith("目标核验：")))
+        report.limitations.push("未逐项交代目标核验，仅有代码审查结果。");
+    }
   }
   report.limitations = [...new Set([...report.limitations, ...snapshot.omissions])];
   if (snapshot.omissions.length || report.checks.some((check) => check.status !== "passed") || report.limitations.length)

@@ -4,11 +4,13 @@ import type { OutputMode } from "./output/format.js";
 export interface ParsedArgs {
   positionals: string[];
   options: Record<string, string | boolean>;
+  multiOptions?: Record<string, string[]>;
 }
 
 export function parseArgs(args: string[], booleanOptions = new Set<string>()): ParsedArgs {
   const positionals: string[] = [];
   const options: Record<string, string | boolean> = {};
+  const multiOptions: Record<string, string[]> = {};
 
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
@@ -35,12 +37,13 @@ export function parseArgs(args: string[], booleanOptions = new Set<string>()): P
       throw new CliError(`Missing value for --${name}`, 2);
     }
     options[name] = value;
+    (multiOptions[name] ??= []).push(value);
     if (equalIndex < 0) {
       index += 1;
     }
   }
 
-  return { positionals, options };
+  return { positionals, options, multiOptions };
 }
 
 export function getStringOption(
@@ -49,6 +52,16 @@ export function getStringOption(
 ): string | undefined {
   const value = options[name];
   return typeof value === "string" ? value : undefined;
+}
+
+export function getStringListOption(
+  parsed: ParsedArgs,
+  name: string,
+): string[] {
+  const repeated = parsed.multiOptions?.[name];
+  if (repeated?.length) return repeated;
+  const single = getStringOption(parsed.options, name);
+  return single ? [single] : [];
 }
 
 export function requireStringOption(

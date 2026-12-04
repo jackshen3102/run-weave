@@ -19,7 +19,7 @@ import type {
   TerminalWaitOutputResponse,
 } from "@runweave/shared/terminal/wait";
 import type { AuthContext } from "./auth-context.js";
-import type { CodeReviewDetail, CodeReviewPage, CodeReviewRun, CreateCodeReviewRequest } from "@runweave/shared/terminal/code-review";
+import type { CodeReviewDetail, CodeReviewKind, CodeReviewPage, CodeReviewRun, CreateCodeReviewRequest } from "@runweave/shared/terminal/code-review";
 import type { CreateTerminalTaskRequest, StartTerminalTaskRequest, SendTerminalTaskRequest, ControlTerminalTaskRequest, ReviewTerminalTaskRequest, InterruptTerminalTaskRequest, ListTerminalTasksQuery, TerminalTask, TerminalTaskObservation } from "@runweave/shared/terminal/task";
 
 export class TerminalHttpClient {
@@ -30,8 +30,12 @@ export class TerminalHttpClient {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
     });
   }
-  listCodeReviews(terminalId: string, before?: string): Promise<CodeReviewPage> {
-    return this.auth.requestJson(`/api/terminal/session/${encodeURIComponent(terminalId)}/code-reviews${before ? `?before=${encodeURIComponent(before)}` : ""}`);
+  listCodeReviews(terminalId: string, before?: string, kind?: CodeReviewKind): Promise<CodeReviewPage> {
+    const params = new URLSearchParams();
+    if (before) params.set("before", before);
+    if (kind) params.set("kind", kind);
+    const suffix = params.size > 0 ? `?${params.toString()}` : "";
+    return this.auth.requestJson(`/api/terminal/session/${encodeURIComponent(terminalId)}/code-reviews${suffix}`);
   }
   getCodeReview(reviewId: string): Promise<CodeReviewDetail> {
     return this.auth.requestJson(`/api/terminal/code-reviews/${encodeURIComponent(reviewId)}`);

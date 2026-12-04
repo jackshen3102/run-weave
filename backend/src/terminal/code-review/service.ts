@@ -5,25 +5,44 @@ import {
   CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS,
   CODE_REVIEW_AUTO_MAX_TOTAL_ATTEMPTS,
   type CodeReviewDetail,
+  type CodeReviewKind,
   type CodeReviewPage,
   type CodeReviewRun,
   type CreateCodeReviewRequest,
+  type PlanReviewCandidatesResponse,
 } from "@runweave/shared/terminal/code-review";
 import type { AgentProfilesService } from "../../agent-profiles/service";
 import type { TerminalSessionManager } from "../manager/manager";
 import type { TerminalSessionCreationOptions } from "../application/create-session";
 import type { TerminalTaskService } from "../tasks/service";
-import { atomicJson, CodeReviewError, CodeReviewStore, readOwnedFile, type ReviewRecord } from "./store";
+import { atomicJson, CodeReviewError, CodeReviewStore, readOwnedFile, type ReviewRecord, type SourceBinding } from "./store";
 import { captureReviewSnapshot, reviewDigest } from "./snapshot";
+import {
+  applyStalePlanReviewUpdates,
+  capturePlanReviewSnapshot,
+  computeCurrentPlanFingerprint,
+  findStalePlanReviewRecords,
+  listTerminalPlanReviewCandidates,
+  validatePlanReviewPaths,
+} from "./plan-snapshot";
 import { saveReviewReport } from "./report";
 import { buildCodeReviewPrompt } from "./prompt";
-import { bindReviewReply, deliverCodeReview, isBlockingReviewFinding, readSourceBinding, type ReviewReply } from "./delivery";
+import { bindOptionalPlanDeliveryGuard, bindReviewReply, deliverCodeReview, isBlockingReviewFinding, readSourceBinding, type ReviewReply } from "./delivery";
 import { prepareReviewerLaunch } from "./hooks";
 import { readReviewRequirements } from "./requirements";
 import { resolveReviewerSelection } from "./selection";
 import { summarizeCaseReviewBudget, syncCaseReviewBudgetFields } from "./limits";
 
 const active = (run: CodeReviewRun) => ["preparing", "starting", "reviewing"].includes(run.phase);
+function sameReviewLane(
+  record: ReviewRecord,
+  kind: CodeReviewKind,
+  planFilePaths?: readonly string[],
+): boolean {
+  if ((record.run.kind ?? "code") !== kind) return false;
+  if (kind !== "plan") return true;
+  return JSON.stringify(record.run.planFilePaths ?? []) === JSON.stringify(planFilePaths ?? []);
+}
 /** One Backend owner, serial ticks and request mutations. UI has no scheduling role. */
 export class CodeReviewService {
   private readonly replies = new WeakMap<ReviewRecord, ReviewReply>();
@@ -41,7 +60,7 @@ export class CodeReviewService {
     // A null attempt proves no PTY write was started. Requeue saved reports
     // rejected by the old source-binding checks, without replaying uncertain I/O.
     for (const record of this.store.records.values()) {
-      if (!record.source.replyTarget && record.run.caseStatus !== "closed" && ["completed", "blocked"].includes(record.run.phase) && record.run.reportId && !record.delivery.attemptedAt &&
+      if (!record.source.replyTarget && !record.source.deliveryGuard && record.run.caseStatus !== "closed" && ["completed", "blocked"].includes(record.run.phase) && record.run.reportId && !record.delivery.attemptedAt &&
           ["unavailable", "target_changed"].includes(record.run.delivery)) {
         record.run.delivery = "pending"; record.run.deliveryError = null;
       }
@@ -116,6 +135,21 @@ export class CodeReviewService {
           "heterogeneous=true 不能与 profileId 或 provider 同时指定",
         );
       }
+      const kind: CodeReviewKind = request.kind ?? "code";
+      if (kind === "code" && request.planFilePaths?.length) {
+        throw new CodeReviewError(
+          400,
+          "invalid_request",
+          "代码 Review 不支持指定 planFilePaths，请改用计划 Review",
+        );
+      }
+      if (kind === "plan" && !request.planFilePaths?.length) {
+        throw new CodeReviewError(
+          400,
+          "invalid_plan_files",
+          "发起计划 Review 必须至少指定一份 Markdown 文件",
+        );
+      }
       const old = [...this.store.records.values()].find((record) => record.requests.some((item) => item.terminalId === terminalId && item.request.requestId === request.requestId));
       if (old) {
         const entry = old.requests.find((item) => item.terminalId === terminalId && item.request.requestId === request.requestId)!;
@@ -133,18 +167,35 @@ export class CodeReviewService {
         throw new CodeReviewError(
           403,
           "review_from_subtask_forbidden",
-          "受控子任务终端或 Reviewer 终端内禁止直接发起独立代码 Review",
+          "受控子任务终端或 Reviewer 终端内禁止直接发起独立 Review",
         );
       }
-      let source;
+      let source: SourceBinding;
       try { source = readSourceBinding(this.manager, terminalId); }
       catch (error) { throw new CodeReviewError(409, "target_changed", String(error)); }
       try { source.rootPath = await realpath(source.rootPath); }
       catch { throw new CodeReviewError(400, "workspace_unavailable", "工作区路径无效"); }
+      let canonicalPlanPaths: string[] | undefined;
+      if (kind === "plan") {
+        const validated = await validatePlanReviewPaths(source.rootPath, request.planFilePaths ?? []);
+        source.rootPath = validated.rootReal;
+        canonicalPlanPaths = validated.relativePaths;
+      }
       const reply = request.replyTo ? bindReviewReply(this.manager, this.options, source, request.replyTo,
         () => this.tasks.hasHumanControlHandoff(terminalId)) : undefined;
       if (reply) source.replyTarget = reply.target;
-      const previous = [...this.store.records.values()].reverse().find((record) => record.source.terminalId === terminalId);
+      const planGuardReply = !reply && kind === "plan"
+        ? bindOptionalPlanDeliveryGuard(this.manager, this.options, source, request.panelId, () => this.tasks.hasHumanControlHandoff(terminalId))
+        : undefined;
+      if (!reply && kind === "plan") {
+        source.deliveryGuard = planGuardReply ? { bound: true, ...planGuardReply.target } : { bound: false };
+      }
+      const previous = [...this.store.records.values()]
+        .reverse()
+        .find((record) =>
+          record.source.terminalId === terminalId &&
+          sameReviewLane(record, kind, canonicalPlanPaths),
+        );
       const continuing = previous?.run.caseStatus === "open" && previous.source.projectId === source.projectId && previous.source.rootPath === source.rootPath;
       const previousActive = Boolean(previous && active(previous.run));
       const hasExplicitOverride = Boolean(
@@ -223,14 +274,31 @@ export class CodeReviewService {
         (previous.reviewerModel ?? null) === selection.model &&
         (previous.reviewerReasoningEffort ?? null) === selection.reasoningEffort;
       const id = randomUUID(); const now = new Date().toISOString();
-      const record: ReviewRecord = { source, requests: [{ terminalId, request }], snapshotId: null,
+      let frozenPlanSnapshotId: string | null = null;
+      let frozenPlanFingerprint: string | null = null;
+      if (kind === "plan" && canonicalPlanPaths) {
+        // Freeze the selected Markdown content immediately before returning 202 so
+        // in-place edits made right after submission never leak into the reviewed snapshot.
+        const planSnapshot = await capturePlanReviewSnapshot(source.rootPath, canonicalPlanPaths);
+        await this.store.prepare(id);
+        await atomicJson(path.join(this.store.input(id), "snapshot.json"), planSnapshot);
+        await chmod(path.join(this.store.input(id), "snapshot.json"), 0o400);
+        frozenPlanSnapshotId = planSnapshot.snapshotId;
+        frozenPlanFingerprint = planSnapshot.fingerprint;
+      }
+      const record: ReviewRecord = { source, requests: [{ terminalId, request }],
+        snapshotId: frozenPlanSnapshotId,
+        snapshotFingerprint: frozenPlanFingerprint,
         reviewerTaskId: `code-review:${id}`, reviewerThreadId: null,
         reviewerModel: selection.model,
         reviewerReasoningEffort: selection.reasoningEffort,
         ...(sameReviewerConfig && previous.reviewerThreadId && previous.run.reviewerTerminalId ? { reuseFromReviewId: previous.run.reviewId } : {}),
         startedAt: Date.now(), dispatchId: `review:${id}`, recovered: false,
         delivery: { deliveryId: `code-review-result:${id}`, reportHash: null, attemptedAt: null },
-        run: { reviewId: id, caseId: continuing ? previous.run.caseId : id, caseStatus: "open", round: continuing ? previous.run.round + 1 : 1,
+        run: {
+          kind,
+          ...(canonicalPlanPaths ? { planFilePaths: canonicalPlanPaths } : {}),
+          reviewId: id, caseId: continuing ? previous.run.caseId : id, caseStatus: "open", round: continuing ? previous.run.round + 1 : 1,
           ...(reply ? { resultDelivery: "source_conversation" as const } : {}),
           requestId: request.requestId, projectId: source.projectId, phase: "preparing", createdAt: now, updatedAt: now,
           reviewerTerminalId: null, reviewerPanelId: null,
@@ -239,6 +307,7 @@ export class CodeReviewService {
           reportId: null, stale: false, delivery: "not_ready", error: null,
           deliveryError: null, summary: null, findingCount: null } };
       if (reply) this.replies.set(record, reply);
+      else if (planGuardReply) this.replies.set(record, planGuardReply);
       this.store.records.set(id, record);
       syncCaseReviewBudgetFields(this.store.records.values(), record.run.caseId);
       await this.touch(record); // durable creation intent precedes snapshot or terminal creation
@@ -262,12 +331,26 @@ export class CodeReviewService {
       return structuredClone(record.run);
     });
   }
-  list(terminalId: string, before?: string): CodeReviewPage {
-    const records = [...this.store.records.values()].filter((record) => record.source.terminalId === terminalId)
+  planCandidates(terminalId: string): Promise<PlanReviewCandidatesResponse> {
+    return listTerminalPlanReviewCandidates(this.manager, this.options, terminalId);
+  }
+  private async refreshPlanStaleness(records: readonly ReviewRecord[]): Promise<void> {
+    const staleTargets = await findStalePlanReviewRecords(this.store, records);
+    if (!staleTargets.length || this.closing) return;
+    await this.exclusive(async () => {
+      if (applyStalePlanReviewUpdates(this.store.records.values(), staleTargets)) {
+        await this.store.save();
+      }
+    }).catch(() => undefined);
+  }
+  async list(terminalId: string, before?: string, kind?: CodeReviewKind): Promise<CodeReviewPage> {
+    const records = [...this.store.records.values()]
+      .filter((record) => record.source.terminalId === terminalId && (!kind || (record.run.kind ?? "code") === kind))
       .reverse();
     const start = before ? records.findIndex((record) => record.run.reviewId === before) + 1 : 0;
     if (before && start === 0) throw new CodeReviewError(400, "cursor_invalid", "Review 游标无效");
     const page = records.slice(start, start + 20);
+    await this.refreshPlanStaleness(page);
     let target: CodeReviewPage["target"] = null;
     try {
       const source = readSourceBinding(this.manager, terminalId);
@@ -278,6 +361,7 @@ export class CodeReviewService {
   }
   async detail(id: string): Promise<CodeReviewDetail> {
     const record = this.get(id);
+    await this.refreshPlanStaleness([record]);
     const snapshot = record.snapshotId ? await this.store.snapshot(id) : null;
     return { run: structuredClone(record.run), snapshot: snapshot ? { ...snapshot,
       entries: snapshot.entries.map((entry) => ({ path: entry.path, oldPath: entry.oldPath, status: entry.status, changeKind: entry.changeKind, omission: entry.omission })) } : null,
@@ -298,12 +382,17 @@ export class CodeReviewService {
     }
     const reply = this.replies.get(record);
     if (reply?.status() === "busy") return;
+    if ((record.run.kind ?? "code") === "plan") {
+      const staleTargets = await findStalePlanReviewRecords(this.store, [record]);
+      if (staleTargets.length && applyStalePlanReviewUpdates(this.store.records.values(), staleTargets)) await this.store.save();
+    }
     await deliverCodeReview(this.store, record, record.run.reportId ? await this.store.report(record.run.reviewId) : null,
       this.manager, this.options, reply);
     if (record.run.delivery !== "pending") this.replies.delete(record);
   }
   private async advance(record: ReviewRecord) {
     const { run } = record; const id = run.reviewId;
+    const kind: CodeReviewKind = run.kind ?? "code";
     if (run.phase === "preparing") {
       if (!record.snapshotId && this.tasks.hasActiveDeliverToSourceChildTasks(record.source.terminalId)) {
         throw new CodeReviewError(
@@ -313,16 +402,34 @@ export class CodeReviewService {
         );
       }
       await this.store.prepare(id);
-      const snapshot = record.snapshotId ? await this.store.snapshot(id)
-        : await captureReviewSnapshot(record.source.projectId, record.source.rootPath);
+      const snapshot = record.snapshotId
+        ? await this.store.snapshot(id)
+        : kind === "plan"
+          ? await capturePlanReviewSnapshot(record.source.rootPath, run.planFilePaths ?? [])
+          : await captureReviewSnapshot(record.source.projectId, record.source.rootPath);
       if (!record.snapshotId) {
-        if (!snapshot.entries.length) throw new CodeReviewError(409, "no_changes", "当前工作区没有待审查的改动");
+        if (!snapshot.entries.length) {
+          throw new CodeReviewError(
+            409,
+            "no_changes",
+            kind === "plan" ? "未选中可审查的计划文件" : "当前工作区没有待审查的改动",
+          );
+        }
         const requirements = await readReviewRequirements(this.manager, this.options, record.source.terminalId, record.source.rootPath, record.source.replyTarget);
         await atomicJson(path.join(this.store.input(id), "requirements.json"), requirements);
         await chmod(path.join(this.store.input(id), "requirements.json"), 0o400);
         await atomicJson(path.join(this.store.input(id), "snapshot.json"), snapshot);
         await chmod(path.join(this.store.input(id), "snapshot.json"), 0o400);
-        record.snapshotId = snapshot.snapshotId; await this.touch(record);
+        record.snapshotId = snapshot.snapshotId;
+        record.snapshotFingerprint = snapshot.fingerprint;
+        await this.touch(record);
+      } else if (kind === "plan" && !(await this.store.requirements(id))) {
+        const frozenPlans = new Map(snapshot.entries.flatMap((entry) => entry.changeKind === "plan" && entry.new.content !== null ? [[entry.path, entry.new.content] as const] : []));
+        const reqTarget = record.source.replyTarget ?? (record.source.deliveryGuard?.bound ? record.source.deliveryGuard : undefined);
+        const requirements = await readReviewRequirements(this.manager, this.options, record.source.terminalId, record.source.rootPath, reqTarget, frozenPlans);
+        await atomicJson(path.join(this.store.input(id), "requirements.json"), requirements);
+        await chmod(path.join(this.store.input(id), "requirements.json"), 0o400);
+        record.snapshotFingerprint ??= snapshot.fingerprint;
       }
       // A persisted snapshotId does not prove sealing or validation completed before interruption.
       await chmod(this.store.input(id), 0o500);
@@ -369,7 +476,7 @@ export class CodeReviewService {
             taskId: record.reviewerTaskId,
             projectId: record.source.projectId,
             cwd: record.source.rootPath,
-            goal: `Independent code review ${id}`,
+            goal: kind === "plan" ? `Independent plan review ${id}` : `Independent code review ${id}`,
             sourceTerminalSessionId: record.source.terminalId,
             provider: reviewerProvider,
             ...(run.reviewerProfileId ? { profileId: run.reviewerProfileId } : {}),
@@ -385,7 +492,12 @@ export class CodeReviewService {
         );
         run.reviewerTerminalId = task.terminalSessionId; run.reviewerPanelId = task.panelId;
         run.phase = "starting"; record.startedAt = Date.now(); await this.touch(record);
-        if (task.terminalSessionId) await this.manager.updateSessionAlias(task.terminalSessionId, `Review · ${id.slice(0, 8)}`);
+        if (task.terminalSessionId) {
+          await this.manager.updateSessionAlias(
+            task.terminalSessionId,
+            kind === "plan" ? `Plan Review · ${id.slice(0, 8)}` : `Review · ${id.slice(0, 8)}`,
+          );
+        }
         if (task.phase === "unavailable")
           throw new CodeReviewError(503, "reviewer_unavailable", "无法创建可用的 Reviewer 终端");
         if (task.phase !== (usePty ? "starting" : "created") || task.control !== "supervisor")
@@ -441,23 +553,37 @@ export class CodeReviewService {
     const requirements = await this.store.requirements(id);
     const submission = record.reportSource === "file" ? await this.store.submittedReport(id) : finals[0]!.text;
     const report = await saveReviewReport(this.store, id, snapshot, submission, requirements);
-    try { run.stale = (await captureReviewSnapshot(record.source.projectId, record.source.rootPath)).fingerprint !== snapshot.fingerprint; }
-    catch { run.stale = true; }
-    if (requirements && report.scope === "code_and_goals") {
+    if (kind === "plan") {
+      const currentFingerprint = await computeCurrentPlanFingerprint(
+        record.source.rootPath,
+        run.planFilePaths ?? snapshot.entries.map((entry) => entry.path),
+      );
+      run.stale = currentFingerprint !== snapshot.fingerprint;
+    } else {
+      try { run.stale = (await captureReviewSnapshot(record.source.projectId, record.source.rootPath)).fingerprint !== snapshot.fingerprint; }
+      catch { run.stale = true; }
+    }
+    if (requirements && (report.scope === "code_and_goals" || report.scope === "plan_and_goals")) {
       const current = await readReviewRequirements(this.manager, this.options, record.source.terminalId, record.source.rootPath, record.source.replyTarget);
       run.stale ||= current.digest !== requirements.digest;
     }
     run.reportId = id; run.scope = report.scope; run.summary = report.summary; run.findingCount = report.findings.length;
-    const hasBlockingFindings = report.findings.some(isBlockingReviewFinding);
+    const hasBlockingFindings = report.findings.some((finding) => isBlockingReviewFinding(finding, kind));
     const unverified = !hasBlockingFindings && !report.coverageComplete;
+    const staleCannotPass = kind === "plan" && run.stale && !hasBlockingFindings && !unverified;
     run.phase = unverified ? "blocked" : "completed";
     run.delivery = record.source.replyTarget || hasBlockingFindings ? "pending" : "skipped";
     const goalFailed = report.checks.some((check) => check.description.startsWith("目标核验：") && check.status === "failed");
     run.error = unverified ? goalFailed
       ? { code: "review_goal_failed", message: "目标核验发现未达成项，请查看报告中的实际结果与证据" }
-      : { code: "review_incomplete", message: "验收阻塞：存在覆盖或复现缺口" } : null;
+      : { code: "review_incomplete", message: "验收阻塞：存在覆盖或复现缺口" }
+      : staleCannotPass
+        ? { code: "review_stale", message: "计划在审查期间已修改，旧报告仅对应发审时版本，不能作为当前版本通过" }
+        : null;
     for (const item of this.store.records.values()) {
-      if (item.run.caseId === run.caseId) item.run.caseStatus = !hasBlockingFindings && !unverified ? "passed" : "open";
+      if (item.run.caseId === run.caseId) {
+        item.run.caseStatus = !hasBlockingFindings && !unverified && !run.stale ? "passed" : "open";
+      }
     }
     syncCaseReviewBudgetFields(this.store.records.values(), run.caseId);
     record.delivery.reportHash = reviewDigest(report);

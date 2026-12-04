@@ -31,8 +31,8 @@ import {
   DialogFooter,
 } from "../../ui/dialog";
 import { Button } from "../../ui/button";
-import { Tooltip } from "../../ui/tooltip";
 import { HandoffPostReviewField } from "./handoff-post-review-field";
+import { PlanFileChecklist } from "./plan-file-checklist";
 
 const EXECUTE_PLAN_PROMPT =
   "请先完整阅读上述计划文件，按计划在当前项目目录开始实施并完成验证。";
@@ -47,11 +47,6 @@ const PROMPT_PRESETS = [
 ] as const;
 
 const DEFAULT_TARGET_AGENT: HandoffTargetAgent = "agy";
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  return `${(bytes / 1024).toFixed(1)} KiB`;
-}
 
 export function ContextHandoffDialog({
   id,
@@ -427,40 +422,11 @@ export function ContextHandoffDialog({
                       目标 Agent 在当前目录直接读取
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 gap-1.5">
-                    {detectedPlanFiles.map((file) => {
-                      const checked = selectedPlanPaths.includes(
-                        file.relativePath,
-                      );
-                      return (
-                        <Tooltip
-                          key={file.relativePath}
-                          align="start"
-                          className="min-w-0 [&_[role=tooltip]]:max-w-full"
-                          content={<span className="break-all">{file.absolutePath}</span>}
-                        >
-                          <label
-                            className="flex w-full min-w-0 cursor-pointer items-center gap-2 text-xs text-slate-200"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => togglePlanFile(file.relativePath)}
-                            />
-                            <span className="min-w-0 flex-1 truncate font-mono text-[11px]">
-                              {file.relativePath}
-                            </span>
-                            <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
-                              {file.source === "mentioned"
-                                ? "对话提及"
-                                : "最近计划"}{" "}
-                              · {formatBytes(file.sizeBytes)}
-                            </span>
-                          </label>
-                        </Tooltip>
-                      );
-                    })}
-                  </div>
+                  <PlanFileChecklist
+                    files={detectedPlanFiles}
+                    selectedPaths={selectedPlanPaths}
+                    onToggle={togglePlanFile}
+                  />
                   {selectedPlanPaths.length > 0 ? (
                     <div className="flex flex-wrap gap-3 border-t border-slate-800 pt-2 text-xs text-slate-300">
                       <label className="flex cursor-pointer items-center gap-1.5">
