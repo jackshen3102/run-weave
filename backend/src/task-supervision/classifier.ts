@@ -14,7 +14,7 @@ import {
   evaluateTaskVerdict,
   modelVerdictAlignmentSchema,
 } from "../task-contract";
-import { TASK_CONTRACT_POLICY_VERSION } from "./assessment";
+import { isEvalHoldDisabled, TASK_CONTRACT_POLICY_VERSION } from "./assessment";
 import { generateGoal, type GoalEvidence, type GoalModelOptions } from "./goals";
 
 export function selectOutcome(
@@ -169,6 +169,7 @@ export class TaskSupervisionClassifier {
         alignment,
         evidenceBundle,
         hasExplicitContract,
+        disableLegacyHold: isEvalHoldDisabled(),
       });
 
       const modelEvent = result.events.find(

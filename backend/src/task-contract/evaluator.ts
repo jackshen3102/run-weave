@@ -25,6 +25,7 @@ export interface EvaluateTaskVerdictParams {
   alignment: ModelVerdictAlignment;
   evidenceBundle?: TaskEvidenceBundle;
   hasExplicitContract?: boolean;
+  disableLegacyHold?: boolean;
 }
 
 export interface EvaluatedTaskVerdictResult {
@@ -395,7 +396,7 @@ export function evaluateTaskVerdict(
     summary: alignment.reason,
   };
 
-  const legacy = projectVerdictToLegacy(verdict, alignment);
+  const legacy = projectVerdictToLegacy(verdict, alignment, params.disableLegacyHold);
   return { verdict, guidance, legacy };
 }
 
@@ -425,6 +426,7 @@ function mapCriterionStateToLegacy(
 export function projectVerdictToLegacy(
   verdict: TaskVerdict,
   alignment: ModelVerdictAlignment,
+  disableLegacyHold = false,
 ): EvaluatedTaskVerdictResult["legacy"] {
   let outcome: TaskOutcome;
   let disposition: "apply" | "hold" = "apply";
@@ -453,10 +455,7 @@ export function projectVerdictToLegacy(
     disposition = "apply";
   }
 
-  const evalDisableHold =
-    process.env.RUNWEAVE_EVAL_MODE === "1" &&
-    process.env.RUNWEAVE_EVAL_DISABLE_HOLD === "1";
-  if (evalDisableHold) {
+  if (disableLegacyHold) {
     disposition = "apply";
     holdReason = undefined;
   }
