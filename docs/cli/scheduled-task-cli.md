@@ -164,3 +164,6 @@ rw quick-input run <input-id> --project-id <project-id> --expected-updated-at <l
 
 `quick-input run` 要求原指令版本和精确项目身份，可选 `--background-runtime headless|terminal` 覆盖单次运行方式；模型与权限沿用当前 Backend 已配置的
 后台运行策略；CLI 不隐式修改指令或任务定义。运行结果继续用上面的 `scheduled-task run` 命令读取。
+
+桌面和 Web 的快捷指令按钮显示当前 Backend 未归档的进行中运行数量，包含排队、运行、停止中及已安排
+续接的等待项。读取失败时显示问号；需要人工处理的记录可从背景任务列表打开。

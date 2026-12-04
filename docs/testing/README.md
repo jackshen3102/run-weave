@@ -117,6 +117,12 @@ SSH、手机登录、配置、模型、资源及运行状态还须执行各领�
 其中 DGS-001 至 DGS-007 的通过记录不代表 SSH、真机扫码、账户、密码修改、进程操作
 或资源释放的完整领域矩阵已通过。本轮文档整理未重跑产品验收。
 
+## 任务契约与完成裁决
+
+[任务契约裁决计划](./terminal/task-contract-verdict.testplan.yaml)覆盖最低证据强度、禁止动作、
+后台等待与续接，以及 Web 和 iOS 的裁决展示。确定性规则可运行 `pnpm task-contract:verify`。
+各端和后台运行的验收以对应真实场景取证为准。
+
 ## 长任务监控有界上下文
 
 [有界上下文计划](./terminal/task-supervision-bounded-context.testplan.yaml)覆盖热状态与历史档案分离、
