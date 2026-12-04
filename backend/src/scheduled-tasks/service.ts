@@ -391,6 +391,7 @@ export class ScheduledTaskService {
     const runs = await this.requireStore().listQuickInputRuns(
       filter.projectId,
       filter.finishedSince,
+      filter.view === "unfinished",
     );
     return paginate(runs, filter.cursor, filter.limit);
   }

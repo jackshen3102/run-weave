@@ -112,6 +112,7 @@ function execute(command: ScheduledTaskWorkerCommand) {
       return database.listQuickInputRuns(
         command.projectId,
         command.finishedSince,
+        command.unfinishedOnly,
       );
     case "list-recently-finished-runs":
       return database.listRecentlyFinishedRuns(command.since);

@@ -2,9 +2,7 @@ import { useMemoizedFn } from "ahooks";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ScheduledRun } from "@runweave/shared/scheduled-tasks";
 import { HttpError } from "../../services/http";
-import { scheduledTasksApi } from "../../services/scheduled-tasks";
-import { useTerminalRuntime } from "../terminal/queries/provider";
-import { scheduledKeys } from "./queries";
+import { scheduledKeys, useScheduledApi } from "./queries";
 
 export function isQuickInputRunActive(run: ScheduledRun) {
   return (
@@ -72,20 +70,22 @@ export function quickInputRunProjectLabel(run: ScheduledRun) {
   return run.executionContext.cwd;
 }
 
-export function useQuickInputBackgroundRuns(enabled: boolean) {
-  const { apiBase, token, scope } = useTerminalRuntime();
+export function useQuickInputBackgroundRuns(includeHistory: boolean) {
+  const { api, scope } = useScheduledApi();
   const client = useQueryClient();
-  const queryKey = [...scheduledKeys.all(scope), "quick-input-runs"];
+  const runsKey = [...scheduledKeys.all(scope), "quick-input-runs"];
+  const queryKey = [...runsKey, includeHistory ? "all" : "unfinished"];
   const query = useQuery({
     queryKey,
-    enabled,
+    staleTime: 0,
     queryFn: async ({ signal }) => {
       const records: ScheduledRun[] = [];
       let cursor: string | undefined;
       do {
-        const page = await scheduledTasksApi(apiBase, token).quickInputRuns(
+        const page = await api.quickInputRuns(
           {
             source: "quick-input",
+            view: includeHistory ? undefined : "unfinished",
             limit: 100,
             cursor,
           },
@@ -106,7 +106,7 @@ export function useQuickInputBackgroundRuns(enabled: boolean) {
         b.scheduledFor.localeCompare(a.scheduledFor),
       ),
     );
-    void client.invalidateQueries({ queryKey });
+    void client.invalidateQueries({ queryKey: runsKey });
   });
   const backgroundRuns = query.data ?? [];
   const ranks: Record<string, number> = { running: 1, stopping: 2, queued: 3 };
