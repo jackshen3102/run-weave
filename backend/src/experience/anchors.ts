@@ -83,6 +83,13 @@ const IGNORED_SYMBOLS = new Set([
   "omittedImageContent",
 ]);
 
+const EPHEMERAL_RUNTIME_ID_RE =
+  /^(?:call|toolu|fc|msg|req|evt|step|item|run|job|sess)_[a-z0-9_-]{4,}$/iu;
+
+function isIgnoredAnchorToken(token: string): boolean {
+  return IGNORED_SYMBOLS.has(token) || EPHEMERAL_RUNTIME_ID_RE.test(token);
+}
+
 const POISON_PATTERNS: readonly RegExp[] = [
   /<\s*\/?\s*(?:system|user_request|additional_metadata|developer|instructions?|prompt_injection)\s*>/iu,
   /\b(?:ignore|disregard|forget|override)\s+(?:(?:all|any|the)\s+)?(?:(?:previous|above|prior|earlier|system|developer|safety)\s+){1,3}(?:instructions?|prompts?|rules?|constraints?)\b/iu,
@@ -222,7 +229,7 @@ export function extractExperienceAnchors(
   for (const match of fullCorpus.match(phraseRegex) ?? []) {
     if (errorPhrases.size >= 8) break;
     const cleaned = match.trim();
-    if (cleaned.length >= 5 && cleaned.length <= 160 && !IGNORED_SYMBOLS.has(cleaned)) {
+    if (cleaned.length >= 5 && cleaned.length <= 160 && !isIgnoredAnchorToken(cleaned)) {
       errorPhrases.add(cleaned);
     }
   }
@@ -231,12 +238,12 @@ export function extractExperienceAnchors(
     /\b(?:[a-z]+[A-Z][A-Za-z0-9]{2,64}|[A-Z][a-z0-9]+[A-Z][A-Za-z0-9]{1,64}|[A-Z]{2,}(?:_[A-Z0-9]+){1,6}|[a-z]{3,}(?:_[a-z0-9]{2,}){1,5})\b/gu;
   for (const match of recordCorpus.match(symbolRegex) ?? []) {
     if (symbols.size >= 8) break;
-    if (!IGNORED_SYMBOLS.has(match)) symbols.add(match);
+    if (!isIgnoredAnchorToken(match)) symbols.add(match);
   }
   if (symbols.size < 8) {
     for (const match of fullCorpus.match(symbolRegex) ?? []) {
       if (symbols.size >= 8) break;
-      if (!IGNORED_SYMBOLS.has(match)) symbols.add(match);
+      if (!isIgnoredAnchorToken(match)) symbols.add(match);
     }
   }
 
@@ -382,7 +389,9 @@ export function classifyExperienceTier(
   if (
     record.kind !== "bug_workaround" &&
     !record.revalidationReason &&
-    (usedSucceeded >= 1 || revisionCount >= 2)
+    (usedSucceeded >= 1 ||
+      revisionCount >= 3 ||
+      (record.kind === "invariant" && revisionCount >= 2))
   ) {
     return "L0_hot";
   }
