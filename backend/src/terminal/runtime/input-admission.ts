@@ -11,12 +11,26 @@ export class TerminalInputBusyError extends Error {
   }
 }
 
+/** Unique per-process runtime ID so persisted source-reply baselines distinguish reload vs restart. */
+export const INPUT_ADMISSION_RUNTIME_ID = randomUUID();
+
+export interface TerminalPaneSequenceSnapshot {
+  runtimeId: string;
+  submittedPaneSeq: number;
+  submittedUnknownSeq: number;
+  resetPaneSeq: number;
+  resetUnknownSeq: number;
+}
+
 interface InputAdmission {
   revision: object;
   /** Actual input changes, excluding Agent state/thread metadata refreshes. */
   inputWriteRevision: object;
   paneInputWriteRevisions: Map<string | null, object>;
+  paneSubmittedWriteRevisions: Map<string | null, object>;
   paneSessionResetRevisions: Map<string | null, object>;
+  paneSubmittedCounts: Map<string | null, number>;
+  paneResetCounts: Map<string | null, number>;
   pendingUserInput: Set<string | null>;
   inputVersion: string;
   edits: Map<string | null, object>;
@@ -25,16 +39,30 @@ interface InputAdmission {
   returning: boolean;
 }
 
+function bumpPaneCounter(counters: Map<string | null, number>, paneId: string | null): void {
+  counters.set(paneId, (counters.get(paneId) ?? 0) + 1);
+}
+
 // Session records have stable identity. Weak keys release state with the session.
 // WS input targets the selected pane, so the safety boundary is the whole session.
 const admissions = new WeakMap<TerminalSessionRecord, InputAdmission>();
-const inputObservers = new WeakMap<TerminalSessionRecord, () => void>();
+const inputObservers = new WeakMap<TerminalSessionRecord, Set<() => void>>();
 const submittedInputObservers = new Set<(session: TerminalSessionRecord) => void>();
 
 /** Ordinary input relinquishes an external supervisor's automatic write control. */
 export function observeTerminalInput(session: TerminalSessionRecord, observer: () => void): () => void {
-  inputObservers.set(session, observer);
-  return () => { if (inputObservers.get(session) === observer) inputObservers.delete(session); };
+  let observers = inputObservers.get(session);
+  if (!observers) {
+    observers = new Set();
+    inputObservers.set(session, observers);
+  }
+  observers.add(observer);
+  return () => {
+    const current = inputObservers.get(session);
+    if (!current) return;
+    current.delete(observer);
+    if (current.size === 0) inputObservers.delete(session);
+  };
 }
 
 /** Observe submitted human/API inputs across sessions (excludes browse, interrupt and unsent edits). */
@@ -52,7 +80,7 @@ export function terminalInputAdmission(
 ): InputAdmission {
   let admission = admissions.get(session);
   if (!admission) {
-    admission = { revision: {}, inputWriteRevision: {}, paneInputWriteRevisions: new Map(), paneSessionResetRevisions: new Map(), inputVersion: randomUUID(), pendingUserInput: new Set(), edits: new Map(), submissions: new Map(), writers: 0, returning: false };
+    admission = { revision: {}, inputWriteRevision: {}, paneInputWriteRevisions: new Map(), paneSubmittedWriteRevisions: new Map(), paneSessionResetRevisions: new Map(), paneSubmittedCounts: new Map(), paneResetCounts: new Map(), inputVersion: randomUUID(), pendingUserInput: new Set(), edits: new Map(), submissions: new Map(), writers: 0, returning: false };
     admissions.set(session, admission);
   }
   return admission;
@@ -84,18 +112,37 @@ export function acknowledgeTerminalPrompt(session: TerminalSessionRecord, paneId
 function recordInputIntent(session: TerminalSessionRecord, paneId: string | null, intent: TerminalInputIntent) {
   if (intent.kind === "browse") return;
   const admission = terminalInputAdmission(session);
-  inputObservers.get(session)?.();
+  const observers = inputObservers.get(session);
+  if (observers) {
+    for (const observer of [...observers]) {
+      try {
+        observer();
+      } catch (error) {
+        logger.warn("terminal.input.observer.failed", {
+          terminalSessionId: session.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  }
   admission.inputWriteRevision = {};
   admission.paneInputWriteRevisions.set(paneId, admission.inputWriteRevision);
   invalidateTerminalInput(session);
-  if (intent.kind === "interrupt") return;
+  if (intent.kind === "interrupt") {
+    admission.paneSubmittedWriteRevisions.set(paneId, {});
+    bumpPaneCounter(admission.paneSubmittedCounts, paneId);
+    return;
+  }
   const alreadyPending = admission.pendingUserInput.has(paneId);
   admission.pendingUserInput.add(paneId);
   admission.edits.set(paneId, admission.revision);
   if (intent.sessionReset) {
     admission.paneSessionResetRevisions.set(paneId, {});
+    bumpPaneCounter(admission.paneResetCounts, paneId);
   }
   if (intent.submit) {
+    admission.paneSubmittedWriteRevisions.set(paneId, {});
+    bumpPaneCounter(admission.paneSubmittedCounts, paneId);
     admission.submissions.set(paneId, admission.revision);
     for (const observer of submittedInputObservers) {
       observer(session);
@@ -129,8 +176,33 @@ export function captureTerminalPaneInput(session: TerminalSessionRecord, paneId:
   return () => revisions.get(paneId) !== paneRevision || revisions.get(null) !== unknownRevision;
 }
 
+/** Capture submitted prompts or interrupts on the fixed pane (excludes transient unsubmitted edits). */
+export function captureTerminalPaneSubmittedInput(session: TerminalSessionRecord, paneId: string | null): () => boolean {
+  const revisions = terminalInputAdmission(session).paneSubmittedWriteRevisions;
+  const paneRevision = revisions.get(paneId);
+  const unknownRevision = revisions.get(null);
+  return () => revisions.get(paneId) !== paneRevision || revisions.get(null) !== unknownRevision;
+}
+
 export function recordTerminalPaneReset(session: TerminalSessionRecord, paneId: string | null): void {
-  terminalInputAdmission(session).paneSessionResetRevisions.set(paneId, {});
+  const admission = terminalInputAdmission(session);
+  admission.paneSessionResetRevisions.set(paneId, {});
+  bumpPaneCounter(admission.paneResetCounts, paneId);
+}
+
+/** Snapshot monotonic submission and session-reset sequences so persisted bindings retain history across rebind. */
+export function snapshotTerminalPaneSequences(
+  session: TerminalSessionRecord,
+  paneId: string | null,
+): TerminalPaneSequenceSnapshot {
+  const admission = terminalInputAdmission(session);
+  return {
+    runtimeId: INPUT_ADMISSION_RUNTIME_ID,
+    submittedPaneSeq: admission.paneSubmittedCounts.get(paneId) ?? 0,
+    submittedUnknownSeq: admission.paneSubmittedCounts.get(null) ?? 0,
+    resetPaneSeq: admission.paneResetCounts.get(paneId) ?? 0,
+    resetUnknownSeq: admission.paneResetCounts.get(null) ?? 0,
+  };
 }
 
 /** Capture session-reset commands (/clear, /new) submitted on the fixed pane. */

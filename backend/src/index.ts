@@ -340,6 +340,7 @@ function createHttpApp(
       scheduledTaskService: services.scheduledTaskService,
       agentModelCatalogService: services.agentModelCatalogService,
       agentProfilesService: services.agentProfilesService,
+      taskSupervisionService: services.taskSupervisionService,
       activity: services.terminalActivity,
       workspaceServiceManager: services.workspaceServiceManager,
       worktreeDeletionOwnerHooks: {

@@ -1,9 +1,6 @@
 ---
 name: runweave-eval
-description: >-
-  Runweave AI Harness 评测（rw eval）：把错判加进评测集或 Few-Shot 反例、增删改查 case/exemplar、
-  跑 task-supervision/experience-memory/runtime-status-triage 评测、基线对比、开 Promptfoo UI、
-  日志扩题或校准 Judge，按场景自动选档位。
+description: "Runweave AI Harness 评测（rw eval）：增删改查 case/exemplar、运行评测、基线对比、Promptfoo UI、日志扩题与 Judge 校准。"
 ---
 
 # Runweave AI Harness Eval (`rw eval`)

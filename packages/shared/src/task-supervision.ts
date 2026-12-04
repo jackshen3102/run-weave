@@ -140,6 +140,8 @@ export interface SupervisionInput {
   previousContinuation?: PreviousSupervisionContinuation;
   /** Absent in historical inputs. Kept separate from adopted plans and user messages. */
   deliverables?: SupervisionDeliverables;
+  /** Bounded <= 4 KiB read-only summary of recent turn actions, verification exits/tails, and review/subtask receipts. */
+  processEvidence?: string;
 }
 export interface SupervisionDecision {
   decisionId: string;

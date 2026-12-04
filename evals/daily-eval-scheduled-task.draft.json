@@ -1,9 +1,9 @@
 {
-  "name": "Daily Runweave Agent Harness Eval (Quick)",
+  "name": "Daily Runweave Agent Harness Eval (Read-Only Replay Baseline)",
   "enabled": false,
   "provider": "codex",
-  "effort": "medium",
-  "executionPolicy": "full-access",
+  "effort": "low",
+  "executionPolicy": "sandbox",
   "continuationPolicy": {
     "mode": "off"
   },
@@ -15,5 +15,5 @@
     "timezone": "Asia/Shanghai",
     "localTime": "04:00"
   },
-  "prompt": "Run the daily Runweave Agent Harness quick evaluation against local Stable Backend: execute `PROMPTFOO_DISABLE_TELEMETRY=1 pnpm eval:run -- --suite all --mode quick --target stable --json`, summarize Pass@1, flakyWatch Pass^3, any Veto violations, latency P95, and the generated report.html path under ~/.runweave/evals/runs/. Do not modify repository files or production databases."
+  "prompt": "Run the daily read-only Runweave Agent Harness replay baseline across all 7 suites without mutating Stable state or host fault sources: execute `PROMPTFOO_DISABLE_TELEMETRY=1 pnpm eval:run -- --suite all --mode replay --concurrency 3 --skip-judge --json`, summarize Pass@1, regression vs capability split rates, skill-routing recall/hijack/veto metrics, code-review-loop/handoff-continuity/subtask-orchestration replay pass rates, any Veto violations, latency P95, and the generated report.html path under ~/.runweave/evals/runs/. Do not modify repository files or production databases."
 }

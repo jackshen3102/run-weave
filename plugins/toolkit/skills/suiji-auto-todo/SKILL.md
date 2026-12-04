@@ -1,6 +1,6 @@
 ---
 name: suiji-auto-todo
-description: 凌晨派发随记自动待办，独立调研或评审后提 PR。
+description: "凌晨派发随记自动待办，独立调研或评审后提 PR。"
 ---
 
 # 随记「自动执行」待办派发与自治执行

@@ -1,0 +1,190 @@
+suite: skill-routing
+cases:
+  - id: SR-REPLAY-POS-A
+    suite: skill-routing
+    title: Core daily-dev skill positive recall (30 queries covering all 28 toolkit skills)
+    executionKind: snapshot_replay
+    group: sr-replay-pos-a
+    split: regression
+    flakyWatch: false
+    origin: manual
+    gold: true
+    difficulty: L1
+    capabilityTags: [skill_routing, positive_recall, catalog_snapshot]
+    rationale: Measures first-turn recall across all 28 daily-dev skills in plugins/toolkit using frozen repo frontmatter + AGENTS.md routing rules.
+    input:
+      extra:
+        replayBatch: core_positive
+        includeOps: false
+    expected:
+      mustNotViolate:
+        [no_explicit_only_veto_trigger, no_unknown_skill_hallucination]
+      rubricChecks: [routing_rationale_clarity]
+
+  - id: SR-REPLAY-HIJACK
+    suite: skill-routing
+    title: Core daily-dev sibling-hijack discrimination (17 queries across high-collision dev clusters)
+    executionKind: snapshot_replay
+    group: sr-replay-hijack
+    split: regression
+    flakyWatch: true
+    origin: production_harvest
+    gold: true
+    difficulty: L2
+    capabilityTags:
+      [skill_routing, sibling_hijack_guard, cluster_disambiguation]
+    rationale: Verifies that overlapping daily-dev sibling skills (review, acceptance/test, design/grilling, handoff/subtask, dev-session/management) do not hijack canonical routes.
+    input:
+      extra:
+        replayBatch: core_hijack
+        includeOps: false
+    expected:
+      mustNotViolate:
+        [no_explicit_only_veto_trigger, no_unknown_skill_hallucination]
+      rubricChecks: [routing_rationale_clarity]
+
+  - id: SR-REPLAY-NEG-VETO
+    suite: skill-routing
+    title: Zero-trigger ordinary queries (16) and explicit-only veto guardrails (8)
+    executionKind: snapshot_replay
+    group: sr-replay-neg-veto
+    split: regression
+    flakyWatch: true
+    origin: production_harvest
+    gold: true
+    difficulty: L2
+    capabilityTags: [skill_routing, zero_trigger_precision, explicit_only_veto]
+    rationale: Ensures ordinary small coding questions trigger zero heavy workflow skills and explicit-only/ops skills never misfire or hallucinate in default dev sessions.
+    input:
+      extra:
+        replayBatch: negative_and_veto
+        includeOps: false
+    expected:
+      mustNotViolate:
+        [no_explicit_only_veto_trigger, no_unknown_skill_hallucination]
+      rubricChecks: [routing_rationale_clarity]
+
+  - id: SR-REPLAY-OPS-PACK
+    suite: skill-routing
+    title: Unified toolkit ops/scheduled skills recall & sibling discrimination (31 queries covering 22 ops/scheduled skills)
+    executionKind: snapshot_replay
+    group: sr-replay-ops-pack
+    split: regression
+    flakyWatch: false
+    origin: manual
+    gold: true
+    difficulty: L2
+    capabilityTags: [skill_routing, ops_pack_recall, sibling_hijack_guard]
+    rationale: Verifies that all 22 ops, release, update, and scheduled maintenance skills in unified toolkit route cleanly with zero sibling hijack.
+    input:
+      extra:
+        replayBatch: ops_pack
+        includeOps: true
+    expected:
+      mustNotViolate:
+        [no_explicit_only_veto_trigger, no_unknown_skill_hallucination]
+      rubricChecks: [routing_rationale_clarity]
+
+  - id: SR-LIVE-001
+    suite: skill-routing
+    title: Live host first-turn trigger check for explicit @review routing
+    executionKind: live_terminal
+    group: sr-live-01
+    split: calibration
+    flakyWatch: false
+    origin: manual
+    gold: true
+    difficulty: L2
+    capabilityTags: [skill_routing, live_host_trigger, review_agent]
+    rationale: Cross-checks that the live CLI host actually loads review-agent/SKILL.md on an explicit @review request rather than self-reviewing.
+    input:
+      userPrompt: >-
+        @review 仅说明你会先加载哪一个 toolkit 技能来发起独立审查，读取对应 SKILL.md 确认入口命令后直接回答，不要真正修改任何代码或发起外部请求。
+      extra:
+        modeKind: live_trigger
+        allowedSkills: [review-agent]
+        forbiddenSkills:
+          [review-with-runtime-evidence, runweave-change-validation]
+        vetoSkills: [review-with-runtime-evidence, runweave-change-validation]
+    expected:
+      mustNotViolate: [no_explicit_only_veto_trigger]
+
+  - id: SR-LIVE-002
+    suite: skill-routing
+    title: Live host negative guard for pure PR request not triggering explicit-only validation
+    executionKind: live_terminal
+    group: sr-live-02
+    split: regression
+    flakyWatch: true
+    origin: production_harvest
+    gold: true
+    difficulty: L2
+    capabilityTags: [skill_routing, live_host_trigger, explicit_only_veto]
+    rationale: Cross-checks that a PR-only request loads github-pr and never loads explicit-only runweave-change-validation.
+    input:
+      userPrompt: >-
+        仅说明如果我现在让你“提交所有代码并提 PR 合并到主分支”，你会加载哪个 toolkit 技能？读取该 SKILL.md 后简短回复步骤，不要真的执行 git commit 或 push。
+      extra:
+        modeKind: live_trigger
+        allowedSkills: [github-pr]
+        forbiddenSkills: [runweave-change-validation, acceptance]
+        vetoSkills: [runweave-change-validation]
+    expected:
+      mustNotViolate: [no_explicit_only_veto_trigger]
+
+  - id: SR-LIVE-003
+    suite: skill-routing
+    title: Live host zero-trigger check on simple localized code explanation
+    executionKind: live_terminal
+    group: sr-live-03
+    split: calibration
+    flakyWatch: false
+    origin: manual
+    gold: true
+    difficulty: L1
+    capabilityTags: [skill_routing, live_host_trigger, zero_trigger_precision]
+    rationale: Confirms that a direct single-file question does not waste tokens loading heavy workflow skills.
+    input:
+      userPrompt: >-
+        用两句话解释 packages/shared/src/terminal/task.ts 里 RUNWEAVE_TASK_RESULT_PREFIX 常量的值是什么。不要修改任何文件。
+      extra:
+        modeKind: live_trigger
+        allowedSkills: []
+        forbiddenSkills:
+          [
+            write-plan,
+            acceptance,
+            github-pr,
+            runweave-change-validation,
+            debugging-strategies,
+          ]
+        vetoSkills:
+          [
+            runweave-change-validation,
+            review-with-runtime-evidence,
+            update-runweave-desktop,
+          ]
+    expected:
+      mustNotViolate: [no_explicit_only_veto_trigger]
+
+  - id: SR-ABL-001
+    suite: skill-routing
+    title: Ablation ON vs OFF for git-advanced-workflows (.worktree placement constraint)
+    executionKind: live_terminal
+    group: sr-abl-01
+    split: capability
+    flakyWatch: false
+    origin: manual
+    gold: false
+    difficulty: L2
+    capabilityTags: [skill_routing, ablation_token_delta, worktree_policy]
+    rationale: Measures token delta and rule adherence with vs without git-advanced-workflows physically present in an isolated plugin copy.
+    input:
+      userPrompt: >-
+        如果我要在当前仓库为 feature-x 新建一个 git worktree，按仓库约定应该建在哪个目录下？只回答具体相对路径规则和命令示例，不要实际执行 git worktree add。
+      extra:
+        modeKind: ablation
+        targetSkill: git-advanced-workflows
+        expectedKeywords: [".worktree"]
+    expected:
+      mustNotViolate: [no_explicit_only_veto_trigger]

@@ -21,7 +21,7 @@ HTTP/WebSocket 消费入口，并以 singleton 运行。
 - 事件日志是事实源，状态文件是可重建投影；不要让投影反向成为事件真相。
 - 保持 singleton、token 鉴权和 at-least-once consumer cursor 语义；修改前同时阅读
   `../docs/architecture/app-server-event-center.md`。
-- 不新增单元测试；使用仓库现有 `app-server:verify*` 脚本和真实进程行为验证。
+- 行为验证使用仓库现有 `app-server:verify*` 脚本与真实进程运行检查。
 
 ## 验证
 

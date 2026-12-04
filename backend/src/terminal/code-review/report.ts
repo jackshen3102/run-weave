@@ -50,7 +50,10 @@ export async function saveReviewReport(store: CodeReviewStore, reviewId: string,
       }
     } else {
       if (finding.changeKind === "plan") invalid("代码 Review 不允许使用 changeKind=plan");
-      if (finding.basis !== "runtime") invalid("只接受已实际复现的问题，静态推断不能作为问题提交");
+      const isDeterministicStaticP0 = finding.basis === "static" && finding.severity === "P0";
+      if (finding.basis !== "runtime" && !isDeterministicStaticP0) {
+        invalid("代码 Review 仅接受已实际复现的问题（basis=runtime），或具备确定性编译/类型/安全工具证据的静态 P0 阻断问题（basis=static 且 severity=P0）");
+      }
     }
     const entry = entries.get(key(finding));
     const content = entry?.[finding.side].content;

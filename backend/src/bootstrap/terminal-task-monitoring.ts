@@ -118,16 +118,18 @@ export async function createTerminalTaskServices(
       await release();
     }
   };
-  supervision.attach(
-    options.terminalEventService!,
-    (target, offer, valid) => deliver(target, offer.reason, offer.decisionId, valid),
-    (target) => terminalTaskSourceDeliveryService.hasPendingAutoSubtask(target),
-  );
   const prWatchService = new PrWatchService(new PrWatchStore(path.join(directory,"pr-watches.sqlite")), manager, deliver);
   resources.defer("pr-watches", () => prWatchService.dispose());
   const codeReviews = new CodeReviewService(new CodeReviewStore(path.join(directory, "terminal-code-reviews")), manager, tasks, options, agentProfilesService);
   resources.defer("terminal-code-reviews", () => codeReviews.dispose());
   await codeReviews.initialize();
+  supervision.attach(
+    options.terminalEventService!,
+    (target, offer, valid) => deliver(target, offer.reason, offer.decisionId, valid),
+    (target) =>
+      terminalTaskSourceDeliveryService.hasPendingAutoSubtask(target) ||
+      codeReviews.hasActiveCodeReview(target.terminalSessionId),
+  );
   return {
     agentProfilesService,
     prWatchService,

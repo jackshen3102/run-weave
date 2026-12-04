@@ -131,9 +131,21 @@ function collectDynamicEdges(sourceFile, source, sourceSet, edges) {
   visit(sourceFile);
 }
 
+const EXTERNAL_FORBIDDEN_CHECK_SPECIFIERS = new Set([
+  "electron",
+  "react",
+  "react-dom",
+  "express",
+]);
+
 function pushResolvedEdge(edges, sourceSet, input) {
   const target = resolveImport(input.source, input.specifier, sourceSet);
-  if (!target && !input.specifier.startsWith("@runweave/")) {
+  const topPkg = input.specifier.split("/")[0];
+  if (
+    !target &&
+    !input.specifier.startsWith("@runweave/") &&
+    !EXTERNAL_FORBIDDEN_CHECK_SPECIFIERS.has(topPkg)
+  ) {
     return;
   }
   edges.push({
@@ -296,6 +308,25 @@ function isForbiddenEdge(edge) {
       edge.target?.startsWith("packages/suiji-server/src/http/")
     )
       return true;
+  }
+  if (edge.source.startsWith("frontend/")) {
+    if (
+      edge.specifier === "electron" ||
+      edge.specifier.startsWith("electron/") ||
+      edge.target?.startsWith("electron/")
+    ) {
+      return true;
+    }
+  }
+  if (edge.source.startsWith("packages/shared/")) {
+    const topPkg = edge.specifier.split("/")[0];
+    if (
+      ["react", "react-dom", "express", "electron"].includes(topPkg) ||
+      (edge.target &&
+        /^(?:frontend|backend|app-server|electron)\//.test(edge.target))
+    ) {
+      return true;
+    }
   }
   if (!edge.target) {
     return false;

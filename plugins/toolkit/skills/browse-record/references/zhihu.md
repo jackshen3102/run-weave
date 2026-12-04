@@ -30,4 +30,4 @@ content_type/content_token/read_time 和 header.title；未知结构返回 parti
 checkpoint 仅在回执独立读回后推进；它是补采线索，不替代重叠读取和内容身份去重。
 休眠、离线、登录失效期间不保证覆盖，恢复只补仍可见历史。
 
-新批次同时输出 adapter-receipt.json；字段、工作/浏览的统一语义及失败隔离见[来源适配器合同](../../suiji/references/source-adapter.md)。服务原导入 payload 和旧冻结批次保持原格式。
+新批次同时输出 adapter-receipt.json；字段、工作/浏览的统一语义及失败隔离见[来源适配器合同](../../../../toolkit/skills/suiji/references/source-adapter.md)。服务原导入 payload 和旧冻结批次保持原格式。

@@ -1,6 +1,6 @@
 ---
 name: review-only
-description: 用户要求 Review、只读评审或宿主已创建 Reviewer 时使用，可评审计划、代码或交付结果。实现者的日常验收使用 acceptance。
+description: "同会话只读评审或宿主已创建独立 Reviewer 时使用；发起独立审查走 review-agent，日常验收走 acceptance。"
 ---
 
 # 仅评审
@@ -86,7 +86,7 @@ description: 用户要求 Review、只读评审或宿主已创建 Reviewer 时�
 无重大代码问题时说明代码范围的结论；有需求时另给逐项目标结论及证据，使用“已验证 /
 发现失败 / 尚未验证 / 用户取消”。必要条件失败或未验证时不能宣布业务完成。未执行写明原因；
 在只读权限内达到[受阻判定](../acceptance/references/criteria.md#受阻判定)后才报告验收阻塞。已经复现的失败直接报告。
-宿主有 JSON 合同时，把目标结论放入其检查/限制字段，只有实际复现的代码 Bug 进入问题列表。
+宿主有 JSON 合同时，把目标结论放入其检查/限制字段；代码审查 JSON 合同中只有已实际复现（`basis: "runtime"`）的代码 Bug 进入 findings（计划审查允许 `basis: "static"`），未复现的静态风险仅写入 `limitations` 或摘要，不得提交 `basis: "static"` 代码 finding 触发 422 校验失败。
 
 ## 按需归档
 

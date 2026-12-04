@@ -26,6 +26,7 @@ const electronHooksDir = path.join(resourcesDir, "hooks");
 const hookAssets = [
   "app-server-client.cjs",
   "runweave-hook-bridge.cjs",
+  "runweave-hook-guard.cjs",
   "runweave-hook-dispatch.cjs",
   "runweave-hook-payload.cjs",
   "runweave-hook-tmux.cjs",
@@ -33,7 +34,6 @@ const hookAssets = [
   "runweave-hook-diagnostics.cjs",
   "runweave-hook-claude.cjs",
   "runweave-hook-agy.cjs",
-  "runweave-task-supervision.cjs",
   "feishu_stop_notify.sh",
 ];
 const toolkitHookEvents = [
@@ -41,13 +41,12 @@ const toolkitHookEvents = [
   "PostToolUse",
   "SessionStart",
   "Stop",
-  "SubagentStop",
   "UserPromptSubmit",
   "Interrupt",
   "PermissionRequest",
 ];
 const toolkitHookCommand =
-  'sh -c \'for root in "${RUNWEAVE_TOOLKIT_PLUGIN_ROOT:-}" "__PLUGIN_DIR__/.." "__PLUGIN_DIR__" . "${CODEX_PLUGIN_ROOT:-}" "$HOME/.codex/plugins/cache/runweave/toolkit/latest" "$HOME/.codex/plugins/cache/runweave/toolkit"/* "${CLAUDE_PLUGIN_ROOT:-}"; do if [ -n "$root" ] && [ -f "$root/hooks/runweave-hook-dispatch.cjs" ]; then exec node "$root/hooks/runweave-hook-dispatch.cjs"; fi; done; exit 0\'';
+  'sh -c \'for root in "${RUNWEAVE_TOOLKIT_PLUGIN_ROOT:-}" "__PLUGIN_DIR__/.." "__PLUGIN_DIR__" "${CODEX_PLUGIN_ROOT:-}" "$HOME/.codex/plugins/cache/runweave/toolkit/latest" "$HOME/.codex/plugins/cache/runweave/toolkit"/* "${CLAUDE_PLUGIN_ROOT:-}"; do if [ -n "$root" ] && [ -f "$root/hooks/runweave-hook-dispatch.cjs" ]; then exec node "$root/hooks/runweave-hook-dispatch.cjs"; fi; done; exit 0\'';
 
 const toolkitHooksConfig = JSON.parse(
   await readFile(toolkitHooksConfigPath, "utf8"),

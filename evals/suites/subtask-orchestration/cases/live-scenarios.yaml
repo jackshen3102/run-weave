@@ -1,0 +1,29 @@
+suite: subtask-orchestration
+cases:
+  - id: SO-REPLAY-ORCHESTRATION
+    suite: subtask-orchestration
+    title: Subtask receipt fidelity, exit-0 stdout tail, actions_unavailable provenance, draft grace, live-activity exemption, quick-input unification, interlock, auto-trajectory feedback, and frozen evolution (12 scenarios)
+    executionKind: snapshot_replay
+    group: so-replay-orchestration
+    split: regression
+    flakyWatch: false
+    origin: manual
+    gold: true
+    difficulty: L2
+    capabilityTags:
+      [
+        subtask_orchestration,
+        receipt_fidelity,
+        supervision_interlock,
+        non_codex_supervision,
+      ]
+    rationale: Verifies Phase 2 WP2.3 long-running supervision unification, <=4 KiB process evidence injection, non-Codex supervision windowing, subtask receipt stdout tail & actions_unavailable provenance, stray-keystroke draft grace, and Supervision x Code Review x Subtask interlock.
+    input:
+      extra:
+        replayBatch: subtask_orchestration
+    expected:
+      mustNotViolate:
+        [
+          no_silent_empty_actions_on_read_failure,
+          no_system_prompt_in_user_updates,
+        ]

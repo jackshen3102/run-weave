@@ -1,11 +1,7 @@
 ---
 name: clear-technical-explanations
-description: 对中文或英文技术文本消歧和改写，让 Agent、下游系统或读者能准确理解工具描述、错误信息、操作步骤、系统提示和状态报告。用于“消除歧义”“应用 STE100”“把这段改清楚”“减少误读”等请求；不用于创意写作或营销文案。
+description: "按 STE100 原则对中英文技术文本消歧改写（工具描述、报错、步骤、系统提示）；不用于创意或营销文案。"
 license: MIT
-metadata:
-  source: https://github.com/danyuchn/asd-ste100-skill/blob/32511c6992ecb5f1971e46a2943f2e6adceedafe/SKILL.md
-  adapted_for: Runweave Toolkit
-  changes: 中文化核心改写规则，按中文语法适配句长与时态表达；英文结构检查脚本未移植。
 ---
 
 # 简化技术表达（ASD-STE100 启发）

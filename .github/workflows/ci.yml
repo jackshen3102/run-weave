@@ -43,6 +43,13 @@ jobs:
             pnpm context:budget
           fi
 
+      - name: Docs, Skills, Testplans & No-Unit-Test Hard Gates
+        run: |
+          pnpm docs:check
+          pnpm skills:check
+          pnpm quality:no-unit-tests
+          pnpm testplan:validate:all
+
       - name: Lint
         run: pnpm lint
 

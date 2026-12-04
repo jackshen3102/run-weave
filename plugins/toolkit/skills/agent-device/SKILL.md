@@ -1,6 +1,6 @@
 ---
 name: agent-device
-description: 使用 agent-device CLI 在 iOS 模拟器和真机上复现问题、检查修复及执行有 Agent 监督的原生 UI 验收；提供设备预检、独立会话和证据记录。Web 页面使用 playwright-cli，固定 XCTest 回归保持原入口。
+description: "用 agent-device CLI 在 iOS 模拟器/真机复现问题、检查修复与原生 UI 验收。Web 用 playwright-cli，固定 XCTest 走原入口。"
 ---
 
 # iOS 交互验收

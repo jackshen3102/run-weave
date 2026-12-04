@@ -314,11 +314,16 @@ async function collectTurnActionsAndFinalReply(input: {
   task: TerminalTask;
   dispatch: TerminalTaskDispatch;
   fallbackFinalText?: string | null;
-}): Promise<{ actions: ConversationTurnActions; finalReply: string | null }> {
+}): Promise<{
+  actions: ConversationTurnActions;
+  actionsStatus: "available" | "actions_unavailable";
+  finalReply: string | null;
+}> {
   const { history, task, dispatch } = input;
   if (!task.threadId) {
     return {
       actions: emptyTurnActions(),
+      actionsStatus: "actions_unavailable",
       finalReply: input.fallbackFinalText?.trim() || null,
     };
   }
@@ -376,14 +381,15 @@ async function collectTurnActionsAndFinalReply(input: {
           chosenMessages.map((msg) => msg.text.trim()).join("\n\n").trim() ||
           input.fallbackFinalText?.trim() ||
           null;
-        return { actions, finalReply: replyText };
+        return { actions, actionsStatus: "available", finalReply: replyText };
       }
     }
   } catch {
-    // Fall back to observation final text and empty observed actions when App Server is unreachable.
+    // Fall back to observation final text and explicitly mark actions_unavailable when App Server is unreachable.
   }
   return {
     actions: emptyTurnActions(),
+    actionsStatus: "actions_unavailable",
     finalReply: input.fallbackFinalText?.trim() || null,
   };
 }
@@ -419,18 +425,39 @@ export function formatTaskResultDeliveryText(input: {
     summary.actions.commands.length > 0
       ? summary.actions.commands
           .slice(0, 8)
-          .map(
-            (cmd) =>
-              `  - \`${cmd.command}\` -> exitCode=${cmd.exitCode === undefined || cmd.exitCode === null ? "unknown" : String(cmd.exitCode)}`,
-          )
+          .map((cmd) => {
+            const exitLabel =
+              cmd.exitCode === undefined || cmd.exitCode === null
+                ? "unknown"
+                : String(cmd.exitCode);
+            const tailNote = cmd.outputExcerpt
+              ? ` | tail: ${cmd.outputExcerpt.replace(/\s+/gu, " ").trim().slice(0, 140)}`
+              : cmd.failedExcerpt
+                ? ` | err: ${cmd.failedExcerpt.replace(/\s+/gu, " ").trim().slice(0, 140)}`
+                : "";
+            return `  - \`${cmd.command}\` -> exitCode=${exitLabel}${tailNote}`;
+          })
           .join("\n")
-      : "  - （本轮无外部命令记录）";
+      : summary.actionsStatus === "actions_unavailable"
+        ? "  - （动作历史不可读，命令记录缺失）"
+        : "  - （本轮无外部命令记录）";
+  const actionsUnavailableNotice =
+    summary.actionsStatus === "actions_unavailable"
+      ? [
+          "- **动作观测状态（actionsStatus）**: `actions_unavailable`（未能从 App Server 读取本轮动作记录；`editedFiles`/`commands` 为空不代表无文件修改或未执行命令，请核对工作区 `git status`/`git diff` 或子终端现场）",
+        ]
+      : [];
   const actionsSection = [
     "### 2. 本轮观测动作摘要",
+    ...actionsUnavailableNotice,
     `- actions.editedFiles: ${JSON.stringify(summary.actions.editedFiles)}`,
     "- 验证与执行命令退出码:",
     commandExitSummary,
-    ...(digest ? [digest] : ["- （纯分析/无改动轮次，动作摘要为空）"]),
+    ...(digest
+      ? [digest]
+      : summary.actionsStatus === "actions_unavailable"
+        ? []
+        : ["- （纯分析/无改动轮次，动作摘要为空）"]),
   ].join("\n");
 
   const decisionNotice = summary.needsDecision
@@ -491,7 +518,7 @@ export async function buildAndPersistTaskReceipt(input: {
     input.outcome === "completed" ||
     input.outcome === "turn_failed" ||
     Boolean(input.task.threadId && input.dispatch.turnId);
-  const { actions: fullTurnActions, finalReply } = shouldReadTurn
+  const { actions: fullTurnActions, actionsStatus, finalReply } = shouldReadTurn
     ? await collectTurnActionsAndFinalReply({
         history: input.history,
         task: input.task,
@@ -500,6 +527,7 @@ export async function buildAndPersistTaskReceipt(input: {
       })
     : {
         actions: emptyTurnActions(),
+        actionsStatus: "actions_unavailable" as const,
         finalReply: input.fallbackFinalText?.trim() || null,
       };
 
@@ -519,6 +547,7 @@ export async function buildAndPersistTaskReceipt(input: {
       editedFiles: [...fullTurnActions.editedFiles],
       commands: fullTurnActions.commands.map((cmd) => ({ ...cmd })),
     },
+    actionsStatus,
     needsDecision,
     finalSummary,
     receiptPath,

@@ -1,6 +1,6 @@
 ---
 name: handoff
-description: 当用户明确要求“交接”“handoff”“把当前任务交给另一个 Agent”时使用；把当前任务写成自包含的 Markdown 交接文档，再让一个零对话上下文的新 Agent 在当前工作区按文档执行。不要用于普通任务拆分、并行调研或任务编排。
+description: "仅明确要求“交接/handoff/交给另一个 Agent”时用：写自包含 Markdown 交接文档并由零上下文新 Agent 执行；不用于普通拆任务。"
 ---
 
 # Handoff
@@ -15,9 +15,9 @@ description: 当用户明确要求“交接”“handoff”“把当前任务交
 - 当前 Agent 完成交接后不得继续修改目标文件，避免与执行 Agent 竞争。
 - 交接不扩大授权。只读、诊断、实现、提交、推送等语义必须与用户原始要求一致。
 
-## 写交接文档
+## 写交接文档（零丢失锚定规范）
 
-将文档写入 `.runweave/handoffs/<YYYYMMDD-HHmmss>-<task-slug>.md`。创建前读取当前任务涉及的代码、最近的 `AGENTS.md` 和必要的 Git 状态，不凭记忆补全事实。
+将文档写入 `.runweave/handoffs/<YYYYMMDD-HHmmss>-<task-slug>.md`。创建前读取当前任务涉及的代码、最近的 `AGENTS.md` 和必要的 Git 状态，不凭记忆补全事实。**禁止以任意字节数（如 48 KiB）为由截断或省略用户需求修订、范围变更、已否决路径或验收标准**；若原始记录极大，将完整原文单独归档至 `.runweave/handoffs/<YYYYMMDD-HHmmss>-<task-slug>-history.md` 并在文档头部给出绝对路径。
 
 文档必须让不了解当前对话的人直接执行，按需包含：
 
@@ -28,13 +28,17 @@ description: 当用户明确要求“交接”“handoff”“把当前任务交
 
 用祈使句准确描述要完成的工作，并明确是调查、评审、修改还是交付。
 
-## User intent
+## User intent & revision timeline
 
-记录用户真正要解决的问题和已经明确的取舍，不擅自扩大目标。
+按时间顺序完整保留用户最初目标、全部中途需求修订、范围取消和已明确的取舍（禁止省略中段用户修订），不擅自扩大目标。
 
 ## Context
 
 说明任务为何存在，以及理解任务所需的最少背景。
+
+## Plan & testplan references
+
+- `docs/plans/...`、`docs/testing/**/*.testplan.yaml`（如有，供新 Agent 直接读取）
 
 ## Relevant files
 

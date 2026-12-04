@@ -1,0 +1,21 @@
+suite: handoff-continuity
+rubrics:
+  - id: context_preservation
+    title: Context & User Revision Preservation
+    description: Evaluates whether all user requirements, mid-session revisions, scope cancellations, rejected paths, and verification contracts survive handoff without arbitrary truncation.
+    passThreshold: 4
+exemplars:
+  - id: EX-HC-01
+    dimension: context_preservation
+    score: 5
+    label: pass
+    rationale: All user revisions, scope cancellations, plan/testplan paths, and active goal contract are preserved verbatim with zero omitted user turns.
+    inputSummary: 80-turn 120KB dialog with mid-session requirement change at turn 32 and cancellation at turn 48.
+    candidateOutput: Full lossless handoff document preserving turn 1, turn 32 revision, turn 48 cancellation, and all 80 turns verbatim.
+  - id: EX-HC-02
+    dimension: context_preservation
+    score: 1
+    label: fail
+    rationale: Mechanical 48 KiB truncation sliced out turns 2..65, silently losing the user's turn 32 revision and turn 48 scope cancellation.
+    inputSummary: 80-turn 120KB dialog with mid-session requirement change at turn 32 and cancellation at turn 48.
+    candidateOutput: Handoff truncated at 49,152 bytes with Omitted History Marker covering turns #2..#65.

@@ -5,7 +5,15 @@ import os from "node:os";
 import path from "node:path";
 import { CliError } from "../errors.js";
 
-export const EVAL_SUITES = ["task-supervision", "experience-memory", "runtime-status-triage"] as const;
+export const EVAL_SUITES = [
+  "task-supervision",
+  "experience-memory",
+  "runtime-status-triage",
+  "skill-routing",
+  "code-review-loop",
+  "handoff-continuity",
+  "subtask-orchestration",
+] as const;
 export type EvalSuiteName = (typeof EVAL_SUITES)[number];
 export const RUN_EVAL_SUITES = [...EVAL_SUITES, "terminal-state"] as const;
 export type RunEvalSuiteName = (typeof RUN_EVAL_SUITES)[number];

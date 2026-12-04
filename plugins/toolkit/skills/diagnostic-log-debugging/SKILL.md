@@ -1,6 +1,6 @@
 ---
 name: diagnostic-log-debugging
-description: Use when 用户明确点名这个 skill，或明确要求通过日志、诊断日志、日志记录、logs、diagnostic logs、log recording 来诊断、复现、debug 或定位问题。不要用于普通调试、常规开发、代码评审或一般 bug 修复。
+description: "仅用户明确点名或要求通过诊断日志/log recording 复现与定位问题时用；不用于普通调试或一般修 Bug。"
 ---
 
 # 诊断日志调试
@@ -66,7 +66,7 @@ aiDiagnosticLog("terminal session restore requested", {
    使用结果弹窗、下载日志，或 `GET /api/diagnostic-logs/result` 查看时间线。在改代码之前，先定位第一个异常状态、请求、响应或状态流转。
 
 5. 最小化修复。
-   用最小代码改动解决根因，并遵循项目已有模式。对 React `.tsx` 和 UI hooks，不要新增单测；使用诊断日志记录和聚焦的集成检查。对纯 `.ts` 逻辑，必要时新增或更新有针对性的测试。
+   用最小代码改动解决根因，并遵循项目已有模式与仓库验证约束（不新增单元测试文件，改用诊断日志记录、真实入口复验与现有 verify/测试计划检查）。
 
 6. 验证修复。
    再次复现同一路径，确认用户可见行为已经修复，并确认诊断结果中包含预期的前端和后端证据。

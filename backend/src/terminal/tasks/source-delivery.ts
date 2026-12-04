@@ -11,7 +11,11 @@ import { AppServerHistoryGateway } from "../../work-history/app-server-history-g
 import type { TerminalSessionCreationOptions } from "../application/create-session";
 import type { TerminalSessionManager } from "../manager/manager";
 import { observeTerminalSubmittedInput } from "../runtime/input-admission";
-import type { BoundSourceReply } from "../source-reply";
+import {
+  type BoundSourceReply,
+  readSourceBinding,
+  rebindPersistedSourceReply,
+} from "../source-reply";
 import { type TaskSourceDeliveryHook, TerminalTaskError } from "./contracts";
 import { TerminalTaskIdleRecycler } from "./idle-recycle";
 import { executeDeliverDispatchNow } from "./manual-delivery";
@@ -32,7 +36,9 @@ const sourceDeliveryLogger = logger.child({
 });
 
 const NOT_READY_SUPERVISION_SKIP_MAX_AGE_MS = 30 * 60_000;
+const NOT_READY_SUPERVISION_SKIP_HARD_CAP_MS = 6 * 60 * 60_000;
 const ACTIVE_POLL_INTERVAL_MS = 1_000;
+const DEFAULT_SUBTASK_DRAFT_GRACE_MS = 90_000;
 
 export interface PendingAutoSubtaskTarget {
   terminalSessionId: string;
@@ -43,7 +49,9 @@ export interface PendingAutoSubtaskTarget {
 export class TerminalTaskSourceDeliveryService implements TaskSourceDeliveryHook {
   private readonly bindings = new Map<string, BoundSourceReply>();
   private readonly deliveryTexts = new Map<string, string>();
+  private readonly draftDeferredSince = new Map<string, number>();
   private readonly idleRecycler: TerminalTaskIdleRecycler;
+  private readonly draftGraceMs: number;
   private tickTimer: ReturnType<typeof setTimeout> | null = null;
   private unlistenEvents: (() => void) | null = null;
   private unlistenSubmittedInput: (() => void) | null = null;
@@ -60,7 +68,9 @@ export class TerminalTaskSourceDeliveryService implements TaskSourceDeliveryHook
     private readonly manager: TerminalSessionManager,
     private readonly options: TerminalSessionCreationOptions,
     private readonly history = new AppServerHistoryGateway(),
+    serviceOptions?: { draftGraceMs?: number },
   ) {
+    this.draftGraceMs = serviceOptions?.draftGraceMs ?? DEFAULT_SUBTASK_DRAFT_GRACE_MS;
     this.idleRecycler = new TerminalTaskIdleRecycler(
       this.store,
       this.manager,
@@ -115,6 +125,7 @@ export class TerminalTaskSourceDeliveryService implements TaskSourceDeliveryHook
     this.idleRecycler.dispose();
     this.bindings.clear();
     this.deliveryTexts.clear();
+    this.draftDeferredSince.clear();
   }
 
   onConfigurationChanged(): void {
@@ -136,6 +147,7 @@ export class TerminalTaskSourceDeliveryService implements TaskSourceDeliveryHook
     const key = bindingKey(taskId, dispatchId);
     this.bindings.delete(key);
     this.deliveryTexts.delete(key);
+    this.draftDeferredSince.delete(key);
   }
 
   clearTaskBindings(taskId: string): void {
@@ -145,6 +157,9 @@ export class TerminalTaskSourceDeliveryService implements TaskSourceDeliveryHook
     }
     for (const key of this.deliveryTexts.keys()) {
       if (key.startsWith(prefix)) this.deliveryTexts.delete(key);
+    }
+    for (const key of this.draftDeferredSince.keys()) {
+      if (key.startsWith(prefix)) this.draftDeferredSince.delete(key);
     }
   }
 
@@ -207,13 +222,45 @@ export class TerminalTaskSourceDeliveryService implements TaskSourceDeliveryHook
       } else if (!parentAlive) {
         nextReason = "parent_deleted";
       } else {
-        const reply = this.bindings.get(key);
+        let reply = this.bindings.get(key);
+        if (!reply && task.sourceTerminalSessionId && task.sourceReplyTarget?.threadId) {
+          try {
+            const source = readSourceBinding(this.manager, task.sourceTerminalSessionId);
+            const rebound = rebindPersistedSourceReply(
+              this.manager,
+              this.options,
+              source,
+              task.sourceReplyTarget,
+              () => this.tasks.hasHumanControlHandoff(task.sourceTerminalSessionId!),
+              { draftCheckMode: "post_bind_when_running" },
+            );
+            if (rebound) {
+              this.bindings.set(key, rebound);
+              reply = rebound;
+            }
+          } catch {
+            // Fall through to parent_target_changed below.
+          }
+        }
         if (!reply) {
           nextReason = "parent_target_changed";
         } else {
           const replyStatus = reply.status();
-          if (replyStatus === "human") nextReason = "parent_had_input";
-          else if (replyStatus === "changed") {
+          if (replyStatus === "ready" || replyStatus === "busy") {
+            this.draftDeferredSince.delete(key);
+          } else if (replyStatus === "draft_active") {
+            const nowMs = Date.now();
+            const since = this.draftDeferredSince.get(key) ?? nowMs;
+            if (!this.draftDeferredSince.has(key)) this.draftDeferredSince.set(key, since);
+            if (nowMs - since >= this.draftGraceMs) {
+              this.draftDeferredSince.delete(key);
+              nextReason = "parent_had_input";
+            }
+          } else if (replyStatus === "human") {
+            this.draftDeferredSince.delete(key);
+            nextReason = "parent_had_input";
+          } else if (replyStatus === "changed") {
+            this.draftDeferredSince.delete(key);
             nextReason =
               task.sourceTerminalSessionId &&
               !this.manager.getSession(task.sourceTerminalSessionId)
@@ -230,6 +277,7 @@ export class TerminalTaskSourceDeliveryService implements TaskSourceDeliveryHook
         };
         this.bindings.delete(key);
         this.deliveryTexts.delete(key);
+        this.draftDeferredSince.delete(key);
         changed = true;
       }
     }
@@ -291,9 +339,20 @@ export class TerminalTaskSourceDeliveryService implements TaskSourceDeliveryHook
             dispatch.createdAt ?? dispatch.sentAt ?? task.createdAt,
             NaN,
           );
+          const childSession = task.terminalSessionId
+            ? this.manager.getSession(task.terminalSessionId)
+            : null;
+          const childPanel = task.panelId ? this.manager.getPanel(task.panelId) : null;
+          const childLiveState = (childPanel ?? childSession)?.terminalState?.state;
+          const childActivelyRunning =
+            Boolean(childSession && childSession.status === "running") &&
+            (childLiveState === "agent_running" || childLiveState === "agent_starting");
+          const maxAgeMs = childActivelyRunning
+            ? NOT_READY_SUPERVISION_SKIP_HARD_CAP_MS
+            : NOT_READY_SUPERVISION_SKIP_MAX_AGE_MS;
           if (
             Number.isFinite(createdMs) &&
-            nowMs - createdMs <= NOT_READY_SUPERVISION_SKIP_MAX_AGE_MS
+            nowMs - createdMs <= maxAgeMs
           ) {
             return true;
           }

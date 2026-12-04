@@ -1,6 +1,6 @@
 ---
 name: review-with-runtime-evidence
-description: 仅当用户在当前请求中显式指定 $toolkit:review-with-runtime-evidence 时使用；对给定变更或评审 Case 先由 gpt-5.6-sol、traex/gpt-5.4、traex/openrouter-3o 三模型独立静态审查，再对多数命中的严重候选执行真实运行时干净版/目标版对照，裁决为自动阻塞、驳回、未裁决或需要辩论。不要因普通代码审查、Bug 修复、测试、复现或“多模型审查”等相似请求自动触发。
+description: "仅显式指定 $toolkit:review-with-runtime-evidence 时用：三模型静态筛选后对严重候选做干净/目标版运行时对照；禁普通审查自动触发。"
 ---
 
 # 运行时证据评审

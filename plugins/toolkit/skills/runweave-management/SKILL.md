@@ -1,6 +1,6 @@
 ---
 name: runweave-management
-description: 管理 Runweave 实例配置与服务状态，查询 warning/error、解释配置、校验、修改并确认生效；更新安装和 Dev Session 生命周期沿用专属技能。
+description: "管理 Runweave 实例配置与服务状态：查 warning/error、解释/校验/修改配置；升级和 Dev Session 用专属技能。"
 ---
 
 # Runweave 配置与服务管理

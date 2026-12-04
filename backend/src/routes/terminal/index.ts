@@ -90,6 +90,7 @@ import {
 } from "../../terminal/runtime/terminal-agent-settings";
 import type { AgentModelCatalogService } from "../../agent-model-catalog/service";
 import type { AgentProfilesService } from "../../agent-profiles/service";
+import type { TaskSupervisionService } from "../../task-supervision/service";
 import { sendTerminalPanelRouteError } from "./panels/common";
 
 const terminalLogger = logger.child({ component: "terminal" });
@@ -159,6 +160,7 @@ export function createTerminalRouter(
     workspaceServiceManager?: WorkspaceServiceManager;
     agentModelCatalogService?: AgentModelCatalogService;
     agentProfilesService?: AgentProfilesService;
+    taskSupervisionService?: TaskSupervisionService;
   },
 ): Router {
   const router = Router();
@@ -193,7 +195,17 @@ export function createTerminalRouter(
     options?.authService,
     () => terminalSessionManager.mobileReplies,
   );
-  registerContextHandoffRoutes(router, new TerminalContextHandoffService(terminalSessionManager, options ?? {}, options?.textAttachmentDelivery));
+  registerContextHandoffRoutes(
+    router,
+    new TerminalContextHandoffService(
+      terminalSessionManager,
+      options ?? {},
+      options?.textAttachmentDelivery,
+      options?.taskSupervisionService
+        ? (sessionId) => options.taskSupervisionService!.getTerminalGoalSummary(sessionId)
+        : undefined,
+    ),
+  );
   registerTerminalAgentForkRoutes(router, new TerminalAgentForkService(terminalSessionManager, options ?? {}));
 
   const agentSettingsUpdateSchema = z.object({

@@ -16,6 +16,7 @@ import {
 import { verifyCompletionHookIsolation } from "./completion-isolation.mjs";
 import { createToolkitHookFixture } from "./fixture.mjs";
 import { verifyToolkitHookProviderGuards } from "./provider-guards.mjs";
+import { verifyPreToolUseHardGuards } from "./pretool-guard.mjs";
 import { verifyPtyProviderLifecycle } from "./pty-provider-lifecycle.mjs";
 
 const fixture = await createToolkitHookFixture();
@@ -592,5 +593,6 @@ try {
 }
 
 await verifyToolkitHookProviderGuards();
+await verifyPreToolUseHardGuards();
 
 console.log("toolkit hook verification passed");

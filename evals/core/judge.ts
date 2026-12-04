@@ -38,6 +38,10 @@ export interface InvokeModelCliOptions {
   timeoutMs?: number;
   cwd?: string;
   env?: NodeJS.ProcessEnv;
+  fullAccess?: boolean;
+  extraDirs?: string[];
+  /** Emit structured JSON event trace on stdout (Codex `--json`) for tool-call inspection. */
+  jsonEvents?: boolean;
 }
 
 export interface InvokeModelCliResult {
@@ -99,6 +103,9 @@ export async function invokeModelCli(options: InvokeModelCliOptions): Promise<In
   if (options.provider === "codex") {
     const tmpFile = path.join(os.tmpdir(), `rw-eval-codex-${process.pid}-${crypto.randomUUID()}.txt`);
     const args = ["exec", "--ephemeral", "--skip-git-repo-check", "--color", "never", "-o", tmpFile];
+    if (options.jsonEvents) args.push("--json");
+    if (options.fullAccess) args.push("-s", "danger-full-access");
+    for (const dir of options.extraDirs ?? []) args.push("--add-dir", dir);
     if (modelArg) args.push("-m", modelArg);
     if (options.effort) args.push("-c", `model_reasoning_effort=${options.effort}`);
     args.push("-");
@@ -116,9 +123,12 @@ export async function invokeModelCli(options: InvokeModelCliOptions): Promise<In
 
   if (options.provider === "agy") {
     const args = [
-      "-p", options.prompt, "--sandbox", "--disable-slash-commands",
+      "-p", options.prompt,
+      options.fullAccess ? "--dangerously-skip-permissions" : "--sandbox",
+      "--disable-slash-commands",
       "--output-format", "text", "--print-timeout", `${Math.ceil(timeoutMs / 1000)}s`,
     ];
+    for (const dir of options.extraDirs ?? []) args.push("--add-dir", dir);
     if (modelArg) args.push("--model", modelArg);
     if (options.effort) args.push("--effort", options.effort);
     const res = await runSpawnWithTimeout("agy", args, { cwd, env, timeoutMs });
@@ -129,6 +139,8 @@ export async function invokeModelCli(options: InvokeModelCliOptions): Promise<In
   }
 
   const args = ["-p", options.prompt, "--output-format", "text"];
+  if (options.fullAccess) args.push("--dangerously-skip-permissions");
+  for (const dir of options.extraDirs ?? []) args.push("--add-dir", dir);
   if (modelArg) args.push("--model", modelArg);
   const res = await runSpawnWithTimeout("claude", args, { cwd, env, timeoutMs });
   if (res.timedOut) throw new Error(`claude -p timed out after ${timeoutMs}ms`);

@@ -2,10 +2,22 @@
 /* global Buffer, __dirname, process, require */
 /* eslint-disable @typescript-eslint/no-require-imports */
 
-const { spawn } = require("node:child_process");
 const path = require("node:path");
+const { runHookBridge } = require("./runweave-hook-bridge.cjs");
 
 const SOURCES = new Set(["codex", "trae", "traecli", "traex", "claude", "agy"]);
+
+function readStdin() {
+  return new Promise((resolve) => {
+    let data = "";
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (chunk) => {
+      data += chunk;
+    });
+    process.stdin.on("end", () => resolve(data));
+    process.stdin.resume();
+  });
+}
 
 function normalizeSource(value) {
   const source = String(value || "")
@@ -79,70 +91,73 @@ function inferSource() {
   return inferredSources.size === 1 ? [...inferredSources][0] : "unknown";
 }
 
-function main() {
-  const bridgePath = path.join(__dirname, "runweave-hook-bridge.cjs");
+async function main() {
   const source = inferSource();
-  const child = spawn(
-    process.execPath,
-    [bridgePath, "--source", source, ...process.argv.slice(2)],
-    {
-      stdio: ["pipe", "pipe", "ignore"],
-    },
-  );
-
-  process.stdin.pipe(child.stdin);
-  // Only Codex Stop may return a native continuation. Validate before passing
-  // stdout through so diagnostics can never become hook instructions.
+  const stdinText = await readStdin();
   let output = "";
-  child.stdout.on("data", (chunk) => {
-    if (output.length < 16000) output += chunk;
-  });
-  child.on("error", () => {
+  try {
+    await runHookBridge({
+      argv: ["--source", source, ...process.argv.slice(2)],
+      stdinText,
+      writeStdout(chunk) {
+        if (output.length < 16000) output += String(chunk);
+      },
+    });
+  } catch {
     process.exitCode = 0;
-  });
-  child.on("close", () => {
-    if (source === "codex" || source === "claude") {
-      try {
-        const result = JSON.parse(output);
-        if (
-          source === "codex" &&
-          result.decision === "block" &&
-          typeof result.reason === "string" &&
-          result.reason.startsWith("[runweave-task-supervision:")
-        ) {
-          process.stdout.write(
-            JSON.stringify({ decision: "block", reason: result.reason }),
-          );
-        } else if (
-          result.hookSpecificOutput &&
-          typeof result.hookSpecificOutput === "object" &&
-          ["SessionStart", "UserPromptSubmit", "PostToolUse"].includes(
-            result.hookSpecificOutput.hookEventName,
-          ) &&
-          typeof result.hookSpecificOutput.additionalContext === "string" &&
-          result.hookSpecificOutput.additionalContext.startsWith(
-            '<project-experience-reference advisory="true"',
-          ) &&
-          Buffer.byteLength(
-            result.hookSpecificOutput.additionalContext,
-            "utf8",
-          ) <= 4096
-        ) {
-          process.stdout.write(
-            JSON.stringify({
-              hookSpecificOutput: {
-                hookEventName: result.hookSpecificOutput.hookEventName,
-                additionalContext: result.hookSpecificOutput.additionalContext,
-              },
-            }),
-          );
-        }
-      } catch {
-        /* Empty output is the normal allow-stop path. */
+    return;
+  }
+
+  // Validate structured stdout before passing through so diagnostics can never
+  // become hook instructions.
+  try {
+    const result = JSON.parse(output);
+    if (
+      result.hookSpecificOutput &&
+      typeof result.hookSpecificOutput === "object"
+    ) {
+      const hso = result.hookSpecificOutput;
+      if (
+        hso.hookEventName === "PreToolUse" &&
+        hso.permissionDecision === "deny" &&
+        typeof hso.permissionDecisionReason === "string" &&
+        hso.permissionDecisionReason.length > 0 &&
+        Buffer.byteLength(hso.permissionDecisionReason, "utf8") <= 2048
+      ) {
+        process.stdout.write(
+          `${JSON.stringify({
+            hookSpecificOutput: {
+              hookEventName: "PreToolUse",
+              permissionDecision: "deny",
+              permissionDecisionReason: hso.permissionDecisionReason,
+            },
+          })}\n`,
+        );
+      } else if (
+        (source === "codex" || source === "claude") &&
+        ["SessionStart", "UserPromptSubmit", "PostToolUse"].includes(
+          hso.hookEventName,
+        ) &&
+        typeof hso.additionalContext === "string" &&
+        hso.additionalContext.startsWith(
+          '<project-experience-reference advisory="true"',
+        ) &&
+        Buffer.byteLength(hso.additionalContext, "utf8") <= 4096
+      ) {
+        process.stdout.write(
+          JSON.stringify({
+            hookSpecificOutput: {
+              hookEventName: hso.hookEventName,
+              additionalContext: hso.additionalContext,
+            },
+          }),
+        );
       }
     }
-    process.exitCode = 0;
-  });
+  } catch {
+    /* Empty output is the normal allow path. */
+  }
+  process.exitCode = 0;
 }
 
-main();
+void main();

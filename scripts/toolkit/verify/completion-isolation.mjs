@@ -11,12 +11,21 @@ export async function verifyCompletionHookIsolation(params) {
     command: getToolkitHookCommand(params.toolkitHooksConfig, "Notification"),
   });
 
+  assert.equal(
+    params.toolkitHooksConfig?.hooks?.SubagentStop,
+    undefined,
+    "toolkit hooks.json must not register no-op SubagentStop hook",
+  );
+  const dispatchCommand = getToolkitHookCommand(
+    params.toolkitHooksConfig,
+    "Stop",
+  );
   const requestsBeforeSubagentStop = params.requests.length;
   const appServerRequestsBeforeSubagentStop = params.appServerRequests.length;
   for (const source of ["codex", "trae", "claude"]) {
     for (const event of ["SubagentStop", "subagent_stop", "subagent-stop"]) {
       await runToolkitHookCommand(
-        getToolkitHookCommand(params.toolkitHooksConfig, "SubagentStop"),
+        dispatchCommand,
         source,
         {
           HOME: params.homeDir,

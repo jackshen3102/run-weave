@@ -1,9 +1,6 @@
 ---
 name: grill-with-docs
-description: Stress-test a feature or design through a repo-grounded interview while recording resolved domain language in CONTEXT.md and durable architectural decisions in ADRs. Use when a codebase needs both design alignment and a documentation trail; do not use for a discussion that should not modify project docs.
-metadata:
-  source: "https://github.com/mattpocock/skills/tree/main/skills/engineering/grill-with-docs"
-  adapted_for: "Runweave Toolkit"
+description: "Repo-grounded design interview recording domain language in CONTEXT.md and decisions in ADRs; skip if docs must stay untouched."
 ---
 
 # Grill with Docs

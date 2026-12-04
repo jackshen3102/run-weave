@@ -6,7 +6,7 @@
 - Swift DTO 位于 `Sources/RunweaveIOS/Contracts`；修改协议时核对仓库 `packages/shared` 中的 HTTP/WS 合同及实际 Backend 响应，见 [架构边界](docs/architecture.md)。
 - 保持 Bundle ID `com.runweave.app.native` 及现有 Keychain、UserDefaults 标识，避免升级变成新安装或丢失登录态。
 - `ios/Diagnostics` 仅在 Debug/Profile 启用；Release 不启用实验室或注入入口。
-- 不新增单元测试。构建成功不代表原生 UI 或真机验收通过；测试合同和当前限制见 [验收状态](docs/validation-status.md)。
+- 构建成功不代表原生 UI 或真机验收通过；测试合同和当前限制见 [验收状态](docs/validation-status.md)。
 - iOS 日常交互排查和修复验收使用 `$toolkit:agent-device`；当前源码验收仍先用 Xcode 构建、devicectl 安装。固定套件继续使用既有 XCUITest 执行器，见 [真机操作与取证](README.md#真机操作与取证)。
 - 在本目录执行 `node scripts/ios.mjs doctor`、`node scripts/ios.mjs build --simulator <UDID>`；产物在本目录 `.build/ios/`，不提交个人签名设置或构建输出。
 - 开发、安装、连接与诊断操作统一从 [README](README.md) 进入。

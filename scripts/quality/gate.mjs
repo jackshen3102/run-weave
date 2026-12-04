@@ -20,8 +20,8 @@ const ARTIFACT_DIR = path.join(ROOT, "artifacts");
 const REPORT_PATH = path.join(ARTIFACT_DIR, "quality-report.json");
 const LAYER_ORDER = ["docs", "architecture", "static", "e2e"];
 const LAYER_STEP_IDS = {
-  docs: ["docs"],
-  architecture: ["architecture"],
+  docs: ["docs", "skills", "testplans"],
+  architecture: ["architecture", "no-unit-tests"],
   static: ["typecheck", "lint"],
   e2e: ["e2e"],
 };
@@ -34,6 +34,18 @@ const ALL_STEPS = [
     critical: true,
   },
   {
+    id: "skills",
+    command: ["pnpm", "skills:check"],
+    layers: ["docs"],
+    critical: true,
+  },
+  {
+    id: "testplans",
+    command: ["pnpm", "testplan:validate:all"],
+    layers: ["docs"],
+    critical: true,
+  },
+  {
     id: "context-budget",
     command: ["pnpm", "context:budget"],
     layers: ["docs"],
@@ -42,6 +54,12 @@ const ALL_STEPS = [
   {
     id: "architecture",
     command: ["pnpm", "architecture:check"],
+    layers: ["architecture"],
+    critical: true,
+  },
+  {
+    id: "no-unit-tests",
+    command: ["pnpm", "quality:no-unit-tests"],
     layers: ["architecture"],
     critical: true,
   },

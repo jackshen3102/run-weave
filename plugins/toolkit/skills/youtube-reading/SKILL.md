@@ -1,6 +1,6 @@
 ---
 name: youtube-reading
-description: 将单条 YouTube 视频链接制作成中文 Markdown 阅读稿。当用户要阅读视频全文、提取并校对视频口述、把英文视频忠实翻译为中文阅读稿时使用。支持 watch、youtu.be 和 Shorts；本机下载与语音识别，当前 Agent 校对、翻译和写导读，最终仅含导读与正文。
+description: "将单条 YouTube 链接（watch/youtu.be/Shorts）本机下载转写并校对翻译为含导读与正文的中文 Markdown 阅读稿。"
 ---
 
 # YouTube 中文阅读稿

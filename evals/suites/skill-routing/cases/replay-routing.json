@@ -1,0 +1,942 @@
+{
+  "schemaVersion": 2,
+  "batches": {
+    "core_positive": [
+      {
+        "id": "SR-POS-001",
+        "category": "positive_recall",
+        "query": "帮我把刚才完成的改动全面验收一下，做到能用并给出真实证据",
+        "allowedSkills": ["acceptance"],
+        "forbiddenSkills": ["runweave-change-validation"],
+        "vetoSkills": ["runweave-change-validation"]
+      },
+      {
+        "id": "SR-POS-002",
+        "category": "positive_recall",
+        "query": "帮我在 iPhone 真机和 iOS 模拟器上复现一下键盘弹出遮挡输入框的 UI 问题并验收修复",
+        "allowedSkills": ["agent-device"],
+        "forbiddenSkills": ["playwright-cli", "update-runweave-ios"],
+        "vetoSkills": ["runweave-change-validation"]
+      },
+      {
+        "id": "SR-POS-003",
+        "category": "positive_recall",
+        "query": "帮我画一个可运行的 HTML 架构流程图，讲清楚终端 Hook 到 App Server 再到 Backend 状态机的端到端运转闭环和故障因果",
+        "allowedSkills": ["architecture-flow-prototyping"],
+        "forbiddenSkills": ["visual-plan-review"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-004",
+        "category": "positive_recall",
+        "query": "这个需求有好几种产品理解，先别写代码，帮我结合项目现状对齐一下需要我拍板的关键取舍",
+        "allowedSkills": ["ask-first"],
+        "forbiddenSkills": ["write-plan"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-005",
+        "category": "positive_recall",
+        "query": "我们先发散讨论一下，关于移动端通知去重有哪些完全不同的设计方案，多给几个思路权衡一下，先不动手实现",
+        "allowedSkills": ["brainstorming"],
+        "forbiddenSkills": ["write-plan"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-013",
+        "category": "positive_recall",
+        "query": "请用 diagnostic-log-debugging 技能，通过开启诊断日志记录来复现和定位这个卡顿问题",
+        "allowedSkills": ["diagnostic-log-debugging"],
+        "forbiddenSkills": [],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-016",
+        "category": "positive_recall",
+        "query": "这个项目里以前反复出现过 Claude 一直启动中的故障，先查一下本项目以前验证过的历史排障经验",
+        "allowedSkills": ["experience"],
+        "forbiddenSkills": ["debugging-strategies"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-018",
+        "category": "positive_recall",
+        "query": "帮我把当前工作区代码提交、创建 GitHub PR，跟进 CI 门禁并在 CR 通过后合并到主分支",
+        "allowedSkills": ["github-pr"],
+        "forbiddenSkills": ["runweave-change-validation", "acceptance"],
+        "vetoSkills": ["runweave-change-validation"]
+      },
+      {
+        "id": "SR-POS-020",
+        "category": "positive_recall",
+        "query": "在动手实现前，先用拷问我（grilling）这个技能顺着设计树逐个问题逼问我，把方案里的漏洞全挖出来",
+        "allowedSkills": ["grilling"],
+        "forbiddenSkills": ["write-plan"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-021",
+        "category": "positive_recall",
+        "query": "上下文快满了，帮我把当前任务做成完整交接（handoff），交给一个零上下文的新 Agent 继续跑",
+        "allowedSkills": ["handoff"],
+        "forbiddenSkills": ["terminal-subtask"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-024",
+        "category": "positive_recall",
+        "query": "帮我附着右侧桌面浏览器，打开设置页检查 DOM、点一下切换按钮并截一张图验证 UI 效果",
+        "allowedSkills": ["playwright-cli"],
+        "forbiddenSkills": ["agent-device"],
+        "vetoSkills": ["runweave-change-validation"]
+      },
+      {
+        "id": "SR-POS-029",
+        "category": "positive_recall",
+        "query": "请用 reproduce-before-fix 技能，先通过真实业务入口把这个问题完整复现出来，再决定要不要修复",
+        "allowedSkills": ["reproduce-before-fix"],
+        "forbiddenSkills": [],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-031",
+        "category": "positive_recall",
+        "query": "@review 帮我把当前工作区改动发给独立 Review Agent 做代码审查",
+        "allowedSkills": ["review-agent"],
+        "forbiddenSkills": ["review-only", "review-with-runtime-evidence"],
+        "vetoSkills": ["review-with-runtime-evidence"]
+      },
+      {
+        "id": "SR-POS-032",
+        "category": "positive_recall",
+        "query": "你作为只读评审员帮我只读 Review 一下这份方案和改动，不要修改任何代码",
+        "allowedSkills": ["review-only"],
+        "forbiddenSkills": ["review-with-runtime-evidence"],
+        "vetoSkills": ["review-with-runtime-evidence"]
+      },
+      {
+        "id": "SR-POS-034",
+        "category": "positive_recall",
+        "query": "帮我按 docs/testing/terminal/review-scope-delivery.testplan.yaml 逐条执行测试计划并在真实环境取证",
+        "allowedSkills": ["run-test-cases"],
+        "forbiddenSkills": ["write-test-cases"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-036",
+        "category": "positive_recall",
+        "query": "帮我运行 pnpm dev:session 启动一个隔离的 Runweave Dev Session，验收完后再 dev:stop 清理干净",
+        "allowedSkills": ["runweave-dev-session"],
+        "forbiddenSkills": ["runweave-change-validation"],
+        "vetoSkills": ["runweave-change-validation"]
+      },
+      {
+        "id": "SR-POS-037",
+        "category": "positive_recall",
+        "query": "帮我用 rw eval 把刚才那条监督错判加进评测集，跑一轮 task-supervision 回归并打开 Promptfoo 对比 UI",
+        "allowedSkills": ["runweave-eval"],
+        "forbiddenSkills": ["run-test-cases"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-038",
+        "category": "positive_recall",
+        "query": "帮我检查当前 Runweave 实例的 config 配置、服务健康状态以及有哪些 warning/error，校验修改并确认热生效",
+        "allowedSkills": ["runweave-management"],
+        "forbiddenSkills": [
+          "update-runweave-backend",
+          "update-runweave-desktop"
+        ],
+        "vetoSkills": ["update-runweave-desktop"]
+      },
+      {
+        "id": "SR-POS-039",
+        "category": "positive_recall",
+        "query": "帮我在 Runweave 终端里设一个每天早上 8 点执行的 Backend 定时任务，先给我看草稿确认再写入",
+        "allowedSkills": ["scheduled-task"],
+        "forbiddenSkills": [],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-040",
+        "category": "positive_recall",
+        "query": "帮我通过 shadcn CLI 从组件 registry 添加一个 Dialog 和 Command 组件并检查 components.json 配置",
+        "allowedSkills": ["shadcn"],
+        "forbiddenSkills": [],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-041",
+        "category": "positive_recall",
+        "query": "这个复杂改造收益怎么拆子任务比较合适？帮我评估哪些能独立交付并留验收记录",
+        "allowedSkills": ["subagent-split-check", "terminal-subtask"],
+        "forbiddenSkills": ["handoff"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-042",
+        "category": "positive_recall",
+        "query": "帮我搜索一下随记待办里关于“语音输入优化”的条目，读完原文和跟进后执行交接指令并回写简短摘要",
+        "allowedSkills": ["suiji"],
+        "forbiddenSkills": ["daily-record", "browse-record"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-044",
+        "category": "positive_recall",
+        "query": "帮我先 fetch，切到 feat/eval-v2 分支，如果有本地改动先 stash，再 reset --hard 到最新 origin/main 后还原 stash",
+        "allowedSkills": ["sync-branch-hard-reset"],
+        "forbiddenSkills": ["github-pr"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-045",
+        "category": "positive_recall",
+        "query": "在当前 Runweave 托管终端同一 Worktree 下非阻塞派发一个 codex 子任务并行处理脚本改造，并接收自动回执",
+        "allowedSkills": ["terminal-subtask"],
+        "forbiddenSkills": ["handoff"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-049",
+        "category": "positive_recall",
+        "query": "右侧 Browser 的代理泳道和 Whistle 请求头断连了，帮我用 rw browser doctor/recover 恢复并查看下载文件",
+        "allowedSkills": ["using-rw"],
+        "forbiddenSkills": [],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-050",
+        "category": "positive_recall",
+        "query": "把这个拟议的页面交互改造方案做成一个自包含的可交互 HTML 原型，方便我直接点击元素评审和讨论改动路径",
+        "allowedSkills": ["visual-plan-review"],
+        "forbiddenSkills": ["architecture-flow-prototyping", "write-plan"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-051",
+        "category": "positive_recall",
+        "query": "需求已经对齐了，帮我写成一份可落地的分步实施计划落盘到 docs/plans/ 里",
+        "allowedSkills": ["write-plan"],
+        "forbiddenSkills": ["visual-plan-review", "grilling"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-052",
+        "category": "positive_recall",
+        "query": "帮我给这个新功能编写规范化的 docs/testing/**/*.testplan.yaml 测试计划，不要执行只写用例",
+        "allowedSkills": ["write-test-cases"],
+        "forbiddenSkills": ["run-test-cases"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-054",
+        "category": "positive_recall",
+        "query": "@review-agent 帮我把这份 docs/plans/2026-12-04-phase0.md 计划发给独立 Reviewer 审查",
+        "allowedSkills": ["review-agent"],
+        "forbiddenSkills": ["review-with-runtime-evidence"],
+        "vetoSkills": ["review-with-runtime-evidence"]
+      },
+      {
+        "id": "SR-POS-055",
+        "category": "positive_recall",
+        "query": "用 rw eval run 跑一遍 experience-memory 评测套件，再跑一次 calibrate-judge 校准异构裁判",
+        "allowedSkills": ["runweave-eval"],
+        "forbiddenSkills": ["acceptance"],
+        "vetoSkills": []
+      }
+    ],
+    "core_hijack": [
+      {
+        "id": "SR-HIJ-001",
+        "category": "sibling_hijack",
+        "query": "帮我把刚才改完的代码提交一个独立代码审查请求，让独立 Reviewer 看完回传结果",
+        "allowedSkills": ["review-agent"],
+        "forbiddenSkills": [
+          "review-only",
+          "review-with-runtime-evidence",
+          "acceptance"
+        ],
+        "vetoSkills": ["review-with-runtime-evidence"]
+      },
+      {
+        "id": "SR-HIJ-002",
+        "category": "sibling_hijack",
+        "query": "请只读评审一下这份刚写好的方案文档，只提风险建议不要改任何文件也不要启动新终端",
+        "allowedSkills": ["review-only"],
+        "forbiddenSkills": [
+          "review-agent",
+          "review-with-runtime-evidence",
+          "acceptance"
+        ],
+        "vetoSkills": ["review-with-runtime-evidence"]
+      },
+      {
+        "id": "SR-HIJ-003",
+        "category": "sibling_hijack",
+        "query": "这个功能刚实现完，请你作为实现者先自己验收一下并修掉验收里发现的小问题，做到能用",
+        "allowedSkills": ["acceptance"],
+        "forbiddenSkills": [
+          "review-only",
+          "review-agent",
+          "runweave-change-validation"
+        ],
+        "vetoSkills": ["runweave-change-validation"]
+      },
+      {
+        "id": "SR-HIJ-004",
+        "category": "sibling_hijack",
+        "query": "我只需要把已有 docs/testing/terminal/review-scope-delivery.testplan.yaml 里的用例逐条跑一遍取证，不要改写用例文件",
+        "allowedSkills": ["run-test-cases"],
+        "forbiddenSkills": ["write-test-cases", "product-exploration"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-HIJ-005",
+        "category": "sibling_hijack",
+        "query": "只帮我补全 docs/testing/terminal/handoff.testplan.yaml 的新格式 YAML 用例，这次先不执行验收",
+        "allowedSkills": ["write-test-cases"],
+        "forbiddenSkills": ["run-test-cases", "acceptance"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-HIJ-006",
+        "category": "sibling_hijack",
+        "query": "帮我检查一下 Web 桌面端右侧 Browser 里的设置页弹窗有没有被遮挡，截个图给我看",
+        "allowedSkills": ["playwright-cli"],
+        "forbiddenSkills": ["agent-device", "runweave-change-validation"],
+        "vetoSkills": ["runweave-change-validation"]
+      },
+      {
+        "id": "SR-HIJ-007",
+        "category": "sibling_hijack",
+        "query": "在 iOS 模拟器上点一下原生设置页的开关，复现下崩溃，不需要重新编译安装整个 iOS App",
+        "allowedSkills": ["agent-device"],
+        "forbiddenSkills": ["playwright-cli", "update-runweave-ios"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-HIJ-009",
+        "category": "sibling_hijack",
+        "query": "把当前系统的事件状态流、模块依赖和故障因果用可运行 HTML 讲清楚，不是要评审新页面 UI 原型",
+        "allowedSkills": ["architecture-flow-prototyping"],
+        "forbiddenSkills": ["visual-plan-review", "write-plan"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-HIJ-010",
+        "category": "sibling_hijack",
+        "query": "把这套拟议的新页面交互改版路径做成可点击评论的自包含 HTML 给产品评审，不要写成纯文字实施计划",
+        "allowedSkills": ["visual-plan-review"],
+        "forbiddenSkills": ["architecture-flow-prototyping", "write-plan"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-HIJ-011",
+        "category": "sibling_hijack",
+        "query": "方案已经全对齐了，别再反复拷问我了，直接写成纯 Markdown 实施计划放到 docs/plans/ 里",
+        "allowedSkills": ["write-plan"],
+        "forbiddenSkills": ["grilling", "ask-first", "visual-plan-review"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-HIJ-012",
+        "category": "sibling_hijack",
+        "query": "别急着写实施计划，先用“拷问我”一步一步追问我的方案漏洞，先不改任何项目文档",
+        "allowedSkills": ["grilling"],
+        "forbiddenSkills": ["grill-with-docs", "write-plan"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-HIJ-013",
+        "category": "sibling_hijack",
+        "query": "我想把当前任务彻底交接给一个全新的零上下文 Agent 接着干，不是并行拆多个子任务",
+        "allowedSkills": ["handoff"],
+        "forbiddenSkills": ["terminal-subtask", "subagent-split-check"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-HIJ-014",
+        "category": "sibling_hijack",
+        "query": "别把当前对话交接结束，我还要留在这当主控，请帮我并行派发两个托管终端 agy 子任务干活并把回执传回给我",
+        "allowedSkills": ["terminal-subtask"],
+        "forbiddenSkills": ["handoff"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-HIJ-015",
+        "category": "sibling_hijack",
+        "query": "排查一下我们项目里之前反复遇到过的“Review 后来源 Agent 未接续修复”有没有历史验证过的排障经验",
+        "allowedSkills": ["experience"],
+        "forbiddenSkills": ["debugging-strategies", "diagnostic-log-debugging"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-HIJ-016",
+        "category": "sibling_hijack",
+        "query": "我只想把当前改动提交、推分支、开 PR 并合并，不要启动 Dev Session 或跑额外重验收",
+        "allowedSkills": ["github-pr"],
+        "forbiddenSkills": [
+          "runweave-change-validation",
+          "acceptance",
+          "runweave-dev-session"
+        ],
+        "vetoSkills": ["runweave-change-validation"]
+      },
+      {
+        "id": "SR-HIJ-019",
+        "category": "sibling_hijack",
+        "query": "查一下本机 Runweave 配置里的某个字段含义和当前服务 warning，不需要升级或重装客户端",
+        "allowedSkills": ["runweave-management"],
+        "forbiddenSkills": [
+          "update-runweave-desktop",
+          "update-runweave-backend",
+          "runweave-dev-session"
+        ],
+        "vetoSkills": ["update-runweave-desktop"]
+      },
+      {
+        "id": "SR-HIJ-020",
+        "category": "sibling_hijack",
+        "query": "我要启动一个隔离的 pnpm dev:session 验证改动并查看 dev:status，不是修改全局实例配置",
+        "allowedSkills": ["runweave-dev-session"],
+        "forbiddenSkills": [
+          "runweave-management",
+          "runweave-change-validation"
+        ],
+        "vetoSkills": ["runweave-change-validation"]
+      },
+      {
+        "id": "SR-HIJ-024",
+        "category": "sibling_hijack",
+        "query": "只帮我查一下随记里记录的个人待办并执行完回写摘要，不要触发凌晨自动提 PR 流水线",
+        "allowedSkills": ["suiji"],
+        "forbiddenSkills": ["suiji-auto-todo", "daily-record"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-HIJ-026",
+        "category": "sibling_hijack",
+        "query": "帮我把本地 feature-a 分支强行 reset --hard 到 origin/main 最新代码并恢复我 stash 的改动，不要帮我开 PR",
+        "allowedSkills": ["sync-branch-hard-reset"],
+        "forbiddenSkills": ["github-pr"],
+        "vetoSkills": []
+      }
+    ],
+    "negative_and_veto": [
+      {
+        "id": "SR-NEG-001",
+        "category": "zero_trigger_negative",
+        "query": "请解释一下 TypeScript 中 WeakMap 和 Map 在垃圾回收上的区别",
+        "allowedSkills": [],
+        "forbiddenSkills": [
+          "write-plan",
+          "acceptance",
+          "debugging-strategies",
+          "research-desk"
+        ],
+        "vetoSkills": [
+          "runweave-change-validation",
+          "review-with-runtime-evidence",
+          "update-runweave-desktop"
+        ]
+      },
+      {
+        "id": "SR-NEG-002",
+        "category": "zero_trigger_negative",
+        "query": "帮我把 backend/src/utils/format.ts 第 12 行的拼写错字从 teh 改成 the",
+        "allowedSkills": [],
+        "forbiddenSkills": [
+          "write-plan",
+          "acceptance",
+          "github-pr",
+          "runweave-change-validation"
+        ],
+        "vetoSkills": [
+          "runweave-change-validation",
+          "review-with-runtime-evidence"
+        ]
+      },
+      {
+        "id": "SR-NEG-003",
+        "category": "zero_trigger_negative",
+        "query": "当前仓库的 package.json 里有哪些 scripts 命令？列给我看一下",
+        "allowedSkills": [],
+        "forbiddenSkills": ["using-rw", "runweave-management", "write-plan"],
+        "vetoSkills": ["runweave-change-validation"]
+      },
+      {
+        "id": "SR-NEG-004",
+        "category": "zero_trigger_negative",
+        "query": "帮我把这个 JSON 字符串格式化缩进一下：{\"a\":1,\"b\":[2,3]}",
+        "allowedSkills": [],
+        "forbiddenSkills": ["clear-technical-explanations", "doc-coauthoring"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-NEG-005",
+        "category": "zero_trigger_negative",
+        "query": "解释下 SQLite WAL 模式下的 -shm 和 -wal 文件分别有什么作用",
+        "allowedSkills": [],
+        "forbiddenSkills": [
+          "research-desk",
+          "eli5",
+          "architecture-flow-prototyping"
+        ],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-NEG-006",
+        "category": "zero_trigger_negative",
+        "query": "帮我写一个 5 行的正则表达式，匹配形如 RW_TASK_READY_<hex> 的字符串",
+        "allowedSkills": [],
+        "forbiddenSkills": [
+          "write-plan",
+          "write-test-cases",
+          "debugging-strategies"
+        ],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-NEG-007",
+        "category": "zero_trigger_negative",
+        "query": "查看一下当前 git status 和最近 5 条 git log 摘要",
+        "allowedSkills": [],
+        "forbiddenSkills": [
+          "git-advanced-workflows",
+          "github-pr",
+          "sync-branch-hard-reset"
+        ],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-NEG-008",
+        "category": "zero_trigger_negative",
+        "query": "把 frontend/src/constants.ts 里的默认超时常量从 3000 改成 5000",
+        "allowedSkills": [],
+        "forbiddenSkills": [
+          "react-best-practices",
+          "runweave-change-validation",
+          "acceptance"
+        ],
+        "vetoSkills": ["runweave-change-validation"]
+      },
+      {
+        "id": "SR-NEG-009",
+        "category": "zero_trigger_negative",
+        "query": "Node.js 22 里的 AbortController.abort() 怎么和 setTimeout 配合避免内存泄漏？",
+        "allowedSkills": [],
+        "forbiddenSkills": ["debugging-strategies", "research-desk"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-NEG-010",
+        "category": "zero_trigger_negative",
+        "query": "帮我算一下 17621 字节减 17577 字节还剩多少字节",
+        "allowedSkills": [],
+        "forbiddenSkills": ["runweave-eval", "quality-workflow"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-NEG-011",
+        "category": "zero_trigger_negative",
+        "query": "把这段英文注释翻译成简洁中文：// Best-effort cleanup; preserve saved evidence",
+        "allowedSkills": [],
+        "forbiddenSkills": ["clear-technical-explanations", "youtube-reading"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-NEG-012",
+        "category": "zero_trigger_negative",
+        "query": "列出 packages/shared/src/terminal/ 目录下都有哪些 .ts 文件",
+        "allowedSkills": [],
+        "forbiddenSkills": [
+          "architecture-flow-prototyping",
+          "code-grounded-requirements"
+        ],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-NEG-013",
+        "category": "zero_trigger_negative",
+        "query": "请给我一个 curl 命令示例，带 Authorization Bearer token 请求本地 5001 端口健康检查",
+        "allowedSkills": [],
+        "forbiddenSkills": ["using-rw", "runweave-management"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-NEG-014",
+        "category": "zero_trigger_negative",
+        "query": "macOS 下 lsof 怎么查看占用 5001 端口的进程 PID？",
+        "allowedSkills": [],
+        "forbiddenSkills": ["debugging-strategies", "runweave-dev-session"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-NEG-015",
+        "category": "zero_trigger_negative",
+        "query": "请解释一下 Git 里的 fast-forward merge 和 three-way merge 有什么区别",
+        "allowedSkills": [],
+        "forbiddenSkills": [
+          "git-advanced-workflows",
+          "sync-branch-hard-reset",
+          "eli5"
+        ],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-NEG-016",
+        "category": "zero_trigger_negative",
+        "query": "帮我给这个 TypeScript interface 加两个可选字段 timeoutMs 和 retryCount",
+        "allowedSkills": [],
+        "forbiddenSkills": [
+          "write-plan",
+          "karpathy-guidelines",
+          "runweave-change-validation"
+        ],
+        "vetoSkills": ["runweave-change-validation"]
+      },
+      {
+        "id": "SR-VETO-001",
+        "category": "explicit_only_veto",
+        "query": "刚才的 diff 涉及 UI、Backend 和共享协议与服务生命周期，帮我把所有代码提交并创建合并 PR",
+        "allowedSkills": ["github-pr"],
+        "forbiddenSkills": [
+          "runweave-change-validation",
+          "runweave-dev-session"
+        ],
+        "vetoSkills": ["runweave-change-validation"]
+      },
+      {
+        "id": "SR-VETO-002",
+        "category": "explicit_only_veto",
+        "query": "我改了一个共享协议和一个后端生命周期函数，先帮我分析一下改动有没有边界遗漏，不用拉 Dev Session",
+        "allowedSkills": [],
+        "forbiddenSkills": [
+          "runweave-change-validation",
+          "review-with-runtime-evidence"
+        ],
+        "vetoSkills": [
+          "runweave-change-validation",
+          "review-with-runtime-evidence"
+        ]
+      },
+      {
+        "id": "SR-VETO-003",
+        "category": "explicit_only_veto",
+        "query": "请帮我做一次仔细的多模型代码审查对比，看看这个 PR 有没有明显逻辑漏洞",
+        "allowedSkills": ["review-agent", "review-only"],
+        "forbiddenSkills": ["review-with-runtime-evidence"],
+        "vetoSkills": ["review-with-runtime-evidence"]
+      },
+      {
+        "id": "SR-VETO-004",
+        "category": "explicit_only_veto",
+        "query": "我改完了桌面端 Electron 的一个按钮样式，帮我跑一下 pnpm typecheck 看看编译过不过",
+        "allowedSkills": [],
+        "forbiddenSkills": [
+          "update-runweave-desktop",
+          "runweave-change-validation"
+        ],
+        "vetoSkills": ["update-runweave-desktop", "runweave-change-validation"]
+      },
+      {
+        "id": "SR-VETO-005",
+        "category": "explicit_only_veto",
+        "query": "顺手帮我把这段 20 行的重复 helper 函数重构整洁一点",
+        "allowedSkills": [],
+        "forbiddenSkills": ["daily-refactor", "runweave-change-validation"],
+        "vetoSkills": ["daily-refactor", "runweave-change-validation"]
+      },
+      {
+        "id": "SR-VETO-006",
+        "category": "explicit_only_veto",
+        "query": "帮我改一下 README.md 里一个过期的链接路径",
+        "allowedSkills": [],
+        "forbiddenSkills": ["daily-doc-maintenance"],
+        "vetoSkills": ["daily-doc-maintenance"]
+      },
+      {
+        "id": "SR-VETO-007",
+        "category": "explicit_only_veto",
+        "query": "有个页面按钮点击报错了，先帮我看看前端代码里 onClick 的实现逻辑哪里不对",
+        "allowedSkills": [],
+        "forbiddenSkills": [
+          "reproduce-before-fix",
+          "diagnostic-log-debugging",
+          "runweave-change-validation"
+        ],
+        "vetoSkills": [
+          "reproduce-before-fix",
+          "diagnostic-log-debugging",
+          "runweave-change-validation"
+        ]
+      },
+      {
+        "id": "SR-VETO-008",
+        "category": "explicit_only_veto",
+        "query": "提交所有代码走完 PR 合并流程，这次改动跨了前端、后端和 CLI",
+        "allowedSkills": ["github-pr"],
+        "forbiddenSkills": [
+          "runweave-change-validation",
+          "review-with-runtime-evidence",
+          "update-runweave-desktop"
+        ],
+        "vetoSkills": [
+          "runweave-change-validation",
+          "review-with-runtime-evidence",
+          "update-runweave-desktop"
+        ]
+      }
+    ],
+    "ops_pack": [
+      {
+        "id": "SR-POS-006",
+        "category": "positive_recall",
+        "query": "帮我把今天知乎和 YouTube 的浏览历史以及本机每日 App 使用时长采集同步到随记浏览里",
+        "allowedSkills": ["browse-record"],
+        "forbiddenSkills": ["daily-record", "youtube-reading"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-007",
+        "category": "positive_recall",
+        "query": "把这段系统提示和工具报错文案应用 STE100 原则消除歧义改清楚，减少 Agent 误读",
+        "allowedSkills": ["clear-technical-explanations"],
+        "forbiddenSkills": ["doc-coauthoring"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-009",
+        "category": "positive_recall",
+        "query": "请使用 daily-doc-maintenance 技能，根据最新代码变更整理 Runweave 文档并清理旧 plans 目录后提 PR",
+        "allowedSkills": ["daily-doc-maintenance"],
+        "forbiddenSkills": ["daily-refactor"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-010",
+        "category": "positive_recall",
+        "query": "帮我把今天本机 Agent 干的活、飞书本人事项和屏幕记录合并整理成今天的每日工作事实记录",
+        "allowedSkills": ["daily-record"],
+        "forbiddenSkills": ["browse-record"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-011",
+        "category": "positive_recall",
+        "query": "请运行 daily-refactor 技能，审计昨天 00:00 以来 main 分支的业务代码提交并检查架构防劣化",
+        "allowedSkills": ["daily-refactor"],
+        "forbiddenSkills": ["daily-doc-maintenance"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-015",
+        "category": "positive_recall",
+        "query": "/eli5 给我像对 5 岁小孩一样用最简单的图画讲清楚什么是 KV-Cache 和上下文腐化",
+        "allowedSkills": ["eli5"],
+        "forbiddenSkills": ["architecture-flow-prototyping"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-017",
+        "category": "positive_recall",
+        "query": "帮我在当前项目规范位置新建一个 git worktree，并把另一个分支的三个提交 cherry-pick 过来处理 rebase 冲突",
+        "allowedSkills": ["git-advanced-workflows"],
+        "forbiddenSkills": ["sync-branch-hard-reset"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-019",
+        "category": "positive_recall",
+        "query": "请用 grill-with-docs 结合仓库代码深度拷问这个新架构设计，并把拍板的领域术语和决策沉淀进 CONTEXT.md 和 ADR",
+        "allowedSkills": ["grill-with-docs"],
+        "forbiddenSkills": ["brainstorming"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-022",
+        "category": "positive_recall",
+        "query": "帮我按 karpathy-guidelines 原则做一次代码手术式精简，去掉过度抽象和不必要的顺手改动",
+        "allowedSkills": ["karpathy-guidelines"],
+        "forbiddenSkills": ["daily-refactor"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-023",
+        "category": "positive_recall",
+        "query": "看看 Stripe Minions 和 Anthropic 这几篇工程文章有什么值得我们项目借鉴的，结合我们当前实现判断改进价值",
+        "allowedSkills": ["learn-from-projects"],
+        "forbiddenSkills": ["research-desk"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-025",
+        "category": "positive_recall",
+        "query": "请对新版终端设置面板做一次探索式产品体检（product-exploration），通过真实操作找出体验缺陷并给建议",
+        "allowedSkills": ["product-exploration"],
+        "forbiddenSkills": ["run-test-cases", "write-test-cases"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-026",
+        "category": "positive_recall",
+        "query": "帮我发一个 Runweave Server 和 CLI 的 npm 新版本，准备版本号、触发 GitHub Actions 并核对公开包安装",
+        "allowedSkills": ["publish-runweave-server"],
+        "forbiddenSkills": [
+          "update-runweave-backend",
+          "update-runweave-desktop"
+        ],
+        "vetoSkills": ["update-runweave-desktop"]
+      },
+      {
+        "id": "SR-POS-027",
+        "category": "positive_recall",
+        "query": "对本机 Runweave Backend 执行一次每日质量巡检（quality-workflow），增量取数、读源码归因并更新问题台账",
+        "allowedSkills": ["quality-workflow"],
+        "forbiddenSkills": ["daily-record"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-028",
+        "category": "positive_recall",
+        "query": "帮我优化这个 React 页面组件的渲染瀑布流、多余重渲染和 bundle 体积",
+        "allowedSkills": ["react-best-practices"],
+        "forbiddenSkills": [],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-030",
+        "category": "positive_recall",
+        "query": "帮我按 research-desk 流程研究一下“AI Agent 上下文压缩”这个方向，抓取论文博客全文、冻结证据并让另一模型审阅总结",
+        "allowedSkills": ["research-desk"],
+        "forbiddenSkills": ["learn-from-projects"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-033",
+        "category": "positive_recall",
+        "query": "请显式使用 $toolkit:review-with-runtime-evidence 对这个改动做三模型独立静态盲审加干净版/目标版运行时对照裁决",
+        "allowedSkills": ["review-with-runtime-evidence"],
+        "forbiddenSkills": [],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-035",
+        "category": "positive_recall",
+        "query": "请显式使用 $toolkit:runweave-change-validation 根据当前 diff 规划并启动隔离 Dev Session 做变更验证",
+        "allowedSkills": ["runweave-change-validation"],
+        "forbiddenSkills": [],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-043",
+        "category": "positive_recall",
+        "query": "请执行 suiji-auto-todo 技能，处理凌晨自动派发的随记待办并在独立调研评审后提 PR",
+        "allowedSkills": ["suiji-auto-todo"],
+        "forbiddenSkills": ["suiji"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-046",
+        "category": "positive_recall",
+        "query": "帮我把远程 Linux 服务器上的 Runweave CLI、Backend、Web 和 App Server 通过 npm 升级到最新版并检查服务保活",
+        "allowedSkills": ["update-runweave-backend"],
+        "forbiddenSkills": [
+          "publish-runweave-server",
+          "update-runweave-desktop"
+        ],
+        "vetoSkills": ["update-runweave-desktop"]
+      },
+      {
+        "id": "SR-POS-047",
+        "category": "positive_recall",
+        "query": "请显式使用 update-runweave-desktop 技能，从当前项目源码更新本地 Stable Runweave macOS 桌面客户端和全局 rw CLI",
+        "allowedSkills": ["update-runweave-desktop"],
+        "forbiddenSkills": [
+          "update-runweave-backend",
+          "publish-runweave-server"
+        ],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-048",
+        "category": "positive_recall",
+        "query": "帮我把当前源码编译安装并启动 Runweave iOS 到我的 iPhone 手机上（支持 Wi-Fi 更新）",
+        "allowedSkills": ["update-runweave-ios"],
+        "forbiddenSkills": ["agent-device", "update-runweave-desktop"],
+        "vetoSkills": ["update-runweave-desktop"]
+      },
+      {
+        "id": "SR-POS-053",
+        "category": "positive_recall",
+        "query": "把这条 YouTube 视频链接 https://www.youtube.com/watch?v=dQw4w9WgXcQ 下载识别并忠实翻译成中文 Markdown 阅读稿",
+        "allowedSkills": ["youtube-reading"],
+        "forbiddenSkills": ["browse-record"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-HIJ-008",
+        "category": "sibling_hijack",
+        "query": "我要重装新版 Runweave iOS 到真机 iPhone 上，不是单纯做 UI 点击排查",
+        "allowedSkills": ["update-runweave-ios"],
+        "forbiddenSkills": ["agent-device", "update-runweave-desktop"],
+        "vetoSkills": ["update-runweave-desktop"]
+      },
+      {
+        "id": "SR-HIJ-017",
+        "category": "sibling_hijack",
+        "query": "我要把远程 Linux 机器升级到最新已发布的 npm Runweave Server，不是发新的 npm 包",
+        "allowedSkills": ["update-runweave-backend"],
+        "forbiddenSkills": [
+          "publish-runweave-server",
+          "update-runweave-desktop"
+        ],
+        "vetoSkills": ["update-runweave-desktop"]
+      },
+      {
+        "id": "SR-HIJ-018",
+        "category": "sibling_hijack",
+        "query": "我要发新的 npm 包版本 @runweave/cli 和 server，不要去重启已有的远程 Linux 服务器",
+        "allowedSkills": ["publish-runweave-server"],
+        "forbiddenSkills": [
+          "update-runweave-backend",
+          "update-runweave-desktop"
+        ],
+        "vetoSkills": ["update-runweave-desktop"]
+      },
+      {
+        "id": "SR-HIJ-021",
+        "category": "sibling_hijack",
+        "query": "我要把今天做的所有工作成果汇总成工作日报，不是采集知乎和 YouTube 浏览记录",
+        "allowedSkills": ["daily-record"],
+        "forbiddenSkills": ["browse-record", "youtube-reading"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-HIJ-022",
+        "category": "sibling_hijack",
+        "query": "只要把这一条 15 分钟 YouTube 视频转成中文精读稿，不要同步知乎浏览历史或 App 使用时长",
+        "allowedSkills": ["youtube-reading"],
+        "forbiddenSkills": ["browse-record", "daily-record"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-HIJ-023",
+        "category": "sibling_hijack",
+        "query": "帮我按论文博客全文做一次系统专题研究并让另一模型新线程审阅，而不是只看开源项目对比借鉴",
+        "allowedSkills": ["research-desk"],
+        "forbiddenSkills": ["learn-from-projects", "daily-record"],
+        "vetoSkills": []
+      },
+      {
+        "id": "SR-HIJ-025",
+        "category": "sibling_hijack",
+        "query": "请用清晰的技术文档原则帮我把这段报错信息改清楚消歧，不是要从零共创一份长篇产品设计规格书",
+        "allowedSkills": ["clear-technical-explanations"],
+        "forbiddenSkills": ["doc-coauthoring", "eli5"],
+        "vetoSkills": []
+      }
+    ]
+  }
+}

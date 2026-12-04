@@ -1,6 +1,6 @@
 ---
 name: runweave-change-validation
-description: 仅当用户在当前请求中显式指定 $toolkit:runweave-change-validation 时使用；不要因普通代码修改、Bug 修复、功能实现、重构、共享协议、服务生命周期、UI 或 CDP 验收自动触发。被显式调用后，根据真实 diff 通过 Dev Session 规划、启动、发现并清理隔离验证环境。
+description: "仅显式指定 $toolkit:runweave-change-validation 时用：按真实 diff 通过隔离 Dev Session 做前后对照验证；禁普通改动自动触发。"
 ---
 
 # Runweave 变更验证

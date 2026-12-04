@@ -174,15 +174,23 @@ export function createInternalTerminalAgentHookRouter(options: {
   ) => {
     if (!options.proactiveInjector || !cwd) return undefined;
     const budgetMs = 950;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
-        options.proactiveInjector.resolve(hook, cwd),
-        new Promise<undefined>((resolve) =>
-          setTimeout(() => resolve(undefined), budgetMs).unref(),
-        ),
+        options.proactiveInjector.resolve(hook, cwd, { signal: controller.signal }),
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => {
+            controller.abort();
+            resolve(undefined);
+          }, budgetMs);
+          timer.unref();
+        }),
       ]);
     } catch {
       return undefined;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   };
   const recordAcceptedDiagnostic = (

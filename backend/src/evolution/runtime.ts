@@ -25,6 +25,7 @@ export class EvolutionRuntime {
   private lastLeaseHeartbeatAt: number | null = null;
   private consecutiveMaintenanceFailures = 0;
   private readonly ownerId = `evolution-runtime:${process.pid}:${crypto.randomUUID()}`;
+  private readonly frozen: boolean;
 
   constructor(
     private readonly store: EvolutionFoundationStore | null,
@@ -32,10 +33,15 @@ export class EvolutionRuntime {
     private readonly orchestrator: EvolutionAnalysisOrchestrator | null,
     private readonly onError: (error: unknown) => void,
     private readonly evidenceReconciler: EvolutionEvidenceReconciler | null = null,
-  ) {}
+    options?: { frozen?: boolean },
+  ) {
+    // Legacy Evolution auto-scheduling is frozen by default; knowledge evolution
+    // converges onto Experience + Eval + Curate while historical read APIs remain intact.
+    this.frozen = options?.frozen ?? true;
+  }
 
   start(controlPlaneBaseUrl: string): void {
-    if (!this.store || this.recoveryTimer || this.stopping) return;
+    if (this.frozen || !this.store || this.recoveryTimer || this.stopping) return;
     this.controlPlaneBaseUrl = controlPlaneBaseUrl;
     this.recoveryTimer = setInterval(
       () => this.runMaintenance(),
@@ -65,7 +71,8 @@ export class EvolutionRuntime {
 
   getStatusSnapshot() {
     return {
-      enabled: this.store !== null,
+      enabled: !this.frozen && this.store !== null,
+      frozen: this.frozen,
       startedAt: this.startedAt,
       maintenanceRunning: this.maintenanceRunning,
       activeExecution: this.activeExecution !== null,

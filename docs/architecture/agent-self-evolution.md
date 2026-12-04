@@ -1,4 +1,6 @@
-# Agent Self-Evolution V1
+# Agent Self-Evolution V1（后台自动调度已冻结归档）
+
+> **架构收敛说明（Phase 3 演进铁三角）**：`EvolutionRuntime` 后台定时调度与自动反思执行现已默认冻结（`frozen: true`，零后台轮询、零自动新建反思任务），历史 `learning.sqlite`、`/evolution` 历史只读查询、仓库身份与 `/api/knowledge-inbox` 保持完整可读兼容。日常知识与能力演进统一收敛到 **Experience（主动注入 + `PostToolUse` 自动轨迹归因反馈）+ Eval（7 赛道回归/能力尺子）+ Curate（只读生产日志采样扩题）** 铁三角；底层模型升级时的脚手架消融验证流程见 [evals/README.md](../../evals/README.md#5-模型升级时的脚手架消融验证规程model-upgrade-scaffold-ablation-sop)。
 
 Runweave Evolution 把本机 Activity、Work History 与仓库基线冻结成可审计证据，
 由隔离的 Codex/Trae Analyst 形成 Claim、Insight revision 和 Candidate。它不是日报生成器：

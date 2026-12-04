@@ -7,20 +7,42 @@ import {
   type CodeReviewReport,
   type CreateCodeReviewRequest,
 } from "@runweave/shared/terminal/code-review";
+import { isRunweaveSystemUserPrompt } from "@runweave/shared/terminal/task";
 import type { TerminalSessionManager } from "../manager/manager";
+import { readTerminalConversation } from "../application/conversation";
 import type { TerminalSessionCreationOptions } from "../application/create-session";
-import { TerminalInputBusyError } from "../runtime/input-admission";
+import { INPUT_ADMISSION_RUNTIME_ID, TerminalInputBusyError } from "../runtime/input-admission";
 import {
   bindSourceReply,
   readSourceBinding,
+  rebindPersistedSourceReply,
   SourceReplyBindError,
   writeToSourceConversation,
   type BoundSourceReply,
+  type PersistedSourceReplyTarget,
 } from "../source-reply/index";
 import { summarizeCaseReviewBudget } from "./limits";
 import { CodeReviewError, type CodeReviewStore, type ReviewRecord, type SourceBinding } from "./store";
 
 export { readSourceBinding };
+
+export const DEFAULT_DELIVERY_BUSY_TIMEOUT_MS = 10 * 60_000;
+export const DEFAULT_DELIVERY_DRAFT_GRACE_MS = 90_000;
+
+export type CrossProcessUserSubmissionCheck =
+  | "unchanged"
+  | "user_submitted"
+  | "unverifiable";
+
+export interface DeliverCodeReviewTimeouts {
+  busyTimeoutMs?: number;
+  draftGraceMs?: number;
+  nowMs?: number;
+  /** Optional cross-process restart verifier checking whether a newer ordinary user prompt was submitted. */
+  hasCrossProcessUserSubmission?: (
+    target: PersistedSourceReplyTarget,
+  ) => Promise<boolean | CrossProcessUserSubmissionCheck>;
+}
 
 export function bindReviewReply(
   manager: TerminalSessionManager,
@@ -44,7 +66,7 @@ export function bindReviewReply(
     throw error;
   }
 }
-export function bindOptionalPlanDeliveryGuard(
+export function bindOptionalDeliveryGuard(
   manager: TerminalSessionManager,
   options: TerminalSessionCreationOptions,
   source: SourceBinding,
@@ -67,6 +89,40 @@ export function bindOptionalPlanDeliveryGuard(
     return undefined;
   }
 }
+
+export const bindOptionalPlanDeliveryGuard = bindOptionalDeliveryGuard;
+
+/** Rebind a persisted non-replyTo deliveryGuard after Backend restart only if the same thread/panel is still active. */
+export function rebindPersistedDeliveryGuard(
+  manager: TerminalSessionManager,
+  options: TerminalSessionCreationOptions,
+  source: SourceBinding,
+  hasHumanControl: () => boolean,
+): BoundSourceReply | undefined {
+  const guard = source.deliveryGuard;
+  if (!guard?.bound) return undefined;
+  return rebindPersistedSourceReply(manager, options, source, guard, hasHumanControl, {
+    draftCheckMode: "post_bind_when_running",
+  });
+}
+
+/**
+ * Rebind a persisted CLI (`replyTarget`) or Web (`deliveryGuard`) review reply
+ * after Backend restart only if the exact terminal, panel, threadId, and provider still match.
+ */
+export function rebindPersistedReviewReply(
+  manager: TerminalSessionManager,
+  options: TerminalSessionCreationOptions,
+  source: SourceBinding,
+  hasHumanControl: () => boolean,
+): BoundSourceReply | undefined {
+  if (source.replyTarget) {
+    return rebindPersistedSourceReply(manager, options, source, source.replyTarget, hasHumanControl, {
+      draftCheckMode: "strict_current",
+    });
+  }
+  return rebindPersistedDeliveryGuard(manager, options, source, hasHumanControl);
+}
 export type ReviewReply = ReturnType<typeof bindReviewReply>;
 
 export function isBlockingReviewFinding(
@@ -75,6 +131,9 @@ export function isBlockingReviewFinding(
 ): boolean {
   if (reviewKind === "plan") {
     return finding.severity === "P0" || finding.severity === "P1";
+  }
+  if (finding.basis === "static") {
+    return finding.severity === "P0";
   }
   return finding.basis === "runtime" && (finding.severity === "P0" || finding.severity === "P1");
 }
@@ -88,15 +147,65 @@ function formatPlanRereviewCommand(planFilePaths: readonly string[]): string {
   return `rw terminal review start ${planFlags} --request-id <新UUID> --json`;
 }
 
+export async function checkCrossProcessUserSubmission(
+  manager: TerminalSessionManager,
+  options: TerminalSessionCreationOptions,
+  terminalId: string,
+  target: PersistedSourceReplyTarget,
+): Promise<CrossProcessUserSubmissionCheck> {
+  const baseline = target.baseline;
+  if (!baseline?.lastUserMessageId && baseline?.userMessageCount == null) {
+    return "unverifiable";
+  }
+  let conv;
+  try {
+    conv = await readTerminalConversation(
+      manager,
+      terminalId,
+      {
+        panelId: target.panelId && target.panelId !== "default" ? target.panelId : undefined,
+        expectedThreadId: target.threadId,
+      },
+      AbortSignal.timeout(8_000),
+      options.tmuxService,
+    );
+  } catch {
+    return "unverifiable";
+  }
+  if (conv.availability !== "available") return "unverifiable";
+  const ordinaryUsers = conv.turns
+    .flatMap((turn) => turn.messages)
+    .filter(
+      (m) =>
+        m.role === "user" &&
+        !isRunweaveSystemUserPrompt(m.text) &&
+        !m.text.startsWith("<hook_prompt") &&
+        !m.text.startsWith("初始化任务终端。只回复 RW_TASK_READY_"),
+    );
+  if (baseline.lastUserMessageId) {
+    const idx = ordinaryUsers.findIndex((m) => m.id === baseline.lastUserMessageId);
+    if (idx >= 0) {
+      return idx < ordinaryUsers.length - 1 ? "user_submitted" : "unchanged";
+    }
+    return ordinaryUsers.length > 0 ? "user_submitted" : "unverifiable";
+  }
+  if (baseline.userMessageCount != null) {
+    if (conv.partial) return "unverifiable";
+    return ordinaryUsers.length > baseline.userMessageCount ? "user_submitted" : "unchanged";
+  }
+  return "unverifiable";
+}
+
 export async function deliverCodeReview(store: CodeReviewStore, record: ReviewRecord, report: CodeReviewReport | null,
-  manager: TerminalSessionManager, options: TerminalSessionCreationOptions, reply?: ReviewReply): Promise<void> {
+  manager: TerminalSessionManager, options: TerminalSessionCreationOptions, reply?: ReviewReply,
+  timeouts?: DeliverCodeReviewTimeouts): Promise<void> {
   const { source, run } = record;
   const reviewKind: CodeReviewKind = run.kind ?? "code";
   const isPlan = reviewKind === "plan";
-  // Older saved code reports may contain static findings; never deliver those as runtime bugs.
+  // Older saved code reports may contain non-P0 static findings; deliver runtime findings + deterministic static P0 only.
   const findings = isPlan
     ? (report?.findings ?? [])
-    : (report?.findings.filter((finding) => finding.basis === "runtime") ?? []);
+    : (report?.findings.filter((finding) => finding.basis === "runtime" || (finding.basis === "static" && finding.severity === "P0")) ?? []);
   const blockingFindings = findings.filter((finding) => isBlockingReviewFinding(finding, reviewKind));
   const advisoryFindings = findings.filter((finding) => !isBlockingReviewFinding(finding, reviewKind));
   if (!source.replyTarget && !blockingFindings.length) {
@@ -108,31 +217,119 @@ export async function deliverCodeReview(store: CodeReviewStore, record: ReviewRe
     run.delivery = "unavailable"; run.deliveryError = "原终端不存在，报告已保留";
     await store.save(); return;
   }
-  const status = reply?.status();
+  let effectiveReply = reply;
+  if (!effectiveReply && (source.replyTarget || source.deliveryGuard?.bound)) {
+    effectiveReply = rebindPersistedReviewReply(manager, options, source, () => false);
+  }
+  const nowMs = timeouts?.nowMs ?? Date.now();
+  const busyTimeoutMs = timeouts?.busyTimeoutMs ?? DEFAULT_DELIVERY_BUSY_TIMEOUT_MS;
+  const draftGraceMs = timeouts?.draftGraceMs ?? DEFAULT_DELIVERY_DRAFT_GRACE_MS;
+
+  const handleDeferral = async (kind: "busy" | "draft_active"): Promise<void> => {
+    if (kind === "busy") {
+      record.delivery.firstDraftDeferredAt = null;
+      if (!record.delivery.firstDeferredAt) {
+        record.delivery.firstDeferredAt = new Date(nowMs).toISOString();
+        await store.save();
+        return;
+      }
+      const elapsed = nowMs - Date.parse(record.delivery.firstDeferredAt);
+      if (Number.isFinite(elapsed) && elapsed >= busyTimeoutMs) {
+        run.delivery = "unavailable";
+        run.deliveryError = "来源会话长时间忙碌超过自动回传等待上限，结果已保存在 Review 记录中";
+        await store.save();
+      }
+      return;
+    }
+    if (!record.delivery.firstDraftDeferredAt) {
+      record.delivery.firstDraftDeferredAt = new Date(nowMs).toISOString();
+      await store.save();
+      return;
+    }
+    const elapsed = nowMs - Date.parse(record.delivery.firstDraftDeferredAt);
+    if (Number.isFinite(elapsed) && elapsed >= draftGraceMs) {
+      run.delivery = "target_changed";
+      run.deliveryError = "来源终端存在未提交人工输入且已超过等待窗口，结果可在 Review 记录中查看";
+      await store.save();
+    }
+  };
+
+  const status = effectiveReply?.status();
   if (source.replyTarget && status !== "ready") {
-    if (status === "busy") return;
-    run.delivery = !reply ? "unavailable" : "target_changed";
+    if (status === "busy" || status === "draft_active") {
+      await handleDeferral(status);
+      return;
+    }
+    run.delivery = !effectiveReply ? "unavailable" : "target_changed";
     run.deliveryError = status === "human" ? "来源终端输入或控制权已变化，结果可在 Review 记录中查看"
       : "无法确认原 Agent 会话仍可安全回传，结果可在 Review 记录中查看";
     await store.save(); return;
   }
-  if (!source.replyTarget && isPlan && blockingFindings.length > 0) {
+  if (!source.replyTarget && blockingFindings.length > 0) {
+    const kindLabel = isPlan ? "计划" : "代码";
     if (!source.deliveryGuard?.bound) {
       run.delivery = "unavailable";
-      run.deliveryError = "发起计划 Review 时来源终端无运行中的 Agent 会话，问题保留在 Review 报告中";
+      run.deliveryError = `发起${kindLabel} Review 时来源终端无运行中的 Agent 会话，问题保留在 Review 报告中`;
       await store.save(); return;
     }
     if (status !== "ready") {
-      if (status === "busy") return;
-      run.delivery = !reply ? "unavailable" : "target_changed";
+      if (status === "busy" || status === "draft_active") {
+        await handleDeferral(status);
+        return;
+      }
+      run.delivery = !effectiveReply ? "unavailable" : "target_changed";
       run.deliveryError = status === "human"
         ? "来源终端输入或控制权已变化，结果可在 Review 记录中查看"
-        : "来源会话已变化，未向新会话写入计划修复反馈，结果可在 Review 记录中查看";
+        : `来源会话已变化，未向新会话写入${kindLabel}修复反馈，结果可在 Review 记录中查看`;
       await store.save(); return;
     }
   }
+  const persistedTarget: PersistedSourceReplyTarget | undefined =
+    source.replyTarget ?? (source.deliveryGuard?.bound ? source.deliveryGuard : undefined);
+  const crossProcessBaseline = persistedTarget?.baseline;
+  if (
+    persistedTarget &&
+    crossProcessBaseline &&
+    crossProcessBaseline.runtimeId !== INPUT_ADMISSION_RUNTIME_ID
+  ) {
+    if (!crossProcessBaseline.lastUserMessageId && crossProcessBaseline.userMessageCount == null) {
+      run.delivery = "unavailable";
+      run.deliveryError = "Backend 重启前未记录来源消息基线，无法确认是否已有新用户输入，结果可在 Review 记录中查看";
+      await store.save();
+      return;
+    }
+    const checker =
+      timeouts?.hasCrossProcessUserSubmission ??
+      ((target: PersistedSourceReplyTarget) =>
+        checkCrossProcessUserSubmission(manager, options, source.terminalId, target));
+    let verdict: CrossProcessUserSubmissionCheck;
+    try {
+      const raw = await checker(persistedTarget);
+      verdict =
+        raw === true
+          ? "user_submitted"
+          : raw === false
+            ? "unchanged"
+            : raw;
+    } catch {
+      verdict = "unverifiable";
+    }
+    if (verdict === "user_submitted") {
+      run.delivery = "target_changed";
+      run.deliveryError = "来源终端输入或控制权已变化，结果可在 Review 记录中查看";
+      await store.save();
+      return;
+    }
+    if (verdict === "unverifiable") {
+      run.deliveryError = "Backend 重启后暂无法核验来源会话历史，未自动写入反馈，结果可在 Review 记录中查看";
+      await handleDeferral("busy");
+      return;
+    }
+  }
+  record.delivery.firstDeferredAt = null;
+  record.delivery.firstDraftDeferredAt = null;
   let release: (() => Promise<void>) | undefined;
-  try { release = reply?.acquire(); }
+  try { release = effectiveReply?.acquire(); }
   catch (error) { if (error instanceof TerminalInputBusyError) return; throw error; }
   try {
     store.assertWritable();
@@ -201,10 +398,16 @@ export async function deliverCodeReview(store: CodeReviewStore, record: ReviewRe
         session,
         text,
         deliveryId: record.delivery.deliveryId,
-        reply,
+        reply: effectiveReply,
       });
       if (result.outcome === "aborted_before_write") {
-        run.delivery = "target_changed"; run.deliveryError = "回传前原会话状态已变化，结果可在 Review 记录中查看";
+        if (result.reason === "busy" || result.reason === "draft_active") {
+          record.delivery.attemptedAt = null;
+          run.delivery = "pending";
+          run.deliveryError = null;
+        } else {
+          run.delivery = "target_changed"; run.deliveryError = "回传前原会话状态已变化，结果可在 Review 记录中查看";
+        }
       } else {
         run.delivery = "written"; run.deliveryError = null;
       }

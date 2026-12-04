@@ -17,6 +17,8 @@ export interface ConversationTurnCommandAction {
   exitCode?: number | null;
   /** Trailing <= 512 bytes excerpt only when exitCode !== 0 or tool errored. */
   failedExcerpt?: string;
+  /** Trailing <= 384 bytes stdout excerpt on exitCode === 0 so empty/skipped checks cannot hide behind exit 0. */
+  outputExcerpt?: string;
 }
 
 export interface ConversationTurnActions {

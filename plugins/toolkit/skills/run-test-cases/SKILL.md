@@ -1,6 +1,6 @@
 ---
 name: run-test-cases
-description: 当需要执行或验收 docs/testing/**/*.testplan.yaml 测试计划或用户给出的新格式 YAML 用例时使用。先校验最小 schema，再在真实浏览器、桌面或后端环境逐条取证；单次用例运行默认遇到首个失败即停，原任务按已有授权继续，不负责编写用例，不兼容 Markdown 测试案例。
+description: "执行与验收 docs/testing/**/*.testplan.yaml 测试计划：校验 schema 并真实环境逐条取证；不编写用例、不兼容 Markdown。"
 ---
 
 # 执行测试用例

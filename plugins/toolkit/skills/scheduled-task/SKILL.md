@@ -1,6 +1,6 @@
 ---
 name: scheduled-task
-description: 在 Runweave 终端用自然语言创建或编辑 Backend 定时任务：Agent 整理配置、只读校验并展示完整草稿，用户确认最终数据后才写入。用户说“帮我设一个定时任务”“修改这个定时任务”等时使用。
+description: "在 Runweave 终端用自然语言创建或编辑 Backend 定时任务：整理草稿并只读校验，用户确认后写入。"
 ---
 
 # 用 Agent 创建或编辑 Runweave 定时任务

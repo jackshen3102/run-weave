@@ -1,6 +1,6 @@
 ---
 name: visual-plan-review
-description: 把拟议方案、交互设计或改动路径做成自包含 HTML，供用户阅读、讨论和元素评审；调整同一方案。普通文字实施计划使用 write-plan，解释当前架构和故障因果使用 architecture-flow-prototyping。
+description: "把拟议方案、页面或交互改动做成自包含 HTML 供评审讨论；文字计划用 write-plan，架构说明用 architecture-flow-prototyping。"
 ---
 
 # 可视化方案评审

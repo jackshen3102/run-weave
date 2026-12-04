@@ -1,6 +1,6 @@
 ---
 name: architecture-flow-prototyping
-description: 面向技术说明、非产品 UI：用可运行 HTML 讲清系统如何运转，并通过架构流程发现潜在问题。用户要求梳理架构关系、端到端流程、事件或状态流、运行闭环或故障因果时使用；拟议变更、页面和交互方案评审改用 visual-plan-review。
+description: "技术架构说明（非产品 UI）：用可运行 HTML 讲清系统运转、端到端/事件/状态流与故障因果；方案交互评审用 visual-plan-review。"
 ---
 
 # HTML 架构流程原型

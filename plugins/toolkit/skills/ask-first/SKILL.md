@@ -1,9 +1,6 @@
 ---
 name: ask-first
-description: 用户要求先对齐，或需求有多种合理解释且选错会造成明显返工时使用。例如“借鉴一下”有多个产品方向，或“支持、恢复”可能对应不同的用户结果。结合项目事实厘清目标、范围、接口或数据语义，只向用户询问仍需拍板的取舍。
-metadata:
-  source: "https://bytetech.info/articles/7648585257012510760"
-  adapted_for: "Runweave Toolkit"
+description: "需求有多种合理解释且选错返工大，或用户要求先对齐时，先查项目事实再只问需拍板的取舍。"
 ---
 
 # Ask First

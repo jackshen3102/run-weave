@@ -1,6 +1,6 @@
 ---
 name: subagent-split-check
-description: 复杂任务按收益拆分可独立交付的子任务并保留验收记录；托管终端跨 CLI 派发转 terminal-subtask。
+description: "复杂任务按收益拆分可独立交付的子任务并留验收记录；托管终端跨 CLI 派发转 terminal-subtask。"
 ---
 
 # 复杂任务拆分与验收续接

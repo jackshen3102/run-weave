@@ -26,6 +26,7 @@ import { resolveDefaultTmuxSocketPath } from "../../../backend/src/bootstrap/tmu
 import { ActivityRuntime } from "../../../backend/src/activity/runtime";
 import { ActivityStore } from "../../../backend/src/activity/recording/store";
 import { createRuntimeServices } from "../../../backend/src/bootstrap/runtime-services";
+import { EvolutionRuntime } from "../../../backend/src/evolution/runtime";
 import type { SqliteEvolutionActivationStore } from "../../../backend/src/evolution/storage/store";
 import { runProviderProcess } from "../../../backend/src/evolution/providers/process-runner";
 import { verifyHostedTerminalLoss } from "./hosted-terminal-loss";
@@ -310,6 +311,19 @@ async function verifyEvolutionDrain(): Promise<void> {
   const runtime = await createRuntimeServices("lifecycle:evolution-drain");
   const store =
     runtime.evolutionActivationStore as SqliteEvolutionActivationStore;
+  // 1) Default runtime freezes idle legacy Evolution background scheduling.
+  let frozenCalls = 0;
+  const origRecover = store.recoverExpiredRuns.bind(store);
+  store.recoverExpiredRuns = async (...args) => {
+    frozenCalls += 1;
+    return origRecover(...args);
+  };
+  runtime.start("http://127.0.0.1:1");
+  assert.equal(runtime.evolutionRuntime.getStatusSnapshot().frozen, true);
+  assert.equal(runtime.evolutionRuntime.getStatusSnapshot().enabled, false);
+  assert.equal(frozenCalls, 0);
+
+  // 2) Explicitly unfrozen EvolutionRuntime still drains maintenance before store close.
   const order: string[] = [];
   let release!: () => void;
   const barrier = new Promise<void>((resolve) => {
@@ -319,10 +333,9 @@ async function verifyEvolutionDrain(): Promise<void> {
   const requested = new Promise<void>((resolve) => {
     entered = resolve;
   });
-  const recover = store.recoverExpiredRuns.bind(store);
   const close = store.close.bind(store);
   store.recoverExpiredRuns = async (...args) => {
-    const result = await recover(...args);
+    const result = await origRecover(...args);
     order.push("maintenance-request");
     entered();
     await barrier;
@@ -333,24 +346,34 @@ async function verifyEvolutionDrain(): Promise<void> {
     order.push("store-close");
     await close();
   };
+  const explicitRuntime = new EvolutionRuntime(
+    store,
+    runtime.evolutionService,
+    null,
+    () => {},
+    null,
+    { frozen: false },
+  );
   try {
-    runtime.start("http://127.0.0.1:1");
+    explicitRuntime.start("http://127.0.0.1:1");
     await requested;
-    const closing = runtime.dispose();
+    const draining = explicitRuntime.dispose();
     assert.deepEqual(order, ["maintenance-request"]);
     release();
-    await closing;
-    runtime.start("http://127.0.0.1:1");
+    await draining;
+    explicitRuntime.start("http://127.0.0.1:1");
+    await runtime.dispose();
     assert.deepEqual(order, [
       "maintenance-request",
       "maintenance-completed",
       "store-close",
     ]);
     checks.push(
-      "BRL-005: real Evolution maintenance drained before storage close; no restart after dispose",
+      "BRL-005: default EvolutionRuntime is frozen (zero background polling); explicit EvolutionRuntime drains maintenance before storage close",
     );
   } finally {
     release();
+    await explicitRuntime.dispose();
     await runtime.dispose();
   }
 }

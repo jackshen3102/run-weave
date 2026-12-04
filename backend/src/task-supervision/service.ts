@@ -201,6 +201,21 @@ export class TaskSupervisionService {
   private forTerminal(id: string) {
     return findTerminalWatch(this.journal, id);
   }
+  /** Read-only summary of the active TaskWatch goal & criteria for handoff continuity. */
+  getTerminalGoalSummary(terminalSessionId: string): string | null {
+    const watch = this.forTerminal(terminalSessionId);
+    if (!watch || watch.status === "ended") return null;
+    if (watch.goalDefinition) {
+      const { objective, completionCriteria, constraints, plans } = watch.goalDefinition;
+      return [
+        `- Objective: ${objective}`,
+        `- Completion Criteria: ${completionCriteria}`,
+        ...(constraints ? [`- Constraints: ${constraints}`] : []),
+        ...(plans.length ? [`- Adopted Plans: ${plans.map((p) => p.path).join(", ")}`] : []),
+      ].join("\n");
+    }
+    return watch.goal?.trim() ? `- Objective: ${watch.goal.trim()}` : null;
+  }
   private find(id: string) {
     const watch = this.journal.watches.find((w) => w.watchId === id);
     if (!watch) throw new SupervisionError("监控不存在。", 404);

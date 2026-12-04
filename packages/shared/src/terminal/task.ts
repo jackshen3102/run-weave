@@ -3,6 +3,21 @@ import type { ConversationTurnCommandAction } from "./conversation.js";
 import type { TerminalState } from "./runtime/state.js";
 
 export const RUNWEAVE_TASK_RESULT_PREFIX = "[runweave-task-result:";
+export const RUNWEAVE_TASK_SUPERVISION_PREFIX = "[runweave-task-supervision:";
+export const RUNWEAVE_CODE_REVIEW_FEEDBACK_PREFIX = "[runweave-code-review-feedback:";
+
+export function isRunweaveTaskResultPrompt(text: string): boolean {
+  return text.trimStart().startsWith(RUNWEAVE_TASK_RESULT_PREFIX);
+}
+
+export function isRunweaveSystemUserPrompt(text: string): boolean {
+  const trimmed = text.trimStart();
+  return (
+    text.includes(RUNWEAVE_TASK_SUPERVISION_PREFIX) ||
+    trimmed.startsWith(RUNWEAVE_CODE_REVIEW_FEEDBACK_PREFIX) ||
+    trimmed.startsWith(RUNWEAVE_TASK_RESULT_PREFIX)
+  );
+}
 
 export type TerminalTaskProvider = "codex" | "agy";
 
@@ -58,6 +73,8 @@ export interface TaskDispatchReceiptSummary {
     editedFiles: string[];
     commands: ConversationTurnCommandAction[];
   };
+  /** Explicit provenance for observed actions; prevents unreadable App Server history from masquerading as zero edits. */
+  actionsStatus?: "available" | "actions_unavailable";
   needsDecision: boolean;
   finalSummary: string | null;
   receiptPath: string;

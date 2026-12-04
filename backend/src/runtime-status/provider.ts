@@ -183,7 +183,9 @@ function buildEvolutionItem(
       "background-tasks",
       "Evolution maintenance",
       "disabled",
-      "Evolution store 未启用",
+      snapshot.frozen
+        ? "历史 Evolution 后台调度已冻结归档（知识演进已收敛至 Experience + Eval + Curate）"
+        : "Evolution store 未启用",
       now,
     );
   }

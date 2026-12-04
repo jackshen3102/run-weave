@@ -16,6 +16,7 @@ import type {
   ConversationMessage,
   SupervisionConversationResponse,
 } from "@runweave/shared/terminal/conversation";
+import { isRunweaveSystemUserPrompt } from "@runweave/shared/terminal/task";
 import type { CodexRolloutLifecycleReader } from "../codex/lifecycle-reader.js";
 import {
   ConversationReadError,
@@ -35,6 +36,7 @@ type Entry = {
   ordinaryUser?: boolean;
 };
 type Index = {
+  schemaVersion?: number;
   identity: string;
   version?: string;
   source: string;
@@ -47,6 +49,7 @@ type Index = {
   bytes: number;
   error?: SupervisionConversationResponse["runtimeError"];
 };
+const INDEX_SCHEMA_VERSION = 2;
 type Cached = {
   index: Index;
   scanner?: SemanticJsonStream;
@@ -128,13 +131,18 @@ export class SupervisionConversationReader {
         try {
           if ((await stat(metaPath)).size <= METADATA_BUDGET)
             index = JSON.parse(await readFile(metaPath, "utf8")) as Index;
-          if (!index || (await stat(textPath)).size < index.bytes)
+          if (
+            !index ||
+            index.schemaVersion !== INDEX_SCHEMA_VERSION ||
+            (await stat(textPath)).size < index.bytes
+          )
             index = undefined;
         } catch {
           index = undefined;
         }
         cached = {
           index: index ?? {
+            schemaVersion: INDEX_SCHEMA_VERSION,
             identity,
             source,
             offset: 0,
@@ -152,6 +160,7 @@ export class SupervisionConversationReader {
         (info.size === cached.index.sourceSize &&
           info.mtimeMs !== cached.index.sourceMtime);
       if (
+        cached.index.schemaVersion !== INDEX_SCHEMA_VERSION ||
         cached.index.identity !== identity ||
         cached.index.source !== source ||
         cached.position > info.size ||
@@ -159,6 +168,7 @@ export class SupervisionConversationReader {
       ) {
         cached = {
           index: {
+            schemaVersion: INDEX_SCHEMA_VERSION,
             identity,
             version: `${identity}:${randomUUID()}`,
             source,
@@ -281,7 +291,7 @@ export class SupervisionConversationReader {
           turnId: index.turnId,
           ordinaryUser:
             message.role === "user" &&
-            !message.text.includes("[runweave-task-supervision:") &&
+            !isRunweaveSystemUserPrompt(message.text) &&
             !message.text.startsWith("<hook_prompt"),
         });
         additions.push(body);

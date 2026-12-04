@@ -20,8 +20,8 @@ function buildPlanReviewPrompt(input: {
   const effectiveRound = input.previousReportedRounds + 1;
   const planFiles = input.snapshot.entries.map((entry) => entry.path);
   const roundGuidance = input.previousReportedRounds === 0
-    ? `这是第 1 轮有效计划审查（自动闭环最多 ${input.maxAutoRounds} 轮）。请系统核查冻结计划文档中的真实缺陷与代码库矛盾，同类根因问题在首轮一次性合并报告，不要拆分同类变体分轮提出。`
-    : `这是第 ${effectiveRound} 轮有效计划审查（本事项第 ${input.round} 次执行；自动闭环最多 ${input.maxAutoRounds} 轮${effectiveRound >= input.maxAutoRounds ? "，本轮为自动闭环最后一轮" : ""}）。复审以收敛为首要原则：优先复验上轮 P0/P1 计划问题是否已在冻结的新版本中真正修补，并检查修订本身是否引入新的逻辑矛盾或遗漏；不要为了每轮再报新问题而制造吹毛求疵的合成边界，仍需在 reviewedChanges 中完整列出全部计划文件。`;
+    ? `这是第 1 轮有效计划审查（自动闭环最多 ${input.maxAutoRounds} 轮）。请按“Sprint Contract”核查冻结计划的真实可执行性：需求目标覆盖、真实仓库文件路径/API 签名/数据结构匹配、状态机与并发边界、以及可验证的验收标准；同类根因问题在首轮一次性合并报告，不要拆分同类变体分轮提出。`
+    : `这是第 ${effectiveRound} 轮有效计划审查（本事项第 ${input.round} 次执行；自动闭环最多 ${input.maxAutoRounds} 轮${effectiveRound >= input.maxAutoRounds ? "，本轮为自动闭环最后一轮" : ""}）。复审以收敛为首要原则（二元复审门禁）：只核验上轮 P0/P1 计划问题是否已在冻结的新版本中真正修补，以及修订本身是否引入新的直接逻辑矛盾或遗漏；严禁在复审中转移验收门柱或制造新范围的吹毛求疵边界，仍需在 reviewedChanges 中完整列出全部计划文件。`;
   return `独立计划 Review 本轮冻结的 Markdown 计划文档与用户要求：在写代码前检查计划的可行性、与真实代码库契约的一致性、需求覆盖度、关键边界与风险。${roundGuidance}遵循仓库 AGENTS.md，自行选择只读代码库核查与验证方法。省略例行步骤播报，遇到实际阻塞再简短说明。
 审查编号：${input.reviewId}
 工作区根路径：${JSON.stringify(input.snapshot.rootPath)}
@@ -84,12 +84,15 @@ export function buildCodeReviewPrompt(input: {
   const effectiveRound = previousReportedRounds + 1;
   const roundGuidance = previousReportedRounds === 0
     ? `这是第 1 轮有效审查（自动闭环最多 ${maxAutoRounds} 轮）。请系统排查冻结变更中的真实缺陷，同类根因问题在首轮一次性合并报告，不要拆分同类变体分轮提出。`
-    : `这是第 ${effectiveRound} 轮有效审查（本事项第 ${input.round} 次执行；自动闭环最多 ${maxAutoRounds} 轮${effectiveRound >= maxAutoRounds ? "，本轮为自动闭环最后一轮" : ""}）。复审以收敛为首要原则：优先复验上轮 P0/P1 修复是否真正生效，并检查本次修复改动本身是否引入新的正确性回归；不要为了每轮再报新问题而持续构造层层叠加前提的偏门合成对抗变体，仍需在 reviewedChanges 中完整列出全部非 omission 变更项。`;
-  return `独立 Review 本轮冻结的代码与用户要求：检查代码风险、原始需求是否达成及证据缺口。只有已实际复现的 Bug 才进入 findings。${roundGuidance}遵循仓库 AGENTS.md，自行选择审查与复现方法。省略例行步骤播报，遇到实际阻塞再简短说明。
+    : `这是第 ${effectiveRound} 轮有效审查（本事项第 ${input.round} 次执行；自动闭环最多 ${maxAutoRounds} 轮${effectiveRound >= maxAutoRounds ? "，本轮为自动闭环最后一轮" : ""}）。复审以收敛为首要原则（二元复审门禁）：聚焦复验上轮 P0/P1 修复是否真正生效，以及本次修复改动本身是否引入新的直接正确性回归；严禁在复审中扩大审查口径或构造层层叠加前提的合成对抗变体，仍需在 reviewedChanges 中完整列出全部非 omission 变更项。`;
+  const fullHistoryNote = input.requirements?.fullHistoryPath
+    ? `\n完整原始用户要求归档（超长对话零丢失原文，按需只读）：${JSON.stringify(input.requirements.fullHistoryPath)}`
+    : "";
+  return `独立 Review 本轮冻结的代码与用户要求：检查代码风险、原始需求是否达成及证据缺口。仅已实际复现的 Bug（basis="runtime"）或由确定性编译/类型/安全工具证据直接证明的静态 P0 阻断缺陷（basis="static" 且 severity="P0"）可进入 findings。${roundGuidance}遵循仓库 AGENTS.md，自行选择审查与复现方法。省略例行步骤播报，遇到实际阻塞再简短说明。
 审查编号：${input.reviewId}
 代码根路径：${JSON.stringify(input.snapshot.rootPath)}
 只读快照：${JSON.stringify(input.inputPath)}
-冻结用户要求：${JSON.stringify(input.requirements ?? null)}
+冻结用户要求：${JSON.stringify(input.requirements ?? null)}${fullHistoryNote}
 快照编号：${input.snapshot.snapshotId}
 范围指纹 SHA-256：${input.snapshot.fingerprint}
 专属可写报告与证据目录：${JSON.stringify(input.outputPath)}
@@ -117,7 +120,7 @@ availability=available 时默认 scope=code_and_goals，同时核验代码与当
  "limitations":[],"coverageComplete":false,"cleanup":"仅清理本轮拥有的资源，保留终端、报告和证据",
  "artifacts":[{"artifactId":"reproduction","path":"输出目录内相对路径","mimeType":"text/plain|application/json|image/png|image/jpeg"}]
 }
-findings 只列已复现的 Bug，合并重复根因；title 简短，impact 说明如何复现及实际影响，行号对应冻结侧。未复现出 Bug 用 []。严重级别严格分级：仅主流程失效、真实常见场景下的严重错误/数据损坏/安全漏洞、关键用户目标未达成、或本次修复引入的明显回归可标为 P0/P1；罕见边缘组合、依赖刻意构造多重冲突前提的合成对抗场景、已有兜底或次要交互瑕疵一律归为 P2/P3 并按根因合并，不得将偏门边缘变体拔高为 P1。
+findings 仅列已实际复现的 Bug（basis="runtime"），或具备确定性编译/类型/静态安全检查工具产物证据的静态 P0 阻断问题（basis="static" 且 severity="P0"；P1/P2/P3 仍须 basis="runtime"），合并重复根因；title 简短，impact 说明如何复现/工具证据及实际影响，行号对应冻结侧。无问题用 []。严重级别严格分级：仅主流程失效、真实常见场景下的严重错误/数据损坏/安全漏洞、关键用户目标未达成、或本次修复引入的明显回归可标为 P0/P1；罕见边缘组合、依赖刻意构造多重冲突前提的合成对抗场景、已有兜底或次要交互瑕疵一律归为 P2/P3 并按根因合并，不得将偏门边缘变体拔高为 P1。
 reviewedChanges 列出所有已审的非 omission 项；不可读项和实际覆盖缺口放 limitations，如实填写 coverageComplete。
 checks 只记录当前仍必要的复现过程与目标检查；资料核对通过也需保存原始来源证据并填写对应冻结范围的 beforeFingerprint/afterFingerprint。无法执行或无法证明同版时记 not_run，并将未验证的疑点简记在 limitations，不进入 findings。没有需要运行的疑点时 checks 可为空。每条 finding 必须关联已执行的同版检查和证据，检查中记录复现步骤、预期与实际结果、辅助代码版本及执行前后范围指纹。
 范围指纹算法为 SHA256(JSON.stringify({head:snapshot.head,rootPath:snapshot.rootPath,entries:snapshot.entries}))，UTF-8、小写十六进制，保留字段顺序。

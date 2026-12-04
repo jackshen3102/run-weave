@@ -303,21 +303,23 @@ export function ContextHandoffDialog({
         {preview ? (
           <>
             <p className="text-xs text-slate-400">
-              {preview.sourceProvider} · {preview.totalMessages} 条消息 · 保留{" "}
-              {preview.includedTurns} 轮，部分保留 {preview.partialTurns}{" "}
-              轮，省略 {preview.omittedTurns} 轮
+              {preview.omittedTurns === 0 && preview.partialTurns === 0
+                ? `${preview.sourceProvider} · ${preview.totalMessages} 条消息 · 完整零丢失保留全部 ${preview.includedTurns} 轮（${preview.handoffBytes.toLocaleString()} 字节）`
+                : `${preview.sourceProvider} · ${preview.totalMessages} 条消息 · 保留 ${preview.includedTurns} 轮，部分保留 ${preview.partialTurns} 轮，省略 ${preview.omittedTurns} 轮（${preview.handoffBytes.toLocaleString()} 字节）`}
             </p>
-            <div className="flex items-center gap-2 text-xs text-slate-400">
-              <progress
-                className="min-w-0 flex-1"
-                value={preview.handoffBytes}
-                max={preview.budgetBytes}
-              />
-              <span>
-                {preview.handoffBytes.toLocaleString()} /{" "}
-                {preview.budgetBytes.toLocaleString()} 字节
-              </span>
-            </div>
+            {preview.omittedTurns > 0 || preview.partialTurns > 0 ? (
+              <div className="flex items-center gap-2 text-xs text-slate-400">
+                <progress
+                  className="min-w-0 flex-1"
+                  value={preview.handoffBytes}
+                  max={Math.max(preview.budgetBytes, preview.handoffBytes, 1)}
+                />
+                <span>
+                  {preview.handoffBytes.toLocaleString()} /{" "}
+                  {preview.budgetBytes.toLocaleString()} 字节
+                </span>
+              </div>
+            ) : null}
             <fieldset disabled={busy || unknown} className="grid min-w-0 grid-cols-1 gap-3 text-sm">
               <div className="grid gap-1.5">
                 <span className="text-xs text-slate-300">切换方式</span>

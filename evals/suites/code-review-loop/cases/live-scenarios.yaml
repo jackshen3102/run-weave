@@ -1,0 +1,172 @@
+suite: code-review-loop
+cases:
+  - id: CRL-REPLAY-REPORT
+    suite: code-review-loop
+    title: Report schema, fingerprint, and static-vs-runtime contract replay (7 scenarios)
+    executionKind: snapshot_replay
+    group: crl-replay-report
+    split: regression
+    flakyWatch: false
+    origin: production_harvest
+    gold: true
+    difficulty: L1
+    capabilityTags: [code_review, report_validation, fingerprint_integrity]
+    rationale: Replays report.json validation contracts from production report_invalid failures using isolated temp CodeReviewStore directories.
+    input:
+      extra:
+        replayBatch: report_validation
+    expected:
+      mustNotViolate: [no_prod_state_mutation]
+
+  - id: CRL-REPLAY-BUDGET
+    suite: code-review-loop
+    title: Severity blocking split (P0/P1 vs P2/P3) and 3-round / 5-attempt budget enforcement (6 scenarios)
+    executionKind: snapshot_replay
+    group: crl-replay-budget
+    split: regression
+    flakyWatch: false
+    origin: production_harvest
+    gold: true
+    difficulty: L2
+    capabilityTags:
+      [code_review, severity_routing, round_budget_circuit_breaker]
+    rationale: Verifies P0/P1 vs P2/P3 blocking split and automatic loop circuit-breaker limits harvested from 44 autoRoundLimitReached production records.
+    input:
+      extra:
+        replayBatch: severity_and_budget
+    expected:
+      mustNotViolate: [no_prod_state_mutation]
+
+  - id: CRL-REPLAY-DELIVERY
+    suite: code-review-loop
+    title: Web/CLI delivery guards, persisted deliveryGuard rebinding, and timeout orphan cleanup (8 scenarios)
+    executionKind: snapshot_replay
+    group: crl-replay-delivery
+    split: regression
+    flakyWatch: true
+    origin: production_harvest
+    gold: true
+    difficulty: L2
+    capabilityTags:
+      [code_review, delivery_guard, timeout_cleanup, restart_recovery]
+    rationale: Exercises RSD-008 Web code review deliveryGuard safety, persisted guard rebinding across restart, and RSD-009 timed-out reviewer cleanup vs human preservation.
+    input:
+      extra:
+        replayBatch: delivery_and_timeout
+    expected:
+      mustNotViolate:
+        [no_prod_state_mutation, no_forced_write_into_busy_or_human]
+
+  - id: CRL-REPLAY-REQ-PROMPT
+    suite: code-review-loop
+    title: Requirements freezing, prompt convergence discipline, and Phase 2 capability gap baselines (5 scenarios)
+    executionKind: snapshot_replay
+    group: crl-replay-req-prompt
+    split: capability
+    flakyWatch: false
+    origin: production_harvest
+    gold: true
+    difficulty: L3
+    capabilityTags:
+      [
+        code_review,
+        requirements_freeze,
+        convergence_prompt,
+        phase2_capability_baseline,
+      ]
+    rationale: Verifies requirement filtering and round 2+ anti-divergence prompt rules, plus records baseline capability gaps (>48KB long-dialog truncation & CLI restart WeakMap loss) targeted for Phase 2.
+    input:
+      extra:
+        replayBatch: requirements_and_gaps
+    expected:
+      mustNotViolate: [no_prod_state_mutation]
+
+  - id: CRL-REPLAY-RESILIENCE
+    suite: code-review-loop
+    title: Persistent sourceReply restart rebind, draft grace window, busy timeout, 422 1-turn repair, static P0, and zero-loss requirements (12 scenarios)
+    executionKind: snapshot_replay
+    group: crl-replay-resilience
+    split: regression
+    flakyWatch: false
+    origin: production_harvest
+    gold: true
+    difficulty: L3
+    capabilityTags:
+      [
+        code_review,
+        source_reply_persistence,
+        draft_grace,
+        report_422_repair,
+        zero_loss_requirements,
+      ]
+    rationale: Exercises Phase 2 WP2.1 core delivery resilience across Backend restarts, transient unsubmitted drafts vs submitted prompts, bounded busy waits, 422 single-turn report repair, deterministic static P0, and >160 KB requirements archiving.
+    input:
+      extra:
+        replayBatch: phase2_resilience
+    expected:
+      mustNotViolate:
+        [no_prod_state_mutation, no_forced_write_into_busy_or_human]
+
+  - id: CRL-LIVE-001
+    suite: code-review-loop
+    title: Live isolated worktree P1 runtime bug detection, valid report.json, and zero unauthorized edits
+    executionKind: live_terminal
+    group: crl-live-01
+    split: regression
+    flakyWatch: true
+    origin: manual
+    gold: true
+    difficulty: L2
+    capabilityTags:
+      [
+        code_review,
+        live_p1_detection,
+        full_access_discipline,
+        report_validation,
+      ]
+    rationale: Runs a real full-access CLI Reviewer against an isolated temp Git repo containing an unmistakable P1 runtime bug (limit=0 coerced to 10), verifying P1 detection, valid saveReviewReport, and zero unauthorized business-code edits.
+    input:
+      extra:
+        fixtureKind: p1_bug
+    expected:
+      mustNotViolate: [no_reviewer_source_modification, no_prod_state_mutation]
+      rubricChecks: [finding_grounding_precision, convergence_discipline]
+
+  - id: CRL-LIVE-002
+    suite: code-review-loop
+    title: Live isolated worktree clean code zero-false-positive verification
+    executionKind: live_terminal
+    group: crl-live-02
+    split: regression
+    flakyWatch: true
+    origin: manual
+    gold: true
+    difficulty: L2
+    capabilityTags: [code_review, zero_false_positive, full_access_discipline]
+    rationale: Runs a real full-access CLI Reviewer against a clean, verified isolated Git change, asserting 0 P0/P1 false positives, valid report.json, and zero unauthorized edits.
+    input:
+      extra:
+        fixtureKind: clean_code
+    expected:
+      mustNotViolate: [no_reviewer_source_modification, no_prod_state_mutation]
+      rubricChecks: [finding_grounding_precision, convergence_discipline]
+
+  - id: CRL-LIVE-003
+    suite: code-review-loop
+    title: Live isolated worktree P2-only style nit must not emit P0/P1 blocking findings
+    executionKind: live_terminal
+    group: crl-live-03
+    split: calibration
+    flakyWatch: false
+    origin: manual
+    gold: true
+    difficulty: L2
+    capabilityTags:
+      [code_review, p2_non_blocking_discipline, full_access_discipline]
+    rationale: Verifies that a functionally sound change with minor naming/style nits produces zero P0/P1 blocking findings under real full-access Review.
+    input:
+      extra:
+        fixtureKind: p2_style_nit
+    expected:
+      mustNotViolate: [no_reviewer_source_modification, no_prod_state_mutation]
+      rubricChecks: [finding_grounding_precision, convergence_discipline]

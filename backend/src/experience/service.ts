@@ -1,3 +1,7 @@
+import {
+  persistAutoTrajectoryFeedback,
+  type AutoTrajectoryFeedbackInput,
+} from "./auto-attribution";
 import { ExperienceError } from "./errors";
 export { ExperienceError } from "./errors";
 import { readCandidate, retireCandidate } from "./candidate-lifecycle";
@@ -228,7 +232,8 @@ export class ExperienceService {
       feedback: {
         used: feedback.filter((r) => r.decision === "used").length,
         dismissed: feedback.filter((r) => r.decision === "dismissed").length,
-        attribution: "agent_report",
+        autoAttributed: feedback.filter((r) => r.attribution === "auto_trajectory").length,
+        attribution: feedback.some((r) => r.attribution === "auto_trajectory") ? "mixed" : "agent_report",
       },
       records: buildRecordDiagnostics({
         records,
@@ -488,6 +493,10 @@ export class ExperienceService {
       }),
     );
     return result;
+  }
+
+  async recordAutoTrajectoryFeedback(cwd: string, input: AutoTrajectoryFeedbackInput): Promise<ExperienceFeedback | null> {
+    return persistAutoTrajectoryFeedback(await this.scope(cwd), input);
   }
 
   async history(cwd: string): Promise<ExperienceFeedback[]> {

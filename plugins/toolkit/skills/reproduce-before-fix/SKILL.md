@@ -1,6 +1,6 @@
 ---
 name: reproduce-before-fix
-description: 仅供显式调用：对给定或执行中发现的问题，先通过真实业务入口和生产代码路径复现，再决定是否修复或优化；无法复现、只能由 mock 或伪造状态触发、或确认处于不支持边界时停止修改。
+description: "仅供显式调用：先走真实业务入口与生产代码复现问题再修复；无法复现、仅靠 mock 或处不支持边界时停手。"
 ---
 
 # 真实复现后修复
@@ -43,7 +43,7 @@ description: 仅供显式调用：对给定或执行中发现的问题，先通�
 
 在安全且成本合理时重复执行，排除偶发环境噪声。性能问题必须先记录基线、规模和可判断的数字；没有测到问题，就不进入性能优化。
 
-在 Runweave 中预期后续组合 `$toolkit:runweave-change-validation` 时，复现阶段同时建立交接记录：
+在 Runweave 中若用户同时显式指定 `$toolkit:runweave-change-validation`，复现阶段同步建立交接记录：
 
 - 默认让第一次 `dev:session start` 自动生成 ID，并立即从 JSON 结果捕获为 `validationSessionId`；如果必须在启动前建立证据目录或映射，使用 `rcv-YYYYMMDD-<hash6>`，其中 `hash6` 固定取 `SHA-256("<baselineRevision>\n<scenarioId>")` 前 6 位小写十六进制，禁止 `Math.random`、UUID、裸时间戳、随意截 commit 或任意标题；
 - 选定稳定的 `scenarioId`；`validationSessionId` 一旦捕获或生成，本次任务内不得更换；
@@ -73,7 +73,7 @@ description: 仅供显式调用：对给定或执行中发现的问题，先通�
 
 先原样重跑修复前的复现场景，确认实际症状消失且预期结果成立，再执行受影响路径的回归。静态检查、代码阅读或 mock 测试不能替代这一轮验证。
 
-在 Runweave 仓库修改代码后，必须组合使用 `$toolkit:runweave-change-validation`。向它交接 `validationSessionId`、`scenarioId`、修复前 revision、原样复现步骤和 `before/` 证据。由该技能基于真实 diff 和 Dev Session 决定修复后场景的 target profile、服务 ownership 和 CDP surface，并把修复证据写入同一证据根目录的 `after/`。不要手工启动 Backend/App Server、修改全局运行时或使用 ambient CDP 代替 Dev Session。
+在 Runweave 仓库修改代码后：若用户同时显式指定了 `$toolkit:runweave-change-validation`，向其交接 `validationSessionId`、`scenarioId`、修复前 revision、原样复现步骤和 `before/` 证据以完成 `after/` 对照；未显式指定时，按改动面直接使用 `$toolkit:runweave-dev-session` 或原真实入口完成同场景复验（不得主动触发显式限流技能，也不要手工起裸服务或用 ambient CDP 代替 Dev Session）。
 
 只有正确性问题已经解决且真实测量仍显示可优化空间时，才进入优化。优化后继续使用同一基线和规模比较，不用主观描述代替数字。
 

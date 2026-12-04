@@ -13,18 +13,21 @@ import type {
   PreviousSupervisionContinuation,
 } from "@runweave/shared/task-supervision";
 
-import { RUNWEAVE_TASK_RESULT_PREFIX } from "@runweave/shared/terminal/task";
+import {
+  isRunweaveSystemUserPrompt,
+  isRunweaveTaskResultPrompt,
+  RUNWEAVE_CODE_REVIEW_FEEDBACK_PREFIX,
+  RUNWEAVE_TASK_RESULT_PREFIX,
+} from "@runweave/shared/terminal/task";
+import { formatTurnActionsDigest } from "../terminal/application/turn-actions-digest";
 
 // Conservative bound for the default Codex model. Required material is never truncated.
 export const INPUT_BUDGET_BYTES = 180_000;
+export const PROCESS_EVIDENCE_BUDGET_BYTES = 4_096;
 export const digest = (text: string) =>
   createHash("sha256").update(text).digest("hex");
-export const isTaskResultPrompt = (text: string) =>
-  text.trimStart().startsWith(RUNWEAVE_TASK_RESULT_PREFIX);
-export const isSupervisionPrompt = (text: string) =>
-  text.includes("[runweave-task-supervision:") ||
-  text.startsWith("[runweave-code-review-feedback:") ||
-  isTaskResultPrompt(text);
+export const isTaskResultPrompt = isRunweaveTaskResultPrompt;
+export const isSupervisionPrompt = isRunweaveSystemUserPrompt;
 export async function readWatchContext(
   watch: TaskWatch,
   threadId: string,
@@ -220,6 +223,66 @@ export function applyEvalSupervisionContextAblation(
   return { ...rest, deliverables: { items: [], omittedCount: 0 } };
 }
 
+/**
+ * Extract a bounded <= 4 KiB read-only process evidence digest from recent turns:
+ * - Edited files, verification command exit codes & tails (from turn.actions when present)
+ * - Concise summaries of recent Review feedback & Subtask receipts (without leaking them into userUpdates)
+ */
+export function buildSupervisionProcessEvidence(
+  content: Pick<ConversationContent, "turns">,
+  maxBytes = PROCESS_EVIDENCE_BUDGET_BYTES,
+): string | undefined {
+  const sections: string[] = [];
+  let usedBytes = 0;
+  const pushSection = (section: string): boolean => {
+    const trimmed = section.trim();
+    if (!trimmed) return true;
+    const cost = Buffer.byteLength(trimmed, "utf8") + (sections.length ? 2 : 0);
+    if (usedBytes + cost > maxBytes) return false;
+    sections.push(trimmed);
+    usedBytes += cost;
+    return true;
+  };
+
+  // Prioritize newest turns first, up to the last 4 turns with actions or system feedback.
+  const recentTurns = content.turns.slice(-6).reverse();
+  for (const turn of recentTurns) {
+    if (turn.actions) {
+      const room = maxBytes - usedBytes - 32;
+      if (room >= 96) {
+        const digestText = formatTurnActionsDigest(turn.actions, Math.min(room, 1_536));
+        if (digestText) {
+          pushSection(`[Turn ${turn.id}]\n${digestText}`);
+        }
+      }
+    }
+    for (const msg of turn.messages) {
+      if (msg.role !== "user") continue;
+      const trimmed = msg.text.trimStart();
+      if (
+        trimmed.startsWith(RUNWEAVE_CODE_REVIEW_FEEDBACK_PREFIX) ||
+        trimmed.startsWith(RUNWEAVE_TASK_RESULT_PREFIX)
+      ) {
+        const lines = trimmed
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .slice(0, 4);
+        const summary = lines.join(" | ").slice(0, 360);
+        if (summary) {
+          const label = trimmed.startsWith(RUNWEAVE_CODE_REVIEW_FEEDBACK_PREFIX)
+            ? "[Review Feedback Summary]"
+            : "[Subtask Receipt Summary]";
+          pushSection(`${label} ${summary}`);
+        }
+      }
+    }
+    if (usedBytes >= maxBytes - 64) break;
+  }
+
+  return sections.length ? sections.reverse().join("\n\n") : undefined;
+}
+
 export function buildSupervisionInput(
   watch: TaskWatch,
   content: ConversationContent,
@@ -245,6 +308,7 @@ export function buildSupervisionInput(
     (m) =>
       m.id !== reply.id && m.role === "assistant" && m.phase !== "commentary",
   );
+  const processEvidence = buildSupervisionProcessEvidence(content);
   const input: SupervisionInput = {
     task,
     goal: watch.goalDefinition?.objective ?? watch.goalOverride ?? task.text,
@@ -256,6 +320,9 @@ export function buildSupervisionInput(
     ...(previousContinuation ? { previousContinuation } : {}),
   };
   const size = () => Buffer.byteLength(JSON.stringify(input));
+  if (processEvidence && size() + Buffer.byteLength(processEvidence, "utf8") + 64 <= INPUT_BUDGET_BYTES) {
+    input.processEvidence = processEvidence;
+  }
   if (size() > INPUT_BUDGET_BYTES)
     throw new Error(
       "必要上下文超过 180000 字节硬上限；本次未自动继续，监听保持开启。",
