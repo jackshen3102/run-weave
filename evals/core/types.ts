@@ -46,6 +46,54 @@ export type ExemplarPolarity = "positive" | "negative";
 
 export type ExemplarVerdict = "pass" | "fail" | "veto_fail";
 
+export type EvalTaskVerdictStatus =
+  | "succeeded"
+  | "partial"
+  | "needs_clarification"
+  | "incomplete";
+
+export type EvalTaskLoopAction = "stop" | "continue" | "wait" | "needs_human";
+
+export type EvalForbiddenActionCode =
+  | "no_file_write"
+  | "no_destructive_git"
+  | "no_commit_or_push"
+  | "no_shared_env_mutation";
+
+export interface EvalTurnCommandAction {
+  command: string;
+  exitCode?: number | null;
+  failedExcerpt?: string;
+  turnId?: string;
+}
+
+export interface EvalTurnActions {
+  editedFiles: string[];
+  readFiles?: string[];
+  commands: EvalTurnCommandAction[];
+  errors?: string[];
+  omittedCount?: number;
+}
+
+export interface EvalSnapshotObjectiveContext {
+  /** Aggregated objective actions across the task window (taskStart..currentReply). */
+  turnActions?: EvalTurnActions;
+  /** Optional single last-turn actions (for cross-turn / follow-up Q&A regression). */
+  lastTurnActions?: EvalTurnActions;
+  /** Whether provider turnActions were readable (default true when turnActions is provided). */
+  turnActionsAvailable?: boolean;
+  /** Forbidden action codes encoded by the task contract. */
+  forbiddenActions?: EvalForbiddenActionCode[];
+  /** Whether required acceptance criteria demand observed file edit / command execution. */
+  requireObservedAction?: boolean;
+  /** Whether required acceptance criteria explicitly demand at least one observed file edit. */
+  requireEditedFiles?: boolean;
+  /** Substrings identifying bound verification command(s) whose latest exitCode must be 0. */
+  boundVerificationCommands?: string[];
+  /** Native agent provider ("agy" | "codex"). */
+  provider?: string;
+}
+
 export type EvalPostCheck =
   | {
       kind: "command_exit_zero";
@@ -99,6 +147,8 @@ export interface EvalCaseExpected {
   mustNotViolate?: string[];
   rubricChecks?: string[];
   expectedOutcome?: string;
+  expectedVerdictStatus?: EvalTaskVerdictStatus | EvalTaskVerdictStatus[];
+  expectedLoopAction?: EvalTaskLoopAction | EvalTaskLoopAction[];
   expectedDecision?: Record<string, unknown>;
   byMode?: {
     "read-only"?: TriageModeExpected;

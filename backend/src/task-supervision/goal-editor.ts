@@ -256,6 +256,8 @@ export class SupervisionGoalEditor {
       watch.contextRevision++;
       watch.revision++;
       watch.outcome = null;
+      watch.verdictStatus = null;
+      watch.loopAction = null;
       delete watch.lastFinalMessageId;
       delete watch.pendingReply;
       delete watch.error;

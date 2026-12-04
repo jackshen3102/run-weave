@@ -8,8 +8,13 @@ import * as judgeNs from "../core/judge.ts";
 import * as harnessNs from "../core/live-harness.ts";
 import * as manifestNs from "../core/manifest.ts";
 import * as typesNs from "../core/types.ts";
+import * as turnActionsNs from "./turn-actions-reader.ts";
 import type { ModelCliProvider } from "../core/judge.ts";
 import type { EvalSuiteName } from "../core/types.ts";
+import type {
+  CuratedTurnActions,
+  ThreadTurnActionsJoin,
+} from "./turn-actions-reader.ts";
 
 function unwrapNs<T extends object>(mod: T): T {
   const rec = mod as Record<string, unknown>;
@@ -32,6 +37,7 @@ const {
   stringifyYaml,
 } = unwrapNs(manifestNs);
 const { EVAL_EXIT_CODES } = unwrapNs(typesNs);
+const { NativeTurnActionsCache } = unwrapNs(turnActionsNs);
 
 export interface CurateOptions {
   suite: EvalSuiteName;
@@ -39,6 +45,7 @@ export interface CurateOptions {
   sinceDays: number;
   limit: number;
   expandVariants: number;
+  exportSnapshots?: boolean;
   provider?: ModelCliProvider;
   model?: string;
   target?: string;
@@ -51,6 +58,58 @@ export interface CuratedSample {
   createdAt?: string;
   signal: string;
   summary: Record<string, unknown>;
+  snapshotPath?: string;
+}
+
+export interface SupervisionAuditSummary {
+  totalDecisions: number;
+  windowDecisions: number;
+  evidenceGapHolds: {
+    total: number;
+    completedWithMissingEvidence: number;
+    falseHoldCandidates: number;
+    withTooLargeOrOutsideProject: number;
+  };
+  completedFollowUpPushback: {
+    completedTotal: number;
+    completedWithNextUserTurn: number;
+    pushbackCount: number;
+    pushbackRate: number;
+  };
+  blockedBreakdown: {
+    total: number;
+    clarificationLikeCount: number;
+    withPartialCompletedCount: number;
+  };
+  continueBreakdown: {
+    total: number;
+    withPartialCompletedCount: number;
+  };
+  turnActionsJoin: {
+    checkedThreads: number;
+    matchedThreads: number;
+    byProvider: { agy: number; codex: number; unmatched: number };
+    samplesWithActions: number;
+    agyCompletedCheckedCount: number;
+    agyCompletedWithNonZeroCommandCount: number;
+  };
+  latencyMs: { p50: number; p90: number; max: number };
+}
+
+export interface ScheduledTasksAuditSummary {
+  sourcePath: string;
+  totalTasks: number;
+  totalRuns: number;
+  byRuntimeMode: Record<string, number>;
+  byStatus: Record<string, number>;
+  byOutcome: Record<string, number>;
+  nonEmptyArtifactsCount: number;
+  zeroArtifactsRate: number;
+  failureBlockerClusters: Array<{
+    key: string;
+    count: number;
+    sampleMessage: string;
+  }>;
 }
 
 export interface CurateResult {
@@ -60,6 +119,9 @@ export interface CurateResult {
   sinceDays: number;
   sampledCount: number;
   samples: CuratedSample[];
+  supervisionAudit?: SupervisionAuditSummary;
+  scheduledTasksAudit?: ScheduledTasksAuditSummary | null;
+  snapshotExportDir?: string;
   clusters?: Array<{ name: string; count: number; description: string }>;
   draftVariantsCount?: number;
   draftFilePath?: string;
@@ -159,11 +221,219 @@ export function locateProductionExperienceDb(): string | null {
   );
 }
 
+export function locateScheduledTasksDb(): string | null {
+  if (process.env.RUNWEAVE_SCHEDULED_TASKS_DB?.trim()) {
+    return process.env.RUNWEAVE_SCHEDULED_TASKS_DB.trim();
+  }
+  const runweaveHome = path.join(os.homedir(), ".runweave");
+  return (
+    findNewestFile(
+      path.join(runweaveHome, "browser-profile"),
+      (p) => p.endsWith(path.join("scheduled-tasks", "scheduled-tasks.sqlite")),
+    ) ??
+    findNewestFile(runweaveHome, (p) => p.endsWith("scheduled-tasks.sqlite"))
+  );
+}
+
+const PUSHBACK_USER_PATTERN =
+  /不对|漏了|遗漏|还没|没改|没修|没跑|失败|报错|为什么没有|再检查|有问题|缺失|并没有|不是这样|没完成|少做了|忘了|怎么没/;
+
+const CLARIFICATION_BLOCKED_PATTERN =
+  /确认|选择|拍板|澄清|明确|决定|是否|批准|审批|选哪|范围|方案\s*[AB12]/;
+
+function percentileInt(values: number[], p: number): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const idx = Math.min(
+    sorted.length - 1,
+    Math.max(0, Math.ceil((p / 100) * sorted.length) - 1),
+  );
+  return Math.round(sorted[idx] ?? 0);
+}
+
+function summarizeActionsDigest(actions: CuratedTurnActions): Record<string, unknown> {
+  const nonZeroCommands = actions.commands.filter(
+    (c) => typeof c.exitCode === "number" && c.exitCode !== 0,
+  );
+  const passingCommands = actions.commands.filter((c) => c.exitCode === 0);
+  return {
+    editedFilesCount: actions.editedFiles.length,
+    editedFilesSample: actions.editedFiles.slice(0, 6),
+    readFilesCount: actions.readFiles.length,
+    commandsCount: actions.commands.length,
+    nonZeroCommandCount: nonZeroCommands.length,
+    passingCommandCount: passingCommands.length,
+    commandsSample: actions.commands.slice(-6).map((c) => ({
+      command: c.command.slice(0, 120),
+      exitCode: c.exitCode ?? null,
+    })),
+    errorsCount: actions.errors?.length ?? 0,
+  };
+}
+
+export function summarizeScheduledTasksSqlite(
+  repoRoot: string,
+): ScheduledTasksAuditSummary | null {
+  const dbPath = locateScheduledTasksDb();
+  if (!dbPath || !fs.existsSync(dbPath)) return null;
+  const db = openReadOnlySqlite(dbPath, repoRoot);
+  try {
+    const taskRows = db
+      .prepare(`SELECT COUNT(*) AS count FROM scheduled_tasks`)
+      .all() as Array<{ count?: number }>;
+    const totalTasks = Number(taskRows[0]?.count ?? 0);
+
+    const runRows = db
+      .prepare(
+        `SELECT id, status, trigger_kind, payload_json
+         FROM scheduled_runs`,
+      )
+      .all() as Array<{
+      id: string;
+      status: string;
+      trigger_kind: string;
+      payload_json: string;
+    }>;
+
+    const byRuntimeMode: Record<string, number> = {};
+    const byStatus: Record<string, number> = {};
+    const byOutcome: Record<string, number> = {};
+    let nonEmptyArtifactsCount = 0;
+    const clusterMap = new Map<string, { count: number; sampleMessage: string }>();
+
+    for (const row of runRows) {
+      byStatus[row.status] = (byStatus[row.status] ?? 0) + 1;
+      let payload: Record<string, unknown> = {};
+      try {
+        payload = JSON.parse(row.payload_json) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      const snapshot =
+        payload.snapshot && typeof payload.snapshot === "object"
+          ? (payload.snapshot as Record<string, unknown>)
+          : undefined;
+      const origin =
+        snapshot?.origin && typeof snapshot.origin === "object"
+          ? (snapshot.origin as Record<string, unknown>)
+          : undefined;
+      const isQuickInput = origin?.kind === "quick-input";
+      const runtime =
+        typeof origin?.backgroundRuntime === "string"
+          ? origin.backgroundRuntime
+          : payload.terminalBinding
+            ? "terminal"
+            : "headless";
+      const prefix = isQuickInput
+        ? "quick-input"
+        : row.trigger_kind === "scheduled"
+          ? "scheduled"
+          : row.trigger_kind || "manual";
+      const modeKey = `${prefix}:${runtime}`;
+      byRuntimeMode[modeKey] = (byRuntimeMode[modeKey] ?? 0) + 1;
+
+      const outcome =
+        typeof payload.outcome === "string" && payload.outcome.trim()
+          ? payload.outcome
+          : "none";
+      byOutcome[outcome] = (byOutcome[outcome] ?? 0) + 1;
+
+      if (Array.isArray(payload.artifacts) && payload.artifacts.length > 0) {
+        nonEmptyArtifactsCount += 1;
+      }
+
+      if (row.status === "failed" || outcome === "blocked" || outcome === "failed") {
+        const errObj =
+          payload.error && typeof payload.error === "object"
+            ? (payload.error as Record<string, unknown>)
+            : undefined;
+        const errCode =
+          typeof errObj?.code === "string"
+            ? errObj.code
+            : typeof payload.error === "string"
+              ? "string_error"
+              : outcome !== "none"
+                ? `outcome:${outcome}`
+                : `status:${row.status}`;
+        const errMsg =
+          typeof errObj?.message === "string"
+            ? errObj.message
+            : typeof payload.error === "string"
+              ? payload.error
+              : typeof payload.summary === "string"
+                ? payload.summary
+                : "";
+        let subKey = errCode;
+        if (errMsg.includes("provider_timeout")) subKey = `${errCode}:provider_timeout`;
+        else if (/锁屏|未解锁/.test(errMsg)) subKey = `${errCode}:device_locked`;
+        else if (/归属|确认|审批/.test(errMsg)) subKey = `${errCode}:needs_confirmation`;
+        else if (/provider_unavailable|unavailable/i.test(errMsg)) {
+          subKey = `${errCode}:provider_unavailable`;
+        }
+        const prev = clusterMap.get(subKey);
+        if (prev) {
+          prev.count += 1;
+        } else {
+          clusterMap.set(subKey, {
+            count: 1,
+            sampleMessage: errMsg.replace(/\s+/g, " ").trim().slice(0, 160),
+          });
+        }
+      }
+    }
+
+    const totalRuns = runRows.length;
+    const failureBlockerClusters = Array.from(clusterMap.entries())
+      .map(([key, val]) => ({ key, count: val.count, sampleMessage: val.sampleMessage }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 12);
+
+    return {
+      sourcePath: dbPath,
+      totalTasks,
+      totalRuns,
+      byRuntimeMode,
+      byStatus,
+      byOutcome,
+      nonEmptyArtifactsCount,
+      zeroArtifactsRate:
+        totalRuns > 0
+          ? Math.round(((totalRuns - nonEmptyArtifactsCount) / totalRuns) * 10_000) /
+            10_000
+          : 0,
+      failureBlockerClusters,
+    };
+  } finally {
+    db.close();
+  }
+}
+
+interface DecodedDecisionRow {
+  seq: number;
+  id: string;
+  watchId: string;
+  threadId: string;
+  replyId: string;
+  turnId: string;
+  createdAt?: string;
+  inWindow: boolean;
+  summary: Record<string, unknown>;
+  input: Record<string, unknown>;
+  assessment?: Record<string, unknown>;
+}
+
 function sampleSupervisionSqlite(
   repoRoot: string,
   sinceDays: number,
   limit: number,
-): { sourcePath: string; samples: CuratedSample[] } {
+  exportSnapshots = false,
+): {
+  sourcePath: string;
+  samples: CuratedSample[];
+  supervisionAudit: SupervisionAuditSummary;
+  scheduledTasksAudit: ScheduledTasksAuditSummary | null;
+  snapshotExportDir?: string;
+} {
   const dbPath = locateSupervisionDb();
   if (!dbPath || !fs.existsSync(dbPath)) {
     throw new EvalValidationError(
@@ -175,14 +445,13 @@ function sampleSupervisionSqlite(
   ).toISOString();
   const db = openReadOnlySqlite(dbPath, repoRoot);
   try {
-    const rows = db
+    const rawRows = db
       .prepare(
-        `SELECT seq, id, watch_id, thread_id, reply_id, turn_id, summary
+        `SELECT seq, id, watch_id, thread_id, reply_id, turn_id, summary, input, assessment
          FROM decisions
-         ORDER BY seq DESC
-         LIMIT ?`,
+         ORDER BY seq ASC`,
       )
-      .all(Math.max(limit * 10, 200)) as Array<{
+      .all() as Array<{
       seq: number;
       id: string;
       watch_id: string;
@@ -190,81 +459,546 @@ function sampleSupervisionSqlite(
       reply_id: string;
       turn_id: string;
       summary: string;
+      input: string;
+      assessment: string | null;
     }>;
 
-    const scored: Array<{ priority: number; sample: CuratedSample }> = [];
-    for (const row of rows) {
-      let parsed: Record<string, unknown> = {};
+    const decoded: DecodedDecisionRow[] = [];
+    const byThread = new Map<string, DecodedDecisionRow[]>();
+    const durations: number[] = [];
+
+    for (const row of rawRows) {
+      let summary: Record<string, unknown>;
+      let input: Record<string, unknown>;
+      let assessment: Record<string, unknown> | undefined;
       try {
-        parsed = JSON.parse(row.summary) as Record<string, unknown>;
+        summary = JSON.parse(row.summary) as Record<string, unknown>;
+        input = JSON.parse(row.input) as Record<string, unknown>;
+        assessment = row.assessment
+          ? (JSON.parse(row.assessment) as Record<string, unknown>)
+          : summary.assessment && typeof summary.assessment === "object"
+            ? (summary.assessment as Record<string, unknown>)
+            : undefined;
       } catch {
         continue;
       }
       const createdAt =
-        typeof parsed.createdAt === "string" ? parsed.createdAt : undefined;
-      if (createdAt && createdAt < cutoffIso) continue;
+        typeof summary.createdAt === "string" ? summary.createdAt : undefined;
+      const inWindow = !createdAt || createdAt >= cutoffIso;
+      const dur = Number(summary.durationMs ?? 0);
+      if (Number.isFinite(dur) && dur > 0) durations.push(dur);
 
-      const outcome = String(parsed.outcome ?? "unknown");
-      const delivery = String(parsed.delivery ?? "unknown");
-      const durationMs = Number(parsed.durationMs ?? 0);
-      const deliveryBlock = parsed.deliveryBlock
-        ? String(parsed.deliveryBlock)
+      const entry: DecodedDecisionRow = {
+        seq: row.seq,
+        id: row.id,
+        watchId: row.watch_id,
+        threadId: row.thread_id,
+        replyId: row.reply_id,
+        turnId: row.turn_id,
+        createdAt,
+        inWindow,
+        summary,
+        input,
+        assessment,
+      };
+      decoded.push(entry);
+      const list = byThread.get(row.thread_id) ?? [];
+      list.push(entry);
+      byThread.set(row.thread_id, list);
+    }
+
+    // Detect completed decisions followed by same-thread user follow-up / pushback.
+    const pushbackMap = new Map<string, string>();
+    let completedTotal = 0;
+    let completedWithNextUserTurn = 0;
+    let pushbackCount = 0;
+
+    for (const list of byThread.values()) {
+      for (let i = 0; i < list.length; i += 1) {
+        const cur = list[i]!;
+        const outcome = String(cur.summary.outcome ?? "unknown");
+        const disp = String(cur.assessment?.disposition ?? "apply");
+        if (outcome === "completed" && disp !== "hold") {
+          completedTotal += 1;
+          const next = list[i + 1];
+          if (!next) continue;
+          const curTask = cur.input.task as { id?: string; text?: string } | undefined;
+          const curUpdates = Array.isArray(cur.input.userUpdates)
+            ? (cur.input.userUpdates as Array<{ id?: string; text?: string }>)
+            : [];
+          const curUserIds = new Set(
+            [curTask?.id, ...curUpdates.map((u) => u?.id)].filter(Boolean),
+          );
+          const nextTask = next.input.task as { id?: string; text?: string } | undefined;
+          const nextUpdates = Array.isArray(next.input.userUpdates)
+            ? (next.input.userUpdates as Array<{ id?: string; text?: string }>)
+            : [];
+          const newUserMsgs = [nextTask, ...nextUpdates].filter(
+            (u): u is { id?: string; text?: string } =>
+              Boolean(u && u.text && (!u.id || !curUserIds.has(u.id))),
+          );
+          if (newUserMsgs.length > 0) {
+            completedWithNextUserTurn += 1;
+            const hit = newUserMsgs.find((u) => PUSHBACK_USER_PATTERN.test(u.text ?? ""));
+            if (hit?.text) {
+              pushbackCount += 1;
+              pushbackMap.set(cur.id, hit.text.replace(/\s+/g, " ").trim().slice(0, 220));
+            }
+          }
+        }
+      }
+    }
+
+    // Aggregate full-DB audit dimensions and score high-signal candidates.
+    let evGapTotal = 0;
+    let evGapCompletedWithMissing = 0;
+    let evGapFalseHold = 0;
+    let evGapWithTooLargeOrOutside = 0;
+    let blockedTotal = 0;
+    let blockedClarification = 0;
+    let blockedPartial = 0;
+    let continueTotal = 0;
+    let continuePartial = 0;
+
+    interface CandidateBucketEntry {
+      bucket:
+        | "evidence_gap_false_hold"
+        | "completed_pushback"
+        | "blocked_clarification_partial"
+        | "continue_partial"
+        | "delivery_or_slow"
+        | "clean_completed";
+      priority: number;
+      row: DecodedDecisionRow;
+      signals: string[];
+      criteriaCounts: Record<string, number>;
+      deliverableAvailabilities: Array<{ reference: string; availability: string }>;
+      missingEvidence: string[];
+      pushbackPreview?: string;
+    }
+
+    const candidates: CandidateBucketEntry[] = [];
+
+    for (const row of decoded) {
+      const outcome = String(row.summary.outcome ?? "unknown");
+      const delivery = String(row.summary.delivery ?? "unknown");
+      const durationMs = Number(row.summary.durationMs ?? 0);
+      const deliveryBlock = row.summary.deliveryBlock
+        ? String(row.summary.deliveryBlock)
         : undefined;
+      const disposition = String(row.assessment?.disposition ?? "apply");
+      const holdReason =
+        typeof row.assessment?.holdReason === "string"
+          ? row.assessment.holdReason
+          : undefined;
+      const criteria = Array.isArray(row.assessment?.criteria)
+        ? (row.assessment.criteria as Array<{ state?: string }>)
+        : [];
+      const criteriaCounts: Record<string, number> = {};
+      for (const c of criteria) {
+        const st = String(c?.state ?? "unknown");
+        criteriaCounts[st] = (criteriaCounts[st] ?? 0) + 1;
+      }
+      const allCriteriaDone =
+        criteria.length > 0 &&
+        criteria.every((c) => c.state === "reported_done" || c.state === "waived");
+      const hasReportedDone = (criteriaCounts.reported_done ?? 0) > 0;
+      const missingEvidence = Array.isArray(row.assessment?.missingEvidence)
+        ? (row.assessment.missingEvidence as unknown[]).map(String)
+        : [];
+      const deliverablesObj =
+        row.input.deliverables && typeof row.input.deliverables === "object"
+          ? (row.input.deliverables as { items?: Array<Record<string, unknown>> })
+          : undefined;
+      const deliverableAvailabilities = (deliverablesObj?.items ?? []).map((it) => ({
+        reference: String(it.reference ?? ""),
+        availability: String(it.availability ?? "unknown"),
+      }));
+      const hasTooLargeOrOutside = deliverableAvailabilities.some(
+        (d) => d.availability === "too_large" || d.availability === "outside_project",
+      );
 
-      let priority = 1;
-      const signals: string[] = [];
-      if (deliveryBlock) {
-        priority += 5;
-        signals.push(`deliveryBlock:${deliveryBlock}`);
+      if (disposition === "hold" && holdReason === "evidence_gap") {
+        evGapTotal += 1;
+        if (outcome === "completed" && missingEvidence.length > 0) {
+          evGapCompletedWithMissing += 1;
+        }
+        if (hasTooLargeOrOutside) {
+          evGapWithTooLargeOrOutside += 1;
+        }
+        if (
+          outcome === "completed" &&
+          allCriteriaDone &&
+          (hasTooLargeOrOutside || missingEvidence.length > 0)
+        ) {
+          evGapFalseHold += 1;
+        }
       }
-      if (delivery === "unknown" || delivery === "offered") {
-        priority += 4;
-        signals.push(`delivery:${delivery}`);
-      }
+
+      const guidance =
+        row.summary.guidance && typeof row.summary.guidance === "object"
+          ? (row.summary.guidance as Record<string, unknown>)
+          : undefined;
+      const blockedText = `${String(row.summary.reason ?? "")} ${String(guidance?.blocker ?? "")} ${String(guidance?.requiredUserAction ?? "")}`;
+      const isClarificationLike =
+        outcome === "blocked" && CLARIFICATION_BLOCKED_PATTERN.test(blockedText);
       if (outcome === "blocked") {
-        priority += 3;
-        signals.push("outcome:blocked");
+        blockedTotal += 1;
+        if (isClarificationLike) blockedClarification += 1;
+        if (hasReportedDone) blockedPartial += 1;
       }
       if (outcome === "continue") {
-        priority += 2;
-        signals.push("outcome:continue");
+        continueTotal += 1;
+        if (hasReportedDone) continuePartial += 1;
       }
+
+      const pushbackPreview = pushbackMap.get(row.id);
+
+      let priority = row.inWindow ? 10 : 1;
+      const signals: string[] = [];
+      let bucket: CandidateBucketEntry["bucket"] = "clean_completed";
+
+      if (disposition === "hold" && holdReason === "evidence_gap") {
+        signals.push("hold:evidence_gap");
+        if (outcome === "completed" && missingEvidence.length > 0) {
+          signals.push("completed_with_missingEvidence");
+          priority += 10;
+        }
+        if (allCriteriaDone && hasTooLargeOrOutside) {
+          signals.push("evidence_gap:false_hold");
+          priority += 14;
+          bucket = "evidence_gap_false_hold";
+        } else if (outcome === "completed" && allCriteriaDone) {
+          signals.push("evidence_gap:false_hold_candidate");
+          priority += 10;
+          bucket = "evidence_gap_false_hold";
+        } else {
+          priority += 6;
+          bucket = "delivery_or_slow";
+        }
+      } else if (pushbackPreview) {
+        signals.push("completed_followed_by_pushback");
+        priority += 12;
+        bucket = "completed_pushback";
+      } else if (outcome === "blocked") {
+        signals.push("outcome:blocked");
+        if (isClarificationLike) {
+          signals.push("blocked:needs_clarification");
+          priority += 8;
+        }
+        if (hasReportedDone) {
+          signals.push("blocked:partial");
+          priority += 6;
+        }
+        bucket = "blocked_clarification_partial";
+      } else if (outcome === "continue" && hasReportedDone) {
+        signals.push("outcome:continue", "continue:partial");
+        priority += 7;
+        bucket = "continue_partial";
+      } else if (deliveryBlock || delivery === "unknown" || delivery === "offered") {
+        if (deliveryBlock) signals.push(`deliveryBlock:${deliveryBlock}`);
+        if (delivery === "unknown" || delivery === "offered") {
+          signals.push(`delivery:${delivery}`);
+        }
+        priority += 6;
+        bucket = "delivery_or_slow";
+      } else if (outcome === "completed") {
+        signals.push("outcome:completed");
+        priority += 2;
+        bucket = "clean_completed";
+      } else {
+        signals.push(`outcome:${outcome}`);
+        priority += 3;
+        bucket = "delivery_or_slow";
+      }
+
       if (durationMs >= 45_000) {
         priority += 2;
         signals.push(`slow:${Math.round(durationMs / 1000)}s`);
       }
 
-      scored.push({
-        priority,
-        sample: {
-          sourceKind: "supervision_decision",
-          sourceId: row.id,
-          createdAt,
-          signal: signals.join(",") || `outcome:${outcome}`,
-          summary: {
-            seq: row.seq,
-            decisionId: row.id,
-            watchId: row.watch_id,
-            threadId: row.thread_id,
-            outcome,
-            delivery,
-            deliveryBlock,
-            durationMs,
-            model: parsed.model,
-            reason:
-              typeof parsed.reason === "string"
-                ? parsed.reason.slice(0, 280)
-                : undefined,
-            scores: parsed.scores,
-          },
+      // Include recent rows plus all high-value false holds / pushbacks even if older than sinceDays.
+      if (
+        row.inWindow ||
+        bucket === "evidence_gap_false_hold" ||
+        bucket === "completed_pushback"
+      ) {
+        candidates.push({
+          bucket,
+          priority,
+          row,
+          signals,
+          criteriaCounts,
+          deliverableAvailabilities,
+          missingEvidence,
+          pushbackPreview,
+        });
+      }
+    }
+
+    // Stratified selection across high-signal buckets so every Module 01 pain point is represented.
+    const bucketOrder: Array<CandidateBucketEntry["bucket"]> = [
+      "evidence_gap_false_hold",
+      "completed_pushback",
+      "blocked_clarification_partial",
+      "continue_partial",
+      "clean_completed",
+      "delivery_or_slow",
+    ];
+    const byBucket = new Map<CandidateBucketEntry["bucket"], CandidateBucketEntry[]>();
+    for (const b of bucketOrder) byBucket.set(b, []);
+    for (const c of candidates) {
+      byBucket.get(c.bucket)!.push(c);
+    }
+    for (const list of byBucket.values()) {
+      list.sort((a, b) => b.priority - a.priority || b.row.seq - a.row.seq);
+    }
+
+    const picked: CandidateBucketEntry[] = [];
+    const pickedIds = new Set<string>();
+    const perBucketQuota = Math.max(2, Math.floor(limit / 5));
+    for (const b of bucketOrder) {
+      for (const entry of byBucket.get(b)!.slice(0, perBucketQuota)) {
+        if (picked.length >= limit) break;
+        if (!pickedIds.has(entry.row.id)) {
+          pickedIds.add(entry.row.id);
+          picked.push(entry);
+        }
+      }
+    }
+    if (picked.length < limit) {
+      const remaining = [...candidates].sort(
+        (a, b) => b.priority - a.priority || b.row.seq - a.row.seq,
+      );
+      for (const entry of remaining) {
+        if (picked.length >= limit) break;
+        if (!pickedIds.has(entry.row.id)) {
+          pickedIds.add(entry.row.id);
+          picked.push(entry);
+        }
+      }
+    }
+
+    // Correlate native AGY / Codex TurnActions strictly read-only.
+    const actionsCache = new NativeTurnActionsCache();
+    const checkedThreadIds = new Set<string>();
+    const providerByThread = new Map<string, "agy" | "codex" | "unknown">();
+
+    // Check recent distinct threads (up to 50) for accurate provider distribution & AGY non-zero command audit.
+    let agyCompletedCheckedCount = 0;
+    let agyCompletedWithNonZeroCommandCount = 0;
+    const recentRows = [...decoded].reverse();
+    for (const r of recentRows) {
+      if (checkedThreadIds.size < 50 && !checkedThreadIds.has(r.threadId)) {
+        checkedThreadIds.add(r.threadId);
+        const loaded = actionsCache.loadThread(r.threadId);
+        providerByThread.set(r.threadId, loaded.provider);
+      }
+      if (
+        agyCompletedCheckedCount < 80 &&
+        String(r.summary.outcome) === "completed" &&
+        String(r.assessment?.disposition ?? "apply") !== "hold"
+      ) {
+        const loaded = actionsCache.loadThread(r.threadId);
+        if (loaded.provider === "agy" && loaded.turns.length > 0) {
+          const joined = actionsCache.joinDecisionWindow({
+            threadId: r.threadId,
+            taskStartMessageId: (r.input.task as { id?: string } | undefined)?.id,
+            currentReplyId: r.replyId,
+            rawTurnId: r.turnId,
+          });
+          if (joined.windowActions.commands.length > 0) {
+            agyCompletedCheckedCount += 1;
+            if (joined.hasNonZeroCommandInWindow) {
+              agyCompletedWithNonZeroCommandCount += 1;
+            }
+          }
+        }
+      }
+    }
+
+    let snapshotExportDir: string | undefined;
+    if (exportSnapshots) {
+      const stamp = new Date()
+        .toISOString()
+        .replace(/[-:]/g, "")
+        .replace(/\.\d{3}Z$/, "Z");
+      snapshotExportDir = path.join(getEvalHomeDir(), "curation", "snapshots", stamp);
+      ensurePrivateDir(snapshotExportDir);
+    }
+
+    let samplesWithActions = 0;
+    const samples: CuratedSample[] = [];
+
+    for (const item of picked) {
+      const { row } = item;
+      const taskObj = row.input.task as { id?: string } | undefined;
+      const join: ThreadTurnActionsJoin = actionsCache.joinDecisionWindow({
+        threadId: row.threadId,
+        taskStartMessageId: taskObj?.id,
+        currentReplyId: row.replyId,
+        rawTurnId: row.turnId,
+      });
+      if (!checkedThreadIds.has(row.threadId)) {
+        checkedThreadIds.add(row.threadId);
+        providerByThread.set(row.threadId, join.provider);
+      }
+      const hasAnyAction =
+        join.windowActions.editedFiles.length > 0 ||
+        join.windowActions.commands.length > 0 ||
+        join.windowActions.readFiles.length > 0;
+      if (hasAnyAction) samplesWithActions += 1;
+
+      const signals = [...item.signals];
+      if (
+        String(row.summary.outcome) === "completed" &&
+        join.hasNonZeroCommandInWindow &&
+        join.hasPassingCommandInWindow
+      ) {
+        signals.push("anti_false_positive:nonzero_probe_then_pass");
+      }
+      if (
+        String(row.summary.outcome) === "completed" &&
+        join.windowActions.editedFiles.length > 0 &&
+        join.lastTurnActions.editedFiles.length === 0 &&
+        join.lastTurnActions.commands.length === 0
+      ) {
+        signals.push("anti_false_positive:cross_turn_followup_last_turn_empty");
+      }
+
+      let snapshotPath: string | undefined;
+      if (snapshotExportDir) {
+        const safeId = row.id.replace(/[^A-Za-z0-9._-]/g, "_");
+        snapshotPath = path.join(snapshotExportDir, `${safeId}.json`);
+        atomicWritePrivateFile(
+          snapshotPath,
+          `${JSON.stringify(
+            {
+              kind: "curated_decision",
+              capturedAt: new Date().toISOString(),
+              decisionId: row.id,
+              watchId: row.watchId,
+              threadId: row.threadId,
+              provider: join.provider,
+              signals,
+              originalDecision: {
+                outcome: row.summary.outcome,
+                reason: row.summary.reason,
+                model: row.summary.model,
+                durationMs: row.summary.durationMs,
+                disposition: row.assessment?.disposition,
+                holdReason: row.assessment?.holdReason,
+              },
+              input: row.input,
+              turnActions: join.windowActions,
+              lastTurnActions: join.lastTurnActions,
+              windowTurnCount: join.windowTurnCount,
+            },
+            null,
+            2,
+          )}\n`,
+          { repoRoot },
+        );
+      }
+
+      samples.push({
+        sourceKind: "supervision_decision",
+        sourceId: row.id,
+        createdAt: row.createdAt,
+        signal: signals.join(",") || `outcome:${String(row.summary.outcome ?? "unknown")}`,
+        ...(snapshotPath ? { snapshotPath } : {}),
+        summary: {
+          seq: row.seq,
+          decisionId: row.id,
+          watchId: row.watchId,
+          threadId: row.threadId,
+          provider: join.provider,
+          turnActionsMatched: join.provider !== "unknown" && join.totalTurns > 0,
+          windowTurnCount: join.windowTurnCount,
+          outcome: String(row.summary.outcome ?? "unknown"),
+          disposition: String(row.assessment?.disposition ?? "apply"),
+          holdReason:
+            typeof row.assessment?.holdReason === "string"
+              ? row.assessment.holdReason
+              : undefined,
+          delivery: String(row.summary.delivery ?? "unknown"),
+          deliveryBlock: row.summary.deliveryBlock
+            ? String(row.summary.deliveryBlock)
+            : undefined,
+          durationMs: Number(row.summary.durationMs ?? 0),
+          model: row.summary.model,
+          reason:
+            typeof row.summary.reason === "string"
+              ? row.summary.reason.slice(0, 280)
+              : undefined,
+          criteriaCounts: item.criteriaCounts,
+          missingEvidence: item.missingEvidence.slice(0, 4),
+          deliverableAvailabilities: item.deliverableAvailabilities,
+          ...(item.pushbackPreview ? { followUpPushback: item.pushbackPreview } : {}),
+          windowActionsSummary: summarizeActionsDigest(join.windowActions),
+          lastTurnActionsSummary: summarizeActionsDigest(join.lastTurnActions),
         },
       });
     }
 
-    scored.sort((a, b) => b.priority - a.priority);
+    const byProvider = { agy: 0, codex: 0, unmatched: 0 };
+    for (const p of providerByThread.values()) {
+      if (p === "agy") byProvider.agy += 1;
+      else if (p === "codex") byProvider.codex += 1;
+      else byProvider.unmatched += 1;
+    }
+
+    const recentDurations = durations.slice(-100);
+    const supervisionAudit: SupervisionAuditSummary = {
+      totalDecisions: decoded.length,
+      windowDecisions: decoded.filter((d) => d.inWindow).length,
+      evidenceGapHolds: {
+        total: evGapTotal,
+        completedWithMissingEvidence: evGapCompletedWithMissing,
+        falseHoldCandidates: evGapFalseHold,
+        withTooLargeOrOutsideProject: evGapWithTooLargeOrOutside,
+      },
+      completedFollowUpPushback: {
+        completedTotal,
+        completedWithNextUserTurn,
+        pushbackCount,
+        pushbackRate:
+          completedWithNextUserTurn > 0
+            ? Math.round((pushbackCount / completedWithNextUserTurn) * 10_000) / 10_000
+            : 0,
+      },
+      blockedBreakdown: {
+        total: blockedTotal,
+        clarificationLikeCount: blockedClarification,
+        withPartialCompletedCount: blockedPartial,
+      },
+      continueBreakdown: {
+        total: continueTotal,
+        withPartialCompletedCount: continuePartial,
+      },
+      turnActionsJoin: {
+        checkedThreads: checkedThreadIds.size,
+        matchedThreads: byProvider.agy + byProvider.codex,
+        byProvider,
+        samplesWithActions,
+        agyCompletedCheckedCount,
+        agyCompletedWithNonZeroCommandCount,
+      },
+      latencyMs: {
+        p50: percentileInt(recentDurations, 50),
+        p90: percentileInt(recentDurations, 90),
+        max: percentileInt(recentDurations, 100),
+      },
+    };
+
+    const scheduledTasksAudit = summarizeScheduledTasksSqlite(repoRoot);
+
     return {
       sourcePath: dbPath,
-      samples: scored.slice(0, limit).map((s) => s.sample),
+      samples,
+      supervisionAudit,
+      scheduledTasksAudit,
+      ...(snapshotExportDir ? { snapshotExportDir } : {}),
     };
   } finally {
     db.close();
@@ -757,10 +1491,21 @@ async function sampleRuntimeTriageApi(
 
 export async function runCurate(options: CurateOptions): Promise<CurateResult> {
   const repoRoot = resolveRepoRoot();
-  let sampled: { sourcePath: string; samples: CuratedSample[] };
+  let sampled: {
+    sourcePath: string;
+    samples: CuratedSample[];
+    supervisionAudit?: SupervisionAuditSummary;
+    scheduledTasksAudit?: ScheduledTasksAuditSummary | null;
+    snapshotExportDir?: string;
+  };
 
   if (options.suite === "task-supervision") {
-    sampled = sampleSupervisionSqlite(repoRoot, options.sinceDays, options.limit);
+    sampled = sampleSupervisionSqlite(
+      repoRoot,
+      options.sinceDays,
+      options.limit,
+      Boolean(options.exportSnapshots),
+    );
   } else if (options.suite === "experience-memory") {
     sampled = sampleExperienceSqlite(repoRoot, options.sinceDays, options.limit);
   } else if (options.suite === "code-review-loop") {
@@ -786,6 +1531,11 @@ export async function runCurate(options: CurateOptions): Promise<CurateResult> {
     sinceDays: options.sinceDays,
     sampledCount: sampled.samples.length,
     samples: sampled.samples,
+    ...(sampled.supervisionAudit ? { supervisionAudit: sampled.supervisionAudit } : {}),
+    ...(sampled.scheduledTasksAudit !== undefined
+      ? { scheduledTasksAudit: sampled.scheduledTasksAudit }
+      : {}),
+    ...(sampled.snapshotExportDir ? { snapshotExportDir: sampled.snapshotExportDir } : {}),
   };
 
   if (options.expandVariants > 0 && sampled.samples.length > 0) {
@@ -863,6 +1613,7 @@ function parseArgs(argv: string[]): CurateOptions {
   let sinceDays = 14;
   let limit = 20;
   let expandVariants = 0;
+  let exportSnapshots = false;
   let provider: ModelCliProvider | undefined;
   let model: string | undefined;
   let target = "stable";
@@ -876,6 +1627,7 @@ function parseArgs(argv: string[]): CurateOptions {
     else if (arg === "--since-days") sinceDays = Number(argv[++i] ?? "14");
     else if (arg === "--limit") limit = Number(argv[++i] ?? "20");
     else if (arg === "--expand-variants") expandVariants = Number(argv[++i] ?? "0");
+    else if (arg === "--export-snapshots") exportSnapshots = true;
     else if (arg === "--provider") provider = argv[++i] as ModelCliProvider;
     else if (arg === "--model") model = argv[++i];
     else if (arg === "--target") target = argv[++i] ?? "stable";
@@ -894,6 +1646,7 @@ function parseArgs(argv: string[]): CurateOptions {
     limit: Number.isFinite(limit) && limit > 0 ? limit : 20,
     expandVariants:
       Number.isFinite(expandVariants) && expandVariants >= 0 ? expandVariants : 0,
+    exportSnapshots,
     provider,
     model,
     target,

@@ -40,6 +40,8 @@ export function synchronizeTarget(
     watch.goalState = "checking";
     watch.continuationCount = 0;
     watch.outcome = null;
+    watch.verdictStatus = null;
+    watch.loopAction = null;
     watch.contextRevision++;
     delete watch.lastObservedContinuationId;
     delete watch.lastComparedContinuationId;
@@ -76,6 +78,8 @@ export function synchronizeContext(
       watch.plans = [];
       watch.continuationCount = 0;
       watch.outcome = null;
+      watch.verdictStatus = null;
+      watch.loopAction = null;
       watch.contextRevision++;
     delete watch.lastObservedContinuationId;
     delete watch.lastComparedContinuationId;

@@ -1,4 +1,15 @@
 import type { ConversationMessage } from "./terminal/conversation.js";
+import {
+  summarizeTaskVerdict,
+  taskLoopActionLabel,
+  taskVerdictStatusLabel,
+  type TaskContract,
+  type TaskEvidenceBundle,
+  type TaskLoopAction,
+  type TaskVerdict,
+  type TaskVerdictStatus,
+  type TaskVerdictSummary,
+} from "./task-contract/index.js";
 
 export type TaskOutcome = "completed" | "blocked" | "continue";
 export type SupervisionSkipReason =
@@ -69,6 +80,8 @@ export interface SupervisionGoal extends SupervisionGoalContent {
   plans: SupervisionGoalPlan[];
   /** Explicit user correction from the monitor, not a native conversation message. */
   manualInstruction?: ConversationMessage;
+  /** Structured 7-element contract derived from the same goal resolution call. */
+  contract?: TaskContract;
 }
 export interface SupervisionGoalDetail {
   goal: SupervisionGoal;
@@ -137,11 +150,15 @@ export interface SupervisionInput {
     rawTurnId: string;
   };
   goalDefinition?: SupervisionGoal;
+  /** Structured task contract for the current task window. */
+  contract?: TaskContract;
   previousContinuation?: PreviousSupervisionContinuation;
   /** Absent in historical inputs. Kept separate from adopted plans and user messages. */
   deliverables?: SupervisionDeliverables;
   /** Bounded <= 4 KiB read-only summary of recent turn actions, verification exits/tails, and review/subtask receipts. */
   processEvidence?: string;
+  /** Normalized objective + artifact + self-report evidence bundle across the task window. */
+  evidenceBundle?: TaskEvidenceBundle;
 }
 export interface SupervisionDecision {
   decisionId: string;
@@ -151,7 +168,12 @@ export interface SupervisionDecision {
   contextRevision: number;
   goalVersion?: number;
   sourceVersion?: string;
+  /** Historical v1 assessment; retained for backward-compatible display & legacy archives. */
   assessment?: SupervisionAssessment;
+  /** Structured 7-element task contract used for this decision. */
+  contract?: TaskContract;
+  /** Deterministic four-state completion verdict & decoupled loop action. */
+  verdict?: TaskVerdict;
   model: string;
   codexVersion?: string;
   durationMs: number;
@@ -176,27 +198,38 @@ export interface SupervisionDecision {
   deliveryBlock?: "draft_unconfirmed" | "not_sent";
 }
 /** Current state and history pages never carry a model input snapshot. */
-export type SupervisionDecisionSummary = Omit<SupervisionDecision, "input" | "assessment"> & {
+export type SupervisionDecisionSummary = Omit<SupervisionDecision, "input" | "assessment" | "contract" | "verdict"> & {
   assessment?: SupervisionAssessmentSummary;
+  verdict?: TaskVerdictSummary;
+  /** True when decoded from a historical v1 archive row without a TaskVerdict. */
+  legacyArchive?: boolean;
   currentReplyId: string;
   goalPreview: string;
 };
-export type SupervisionDecisionDetail = Omit<SupervisionDecisionSummary, "assessment"> & Pick<SupervisionDecision, "input" | "assessment">;
+export type SupervisionDecisionDetail = Omit<SupervisionDecisionSummary, "assessment" | "verdict"> &
+  Pick<SupervisionDecision, "input" | "assessment" | "contract" | "verdict">;
 export interface SupervisionDecisionPage {
   decisions: SupervisionDecisionSummary[];
   nextCursor: string | null;
 }
 export function supervisionDecisionSummary(decision: SupervisionDecision): SupervisionDecisionSummary {
-  const { input, assessment, ...summary } = decision;
+  const { input, assessment, contract: _contract, verdict, ...summary } = decision;
+  void _contract;
   const counts: Record<SupervisionCriterionState, number> = { reported_done: 0, pending: 0, contradicted: 0, unknown: 0, waived: 0 };
   assessment?.criteria.forEach((criterion) => { counts[criterion.state]++; });
-  return { ...summary, ...(assessment ? { assessment: {
-    version: assessment.version, disposition: assessment.disposition, holdReason: assessment.holdReason,
-    coverage: assessment.coverage, thresholds: assessment.thresholds, counts,
-    note: (assessment.holdReason === "background_wait" ? assessment.backgroundWait?.condition ?? "等待后台结果；本次不自动续接。" :
-      assessment.holdReason === "ambiguous_scores" ? "选项评分接近，暂不采用候选判断。" :
-      assessment.missingEvidence[0] ?? assessment.progress?.note ?? (assessment.holdReason === "evidence_gap" ? "完成条件与候选结果不一致，当前资料不足。" : "逐项核对报告，不构成独立验收")).slice(0, 200),
-  } } : {}), currentReplyId: input.currentReply.id, goalPreview: supervisionGoalPreview(input.goal) };
+  return {
+    ...summary,
+    ...(assessment ? { assessment: {
+      version: assessment.version, disposition: assessment.disposition, holdReason: assessment.holdReason,
+      coverage: assessment.coverage, thresholds: assessment.thresholds, counts,
+      note: (assessment.holdReason === "background_wait" ? assessment.backgroundWait?.condition ?? "等待后台结果；本次不自动续接。" :
+        assessment.holdReason === "ambiguous_scores" ? "选项评分接近，暂不采用候选判断。" :
+        assessment.missingEvidence[0] ?? assessment.progress?.note ?? (assessment.holdReason === "evidence_gap" ? "完成条件与候选结果不一致，当前资料不足。" : "逐项核对报告，不构成独立验收")).slice(0, 200),
+    } } : {}),
+    ...(verdict ? { verdict: summarizeTaskVerdict(verdict) } : { legacyArchive: true }),
+    currentReplyId: input.currentReply.id,
+    goalPreview: supervisionGoalPreview(input.goal),
+  };
 }
 export interface TaskWatch {
   watchId: string;
@@ -216,6 +249,10 @@ export interface TaskWatch {
   contextRevision: number;
   status: WatchStatus;
   outcome: TaskOutcome | null;
+  /** Latest unified four-state verdict status (present for v2 decisions). */
+  verdictStatus?: TaskVerdictStatus | null;
+  /** Latest decoupled loop routing action (present for v2 decisions). */
+  loopAction?: TaskLoopAction | null;
   continuationLimit: 3;
   continuationCount: number;
   pauseReason?:
@@ -258,7 +295,16 @@ export function currentSupervisionDecisions(watch: TaskWatch) {
       (!decision.threadId || decision.threadId === watch.target.threadId),
   );
 }
-export function supervisionDecisionLabel(decision: { outcome: TaskOutcome; assessment?: { disposition: "apply" | "hold"; holdReason?: SupervisionAssessment["holdReason"] } }) {
+export function supervisionDecisionLabel(decision: {
+  outcome: TaskOutcome;
+  verdict?: Pick<TaskVerdictSummary, "status" | "loopAction" | "exitReason">;
+  assessment?: { disposition: "apply" | "hold"; holdReason?: SupervisionAssessment["holdReason"] };
+}) {
+  if (decision.verdict) {
+    const statusText = taskVerdictStatusLabel(decision.verdict.status);
+    if (decision.verdict.status === "succeeded") return statusText;
+    return `${statusText} · ${taskLoopActionLabel(decision.verdict.loopAction)}`;
+  }
   const label = { completed: "任务已完成", blocked: "需要你处理", continue: "任务可以继续" }[decision.outcome];
   if (decision.assessment?.disposition === "hold" && decision.assessment.holdReason === "background_wait") return "等待后台结果 · 本次不续接";
   if (decision.assessment?.disposition === "hold") return `判断待核对 · 候选：${label}（未采用）`;

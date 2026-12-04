@@ -473,6 +473,7 @@ async function handleCurate(argv: string[]): Promise<number> {
     sinceDays: numFlag(flags, "since-days") ?? 14,
     limit: numFlag(flags, "limit") ?? 20,
     expandVariants: numFlag(flags, "expand-variants") ?? 0,
+    exportSnapshots: boolFlag(flags, "export-snapshots"),
     provider: strFlag(flags, "provider") as ModelCliProvider | undefined,
     model: strFlag(flags, "model"),
     target: strFlag(flags, "target") ?? "stable",
@@ -483,7 +484,23 @@ async function handleCurate(argv: string[]): Promise<number> {
     process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
   } else {
     console.log(`[eval:curate] suite=${res.suite} readOnly=true source=${res.sourcePath} sampled=${res.sampledCount}`);
+    if (res.supervisionAudit) {
+      const a = res.supervisionAudit;
+      console.log(
+        `  Audit: total=${a.totalDecisions} (window=${a.windowDecisions}) | evidence_gap=${a.evidenceGapHolds.total} (falseHold=${a.evidenceGapHolds.falseHoldCandidates}, tooLarge/outside=${a.evidenceGapHolds.withTooLargeOrOutsideProject}) | postCompletedPushback=${a.completedFollowUpPushback.pushbackCount}/${a.completedFollowUpPushback.completedWithNextUserTurn}`,
+      );
+      console.log(
+        `  TurnActions Join: matched=${a.turnActionsJoin.matchedThreads}/${a.turnActionsJoin.checkedThreads} (agy=${a.turnActionsJoin.byProvider.agy}, codex=${a.turnActionsJoin.byProvider.codex}) | agyCompletedNonZeroCmd=${a.turnActionsJoin.agyCompletedWithNonZeroCommandCount}/${a.turnActionsJoin.agyCompletedCheckedCount} | latency p50=${a.latencyMs.p50}ms p90=${a.latencyMs.p90}ms`,
+      );
+    }
+    if (res.scheduledTasksAudit) {
+      const s = res.scheduledTasksAudit;
+      console.log(
+        `  ScheduledTasks: tasks=${s.totalTasks} runs=${s.totalRuns} nonEmptyArtifacts=${s.nonEmptyArtifactsCount} (${(s.zeroArtifactsRate * 100).toFixed(1)}% zero) modes=${JSON.stringify(s.byRuntimeMode)}`,
+      );
+    }
     for (const s of res.samples.slice(0, 10)) console.log(`  - ${s.sourceKind} ${s.sourceId} [${s.signal}]`);
+    if (res.snapshotExportDir) console.log(`  Exported snapshots: ${res.snapshotExportDir}`);
     if (res.draftFilePath) console.log(`  Draft variants (${res.draftVariantsCount ?? 0}): ${res.draftFilePath}`);
   }
   return EVAL_EXIT_CODES.OK;

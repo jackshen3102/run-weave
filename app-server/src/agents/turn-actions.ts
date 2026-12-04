@@ -116,10 +116,6 @@ export class TurnActionsCollector {
     if (!rawCommand) return null;
     const command = normalizeSingleLine(rawCommand, MAX_COMMAND_CHARS);
     if (!command) return null;
-    if (this.commands.length >= MAX_COMMANDS) {
-      this.omittedCount += 1;
-      return null;
-    }
     const entry: ConversationTurnCommandAction = { command };
     if (exitCode !== undefined) entry.exitCode = exitCode;
     if (failedOutput && exitCode !== 0) {
@@ -173,12 +169,18 @@ export class TurnActionsCollector {
     ) {
       return undefined;
     }
+    const overflowCommands = Math.max(0, this.commands.length - MAX_COMMANDS);
+    const commands =
+      overflowCommands > 0
+        ? this.commands.slice(-MAX_COMMANDS)
+        : this.commands;
+    const totalOmitted = this.omittedCount + overflowCommands;
     return {
       editedFiles: this.editedFiles,
       readFiles: this.readFiles,
-      commands: this.commands,
+      commands,
       ...(this.errors.length > 0 ? { errors: this.errors } : {}),
-      ...(this.omittedCount > 0 ? { omittedCount: this.omittedCount } : {}),
+      ...(totalOmitted > 0 ? { omittedCount: totalOmitted } : {}),
     };
   }
 }

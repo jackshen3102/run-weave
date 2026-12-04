@@ -126,8 +126,8 @@ struct TaskSupervisionSheet: View {
           Spacer()
           Text(supervisionTime(decision.createdAt)).font(.caption2).foregroundColor(.secondary)
         }
-        Text(decision.isHeld ? (decision.assessment?.note ?? "候选判断未采用，暂不自动续接。") : decision.reason).font(.subheadline).foregroundColor(.secondary).textSelection(.enabled)
-        if decision.outcome == .continue && !decision.isHeld { Text(decision.deliveryLabel).font(.caption).foregroundColor(.secondary) }
+        Text(decision.verdict == nil && decision.isHeld ? (decision.assessment?.note ?? "候选判断未采用，暂不自动续接。") : decision.reason).font(.subheadline).foregroundColor(.secondary).textSelection(.enabled)
+        if decision.verdict?.loopAction == .continue || (decision.verdict == nil && decision.outcome == .continue && !decision.isHeld) { Text(decision.deliveryLabel).font(.caption).foregroundColor(.secondary) }
         if watch.enabled && watch.draftUnconfirmed {
           Button("确认输入框为空并重试") { model.retryContinuation() }
             .font(.caption).disabled(!model.canRead || model.writing || model.discovery?.inputVersion == nil)

@@ -31,18 +31,44 @@ export function applyVerdict(
 ): SupervisionHookResponse {
   const summary = supervisionDecisionSummary(decision);
   watch.decisions = [summary];
-  watch.outcome = decision.assessment?.disposition === "hold" ? null : decision.outcome;
+  const loopAction = decision.verdict?.loopAction;
+  watch.verdictStatus = decision.verdict?.status ?? null;
+  watch.loopAction = loopAction ?? null;
+  watch.outcome =
+    decision.verdict
+      ? decision.verdict.status === "succeeded"
+        ? "completed"
+        : decision.verdict.loopAction === "continue"
+          ? "continue"
+          : decision.verdict.loopAction === "wait"
+            ? null
+            : "blocked"
+      : decision.assessment?.disposition === "hold"
+        ? null
+        : decision.outcome;
   if (!decision.input.previousContinuation) watch.noProgressCount = 0;
   if (decision.input.previousContinuation) {
     watch.lastComparedContinuationId = decision.input.previousContinuation.decisionId;
-    watch.noProgressCount = decision.assessment?.progress?.state === "no_new_evidence"
-      ? (decision.input.previousContinuation.noProgressCount + 1) : 0;
+    const progressState =
+      decision.verdict?.progress?.state ?? decision.assessment?.progress?.state;
+    watch.noProgressCount =
+      progressState === "no_new_evidence"
+        ? decision.input.previousContinuation.noProgressCount + 1
+        : 0;
   }
   watch.revision++;
   watch.updatedAt = decision.createdAt;
-  if (decision.assessment?.disposition === "hold" || decision.outcome !== "continue") {
+  const shouldContinue = decision.verdict
+    ? decision.verdict.loopAction === "continue"
+    : decision.assessment?.disposition !== "hold" && decision.outcome === "continue";
+  if (!shouldContinue) {
     watch.status = "watching";
-    if (decision.assessment?.disposition === "hold") delete watch.pauseReason;
+    if (
+      decision.verdict?.loopAction === "wait" ||
+      decision.assessment?.disposition === "hold"
+    ) {
+      delete watch.pauseReason;
+    }
     return { action: "allow-stop" };
   }
   const offer = reserveContinuation(watch, summary, canDeliver);
@@ -53,7 +79,11 @@ export function applyVerdict(
 }
 
 export function reserveContinuation(watch: TaskWatch, decision: SupervisionDecisionSummary, canDeliver = true): SupervisionHookResponse {
-  if (decision.assessment?.disposition === "hold") return { action: "allow-stop" };
+  if (decision.verdict) {
+    if (decision.verdict.loopAction !== "continue") return { action: "allow-stop" };
+  } else if (decision.assessment?.disposition === "hold") {
+    return { action: "allow-stop" };
+  }
   if (!watch.goalDefinition || watch.goalState !== "ready" || decision.goalVersion !== watch.goalDefinition.version) {
     watch.goalState = "needs_review";
     return { action: "allow-stop" };

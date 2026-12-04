@@ -87,6 +87,10 @@ export class TaskSupervisionStore {
         const columns = db.pragma("table_info(decisions)") as Array<{ name: string }>;
         if (!columns.some((column) => column.name === "assessment"))
           db.exec("ALTER TABLE decisions ADD COLUMN assessment TEXT");
+        if (!columns.some((column) => column.name === "contract"))
+          db.exec("ALTER TABLE decisions ADD COLUMN contract TEXT");
+        if (!columns.some((column) => column.name === "verdict"))
+          db.exec("ALTER TABLE decisions ADD COLUMN verdict TEXT");
       })();
       if (
         !db
@@ -226,8 +230,8 @@ export class TaskSupervisionStore {
   private insertDecision(watchId: string, decision: SupervisionDecision) {
     this.database()
       .prepare(
-        `INSERT INTO decisions(id, watch_id, thread_id, reply_id, turn_id, summary, input, assessment)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO decisions(id, watch_id, thread_id, reply_id, turn_id, summary, input, assessment, contract, verdict)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         decision.decisionId,
@@ -238,6 +242,8 @@ export class TaskSupervisionStore {
         JSON.stringify(supervisionDecisionSummary(decision)),
         JSON.stringify(decision.input),
         decision.assessment ? JSON.stringify(decision.assessment) : null,
+        decision.contract ? JSON.stringify(decision.contract) : null,
+        decision.verdict ? JSON.stringify(decision.verdict) : null,
       );
   }
   async save(journal: SupervisionJournal, additions: ArchiveChange[] = []) {
@@ -321,17 +327,35 @@ export class TaskSupervisionStore {
   }
   detail(watchId: string, id: string): SupervisionDecisionDetail | null {
     const row = this.database()
-      .prepare("SELECT summary, input, assessment FROM decisions WHERE watch_id=? AND id=?")
-      .get(watchId, id) as { summary: string; input: string; assessment: string | null } | undefined;
-    return row
-      ? { ...JSON.parse(row.summary), input: JSON.parse(row.input), ...(row.assessment ? { assessment: JSON.parse(row.assessment) } : {}) }
-      : null;
+      .prepare("SELECT summary, input, assessment, contract, verdict FROM decisions WHERE watch_id=? AND id=?")
+      .get(watchId, id) as
+      | {
+          summary: string;
+          input: string;
+          assessment: string | null;
+          contract: string | null;
+          verdict: string | null;
+        }
+      | undefined;
+    if (!row) return null;
+    const summaryObj = JSON.parse(row.summary) as SupervisionDecisionSummary;
+    const verdictObj = row.verdict ? JSON.parse(row.verdict) : undefined;
+    return {
+      ...summaryObj,
+      ...(!verdictObj ? { legacyArchive: true } : {}),
+      input: JSON.parse(row.input),
+      ...(row.assessment ? { assessment: JSON.parse(row.assessment) } : {}),
+      ...(row.contract ? { contract: JSON.parse(row.contract) } : {}),
+      ...(verdictObj ? { verdict: verdictObj } : {}),
+    };
   }
   summary(watchId: string, id: string): SupervisionDecisionSummary | undefined {
     const row = this.database()
       .prepare("SELECT summary FROM decisions WHERE watch_id=? AND id=?")
       .get(watchId, id) as { summary: string } | undefined;
-    return row ? JSON.parse(row.summary) : undefined;
+    if (!row) return undefined;
+    const parsed = JSON.parse(row.summary) as SupervisionDecisionSummary;
+    return parsed.verdict ? parsed : { ...parsed, legacyArchive: true };
   }
   page(watchId: string, cursor?: string, limit = 20): SupervisionDecisionPage {
     const before = cursor ? Number(cursor) : Number.MAX_SAFE_INTEGER;
@@ -347,7 +371,8 @@ export class TaskSupervisionStore {
     for (const row of rows.slice(0, limit)) {
       const next = Buffer.byteLength(row.summary);
       if (bytes + next > 60 * 1024 && decisions.length) break;
-      decisions.push(JSON.parse(row.summary));
+      const parsed = JSON.parse(row.summary) as SupervisionDecisionSummary;
+      decisions.push(parsed.verdict ? parsed : { ...parsed, legacyArchive: true });
       bytes += next;
     }
     return {

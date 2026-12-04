@@ -444,6 +444,9 @@ export class ScheduledTaskRuntime {
         outcome: result.outcome,
         summary: result.summary || null,
         recovery: result.recovery,
+        ...(result.artifacts && result.artifacts.length > 0
+          ? { artifacts: result.artifacts }
+          : {}),
         error: controller.signal.aborted
           ? { code: "cancelled", message: "运行已停止" }
           : result.outcome === "succeeded"

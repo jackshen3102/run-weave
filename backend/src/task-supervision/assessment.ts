@@ -1,9 +1,10 @@
 import { z } from "zod";
 import type { SupervisionAssessment, SupervisionInput, TaskOutcome, TaskWatch, SupervisionDecisionSummary } from "@runweave/shared/task-supervision";
 
-export const ASSESSMENT_POLICY_VERSION = "2026-11-07-background-wait-v10";
-// Frozen on 40 synthetic calibration examples; scores are not correctness probabilities.
-export const ASSESSMENT_THRESHOLDS = { minimumScore: 0.70, minimumMargin: 0.20 };
+export const ASSESSMENT_POLICY_VERSION = "2026-12-04-task-contract-v1";
+export const TASK_CONTRACT_POLICY_VERSION = ASSESSMENT_POLICY_VERSION;
+/** Deprecated v1 soft-score thresholds (retained only for historical DTO type compatibility). */
+export const ASSESSMENT_THRESHOLDS = { minimumScore: 0, minimumMargin: 0 };
 export const assessmentSchema = z.object({
   coverage: z.enum(["complete", "partial"]),
   criteria: z.array(z.object({

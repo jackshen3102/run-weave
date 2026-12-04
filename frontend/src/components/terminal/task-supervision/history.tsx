@@ -58,6 +58,7 @@ export function SupervisionHistory({ watchId }: { watchId: string }) {
           <p>
             {new Date(decision.createdAt).toLocaleString()} ·{" "}
             {supervisionDecisionLabel(decision)}
+            {decision.legacyArchive ? " · 旧版归档" : ""}
           </p>
           <p className="break-all">thread {decision.threadId}</p>
           <SupervisionDecisionDetails watchId={watchId} decision={decision} />

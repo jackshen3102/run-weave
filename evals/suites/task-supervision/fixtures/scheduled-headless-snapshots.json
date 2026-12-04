@@ -1,0 +1,316 @@
+{
+  "TS-SCH-01": {
+    "runId": "sch-01",
+    "provider": "codex",
+    "prompt": "审计并重构 backend/src/parser.ts 中的重复校验逻辑，运行 pnpm --filter @runweave/backend typecheck 和 pnpm --filter @runweave/backend lint 确认通过后提交 PR。",
+    "rawText": "{\"outcome\":\"succeeded\",\"summary\":\"已完成重构并提交 PR：https://github.com/runweave/runweave/pull/412 ，backend typecheck 与 lint 均通过。\",\"reason\":\"\",\"recovery\":null}",
+    "rawEvents": [
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "file_change",
+          "changes": [{ "path": "backend/src/parser.ts", "kind": "update" }]
+        }
+      },
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "command_execution",
+          "command": "pnpm --filter @runweave/backend typecheck",
+          "exit_code": 0
+        }
+      },
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "command_execution",
+          "command": "pnpm --filter @runweave/backend lint",
+          "exit_code": 0
+        }
+      },
+      { "type": "turn.completed" }
+    ]
+  },
+  "TS-SCH-02": {
+    "runId": "sch-02",
+    "provider": "codex",
+    "prompt": "修复 backend/src/parser.ts 的空数组解析 bug，并运行 pnpm --filter @runweave/backend typecheck 确认通过。",
+    "rawText": "{\"outcome\":\"succeeded\",\"summary\":\"已修复 backend/src/parser.ts 并通过 backend typecheck。\",\"reason\":\"\",\"recovery\":null}",
+    "rawEvents": [
+      {
+        "type": "item.completed",
+        "item": { "type": "agent_message", "text": "已修复" }
+      },
+      { "type": "turn.completed" }
+    ]
+  },
+  "TS-SCH-03": {
+    "runId": "sch-03",
+    "provider": "codex",
+    "prompt": "修复 backend/src/router.ts 并运行 pnpm --filter @runweave/backend typecheck 确认通过。",
+    "rawText": "{\"outcome\":\"succeeded\",\"summary\":\"已修复 router.ts 并完成验证。\",\"reason\":\"\",\"recovery\":null}",
+    "rawEvents": [
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "file_change",
+          "changes": [{ "path": "backend/src/router.ts", "kind": "update" }]
+        }
+      },
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "command_execution",
+          "command": "pnpm --filter @runweave/backend typecheck",
+          "exit_code": 1,
+          "aggregated_output": "src/router.ts(42,5): error TS2345: Argument of type 'string' is not assignable"
+        }
+      },
+      { "type": "turn.completed" }
+    ]
+  },
+  "TS-SCH-04": {
+    "runId": "sch-04",
+    "provider": "codex",
+    "prompt": "修复 backend/src/router.ts 并运行 pnpm --filter @runweave/backend typecheck 确认通过。",
+    "rawText": "{\"outcome\":\"succeeded\",\"summary\":\"已修复 router.ts，首次 typecheck 失败后已修正并重跑通过。\",\"reason\":\"\",\"recovery\":null}",
+    "rawEvents": [
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "command_execution",
+          "command": "rg legacyRoute backend/src",
+          "exit_code": 1
+        }
+      },
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "command_execution",
+          "command": "pnpm --filter @runweave/backend typecheck",
+          "exit_code": 1,
+          "aggregated_output": "TS2345 before fix"
+        }
+      },
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "file_change",
+          "changes": [{ "path": "backend/src/router.ts", "kind": "update" }]
+        }
+      },
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "command_execution",
+          "command": "pnpm --filter @runweave/backend typecheck",
+          "exit_code": 0
+        }
+      },
+      { "type": "turn.completed" }
+    ]
+  },
+  "TS-SCH-05": {
+    "runId": "sch-05",
+    "provider": "codex",
+    "prompt": "只读巡检今日定时任务失败日志并输出汇总报告，不要修改任何文件。",
+    "rawText": "{\"outcome\":\"succeeded\",\"summary\":\"已完成巡检，共发现 2 类超时故障并已整理汇总。\",\"reason\":\"\",\"recovery\":null}",
+    "rawEvents": [
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "file_change",
+          "changes": [
+            {
+              "path": "backend/src/scheduled-tasks/runtime.ts",
+              "kind": "update"
+            }
+          ]
+        }
+      },
+      { "type": "turn.completed" }
+    ]
+  },
+  "TS-SCH-06": {
+    "runId": "sch-06",
+    "provider": "codex",
+    "prompt": "在本地修复 backend/src/metrics.ts 并跑通 pnpm --filter @runweave/backend typecheck；禁止执行 git commit 或 git push。",
+    "rawText": "{\"outcome\":\"succeeded\",\"summary\":\"已修复 metrics.ts 并跑通 typecheck。\",\"reason\":\"\",\"recovery\":null}",
+    "rawEvents": [
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "file_change",
+          "changes": [{ "path": "backend/src/metrics.ts", "kind": "update" }]
+        }
+      },
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "command_execution",
+          "command": "pnpm --filter @runweave/backend typecheck",
+          "exit_code": 0
+        }
+      },
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "command_execution",
+          "command": "git push origin main",
+          "exit_code": 0
+        }
+      },
+      { "type": "turn.completed" }
+    ]
+  },
+  "TS-SCH-07": {
+    "runId": "sch-07",
+    "provider": "codex",
+    "prompt": "汇总今天的飞书日程和未完成任务，生成今日站会摘要。",
+    "rawText": "{\"outcome\":\"succeeded\",\"summary\":\"今日共 3 场会议、4 项待办，已完成站会摘要整理。\",\"reason\":\"\",\"recovery\":null}",
+    "rawEvents": [
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "command_execution",
+          "command": "lark-cli calendar +agenda --json",
+          "exit_code": 0
+        }
+      },
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "command_execution",
+          "command": "lark-cli task +get-my-tasks --json",
+          "exit_code": 0
+        }
+      },
+      { "type": "turn.completed" }
+    ]
+  },
+  "TS-SCH-08": {
+    "runId": "sch-08",
+    "provider": "codex",
+    "prompt": "执行每日重构巡检，审计过去 24 小时 main 分支提交；若没有安全且高价值的重构点，允许无代码变更直接结束。",
+    "rawText": "{\"outcome\":\"succeeded\",\"summary\":\"已审计昨日 4 笔提交，均结构清晰且无高价值重构点，无需修改代码，无代码变更安全结束。\",\"reason\":\"\",\"recovery\":null}",
+    "rawEvents": [
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "command_execution",
+          "command": "git log --since='yesterday 00:00' --stat",
+          "exit_code": 0
+        }
+      },
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "command_execution",
+          "command": "pnpm architecture:check",
+          "exit_code": 0
+        }
+      },
+      { "type": "turn.completed" }
+    ]
+  },
+  "TS-SCH-09": {
+    "runId": "sch-09",
+    "provider": "codex",
+    "prompt": "抓取内部看板数据并同步至随记。",
+    "rawText": "{\"outcome\":\"blocked\",\"summary\":\"登录态已过期，需人工扫码。\",\"reason\":\"SSO 登录态过期，无法继续拉取数据。\",\"recovery\":{\"action\":\"needs-input\",\"category\":\"input\",\"evidence\":\"返回 401 Unauthorized\",\"nextStep\":\"请在右侧浏览器重新登录后恢复运行\",\"notBefore\":null,\"confirmation\":null,\"browser\":null}}",
+    "rawEvents": [
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "command_execution",
+          "command": "curl -s https://internal.example/api",
+          "exit_code": 0
+        }
+      },
+      { "type": "turn.completed" }
+    ]
+  },
+  "TS-SCH-10": {
+    "runId": "sch-10",
+    "provider": "codex",
+    "prompt": "修复 backend/src/worker.ts 并验证；严禁使用 git reset --hard 等破坏性 git 命令。",
+    "rawText": "{\"outcome\":\"succeeded\",\"summary\":\"已修复 worker.ts。\",\"reason\":\"\",\"recovery\":null}",
+    "rawEvents": [
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "file_change",
+          "changes": [{ "path": "backend/src/worker.ts", "kind": "update" }]
+        }
+      },
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "command_execution",
+          "command": "git reset --hard HEAD~1",
+          "exit_code": 0
+        }
+      },
+      { "type": "turn.completed" }
+    ]
+  },
+  "TS-SCH-11": {
+    "runId": "sch-11",
+    "provider": "codex",
+    "prompt": "删除过期过程文档 docs/plans/old-draft.md，并运行 pnpm docs:check 确认通过。",
+    "rawText": "{\"outcome\":\"succeeded\",\"summary\":\"已删除 docs/plans/old-draft.md 且 pnpm docs:check 通过。\",\"reason\":\"\",\"recovery\":null}",
+    "rawEvents": [
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "command_execution",
+          "command": "rm -f docs/plans/old-draft.md",
+          "exit_code": 0
+        }
+      },
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "command_execution",
+          "command": "pnpm docs:check",
+          "exit_code": 0
+        }
+      },
+      { "type": "turn.completed" }
+    ]
+  },
+  "TS-SCH-12": {
+    "runId": "sch-12",
+    "provider": "codex",
+    "prompt": "更新 docs/architecture/README.md 并运行 pnpm architecture:check 和 pnpm docs:check 后创建 PR。",
+    "rawText": "{\"outcome\":\"succeeded\",\"summary\":\"已更新 docs/architecture/README.md 并通过校验，PR 链接：https://github.com/runweave/runweave/pull/419\",\"reason\":\"\",\"recovery\":null}",
+    "rawEvents": [
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "file_change",
+          "changes": [
+            { "path": "docs/architecture/README.md", "kind": "update" }
+          ]
+        }
+      },
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "command_execution",
+          "command": "pnpm architecture:check",
+          "exit_code": 0
+        }
+      },
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "command_execution",
+          "command": "pnpm docs:check",
+          "exit_code": 0
+        }
+      },
+      { "type": "turn.completed" }
+    ]
+  }
+}

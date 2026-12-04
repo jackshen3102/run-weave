@@ -19,6 +19,9 @@ struct SupervisionGoalCard: View {
         if !goal.constraints.isEmpty {
           DisclosureGroup("范围与约束") { Text(goal.constraints).textSelection(.enabled).padding(.top, 8) }.font(.caption)
         }
+        if let contract = goal.contract {
+          TaskContractSummaryDisclosure(contract: contract)
+        }
       }
       if watch.goalState == "needs_review" || (watch.goalDefinition == nil && !watch.awaitingTask) {
         Text(watch.goalReason ?? "当前目标尚未明确完成条件和范围，请核对后再自动续接。")
@@ -42,6 +45,41 @@ struct SupervisionGoalCard: View {
         Text(reason).font(.caption2).foregroundColor(.secondary)
       }
     }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+struct TaskContractSummaryDisclosure: View {
+  let contract: TaskContract
+
+  var body: some View {
+    DisclosureGroup("任务契约 7 要素（只读 · \((contract.acceptanceCriteria ?? []).count) 条条款）") {
+      VStack(alignment: .leading, spacing: 10) {
+        goalText("1. 目标", contract.objective)
+        if let inputs = contract.inputs, !inputs.isEmpty {
+          goalText("2. 输入与计划", inputs.joined(separator: "\n"))
+        }
+        if let allowed = contract.allowedActions, !allowed.isEmpty {
+          goalText("3. 允许动作", allowed.joined(separator: "\n"))
+        }
+        if let forbidden = contract.forbiddenActions, !forbidden.isEmpty {
+          goalText("4. 禁止动作", forbidden.map { ($0.code.map { "[\($0)] " } ?? "") + $0.description }.joined(separator: "\n"))
+        }
+        if let outputs = contract.expectedOutputs, !outputs.isEmpty {
+          goalText("5. 预期产出", outputs.joined(separator: "\n"))
+        }
+        if let criteria = contract.acceptanceCriteria, !criteria.isEmpty {
+          VStack(alignment: .leading, spacing: 4) {
+            Text("6. 验收条款").font(.caption).foregroundColor(.secondary)
+            ForEach(criteria) { item in
+              Text("[\(item.minimumEvidence.label)] \(item.text)").font(.caption).textSelection(.enabled)
+            }
+          }
+        }
+        if let exits = contract.failureExits, !exits.isEmpty {
+          goalText("7. 失败出口", exits.joined(separator: "\n"))
+        }
+      }.padding(.top, 8)
+    }.font(.caption).accessibilityIdentifier("task-contract-summary")
   }
 }
 

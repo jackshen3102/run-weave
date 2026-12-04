@@ -21,6 +21,7 @@
     "./activity/api": "./src/activity/api.ts",
     "./activity/events": "./src/activity/events.ts",
     "./terminal-unread": "./src/terminal/unread.ts",
+    "./task-contract": "./src/task-contract/index.ts",
     "./task-supervision": "./src/task-supervision.ts",
     "./pr-watch": "./src/pr-watch.ts",
     "./attention": "./src/attention.ts",
