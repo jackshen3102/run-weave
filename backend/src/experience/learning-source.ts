@@ -9,11 +9,146 @@ import { redactExcerpt } from "./evidence";
 const AGY_UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+interface PlannedToolCallMeta {
+  toolName: string;
+  normalizedArgs: string;
+  keyValue: string;
+}
+
 interface AgyTranscriptStep {
   stepIndex: number;
   type: string;
   createdAtMs: number;
   content: string;
+  plannedTool?: PlannedToolCallMeta;
+}
+
+interface AgyToolRequestMatchInfo {
+  requestedAtMs?: number;
+  toolName?: string;
+  requestText?: string;
+}
+
+function unwrapEncodedArgValue(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+    trimmed === "true" ||
+    trimmed === "false" ||
+    /^-?\d+(?:\.\d+)?$/u.test(trimmed)
+  ) {
+    try {
+      return JSON.parse(trimmed) as unknown;
+    } catch {
+      return value;
+    }
+  }
+  return value;
+}
+
+function extractPrimaryArgHint(obj: Record<string, unknown>): string {
+  for (const key of [
+    "CommandLine",
+    "command",
+    "cmd",
+    "Path",
+    "path",
+    "file_path",
+    "TargetFile",
+    "Query",
+    "query",
+    "Url",
+    "url",
+    "TaskId",
+  ]) {
+    const val = obj[key];
+    if (typeof val === "string" && val.trim()) {
+      return val.trim().replace(/\s+/gu, " ");
+    }
+  }
+  return "";
+}
+
+function normalizeToolArgsForMatch(raw: unknown): {
+  normalizedArgs: string;
+  keyValue: string;
+} {
+  let obj: Record<string, unknown> | null = null;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(trimmed) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          obj = parsed as Record<string, unknown>;
+        }
+      } catch {
+        // Non-JSON raw text.
+      }
+    }
+    if (!obj) {
+      const compact = trimmed.replace(/\s+/gu, " ");
+      return { normalizedArgs: compact, keyValue: compact };
+    }
+  } else if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    obj = raw as Record<string, unknown>;
+  }
+  if (!obj) return { normalizedArgs: "", keyValue: "" };
+  const unwrapped: Record<string, unknown> = {};
+  for (const key of Object.keys(obj).sort()) {
+    unwrapped[key] = unwrapEncodedArgValue(obj[key]);
+  }
+  return {
+    normalizedArgs: JSON.stringify(unwrapped).replace(/\s+/gu, " "),
+    keyValue: extractPrimaryArgHint(unwrapped),
+  };
+}
+
+function toolArgMatchScore(
+  planned: PlannedToolCallMeta,
+  reqToolName: string,
+  reqNormalized: { normalizedArgs: string; keyValue: string },
+): number {
+  if (
+    reqToolName &&
+    planned.toolName &&
+    planned.toolName.toLowerCase() !== reqToolName.toLowerCase()
+  ) {
+    return -1;
+  }
+  if (
+    planned.normalizedArgs &&
+    reqNormalized.normalizedArgs &&
+    planned.normalizedArgs === reqNormalized.normalizedArgs
+  ) {
+    return 100;
+  }
+  if (planned.keyValue && reqNormalized.keyValue) {
+    if (planned.keyValue === reqNormalized.keyValue) return 90;
+    const minLen = Math.min(planned.keyValue.length, reqNormalized.keyValue.length);
+    if (
+      minLen >= 12 &&
+      (planned.keyValue.startsWith(reqNormalized.keyValue.slice(0, minLen)) ||
+        reqNormalized.keyValue.startsWith(planned.keyValue.slice(0, minLen)))
+    ) {
+      return 75;
+    }
+    return -1;
+  }
+  if (
+    planned.normalizedArgs.length >= 16 &&
+    reqNormalized.normalizedArgs.length >= 16 &&
+    (planned.normalizedArgs.startsWith(reqNormalized.normalizedArgs.slice(0, 48)) ||
+      reqNormalized.normalizedArgs.startsWith(planned.normalizedArgs.slice(0, 48)))
+  ) {
+    return 60;
+  }
+  return reqToolName && planned.toolName.toLowerCase() === reqToolName.toLowerCase()
+    ? 10
+    : 0;
 }
 
 class AgyTranscriptToolRecovery {
@@ -47,6 +182,7 @@ class AgyTranscriptToolRecovery {
     } catch {
       return;
     }
+    const plannedByStepIndex = new Map<number, PlannedToolCallMeta>();
     for (const line of raw.split(/\r?\n/u)) {
       if (!line.trim()) continue;
       let parsed: unknown;
@@ -62,6 +198,21 @@ class AgyTranscriptToolRecovery {
         continue;
       }
       const type = typeof obj.type === "string" ? obj.type : "";
+      if (type === "PLANNER_RESPONSE" && Array.isArray(obj.tool_calls)) {
+        for (let idx = 0; idx < obj.tool_calls.length; idx += 1) {
+          const tc = obj.tool_calls[idx];
+          if (!tc || typeof tc !== "object") continue;
+          const tcObj = tc as Record<string, unknown>;
+          const toolName =
+            typeof tcObj.name === "string" ? tcObj.name.trim() : "";
+          const norm = normalizeToolArgsForMatch(tcObj.args);
+          plannedByStepIndex.set(stepIndex + 1 + idx, {
+            toolName,
+            normalizedArgs: norm.normalizedArgs,
+            keyValue: norm.keyValue,
+          });
+        }
+      }
       const createdAtMs =
         typeof obj.created_at === "string" ? Date.parse(obj.created_at) : NaN;
       const content = typeof obj.content === "string" ? obj.content : "";
@@ -74,11 +225,17 @@ class AgyTranscriptToolRecovery {
       this.steps.push(step);
       this.byStepIndex.set(stepIndex, step);
     }
+    for (const step of this.steps) {
+      if (step.type === "GENERIC") {
+        const meta = plannedByStepIndex.get(step.stepIndex);
+        if (meta) step.plannedTool = meta;
+      }
+    }
   }
 
   async resolveCompletedToolText(
     fact: ActivityFactDto,
-    requestedAtMs: number | undefined,
+    reqInfo?: AgyToolRequestMatchInfo,
   ): Promise<string | null> {
     await this.ensureLoaded();
     if (this.steps.length === 0) return null;
@@ -92,11 +249,21 @@ class AgyTranscriptToolRecovery {
       }
     }
 
-    // Fallback for historical Agy facts recorded without stepIdx:
-    // Agy GENERIC step created_at aligns closely with tool request start time.
-    const anchorMs = requestedAtMs ?? Date.parse(fact.occurredAt);
+    // Fallback when stepIdx is absent: match against the PLANNER_RESPONSE tool_calls
+    // metadata bound to each GENERIC step first so concurrent same-second tool calls
+    // never swap outputs across different requests.
+    const anchorMs = reqInfo?.requestedAtMs ?? Date.parse(fact.occurredAt);
     if (!Number.isFinite(anchorMs)) return null;
+    const reqToolName = (
+      reqInfo?.toolName ??
+      (typeof fact.payload.toolName === "string" ? fact.payload.toolName : "")
+    ).trim();
+    const reqNorm = reqInfo?.requestText
+      ? normalizeToolArgsForMatch(reqInfo.requestText)
+      : { normalizedArgs: "", keyValue: "" };
+
     let best: AgyTranscriptStep | null = null;
+    let bestScore = -1;
     let bestDelta = Infinity;
     for (const step of this.steps) {
       if (step.type !== "GENERIC" || this.consumedSteps.has(step.stepIndex)) {
@@ -104,8 +271,17 @@ class AgyTranscriptToolRecovery {
       }
       if (!step.createdAtMs) continue;
       const delta = Math.abs(step.createdAtMs - anchorMs);
-      if (delta <= 60_000 && delta < bestDelta) {
+      if (delta > 60_000) continue;
+
+      let score = 0;
+      if (step.plannedTool) {
+        score = toolArgMatchScore(step.plannedTool, reqToolName, reqNorm);
+        if (score < 0) continue;
+      }
+
+      if (score > bestScore || (score === bestScore && delta < bestDelta)) {
         best = step;
+        bestScore = score;
         bestDelta = delta;
       }
     }
@@ -192,16 +368,19 @@ export async function readLearningFacts(
   let bytes = 0;
   let lastUserQueryText: string | null = null;
   const agyRecovery = new AgyTranscriptToolRecovery(source.threadId);
-  const requestedAtByToolUseId = new Map<string, number>();
+  const requestInfoByToolUseId = new Map<string, AgyToolRequestMatchInfo>();
   for (const fact of selected) {
     if (
       fact.eventName === "agent.tool.requested" &&
       typeof fact.payload.toolUseId === "string"
     ) {
       const ts = Date.parse(fact.occurredAt);
-      if (Number.isFinite(ts)) {
-        requestedAtByToolUseId.set(fact.payload.toolUseId, ts);
-      }
+      requestInfoByToolUseId.set(fact.payload.toolUseId, {
+        ...(Number.isFinite(ts) ? { requestedAtMs: ts } : {}),
+        ...(typeof fact.payload.toolName === "string"
+          ? { toolName: fact.payload.toolName }
+          : {}),
+      });
     }
   }
   for (const fact of selected) {
@@ -227,7 +406,7 @@ export async function readLearningFacts(
           : undefined;
       const recovered = await agyRecovery.resolveCompletedToolText(
         fact,
-        toolUseId ? requestedAtByToolUseId.get(toolUseId) : undefined,
+        toolUseId ? requestInfoByToolUseId.get(toolUseId) : undefined,
       );
       if (recovered === null) {
         throw new Error("experience_source_unavailable");
@@ -242,6 +421,15 @@ export async function readLearningFacts(
       const read = await readFactText(store, fact);
       text = read.text;
       omittedImageContent = read.omittedImageContent;
+      if (
+        fact.eventName === "agent.tool.requested" &&
+        typeof fact.payload.toolUseId === "string"
+      ) {
+        const existingInfo = requestInfoByToolUseId.get(fact.payload.toolUseId);
+        if (existingInfo) {
+          existingInfo.requestText = text;
+        }
+      }
     }
     if (
       fact.eventName === "user.query.submit_requested" &&

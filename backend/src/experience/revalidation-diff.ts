@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import type {
@@ -8,6 +9,8 @@ import type {
 
 const MAX_DIFF_BYTES = 64 * 1024;
 const MAX_SUPPLEMENTAL_FILES = 6;
+const MAX_ANCHOR_CONTEXT_BYTES = 16 * 1024;
+const CONTEXT_RADIUS_LINES = 18;
 
 export interface AnchorDriftCandidate {
   record: ExperienceRecord;
@@ -216,4 +219,78 @@ export async function assembleRevalidationDiff(
   }
 
   return { diff: combined, diffTruncated };
+}
+
+/**
+ * Read bounded current-HEAD snippets around matched symbols/error phrases in
+ * existing anchored files so revalidation can confirm unchanged or evolved
+ * call chains instead of defaulting to `uncertain` on narrow diffs.
+ */
+export async function readAnchorContextSnippets(
+  worktreeRoot: string,
+  candidate: AnchorDriftCandidate,
+  maxBytes = MAX_ANCHOR_CONTEXT_BYTES,
+): Promise<string> {
+  const needles = [
+    ...new Set([
+      ...candidate.matchedAnchors,
+      ...candidate.anchors.errorPhrases,
+      ...candidate.anchors.symbols,
+    ]),
+  ]
+    .map((n) => n.trim().toLowerCase())
+    .filter((n) => n.length >= 4)
+    .slice(0, 12);
+  if (needles.length === 0) return "";
+
+  const blocks: string[] = [];
+  let usedBytes = 0;
+  for (const relPath of candidate.anchors.paths.slice(0, 4)) {
+    if (candidate.deletedPaths.includes(relPath)) continue;
+    let content: string;
+    try {
+      content = await readFile(path.join(worktreeRoot, relPath), "utf8");
+    } catch {
+      continue;
+    }
+    const lines = content.split(/\r?\n/u);
+    const ranges: Array<[number, number]> = [];
+    for (let i = 0; i < lines.length; i += 1) {
+      const lower = lines[i]!.toLowerCase();
+      if (needles.some((needle) => lower.includes(needle))) {
+        const start = Math.max(0, i - CONTEXT_RADIUS_LINES);
+        const end = Math.min(lines.length - 1, i + CONTEXT_RADIUS_LINES);
+        const last = ranges.at(-1);
+        if (last && start <= last[1] + 2) {
+          last[1] = Math.max(last[1], end);
+        } else {
+          ranges.push([start, end]);
+        }
+        if (ranges.length >= 3) break;
+      }
+    }
+    if (ranges.length === 0) continue;
+    const excerpt = ranges
+      .map(([start, end]) =>
+        lines
+          .slice(start, end + 1)
+          .map((line, offset) => `${start + offset + 1}: ${line}`)
+          .join("\n"),
+      )
+      .join("\n...\n");
+    const block = `--- ${relPath} (current HEAD) ---\n${excerpt}`;
+    const blockBytes = Buffer.byteLength(block, "utf8");
+    if (usedBytes + blockBytes > maxBytes) {
+      const remaining = maxBytes - usedBytes;
+      if (remaining > 512) {
+        blocks.push(
+          `${Buffer.from(block, "utf8").subarray(0, remaining).toString("utf8")}\n...[contextTruncated]`,
+        );
+      }
+      break;
+    }
+    blocks.push(block);
+    usedBytes += blockBytes;
+  }
+  return blocks.join("\n\n");
 }

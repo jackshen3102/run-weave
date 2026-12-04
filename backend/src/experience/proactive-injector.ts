@@ -9,24 +9,6 @@ import type {
   AgentHookExperienceInjection,
   AgentHookStateRequest,
 } from "@runweave/shared/terminal/events";
-import {
-  isRunweaveSystemUserPrompt,
-  RUNWEAVE_TASK_RESULT_PREFIX,
-} from "@runweave/shared/terminal/task";
-
-const TASK_READY_BOOTSTRAP_PREFIX = "初始化任务终端。只回复 RW_TASK_READY_";
-const TASK_DISPATCH_MARKER_LINE_RE = /^任务投递标识：rw:[a-f0-9]+\b[^\n]*(?:\r?\n)*/i;
-const SCHEDULED_ATTEMPT_MARKER_LINE_RE = /^RW_SCHEDULED_ATTEMPT_[0-9a-f-]+\b[^\n]*(?:\r?\n)*/i;
-const SCHEDULED_RUN_CONTEXT_BLOCK_RE = /<scheduled_run_context>[\s\S]*?<\/scheduled_run_context>\s*/gi;
-
-export function extractSearchablePromptQuery(rawQuery: string): string {
-  return rawQuery
-    .trim()
-    .replace(TASK_DISPATCH_MARKER_LINE_RE, "")
-    .replace(SCHEDULED_ATTEMPT_MARKER_LINE_RE, "")
-    .replace(SCHEDULED_RUN_CONTEXT_BLOCK_RE, "")
-    .trim();
-}
 import { classifyExperienceTier, detectMemoryPoisoning } from "./anchors";
 import {
   AUTO_ATTRIBUTION_WINDOW_MS,
@@ -34,7 +16,19 @@ import {
   normalizeSymptomKey,
   type ActivePostToolInjection,
 } from "./auto-attribution";
+import {
+  escapeXmlChars,
+  extractConciseToolCommand,
+  extractSearchablePromptQuery,
+  formatInjectionEntry,
+  isNoisyProactivePrompt,
+  NON_EXECUTION_POST_TOOL_NAMES,
+  stringifyBounded,
+  truncateUtf8,
+} from "./proactive-format";
 import type { ExperienceService } from "./service";
+
+export { extractSearchablePromptQuery, isNoisyProactivePrompt };
 
 const MAX_SESSION_ENTRIES = 500;
 const L0_INDEX_BYTE_LIMIT = 2048;
@@ -60,61 +54,6 @@ interface SessionInjectionState {
   activePostToolInjections: ActivePostToolInjection[];
   attributedLookups: string[];
   updatedAt: number;
-}
-
-function escapeXmlChars(value: string): string {
-  return value.replaceAll("<", "＜").replaceAll(">", "＞").replace(/\s+/gu, " ").trim();
-}
-
-function truncateUtf8(value: string, maxBytes: number): string {
-  if (maxBytes <= 0) return "";
-  if (Buffer.byteLength(value, "utf8") <= maxBytes) return value;
-  const ellipsis = "…";
-  const ellipsisBytes = Buffer.byteLength(ellipsis, "utf8");
-  const budget = Math.max(0, maxBytes - ellipsisBytes);
-  let out = "";
-  let used = 0;
-  for (const ch of value) {
-    const chBytes = Buffer.byteLength(ch, "utf8");
-    if (used + chBytes > budget) break;
-    out += ch;
-    used += chBytes;
-  }
-  return budget > 0 ? `${out}${ellipsis}` : out;
-}
-
-function formatInjectionEntry(
-  r: ExperienceRecord,
-  limits: {
-    title: number;
-    applicability: number;
-    check: number;
-    avoidItem: number;
-    actionItem: number;
-    maxItems: number;
-  },
-): string {
-  const commitTag = r.verifiedAtCommit
-    ? ` (verifiedAtCommit: ${r.verifiedAtCommit.slice(0, 8)})`
-    : "";
-  const checkLine = r.checkBeforeApply
-    ? `\n  核对要求: ${escapeXmlChars(r.checkBeforeApply).slice(0, limits.check)}`
-    : r.anchors?.paths.length
-      ? `\n  核对要求: 先核实源码路径 ${escapeXmlChars(r.anchors.paths.slice(0, 2).join(", ")).slice(0, limits.check)}`
-      : "";
-  return (
-    `- [${r.id}@${r.revision.slice(0, 8)}] ${escapeXmlChars(r.title).slice(0, limits.title)}${commitTag}` +
-    `\n  适用前提: ${escapeXmlChars(r.applicability).slice(0, limits.applicability)}` +
-    checkLine +
-    `\n  避坑禁忌: ${r.avoid.slice(0, limits.maxItems).map((x) => escapeXmlChars(x).slice(0, limits.avoidItem)).join("；")}` +
-    `\n  建议动作: ${r.actions.slice(0, limits.maxItems).map((x) => escapeXmlChars(x).slice(0, limits.actionItem)).join("；")}`
-  );
-}
-
-function stringifyBounded(value: unknown, maxChars: number): string {
-  if (value === undefined || value === null) return "";
-  const raw = typeof value === "string" ? value : JSON.stringify(value);
-  return raw.length <= maxChars ? raw : raw.slice(0, maxChars);
 }
 
 export class ExperienceProactiveInjector {
@@ -274,9 +213,13 @@ export class ExperienceProactiveInjector {
         return undefined;
       }
 
+      if (NON_EXECUTION_POST_TOOL_NAMES.has(toolName.toLowerCase())) {
+        return undefined;
+      }
+
       const symptom = [
         toolName,
-        stringifyBounded(hook.toolInput, 240),
+        extractConciseToolCommand(hook.toolInput, 160),
         stringifyBounded(hook.toolResult, 800),
       ]
         .filter(Boolean)
@@ -330,21 +273,19 @@ export class ExperienceProactiveInjector {
 
     if (hook.hookEvent === "UserPromptSubmit") {
       const rawQuery = hook.query?.trim() ?? "";
-      if (
-        rawQuery.startsWith(TASK_READY_BOOTSTRAP_PREFIX) ||
-        isRunweaveSystemUserPrompt(rawQuery) ||
-        rawQuery.startsWith(RUNWEAVE_TASK_RESULT_PREFIX)
-      ) {
-        return undefined;
-      }
       const staged = state.pendingToolFailure;
       const searchableQuery = extractSearchablePromptQuery(rawQuery);
+      const noisyPrompt = isNoisyProactivePrompt(rawQuery, searchableQuery);
+      if (noisyPrompt && !staged) {
+        return undefined;
+      }
 
       let promptLookupId: string | undefined;
       let promptMatches: ExperienceSearchResult["matches"] = [];
       let searchedQuery: string | undefined;
 
       if (
+        !noisyPrompt &&
         searchableQuery.length >= 4 &&
         searchableQuery !== state.lastQueryText
       ) {
@@ -427,7 +368,13 @@ export class ExperienceProactiveInjector {
         snapshot.revisionCounts.get(record.id) ?? 1,
       );
       if (tier === "L1_probation_static") continue;
-      const priority = tier === "L0_hot" ? 2 : 1;
+      const hasPositiveFeedback = (snapshot.feedback as ExperienceFeedback[]).some(
+        (fb) =>
+          fb.id === record.id &&
+          fb.decision === "used" &&
+          fb.result === "succeeded",
+      );
+      const priority = hasPositiveFeedback ? 3 : tier === "L0_hot" ? 2 : 1;
       const clusterKey = (record.triggers[0]?.[0] ?? record.id).toLowerCase();
       hotCandidates.push({ record, priority, clusterKey });
     }

@@ -37,9 +37,27 @@ const EXPERIENCE_PROVIDER_WALL_TIME_MS = 180_000;
 export interface ExperienceProviderBinding {
   provider: EvolutionProviderAdapter;
   model?: string;
+  effort?: "low" | "medium" | "high" | "xhigh";
   outputSchemaMode: "native" | "prompt";
   maxWallTimeMs: number;
   maxPromptBytes: number;
+}
+
+export function isExperienceProviderAutoMode(): boolean {
+  const pref = (
+    safeSettingText("knowledge.experience.provider") || "auto"
+  ).toLowerCase();
+  return pref === "auto";
+}
+
+export function createCodexExperienceBinding(): ExperienceProviderBinding {
+  return {
+    provider: new CodexEvolutionProvider(),
+    model: undefined,
+    outputSchemaMode: "prompt",
+    maxWallTimeMs: EXPERIENCE_PROVIDER_WALL_TIME_MS,
+    maxPromptBytes: CODEX_EXPERIENCE_MAX_PROMPT_BYTES,
+  };
 }
 
 export async function resolveExperienceProviderBinding(
@@ -54,6 +72,7 @@ export async function resolveExperienceProviderBinding(
     return {
       provider: override,
       model: isAgy ? agyModel : undefined,
+      ...(isAgy ? { effort: "low" as const } : {}),
       outputSchemaMode: isAgy ? "native" : "prompt",
       maxWallTimeMs: EXPERIENCE_PROVIDER_WALL_TIME_MS,
       maxPromptBytes: isAgy
@@ -70,19 +89,14 @@ export async function resolveExperienceProviderBinding(
     return {
       provider: new AgyEvolutionProvider(),
       model: agyModel,
+      effort: "low",
       outputSchemaMode: "native",
       maxWallTimeMs: EXPERIENCE_PROVIDER_WALL_TIME_MS,
       maxPromptBytes: AGY_EXPERIENCE_MAX_PROMPT_BYTES,
     };
   }
   if (pref === "codex") {
-    return {
-      provider: new CodexEvolutionProvider(),
-      model: undefined,
-      outputSchemaMode: "prompt",
-      maxWallTimeMs: EXPERIENCE_PROVIDER_WALL_TIME_MS,
-      maxPromptBytes: CODEX_EXPERIENCE_MAX_PROMPT_BYTES,
-    };
+    return createCodexExperienceBinding();
   }
 
   // Agy passes prompts via argv (180 KB hard cap): prefer Agy up to 160 KB, prefer Codex
@@ -103,6 +117,7 @@ export async function resolveExperienceProviderBinding(
         return {
           provider: new AgyEvolutionProvider(),
           model: agyModel,
+          effort: "low",
           outputSchemaMode: "native",
           maxWallTimeMs: EXPERIENCE_PROVIDER_WALL_TIME_MS,
           maxPromptBytes: prefersCodexForSize
@@ -114,13 +129,7 @@ export async function resolveExperienceProviderBinding(
       /* Fall back to default Codex binding so caller handles unavailability consistently. */
     }
   }
-  return {
-    provider: new CodexEvolutionProvider(),
-    model: undefined,
-    outputSchemaMode: "prompt",
-    maxWallTimeMs: EXPERIENCE_PROVIDER_WALL_TIME_MS,
-    maxPromptBytes: CODEX_EXPERIENCE_MAX_PROMPT_BYTES,
-  };
+  return createCodexExperienceBinding();
 }
 
 export function buildExperienceProviderPrompt(
@@ -158,6 +167,7 @@ export async function runStructuredExperiencePrompt<T>(params: {
       outputSchemaPath,
       workingDirectory: tempDir,
       model: binding.model,
+      effort: binding.effort,
       maxWallTimeMs: binding.maxWallTimeMs,
       maxOutputBytes: 512_000,
       signal,
