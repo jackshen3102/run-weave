@@ -1,5 +1,4 @@
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import type {
@@ -100,7 +99,7 @@ function prioritizeMatchingHunks(
     : { text: combined, truncated: false };
 }
 
-async function runGitDiff(
+async function runGitText(
   worktreeRoot: string,
   args: string[],
   signal: AbortSignal,
@@ -155,7 +154,7 @@ export async function assembleRevalidationDiff(
   // Always fetch anchored files FIRST so supplemental same-dir files can never starve them.
   let anchoredDiff =
     anchoredPaths.length > 0
-      ? await runGitDiff(
+      ? await runGitText(
           worktreeRoot,
           ["diff", "--unified=3", `${baseRef}..${head}`, "--", ...anchoredPaths],
           signal,
@@ -171,7 +170,7 @@ export async function assembleRevalidationDiff(
   ) {
     const commitDiffs = await Promise.all(
       candidate.touchedCommits.slice(0, 5).map((sha) =>
-        runGitDiff(
+        runGitText(
           worktreeRoot,
           ["show", "--unified=3", "--format=%h %s", sha, "--", ...anchoredPaths],
           signal,
@@ -206,7 +205,7 @@ export async function assembleRevalidationDiff(
     const remainingBytes =
       MAX_DIFF_BYTES - Buffer.byteLength(combined, "utf8") - 64;
     if (remainingBytes > 1024) {
-      const suppDiff = await runGitDiff(
+      const suppDiff = await runGitText(
         worktreeRoot,
         ["diff", "--unified=3", `${baseRef}..${head}`, "--", ...supplementalPaths],
         signal,
@@ -222,13 +221,15 @@ export async function assembleRevalidationDiff(
 }
 
 /**
- * Read bounded current-HEAD snippets around matched symbols/error phrases in
+ * Read bounded snippets at the pinned revision around matched symbols/error phrases in
  * existing anchored files so revalidation can confirm unchanged or evolved
  * call chains instead of defaulting to `uncertain` on narrow diffs.
  */
 export async function readAnchorContextSnippets(
   worktreeRoot: string,
   candidate: AnchorDriftCandidate,
+  head: string,
+  signal: AbortSignal,
   maxBytes = MAX_ANCHOR_CONTEXT_BYTES,
 ): Promise<string> {
   const needles = [
@@ -249,8 +250,13 @@ export async function readAnchorContextSnippets(
     if (candidate.deletedPaths.includes(relPath)) continue;
     let content: string;
     try {
-      content = await readFile(path.join(worktreeRoot, relPath), "utf8");
+      content = await runGitText(
+        worktreeRoot,
+        ["cat-file", "blob", `${head}:${relPath}`],
+        signal,
+      );
     } catch {
+      signal.throwIfAborted();
       continue;
     }
     const lines = content.split(/\r?\n/u);
