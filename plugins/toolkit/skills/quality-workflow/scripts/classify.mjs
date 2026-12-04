@@ -38,7 +38,13 @@ export function classify(input, backendId) {
     if (!incomplete && ['established', 'established_then_cancelled', 'input_accepted', 'cancelled'].includes(classification)) { healthyIds.push(...events.map(e => e.receiveId)); continue; }
     const signal = failed ?? unknown ?? rejected ?? last;
     // A candidate group is a triage aid, never proof of a common root cause.
-    const groupKey = [backendId, signal.projectId ?? 'unassigned', signal.action, classification, signal.failureCode ?? 'unknown', signal.sourceRevision, signal.buildId].join('|');
+    // Rolling backend/desktop log incidents without matched source revision share one host-wide
+    // incident class rather than splitting into duplicate open cards per worktree/project.
+    const groupProjectId =
+      classification === 'system_incident' && signal.sourceRevision === 'unknown'
+        ? 'unassigned'
+        : (signal.projectId ?? 'unassigned');
+    const groupKey = [backendId, groupProjectId, signal.action, classification, signal.failureCode ?? 'unknown', signal.sourceRevision, signal.buildId].join('|');
     const issueId = 'qwf-' + createHash('sha256').update(groupKey).digest('hex').slice(0,24);
     const item = groups.get(groupKey) ?? { issueId, groupKey, classification, incomplete, evidence: [], operations: [], sourceLimit: signal.sourceState !== 'clean' || signal.sourceRevision === 'unknown' };
     item.incomplete ||= incomplete; item.evidence.push(...events, ...serverEvidence); item.operations.push({ operationId: last.operationId, classification, incomplete,
@@ -50,6 +56,32 @@ export function classify(input, backendId) {
   // Successful server boundary records are corroboration, not incomplete client failures.
   for (const events of serverByOperation.values()) healthyIds.push(...events.map(e=>e.receiveId));
   return { outcomes, groups: [...groups.values()].sort((a,b) => Number(b.classification === 'system_incident') - Number(a.classification === 'system_incident') || a.evidence[0].receiveId - b.evidence[0].receiveId), healthyIds };
+}
+
+export function matchesGroupKey(issueGroupKey, candidateGroupKey) {
+  if (!issueGroupKey || !candidateGroupKey) return false;
+  if (issueGroupKey === candidateGroupKey || issueGroupKey.startsWith(candidateGroupKey + '|')) {
+    return true;
+  }
+  const ip = String(issueGroupKey).split('|');
+  const cp = String(candidateGroupKey).split('|');
+  if (
+    cp.length >= 7 &&
+    ip.length >= 7 &&
+    cp[1] === 'unassigned' &&
+    cp[3] === 'system_incident' &&
+    cp[5] === 'unknown'
+  ) {
+    return (
+      ip[0] === cp[0] &&
+      ip[2] === cp[2] &&
+      ip[3] === cp[3] &&
+      ip[4] === cp[4] &&
+      ip[5] === cp[5] &&
+      ip[6] === cp[6]
+    );
+  }
+  return false;
 }
 
 export function compareVersions(left, right) {

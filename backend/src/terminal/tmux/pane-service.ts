@@ -575,7 +575,14 @@ export class TmuxPaneService extends TmuxSessionService {
         const [promptReady = "", paneDead = "0"] = result.stdout.trimEnd().split("\t");
         return { promptReady: promptReady.trim(), paneDead: paneDead.trim() === "1" };
       },
-      async () => (await this.capturePane(target, 80)).data,
+      async () =>
+        (
+          await this.runTmux(
+            ["capture-pane", "-p", "-S", "-80", "-t", tmuxTarget],
+            target,
+            { sensitiveOutput: true },
+          )
+        ).stdout,
     );
   }
 }

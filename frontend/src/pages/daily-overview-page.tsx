@@ -172,6 +172,11 @@ function DailyOverviewContent(
       (data.qualityAnomalies.storageFull ? 1 : 0) +
       suiji.anomalies.length
     : 0;
+  const aiDegraded = Boolean(
+    data &&
+      (data.aiAnalysis.status === "failed" ||
+        data.aiAnalysis.status === "unavailable"),
+  );
 
   const filteredParts: string[] = [];
   if (data) {
@@ -310,22 +315,34 @@ function DailyOverviewContent(
             <section
               data-testid="daily-overview-hero"
               className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 ${
-                totalAnomalyCount === 0
-                  ? "border-emerald-500/35 bg-emerald-950/20"
-                  : "border-rose-500/40 bg-rose-950/20"
+                totalAnomalyCount > 0
+                  ? "border-rose-500/40 bg-rose-950/20"
+                  : aiDegraded
+                    ? "border-amber-500/40 bg-amber-950/20"
+                    : "border-emerald-500/35 bg-emerald-950/20"
               }`}
             >
               <div className="space-y-1">
                 <div className="flex items-center gap-2 text-base font-semibold text-slate-50">
-                  {totalAnomalyCount === 0 ? (
-                    <>
-                      <CheckCircle2 className="h-5 w-5 text-emerald-400" />
-                      <span>今日无异常需要处理</span>
-                    </>
-                  ) : (
+                  {totalAnomalyCount > 0 ? (
                     <>
                       <AlertTriangle className="h-5 w-5 text-amber-400" />
                       <span>当前共 {totalAnomalyCount} 项异常需要关注</span>
+                    </>
+                  ) : aiDegraded ? (
+                    <>
+                      <AlertTriangle className="h-5 w-5 text-amber-400" />
+                      <span>
+                        未发现明确异常，但 AI 巡检
+                        {data.aiAnalysis.status === "unavailable"
+                          ? "不可用"
+                          : "失败"}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="h-5 w-5 text-emerald-400" />
+                      <span>今日无异常需要处理</span>
                     </>
                   )}
                 </div>
@@ -339,13 +356,23 @@ function DailyOverviewContent(
 
               <span
                 data-testid="ai-status-badge"
-                className="rounded-full border border-violet-400/35 bg-violet-500/15 px-2.5 py-0.5 text-xs font-medium text-violet-200"
+                className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                  aiDegraded
+                    ? "border-amber-400/40 bg-amber-500/15 text-amber-200"
+                    : "border-violet-400/35 bg-violet-500/15 text-violet-200"
+                }`}
               >
                 {data.aiAnalysis.status === "running"
                   ? "AI 正在比对 7 日基线…"
-                  : data.aiAnalysis.generatedAt
-                    ? `AI 巡检 ${formatTimeShort(data.aiAnalysis.generatedAt)}`
-                    : "AI 尚未巡检"}
+                  : data.aiAnalysis.status === "unavailable"
+                    ? "AI 巡检不可用"
+                    : data.aiAnalysis.status === "failed"
+                      ? data.aiAnalysis.generatedAt
+                        ? `AI 巡检失败 ${formatTimeShort(data.aiAnalysis.generatedAt)}`
+                        : "AI 巡检失败"
+                      : data.aiAnalysis.generatedAt
+                        ? `AI 巡检 ${formatTimeShort(data.aiAnalysis.generatedAt)}`
+                        : "AI 尚未巡检"}
               </span>
             </section>
 
@@ -373,7 +400,7 @@ function DailyOverviewContent(
               </div>
             ) : null}
 
-            {totalAnomalyCount === 0 ? (
+            {totalAnomalyCount === 0 && !aiDegraded ? (
               <section
                 data-testid="zero-anomaly-banner"
                 className="rounded-xl border border-emerald-500/30 bg-emerald-950/15 p-8 text-center"

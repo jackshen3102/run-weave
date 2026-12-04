@@ -2356,6 +2356,14 @@
   },
   {
     "file": "backend/src/terminal/tmux/process.ts",
+    "kind": "environment",
+    "expression": "this.env[proxyKey]",
+    "count": 1,
+    "category": "system",
+    "reason": "将固定列表内的 HTTP、HTTPS、ALL 和 NO_PROXY 系统代理变量传给 tmux 会话，避免沿用 tmux 服务进程缓存的旧值。"
+  },
+  {
+    "file": "backend/src/terminal/tmux/process.ts",
     "kind": "environment-forward",
     "expression": "...this.env",
     "count": 1,

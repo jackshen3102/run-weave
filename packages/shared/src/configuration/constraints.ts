@@ -33,7 +33,7 @@ export const DEFAULT_TERMINAL_TASK_IDLE_RECYCLE_MINUTES = 30;
 export function configurationNumberRange(key: string): { min?: number; max?: number; exclusiveMin?: number } {
   if (key === "terminal.task.maxActivePerSource") return { min: 1, max: 12 };
   if (key === "terminal.task.idleRecycleMinutes") return { min: 0, max: 1440 };
-  if (key === "backend.taskSupervision.classificationTimeoutMs") return { min: 1000, max: 90000 };
+  if (key === "backend.taskSupervision.classificationTimeoutMs") return { min: 1000, max: 300000 };
   if (key === "runtimeStatusTriage.gracePeriodSeconds") return { min: 60, max: 3600 };
   if (key === "runtimeStatusTriage.cooldownMinutes") return { min: 5, max: 1440 };
   if (key === "runtimeStatusTriage.maxAttemptsPerEpisode") return { min: 1, max: 5 };

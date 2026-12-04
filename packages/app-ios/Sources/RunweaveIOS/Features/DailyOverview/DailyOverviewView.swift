@@ -33,12 +33,18 @@ struct DailyOverviewView: View {
             .frame(maxWidth: .infinity)
             .padding(24)
         } else if let data = model.data {
+          let aiDegraded = data.aiAnalysis.status == "failed" || data.aiAnalysis.status == "unavailable"
           heroCard(data)
 
           if data.totalAnomalyCount == 0 {
-            zeroAnomalyCard(data)
+            if !aiDegraded {
+              zeroAnomalyCard(data)
+            }
+            if aiDegraded {
+              aiAnomaliesSection(data.aiAnalysis)
+            }
           } else {
-            if !data.aiAnalysis.anomalies.isEmpty || data.aiAnalysis.status == "failed" {
+            if !data.aiAnalysis.anomalies.isEmpty || aiDegraded {
               aiAnomaliesSection(data.aiAnalysis)
             }
             if !data.abnormalTasks.isEmpty {
@@ -158,19 +164,26 @@ struct DailyOverviewView: View {
   }
 
   private func heroCard(_ data: DailyOverviewResponse) -> some View {
-    let clean = data.totalAnomalyCount == 0
+    let aiDegraded = data.aiAnalysis.status == "failed" || data.aiAnalysis.status == "unavailable"
+    let clean = data.totalAnomalyCount == 0 && !aiDegraded
     return VStack(alignment: .leading, spacing: 6) {
       HStack {
         Image(systemName: clean ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
           .foregroundColor(clean ? .green : .orange)
-        Text(clean ? "今日无异常" : "共 \(data.totalAnomalyCount) 项本机异常待关注")
+        Text(
+          clean
+            ? "今日无异常"
+            : data.totalAnomalyCount == 0
+              ? (data.aiAnalysis.status == "unavailable" ? "未发现明确异常，AI 巡检不可用" : "未发现明确异常，AI 巡检失败")
+              : "共 \(data.totalAnomalyCount) 项本机异常待关注"
+        )
           .font(.headline)
         Spacer()
         Text(aiBadgeLabel(data.aiAnalysis))
           .font(.caption2)
           .padding(.horizontal, 8)
           .padding(.vertical, 3)
-          .background(Color.purple.opacity(0.18))
+          .background((aiDegraded ? Color.orange : Color.purple).opacity(0.18))
           .clipShape(Capsule())
       }
 
@@ -184,11 +197,11 @@ struct DailyOverviewView: View {
     .padding(14)
     .background(
       RoundedRectangle(cornerRadius: 14)
-        .fill(clean ? Color.green.opacity(0.12) : Color.red.opacity(0.12))
+        .fill(clean ? Color.green.opacity(0.12) : data.totalAnomalyCount == 0 ? Color.orange.opacity(0.12) : Color.red.opacity(0.12))
     )
     .overlay(
       RoundedRectangle(cornerRadius: 14)
-        .stroke(clean ? Color.green.opacity(0.35) : Color.red.opacity(0.35), lineWidth: 1)
+        .stroke(clean ? Color.green.opacity(0.35) : data.totalAnomalyCount == 0 ? Color.orange.opacity(0.35) : Color.red.opacity(0.35), lineWidth: 1)
     )
     .accessibilityIdentifier("daily-overview-hero")
   }
@@ -223,7 +236,8 @@ struct DailyOverviewView: View {
           .foregroundColor(.secondary)
       }
 
-      if ai.status == "failed", let msg = ai.errorMessage {
+      if (ai.status == "failed" || ai.status == "unavailable"),
+         let msg = ai.errorMessage ?? (ai.status == "unavailable" ? "AI 巡检当前不可用" : "AI 巡检执行失败") {
         Text(msg)
           .font(.caption)
           .foregroundColor(.orange)
@@ -390,6 +404,15 @@ struct DailyOverviewView: View {
 
   private func aiBadgeLabel(_ ai: DailyAiAnalysisSnapshot) -> String {
     if ai.status == "running" { return "AI 分析中" }
+    if ai.status == "unavailable" { return "AI 不可用" }
+    if ai.status == "failed" {
+      if let at = ai.generatedAt, let date = scheduledParseDate(at) {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "HH:mm"
+        return "AI 失败 \(fmt.string(from: date))"
+      }
+      return "AI 失败"
+    }
     if let at = ai.generatedAt, let date = scheduledParseDate(at) {
       let fmt = DateFormatter()
       fmt.dateFormat = "HH:mm"

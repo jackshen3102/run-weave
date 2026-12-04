@@ -233,6 +233,7 @@ export class CliProbeRunner {
       cwd: options.cwd,
       timeoutMs: options.timeoutMs ?? 15_000,
       maxOutputBytes: options.maxOutputBytes ?? 8 * 1024 * 1024,
+      captureStderr: true,
     });
     if (res.reason === "cli_missing") {
       const error = new Error(`spawn ${binary} ENOENT`) as NodeJS.ErrnoException;
@@ -242,8 +243,12 @@ export class CliProbeRunner {
     if (res.reason) {
       const error = new Error(
         `Command ${binary} ${args.join(" ")} failed: ${res.reason}`,
-      ) as NodeJS.ErrnoException;
+      ) as NodeJS.ErrnoException & { exitCode?: number | null; stderr?: string };
       error.code = res.reason;
+      error.exitCode = res.exitCode;
+      if (res.stderr.trim()) {
+        error.stderr = res.stderr.trim().replace(/\s+/g, " ").slice(0, 240);
+      }
       throw error;
     }
     return res.stdout;

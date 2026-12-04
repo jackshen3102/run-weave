@@ -68,6 +68,7 @@ export function buildCodexFamilyInvocation(params: {
     : undefined;
 
   const prefixArgs: string[] = [
+    ...spec.baseArgs,
     ...buildCodexFamilyMcpArgs(request.mcp),
     ...(isReadOnly && !request.images?.length && request.isolation?.disableFeatures?.length
       ? request.isolation.disableFeatures.flatMap((feature) => [

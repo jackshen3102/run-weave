@@ -17,10 +17,109 @@ import { logger } from "../logging/index";
 import type { QualityLatencyWindowComparisonItem } from "../quality-workflow/store";
 import type { ScheduledDailyBaselineRun } from "../scheduled-tasks/storage/worker-protocol";
 
-const AI_ANALYSIS_TIMEOUT_MS = 90_000;
+const AI_ANALYSIS_TIMEOUT_MS = 180_000;
 const AI_MAX_OUTPUT_BYTES = 128_000;
+const AI_MAX_BASELINE_RUNS = 120;
+const AI_MAX_SUMMARY_CHARS = 400;
+const AI_MAX_LATENCY_WINDOWS = 40;
+const AI_MAX_OPEN_ISSUES = 30;
+const AI_MAX_ISSUE_SUMMARY_CHARS = 200;
+const RECENT_WINDOW_MS = 24 * 3_600_000;
 const AUTO_CHECK_INTERVAL_MS = 60_000;
 const AUTO_SCHEDULE_SHANGHAI_HOUR = 4;
+
+function truncateForAi(value: string | null, maxChars: number): string | null {
+  if (!value) return value;
+  if (value.length <= maxChars) return value;
+  return `${value.slice(0, maxChars - 1)}…`;
+}
+
+function pickStratifiedByTask(
+  runs: readonly ScheduledDailyBaselineRun[],
+  quota: number,
+): ScheduledDailyBaselineRun[] {
+  if (quota <= 0 || runs.length === 0) return [];
+  if (runs.length <= quota) return [...runs];
+  const queues = new Map<string, ScheduledDailyBaselineRun[]>();
+  for (const run of runs) {
+    const list = queues.get(run.taskId);
+    if (list) list.push(run);
+    else queues.set(run.taskId, [run]);
+  }
+  const selected: ScheduledDailyBaselineRun[] = [];
+  const buckets = Array.from(queues.values());
+  let round = 0;
+  while (selected.length < quota) {
+    let progressed = false;
+    for (const bucket of buckets) {
+      if (round < bucket.length) {
+        selected.push(bucket[round]!);
+        progressed = true;
+        if (selected.length >= quota) break;
+      }
+    }
+    if (!progressed) break;
+    round += 1;
+  }
+  return selected;
+}
+
+function selectBalancedBaselineRuns(
+  runs: readonly ScheduledDailyBaselineRun[],
+  generatedAt: string,
+  limit: number,
+): ScheduledDailyBaselineRun[] {
+  if (runs.length <= limit) return [...runs];
+  const parsedNow = Date.parse(generatedAt);
+  const cutoffMs = (Number.isFinite(parsedNow) ? parsedNow : Date.now()) - RECENT_WINDOW_MS;
+  const recent: ScheduledDailyBaselineRun[] = [];
+  const prior: ScheduledDailyBaselineRun[] = [];
+  for (const run of runs) {
+    const effectiveIso = run.finishedAt ?? run.startedAt ?? run.scheduledFor;
+    const effectiveMs = Date.parse(effectiveIso);
+    if (!Number.isFinite(effectiveMs) || effectiveMs >= cutoffMs) {
+      recent.push(run);
+    } else {
+      prior.push(run);
+    }
+  }
+  const half = Math.floor(limit / 2);
+  let priorQuota = Math.min(prior.length, half);
+  const recentQuota = Math.min(recent.length, limit - priorQuota);
+  if (recentQuota + priorQuota < limit) {
+    priorQuota = Math.min(prior.length, limit - recentQuota);
+  }
+  return [
+    ...pickStratifiedByTask(recent, recentQuota),
+    ...pickStratifiedByTask(prior, priorQuota),
+  ].sort((a, b) => b.scheduledFor.localeCompare(a.scheduledFor));
+}
+
+function compactBaselineForAi(
+  baseline: DailyAiBaselineInput,
+): DailyAiBaselineInput {
+  return {
+    ...baseline,
+    scheduledTaskRuns7d: selectBalancedBaselineRuns(
+      baseline.scheduledTaskRuns7d,
+      baseline.generatedAt,
+      AI_MAX_BASELINE_RUNS,
+    ).map((run) => ({
+      ...run,
+      summaryExcerpt: truncateForAi(run.summaryExcerpt, AI_MAX_SUMMARY_CHARS),
+    })),
+    qualityLatencyWindows: baseline.qualityLatencyWindows.slice(
+      0,
+      AI_MAX_LATENCY_WINDOWS,
+    ),
+    openQualityIssues: baseline.openQualityIssues
+      .slice(0, AI_MAX_OPEN_ISSUES)
+      .map((issue) => ({
+        ...issue,
+        summary: truncateForAi(issue.summary, AI_MAX_ISSUE_SUMMARY_CHARS) ?? "",
+      })),
+  };
+}
 
 export const dailyAiModelOutputSchema = z
   .object({
@@ -215,6 +314,7 @@ export class DailyAiAnalysisService {
 
     try {
       const baseline = await this.collectBaseline(suijiDailyDigest);
+      const compactBaseline = compactBaselineForAi(baseline);
       const schemaPath = path.join(runDir, "schema.json");
       await writeFile(
         schemaPath,
@@ -233,7 +333,7 @@ export class DailyAiAnalysisService {
         "4. 若发现软异常，verdict 设为 anomalies_detected，headline 用 1-2 句话精炼点明主要异常与关联结论，每条 anomaly 必须在 baselineEvidence 中给出具体数字对比（例如『此前基线 P90 210ms → 近 24h 508ms』或『近 7 日日均 11 条 → 今日 2 条』）。",
         "",
         "待分析基线 JSON：",
-        JSON.stringify(baseline),
+        JSON.stringify(compactBaseline),
       ].join("\n");
 
       let rawOutput: unknown;
@@ -255,6 +355,7 @@ export class DailyAiAnalysisService {
             provider: this.providerId,
             workingDirectory: runDir,
             sandboxPolicy: "read_only",
+            effort: "medium",
             outputSchema: { schemaPath, mode: "native" },
             isolation: {
               ephemeral: true,
@@ -296,19 +397,28 @@ export class DailyAiAnalysisService {
         error instanceof Error ? error.message : "ai_analysis_failed";
       const unavailable =
         /ENOENT|not found|unavailable/i.test(message);
+      const timedOut =
+        message === "provider_timeout" ||
+        (timeoutSignal.aborted && !signal.aborted);
       logger.warn("daily-overview.ai-analysis.failed", {
         component: "daily-overview",
         trigger,
         message,
+        timedOut,
       });
+      // Do not carry stale previous-day verdict/headline/anomalies into a failed snapshot.
       this.snapshot = {
-        ...this.snapshot,
         status: unavailable ? "unavailable" : "failed",
         generatedAt: new Date().toISOString(),
         trigger,
+        verdict: null,
+        headline: null,
+        anomalies: [],
         errorMessage: unavailable
           ? "当前节点未安装或未配置可用的只读 Codex 分析环境"
-          : "AI 基线分析执行失败，请稍后重试",
+          : timedOut
+            ? "AI 基线分析超时，请稍后重试"
+            : "AI 基线分析执行失败，请稍后重试",
       };
       await this.persist().catch(() => undefined);
       return this.snapshot;

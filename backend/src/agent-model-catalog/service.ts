@@ -20,7 +20,9 @@ import {
 } from "./store";
 
 const catalogLogger = logger.child({ component: "agent-model-catalog" });
-const CATALOG_FRESH_TTL_MS = 30_000;
+const CATALOG_FRESH_TTL_MS = 5 * 60_000;
+const CATALOG_FAILURE_BACKOFF_MS = 5 * 60_000;
+const CATALOG_MISSING_TTL_MS = 10 * 60_000;
 const BACKGROUND_REFRESH_INTERVAL_MS = 30 * 60 * 1000;
 
 type CatalogEnabledProvider = BackendAgentProvider & {
@@ -35,6 +37,7 @@ export class AgentModelCatalogService {
     Promise<AgentProviderCatalog>
   >();
   private readonly freshUntil = new Map<AgentModelProvider, number>();
+  private readonly retryAfter = new Map<AgentModelProvider, number>();
   private readonly lastCatalogResult = new Map<
     AgentModelProvider,
     {
@@ -43,7 +46,6 @@ export class AgentModelCatalogService {
       expiresAt: number;
     }
   >();
-  private readonly missingProviders = new Set<AgentModelProvider>();
   private backgroundTimer: NodeJS.Timeout | null = null;
   private backgroundRun: Promise<void> | null = null;
   private disposed = false;
@@ -91,12 +93,10 @@ export class AgentModelCatalogService {
     const task = (async () => {
       for (const provider of this.listCatalogProviders()) {
         if (this.disposed) break;
-        if (this.missingProviders.has(provider.id)) continue;
         const spec = await provider.cliRuntime.resolveLaunchSpec(this.env, {
           mode: "probe",
         });
         if (!spec.resolvedPath) {
-          this.missingProviders.add(provider.id);
           continue;
         }
         if (this.disposed) break;
@@ -124,7 +124,7 @@ export class AgentModelCatalogService {
   }): Promise<AgentCliHealthResponse> {
     const forceRefresh = options?.forceRefresh === true;
     if (forceRefresh) {
-      this.missingProviders.clear();
+      this.retryAfter.clear();
       this.registry.invalidate();
       await this.getCatalogs({ forceProbe: true });
     }
@@ -179,7 +179,7 @@ export class AgentModelCatalogService {
   async invalidateProvider(provider: AgentModelProvider): Promise<void> {
     this.freshUntil.delete(provider);
     this.lastCatalogResult.delete(provider);
-    this.missingProviders.delete(provider);
+    this.retryAfter.delete(provider);
     this.registry.invalidate(provider);
     if (!this.disposed) {
       await this.store.deleteCatalog(provider);
@@ -245,7 +245,8 @@ export class AgentModelCatalogService {
     const meta = facet.getCatalogMetadata?.(this.env) ?? {};
     if (!options?.forceProbe) {
       const cached = this.getCompatibleCachedCatalog(provider, partitionKey);
-      const isFresh = (this.freshUntil.get(provider) ?? 0) > Date.now();
+      const now = Date.now();
+      const isFresh = (this.freshUntil.get(provider) ?? 0) > now;
       if (cached && cached.models.length > 0) {
         if (isFresh) {
           return this.catalogFromCache(
@@ -256,7 +257,8 @@ export class AgentModelCatalogService {
           );
         }
         if (!options?.requireFresh) {
-          if (!this.disposed) {
+          const inBackoff = (this.retryAfter.get(provider) ?? 0) > now;
+          if (!this.disposed && !inBackoff) {
             void this.probeProvider(provider);
           }
           return this.catalogFromCache(
@@ -265,6 +267,11 @@ export class AgentModelCatalogService {
             { availability: "available", errorCode: null },
             meta,
           );
+        }
+      } else if (!options?.requireFresh) {
+        const recent = this.getFreshCatalogResult(provider);
+        if (recent) {
+          return recent;
         }
       }
     }
@@ -326,6 +333,16 @@ export class AgentModelCatalogService {
     const partitionKey = facet.getCachePartitionKey?.(this.env) ?? null;
     const meta = facet.getCatalogMetadata?.(this.env) ?? {};
     try {
+      const spec = await entry.cliRuntime.resolveLaunchSpec(this.env, {
+        mode: "probe",
+      });
+      if (!spec.resolvedPath) {
+        const missingErr = new Error(
+          `spawn ${spec.binary} ENOENT`,
+        ) as NodeJS.ErrnoException;
+        missingErr.code = "ENOENT";
+        throw missingErr;
+      }
       const result = await facet.probeCatalog(
         this.registry.createProbeContext({ env: this.env }),
       );
@@ -360,7 +377,7 @@ export class AgentModelCatalogService {
         await this.store.saveCatalog(persisted);
       }
       this.freshUntil.set(provider, Date.now() + CATALOG_FRESH_TTL_MS);
-      this.missingProviders.delete(provider);
+      this.retryAfter.delete(provider);
       this.logWarnings(provider, result);
       const freshCatalog: AgentProviderCatalog = {
         provider,
@@ -388,23 +405,29 @@ export class AgentModelCatalogService {
     } catch (error) {
       const cached = this.getCompatibleCachedCatalog(provider, partitionKey);
       const cliMissing = isCommandMissing(error);
-      catalogLogger.warn("agent.model-catalog.probe-failed", {
+      const logPayload = {
         message: `${provider} model catalog probe failed`,
         provider,
         errorCode: cliMissing ? "cli_missing" : "catalog_unavailable",
         ...(meta.providerMeta ? { providerMeta: meta.providerMeta } : {}),
         failure: summarizeCatalogFailure(error),
-      });
+      };
+      if (cliMissing) {
+        catalogLogger.debug("agent.model-catalog.probe-failed", logPayload);
+      } else {
+        catalogLogger.warn("agent.model-catalog.probe-failed", logPayload);
+      }
+      const backoffMs = cliMissing
+        ? CATALOG_MISSING_TTL_MS
+        : CATALOG_FAILURE_BACKOFF_MS;
+      this.retryAfter.set(provider, Date.now() + backoffMs);
       const fallbackCatalog: AgentProviderCatalog = cliMissing
-        ? (() => {
-            this.missingProviders.add(provider);
-            return this.catalogFromCache(
-              provider,
-              cached,
-              { availability: "unavailable", errorCode: "cli_missing" },
-              meta,
-            );
-          })()
+        ? this.catalogFromCache(
+            provider,
+            cached,
+            { availability: "unavailable", errorCode: "cli_missing" },
+            meta,
+          )
         : cached
           ? this.catalogFromCache(
               provider,
@@ -435,7 +458,7 @@ export class AgentModelCatalogService {
         this.lastCatalogResult.set(provider, {
           value: structuredClone(fallbackCatalog),
           partitionKey,
-          expiresAt: Date.now() + CATALOG_FRESH_TTL_MS,
+          expiresAt: Date.now() + backoffMs,
         });
       }
       return fallbackCatalog;
@@ -513,6 +536,14 @@ function summarizeCatalogFailure(error: unknown): Record<string, unknown> {
   if (typeof error !== "object" || error === null) {
     return { kind: typeof error };
   }
+  const exitCode =
+    "exitCode" in error && typeof error.exitCode === "number"
+      ? error.exitCode
+      : null;
+  const stderr =
+    "stderr" in error && typeof error.stderr === "string" && error.stderr.trim()
+      ? error.stderr.trim().slice(0, 240)
+      : undefined;
   return {
     kind:
       "name" in error && typeof error.name === "string"
@@ -528,5 +559,7 @@ function summarizeCatalogFailure(error: unknown): Record<string, unknown> {
         ? error.signal
         : null,
     killed: "killed" in error && error.killed === true,
+    ...(exitCode !== null ? { exitCode } : {}),
+    ...(stderr ? { stderr } : {}),
   };
 }

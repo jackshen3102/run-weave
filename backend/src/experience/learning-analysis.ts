@@ -106,7 +106,7 @@ export class ExperienceLearningAnalysis {
         (f) =>
           Buffer.byteLength(f.text) > 40_000 ||
           Buffer.byteLength(JSON.stringify(f)) > 60_000,
-      ) || Buffer.byteLength(JSON.stringify(facts)) > 160_000;
+      ) || Buffer.byteLength(JSON.stringify(facts)) > 100_000;
     if (segmented) facts = splitLearningFacts(facts);
     if (
       this.queue
@@ -398,9 +398,14 @@ supported 只能引用候选已经归档的本轮 evidenceIds 和所列历史证
     signal: AbortSignal,
   ): Promise<T> {
     signal.throwIfAborted();
-    if (Buffer.byteLength(prompt) > 600_000)
+    const promptBytes = Buffer.byteLength(prompt);
+    if (promptBytes > 600_000)
       throw new Error("experience_partial_prompt_budget_exceeded");
-    const binding = await resolveExperienceProviderBinding(this.providerOverride);
+    const binding = await resolveExperienceProviderBinding(
+      this.providerOverride,
+      undefined,
+      promptBytes,
+    );
     await mkdir(this.queue.directory, { recursive: true, mode: 0o700 });
     const directory = await mkdtemp(
       path.join(this.queue.directory, "analysis-"),
@@ -432,20 +437,25 @@ supported 只能引用候选已经归档的本轮 evidenceIds 和所列历史证
           output = (await binding.provider.run(request)).output;
           return schema.parse(output);
         } catch (error) {
-          if (!signal.aborted)
-            this.queue.recordFailure(
-              job,
-              learningFailureReceipt(error, {
-                attempt: job.attempts,
-                phase,
-                callAttempt,
-                provider: binding.provider.provider,
-                request,
-                schema: schemaText,
-                durationMs: Date.now() - startedAt,
-                output,
-              }),
-            );
+          if (!signal.aborted) {
+            try {
+              this.queue.recordFailure(
+                job,
+                learningFailureReceipt(error, {
+                  attempt: job.attempts,
+                  phase,
+                  callAttempt,
+                  provider: binding.provider.provider,
+                  request,
+                  schema: schemaText,
+                  durationMs: Date.now() - startedAt,
+                  output,
+                }),
+              );
+            } catch {
+              /* Best-effort failure receipt; never mask the original error on claim loss. */
+            }
+          }
           throw error;
         }
       };

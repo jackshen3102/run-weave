@@ -431,8 +431,15 @@ export async function processSupervisionReply(
         w.status = "error";
         if (stage === "resolve_goal") {
           w.goalState = "needs_review";
-          w.goalReason =
+          const goalErrMsg =
             error instanceof Error ? error.message : "目标整理失败。";
+          w.goalReason = goalErrMsg;
+          if (
+            goalErrMsg.includes("超过 180000 字节") &&
+            w.lastUserMessageId
+          ) {
+            w.goalCheckedMessageId = w.lastUserMessageId;
+          }
         }
         w.revision++;
         w.error = (

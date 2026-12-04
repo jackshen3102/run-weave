@@ -25,7 +25,9 @@ export function AiAnomaliesSection({
   onAction: (item: DailyAiAnomalyItem) => void;
 }) {
   const anomalies = aiAnalysis.anomalies;
-  if (anomalies.length === 0 && aiAnalysis.status !== "failed") return null;
+  const aiDegraded =
+    aiAnalysis.status === "failed" || aiAnalysis.status === "unavailable";
+  if (anomalies.length === 0 && !aiDegraded) return null;
 
   return (
     <section
@@ -46,9 +48,12 @@ export function AiAnomaliesSection({
         <span className="text-xs text-slate-400">正常波动指标已隐藏</span>
       </div>
 
-      {aiAnalysis.status === "failed" && aiAnalysis.errorMessage ? (
+      {aiDegraded ? (
         <p className="rounded-lg border border-amber-500/30 bg-amber-950/25 px-3 py-2 text-xs text-amber-200">
-          {aiAnalysis.errorMessage}
+          {aiAnalysis.errorMessage ??
+            (aiAnalysis.status === "unavailable"
+              ? "AI 巡检当前不可用，请检查模型或代理配置后重试。"
+              : "AI 巡检执行失败，请点击重新 AI 分析重试。")}
         </p>
       ) : null}
 

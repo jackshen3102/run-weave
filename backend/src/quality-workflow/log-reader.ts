@@ -3,16 +3,50 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { QUALITY_LIMITS, type QualityBatch, type QualityEvent } from "@runweave/shared/quality-workflow";
 import type { QualityStore } from "./store";
+const MAX_CHUNKS_PER_FILE_PER_POLL = 8;
+const ROTATION_EXPIRY_GRACE_MS = 2.5 * 86_400_000;
+
+function isExpectedRollingLogExpiry(
+  kind: "backend" | "desktop",
+  previous: { identity: string; offset: number; missing?: boolean; fileName?: string; mtimeMs?: number; size?: number },
+  nowMs: number,
+  hasNewerFiles: boolean,
+): boolean {
+  // Never silently retire a rotated file that still had unread bytes at last observation;
+  // losing unread tail records must emit log_missing so coverage gaps remain visible.
+  if (previous.size !== undefined && previous.offset < previous.size) {
+    return false;
+  }
+  if (kind === "desktop") {
+    return previous.fileName === "events.jsonl.1" || hasNewerFiles;
+  }
+  if (previous.mtimeMs !== undefined && nowMs - previous.mtimeMs >= ROTATION_EXPIRY_GRACE_MS) {
+    return true;
+  }
+  const dateMatch = previous.fileName?.match(/^backend-(\d{4}-\d{2}-\d{2})/);
+  if (dateMatch) {
+    const fileDayMs = Date.parse(`${dateMatch[1]}T23:59:59.999Z`);
+    if (Number.isFinite(fileDayMs) && nowMs - fileDayMs >= ROTATION_EXPIRY_GRACE_MS) {
+      return true;
+    }
+  }
+  // Historical offsets written before fileName/mtimeMs tracking: if newer rolling files exist,
+  // treat disappeared older inode entries as normal DailyRotateFile cleanup instead of log_missing.
+  return previous.fileName === undefined && previous.mtimeMs === undefined && hasNewerFiles;
+}
+
 /** Reads only the configured host's backend log directory. Never opens device exports. */
 export class QualityLogReader {
   constructor(private store: QualityStore, private backendId: string, private directory: string, private projectForTerminal: (id: string) => string | null | undefined, private kind: "backend" | "desktop" = "backend") {}
   async poll(): Promise<void> {
     const offsets = await this.store.offsets();
-    const retentionCutoffMs = Date.now() - QUALITY_LIMITS.retentionDays * 86_400_000;
+    const nowMs = Date.now();
+    const retentionCutoffMs = nowMs - QUALITY_LIMITS.retentionDays * 86_400_000;
     let files: string[];
     try { files = (await readdir(this.directory)).filter(f => this.kind === "backend" ? /^backend-.*\.jsonl$/.test(f) : /^events\.jsonl(?:\.1)?$/.test(f)).sort(); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; files = []; }
     const prefix = `${this.kind}-${createHash("sha256").update(this.directory).digest("hex").slice(0, 16)}-`;
+    const sourceId = `${this.kind}-logs-${this.backendId.slice(0, 32)}`;
     const observed = new Set<string>();
     for (const file of files) {
       const full = path.join(this.directory, file); const info = await stat(full);
@@ -30,39 +64,59 @@ export class QualityLogReader {
       if (info.size === offset && !gap && !previous?.missing) continue;
       const handle = await open(full, "r");
       try {
-        const buffer = Buffer.alloc(Math.min(256 * 1024, info.size - offset));
-        const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset);
-        const bytes = buffer.subarray(0, bytesRead); let consumed = 0;
-        const events: QualityEvent[] = []; const projects: Record<string, string | null> = {};
-        let seq = offset + 1;
-        // Log seq advances by records, not wall time. Persist position and seq in the same transaction.
         const streamId = createHash("sha256").update(`${key}:${identity}`).digest("hex");
-        const sourceId = `${this.kind}-logs-${this.backendId.slice(0, 32)}`;
         const coverage = await this.store.coverage();
-        seq = (coverage.sources.find(s => s.sourceId === sourceId && s.streamId === streamId)?.ackThrough ?? 0) + 1;
-        for (let start = 0; start < bytes.length && events.length < 64;) {
-          const end = bytes.indexOf(10, start); if (end < 0) break;
-          consumed = end + 1;
-          try {
-            const raw = JSON.parse(bytes.subarray(start, end).toString("utf8"));
-            const event = fromLog(raw, seq, `${streamId}-${offset + start}`, this.kind, retentionCutoffMs);
-            if (event) {
-              if (event.terminalSessionId) projects[event.terminalSessionId] = this.projectForTerminal(event.terminalSessionId) ?? null;
-              events.push(event); seq++;
-            }
-          } catch { gap = "log_parse_failed"; }
-          start = end + 1;
+        let seq = (coverage.sources.find(s => s.sourceId === sourceId && s.streamId === streamId)?.ackThrough ?? 0) + 1;
+        for (let chunk = 0; chunk < MAX_CHUNKS_PER_FILE_PER_POLL; chunk++) {
+          const remaining = info.size - offset;
+          if (remaining <= 0 && !gap && !previous?.missing) break;
+          const buffer = Buffer.alloc(Math.min(256 * 1024, Math.max(0, remaining)));
+          const { bytesRead } = buffer.length > 0 ? await handle.read(buffer, 0, buffer.length, offset) : { bytesRead: 0 };
+          const bytes = buffer.subarray(0, bytesRead); let consumed = 0;
+          const events: QualityEvent[] = []; const projects: Record<string, string | null> = {};
+          for (let start = 0; start < bytes.length && events.length < 64;) {
+            const end = bytes.indexOf(10, start); if (end < 0) break;
+            consumed = end + 1;
+            try {
+              const raw = JSON.parse(bytes.subarray(start, end).toString("utf8"));
+              const event = fromLog(raw, seq, `${streamId}-${offset + start}`, this.kind, retentionCutoffMs);
+              if (event) {
+                if (event.terminalSessionId) projects[event.terminalSessionId] = this.projectForTerminal(event.terminalSessionId) ?? null;
+                events.push(event); seq++;
+              }
+            } catch { gap = "log_parse_failed"; }
+            start = end + 1;
+          }
+          if (!consumed && bytesRead === 256 * 1024) { consumed = bytesRead; gap = "log_record_oversized"; }
+          const nextOffset = offset + consumed;
+          const batch: QualityBatch = { schemaVersion: 1, backendId: this.backendId, sourceId, streamId, client: "backend", uploadedAt: new Date().toISOString(), events, droppedRanges: [] };
+          await this.store.ingest(batch, projects, { key, identity, offset: nextOffset, gap, fileName: file, mtimeMs: info.mtimeMs, size: info.size });
+          gap = undefined;
+          offset = nextOffset;
+          if (consumed === 0 || offset >= info.size) break;
         }
-        if (!consumed && bytesRead === 256 * 1024) { consumed = bytesRead; gap = "log_record_oversized"; }
-        const batch: QualityBatch = { schemaVersion: 1, backendId: this.backendId, sourceId, streamId, client: "backend", uploadedAt: new Date().toISOString(), events, droppedRanges: [] };
-        await this.store.ingest(batch, projects, { key, identity, offset: offset + consumed, gap });
       } finally { await handle.close(); }
     }
+    const hasNewerFiles = files.length > 0;
     for (const key of Object.keys(offsets)) {
       if (key.startsWith(prefix) && !observed.has(key)) {
         const previous = offsets[key];
-        if (previous?.missing) continue;
-        await this.store.ingest({ schemaVersion: 1, backendId: this.backendId, sourceId: `${this.kind}-logs-${this.backendId.slice(0, 32)}`, streamId: key, client: "backend", uploadedAt: new Date().toISOString(), events: [], droppedRanges: [] }, {}, { key, identity: previous!.identity, offset: previous!.offset, missing: true, gap: "log_missing" });
+        if (!previous) continue;
+        const streamId = createHash("sha256").update(`${key}:${previous.identity}`).digest("hex");
+        if (isExpectedRollingLogExpiry(this.kind, previous, nowMs, hasNewerFiles)) {
+          await this.store.ingest(
+            { schemaVersion: 1, backendId: this.backendId, sourceId, streamId, client: "backend", uploadedAt: new Date().toISOString(), events: [], droppedRanges: [] },
+            {},
+            { key, identity: previous.identity, offset: previous.offset, retired: true },
+          );
+          continue;
+        }
+        if (previous.missing) continue;
+        await this.store.ingest(
+          { schemaVersion: 1, backendId: this.backendId, sourceId, streamId, client: "backend", uploadedAt: new Date().toISOString(), events: [], droppedRanges: [] },
+          {},
+          { key, identity: previous.identity, offset: previous.offset, missing: true, gap: "log_missing", fileName: previous.fileName, mtimeMs: previous.mtimeMs, size: previous.size },
+        );
       }
     }
   }

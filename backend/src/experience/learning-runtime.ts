@@ -17,6 +17,27 @@ function isGitRepositoryRequiredError(error: unknown): boolean {
   );
 }
 
+function isTurnBoundaryMissingError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.message === "experience_turn_boundary_missing"
+  );
+}
+
+function isClaimLostError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.message === "experience_learning_claim_lost"
+  );
+}
+
+function isRevalidationHeadChangedError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.message === "experience_revalidation_head_changed"
+  );
+}
+
 export class ExperienceLearningRuntime {
   private timer: NodeJS.Timeout | null = null;
   private running: Promise<void> | null = null;
@@ -183,21 +204,44 @@ export class ExperienceLearningRuntime {
       this.queue.clearCheckpoints(job);
       this.queue.update(job, result);
     } catch (error) {
-      if (isGitRepositoryRequiredError(error)) {
+      if (isClaimLostError(error)) {
+        return;
+      }
+      const worktreeRemoved = isGitRepositoryRequiredError(error);
+      const boundaryMissing = isTurnBoundaryMissingError(error);
+      const skippable = worktreeRemoved || boundaryMissing;
+      if (worktreeRemoved) {
         this.knownWorktrees.delete(job.cwd);
       }
-      this.queue.update(job, {
-        status:
-          this.stopping || error instanceof LearningDeferred
-            ? "queued"
-            : "failed",
-        reason: this.stopping
-          ? "interrupted_for_restart"
-          : error instanceof Error
-            ? error.message
-            : "experience_learning_failed",
-      });
-      if (!this.stopping && !(error instanceof LearningDeferred))
+      try {
+        this.queue.update(job, {
+          status:
+            this.stopping || error instanceof LearningDeferred
+              ? "queued"
+              : skippable
+                ? "skipped"
+                : "failed",
+          reason: this.stopping
+            ? "interrupted_for_restart"
+            : worktreeRemoved
+              ? "worktree_removed"
+              : boundaryMissing
+                ? "turn_boundary_missing"
+                : error instanceof Error
+                  ? error.message
+                  : "experience_learning_failed",
+        });
+      } catch (updateError) {
+        if (isClaimLostError(updateError)) {
+          return;
+        }
+        throw updateError;
+      }
+      if (
+        !this.stopping &&
+        !(error instanceof LearningDeferred) &&
+        !skippable
+      )
         this.onError(error);
     } finally {
       clearInterval(heartbeat);
@@ -224,6 +268,9 @@ export class ExperienceLearningRuntime {
     } catch (error) {
       if (isGitRepositoryRequiredError(error)) {
         this.knownWorktrees.delete(target);
+        return;
+      }
+      if (isRevalidationHeadChangedError(error)) {
         return;
       }
       if (!this.stopping) this.onError(error);
