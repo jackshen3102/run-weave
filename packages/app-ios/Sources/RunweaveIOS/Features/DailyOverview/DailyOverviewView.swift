@@ -165,18 +165,24 @@ struct DailyOverviewView: View {
 
   private func heroCard(_ data: DailyOverviewResponse) -> some View {
     let aiDegraded = data.aiAnalysis.status == "failed" || data.aiAnalysis.status == "unavailable"
-    let clean = data.totalAnomalyCount == 0 && !aiDegraded
+    let hasAnomalies = data.totalAnomalyCount != 0
+    let clean = !hasAnomalies && !aiDegraded
+    let cardColor: Color = clean ? .green : hasAnomalies ? .red : .orange
+    let headline: LocalizedStringKey
+    if clean {
+      headline = "今日无异常"
+    } else if hasAnomalies {
+      headline = "共 \(data.totalAnomalyCount) 项本机异常待关注"
+    } else if data.aiAnalysis.status == "unavailable" {
+      headline = "未发现明确异常，AI 巡检不可用"
+    } else {
+      headline = "未发现明确异常，AI 巡检失败"
+    }
     return VStack(alignment: .leading, spacing: 6) {
       HStack {
         Image(systemName: clean ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
           .foregroundColor(clean ? .green : .orange)
-        Text(
-          clean
-            ? "今日无异常"
-            : data.totalAnomalyCount == 0
-              ? (data.aiAnalysis.status == "unavailable" ? "未发现明确异常，AI 巡检不可用" : "未发现明确异常，AI 巡检失败")
-              : "共 \(data.totalAnomalyCount) 项本机异常待关注"
-        )
+        Text(headline)
           .font(.headline)
         Spacer()
         Text(aiBadgeLabel(data.aiAnalysis))
@@ -197,11 +203,11 @@ struct DailyOverviewView: View {
     .padding(14)
     .background(
       RoundedRectangle(cornerRadius: 14)
-        .fill(clean ? Color.green.opacity(0.12) : data.totalAnomalyCount == 0 ? Color.orange.opacity(0.12) : Color.red.opacity(0.12))
+        .fill(cardColor.opacity(0.12))
     )
     .overlay(
       RoundedRectangle(cornerRadius: 14)
-        .stroke(clean ? Color.green.opacity(0.35) : data.totalAnomalyCount == 0 ? Color.orange.opacity(0.35) : Color.red.opacity(0.35), lineWidth: 1)
+        .stroke(cardColor.opacity(0.35), lineWidth: 1)
     )
     .accessibilityIdentifier("daily-overview-hero")
   }
@@ -236,9 +242,9 @@ struct DailyOverviewView: View {
           .foregroundColor(.secondary)
       }
 
-      if (ai.status == "failed" || ai.status == "unavailable"),
-         let msg = ai.errorMessage ?? (ai.status == "unavailable" ? "AI 巡检当前不可用" : "AI 巡检执行失败") {
-        Text(msg)
+      if ai.status == "failed" || ai.status == "unavailable" {
+        let message = ai.errorMessage ?? (ai.status == "unavailable" ? "AI 巡检当前不可用" : "AI 巡检执行失败")
+        Text(message)
           .font(.caption)
           .foregroundColor(.orange)
       }
