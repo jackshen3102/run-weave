@@ -196,9 +196,9 @@ Review 服务。当前 Agent 发起后可结束本轮，Backend 将结果回传�
 这是提交后的 Skill 调用，不增加原生 CLI 的 @ 自动补全，也不要求打开 Runweave 图形界面。
 
 ```sh
-rw terminal review start [terminalSessionId] --request-id <uuid> [--panel-id <id>] \
+rw terminal review start [terminalSessionId] --request-id <uuid> [--plan <relative.md> ...] [--panel-id <id>] \
   [--agent-profile <profileId>] [--provider codex|agy] [--heterogeneous|--no-heterogeneous] --json
-rw terminal review list [terminalSessionId] [--before <reviewId>] --json
+rw terminal review list [terminalSessionId] [--kind code|plan] [--before <reviewId>] --json
 rw terminal review show <reviewId> --json
 ```
 
@@ -290,7 +290,11 @@ CLI 回传绑定发起时的面板、会话和执行环境。原 Agent 忙时由
 写入意图先持久化，投递结果不确定时保留 unknown 和原编号，不重放。written 仅指输入 I/O 接受，
 原 Agent 是否已消费要查原生会话。
 
-启动等待上限 120 秒，审查观察上限 30 分钟，超时不强杀 Reviewer。
+启动等待上限为 120 秒，审查观察上限为 60 分钟。超时后 Backend 尝试清理仍由其控制的
+Reviewer 终端并保留已有证据。人工接管的终端继续保留。
+
+每个事项的自动闭环最多接受 3 轮有报告的审查，累计最多 5 次尝试，包含启动失败和超时。
+达到任一上限后，由用户决定是否继续或从界面手动复审。
 
 验收入口为 [独立 Review 计划](../testing/terminal/independent-code-review.testplan.yaml)。
 事项闭环见 [Review 生命周期](../testing/terminal/independent-code-review-lifecycle.testplan.yaml)。
@@ -311,3 +315,10 @@ Review 反馈使用 `[runweave-code-review-feedback:<reviewId>]` 标记，后续
 报告中每条问题的全部 evidenceRefs 均须由前后指纹匹配冻结快照的已执行检查覆盖；允许
 复现、版本和来源检查共同提供证据，不要求单条检查包含全部引用。仅由 not_run、错误指纹
 或未登记产物支撑的证据仍被拒绝，不自动补写证据或把问题降为通过。
+
+## 独立计划 Review
+
+用终端界面选择计划，或在 `rw terminal review start` 中传入一个或多个 `--plan`。
+每轮最多冻结 5 份工作区内的相对路径 Markdown 文件，单份上限 2 MiB，总上限 8 MiB。
+报告依据冻结的计划与当前仓库事实评估可执行性、范围和验证要求。计划变更后旧报告标记为过期，
+需要对当前版本复审。历史可用 `rw terminal review list --kind plan` 查询。

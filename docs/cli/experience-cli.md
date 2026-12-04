@@ -180,6 +180,9 @@ catalog 作用域；`--cursor` 不能与 `--all` 同用。分页不是跨请求�
 每词最多 48 字符，并参考已有经验的触发词；人工保存的旧记录仍兼容原有长度。
 
 不要求手填 `codePaths`；保存时后端自动从引用证据与正文确定性提取仓库叶节点源码相对路径、关键标识符与报错短语写入可选 `anchors`（剔除 `README.md`、`AGENTS.md`、`package.json`、`backend/src/index.ts`、`docs/plans/*` 等枢纽与过程文件），并记录当前 `verifiedAtCommit`。
+漂移复验固定目标 Git revision，结合变更差异及该 revision 中的锚点源码判断经验是否仍适用。
+复验期间 HEAD 变化时停止写入，需在新版本重新核对。
+
 同步检索不因源码移动直接判死经验；证据改变/不可读、显式过期、`retired`、`needs_revalidation` 或命中提示注入特征（`poison_suspected`）的记录进入 `excluded`。
 仅有静态源码阅读而无实际运行验证回执且尚无正向采用记录的经验归入观察层 `L1_probation_static`：显式 CLI `search` 可见并附 `[待运行验证]` 提示，但禁止进入会话启动热索引与任务前主动注入。
 `show` 保留审计可读性并明确 `available: false`。可召回不代表当前现场已满足适用前提。

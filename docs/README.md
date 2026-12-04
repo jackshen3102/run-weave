@@ -17,7 +17,7 @@
 | 查看 Claude Code 正文、生命周期、通知与验收边界        | [配置与能力](./cli/configuration.md#claude-code-原生引用与能力)、[验收入口](./testing/README.md#claude-code-集成验收)                                                                |
 | 使用或修改 `rw` CLI、会话搜索、终端快照分享            | [CLI 文档](./cli/README.md)                                                                                                                                                          |
 | 在同一工作区派发子任务、处理回执或关闭父终端           | [子任务操作](./cli/terminal-task-control.md#桌面与-web-子任务操作)                                                                                                                   |
-| 发起独立代码 Review、读取报告或排查 Reviewer 启动      | [独立代码 Review](./cli/terminal-task-control.md#原生-cli-与终端页面独立代码-review)                                                                                                 |
+| 发起独立代码或计划 Review、读取报告                    | [独立代码 Review](./cli/terminal-task-control.md#原生-cli-与终端页面独立代码-review)、[计划 Review](./cli/terminal-task-control.md#独立计划-review)                                  |
 | 启动、部署、管理 Beta / Dev Session 或接入 ChatGPT MCP | [deployment/README.md](./deployment/README.md)                                                                                                                                       |
 | 查看运行依赖和根因排查，或查看每日任务与质量异常       | [运行状态](./architecture/runtime-status.md)、[每日异常大盘](./architecture/README.md#系统与跨端)                                                                                    |
 | 管理 AI 评测用例、运行评测与查看对比报告               | [评测 CLI](./cli/eval-cli.md)                                                                                                                                                        |

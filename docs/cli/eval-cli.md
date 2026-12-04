@@ -2,14 +2,18 @@
 
 `rw eval` 用于管理 Runweave 内置 AI 能力 Harness 评测资产（考题 Case、Few-Shot 判例库 Exemplar），并手动触发全真评测、查看历史报告、打开 Promptfoo 本地对比 UI、从生产日志采样扩题及校准异构 Judge。
 
-Case 与 Exemplar 管理支持三个赛道（`--suite`）：
+Case 与 Exemplar 管理支持七个赛道（`--suite`）：
 
 - `task-supervision`（长任务监控）
 - `experience-memory`（主动经验记忆）
 - `runtime-status-triage`（Runtime Status 异常自愈）
+- `skill-routing`（技能触发路由）
+- `code-review-loop`（独立 Review 闭环）
+- `handoff-continuity`（终端交接连续性）
+- `subtask-orchestration`（子任务编排）
 
 `terminal-state` 提供独立的运行入口。`rw eval run --suite terminal-state` 默认运行回放，
-`--mode quick|full` 须连接隔离 Dev Session。`--suite all` 仍只运行上述三个赛道。
+`--mode quick|full` 须连接隔离 Dev Session。`--suite all` 运行上述七个赛道。
 运行参数、结果查询及门禁见[终端状态评测](../testing/README.md#终端状态防劣化与全真评测)。
 
 ## 退出码与输出
@@ -109,7 +113,7 @@ rw eval exemplar delete <exemplarId> --suite <suite> [--repo] [--json]
 
 ```bash
 # 手动触发全真 / 快筛评测（内部设置 PROMPTFOO_DISABLE_TELEMETRY=1）
-rw eval run --suite <task-supervision|experience-memory|runtime-status-triage|all> \
+rw eval run --suite <suite|terminal-state|all> \
   [--mode quick|full|replay|ablation] \
   [--target stable|http://127.0.0.1:PORT] \
   [--provider codex|agy|claude] [--model <model-id>] [--effort low|medium|high] \
