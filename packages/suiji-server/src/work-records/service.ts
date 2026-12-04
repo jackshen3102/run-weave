@@ -44,9 +44,10 @@ export class WorkRecordService {
   async list(
     owner: string,
     raw: z.input<typeof schema.workList>,
-    includeReviewReports = false,
+    appView = false,
   ): Promise<WorkFactPage> {
     const input = schema.workList.parse(raw);
+    const includeReviewReports = appView;
     const reportsTable = includeReviewReports ? "work_reports" : "eligible_work_reports";
     return transaction(this.pool, async (client) => {
       await client.query(
@@ -112,7 +113,7 @@ export class WorkRecordService {
         for (let t = Date.parse(input.from); t <= Date.parse(input.to); t += 86400000)
           dates.add(new Date(t).toISOString().slice(0,10));
       }
-      const days = await coverageDays(client, owner, [...dates]);
+      const days = await coverageDays(client, owner, [...dates], appView);
       return {
         items,
         reports,

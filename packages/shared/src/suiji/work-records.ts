@@ -37,7 +37,7 @@ export type WorkDay = {
 export type WorkFactPage = {
   items: WorkFact[];
   reports?: import("./work-reports").WorkReport[];
-  days: WorkDay[];
+  days: (WorkDay & { currentCoverage?: WorkDay["coverage"] })[];
   nextCursor: string | null;
   feedRevision: string;
 };

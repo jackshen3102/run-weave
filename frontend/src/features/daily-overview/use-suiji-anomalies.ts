@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { TriggerDailyAiAnalysisRequest } from "@runweave/shared/daily-overview";
+import type { WorkFactPage } from "@runweave/shared/suiji";
 import { useSuijiConnection } from "../suiji/connection-provider";
 
 export interface SuijiAnomalyItem {
@@ -18,14 +19,6 @@ export interface SuijiAnomaliesResult {
   healthyBrowseConnectionCount: number;
   digestForAi?: TriggerDailyAiAnalysisRequest["suijiDailyDigest"];
   refetch: () => void;
-}
-
-interface WorkFactsListResponse {
-  days?: {
-    date: string;
-    count: number;
-    coverage: "complete" | "partial" | "unknown";
-  }[];
 }
 
 interface BrowseConnectionItem {
@@ -82,7 +75,7 @@ export function useSuijiAnomalies(): SuijiAnomaliesResult {
 
       const [workRes, connRes, entriesRes] = await Promise.all([
         client
-          .request<WorkFactsListResponse>(
+          .request<Pick<WorkFactPage, "days">>(
             `/api/suiji/v1/work-facts?from=${fromDate}&to=${yesterdayDate}&limit=1`,
             "GET",
             undefined,
@@ -110,7 +103,9 @@ export function useSuijiAnomalies(): SuijiAnomaliesResult {
           .catch(() => ({ dayCounts: [] })),
       ]);
 
-      const days = workRes.days ?? [];
+      const days = (workRes.days ?? []).map(({ date, count, coverage, currentCoverage }) => ({
+        date, count, coverage: currentCoverage ?? coverage,
+      }));
       let completeWorkDayCount = 0;
       const partialDays: string[] = [];
       for (const d of days) {

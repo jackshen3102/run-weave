@@ -67,11 +67,19 @@ export async function listSources(client: pg.PoolClient, owner: string, raw: unk
 }
 
 /** Dates come from one list page, plus an explicitly bounded requested range. */
-export async function coverageDays(client: pg.PoolClient, owner: string, dates: string[]) {
+export async function coverageDays(client: pg.PoolClient, owner: string, dates: string[], includeCurrentCoverage = false) {
+  // Historical coverage uses the registrations for each work date. The dashboard
+  // also needs that cohort restricted to registrations still in effect today.
+  const today = "(now() AT TIME ZONE 'Asia/Shanghai')::date";
+  const active = `s.effective_from <= ${today} AND (s.effective_to IS NULL OR s.effective_to > ${today})`;
+  const currentCoverage = includeCurrentCoverage ? `, CASE
+      WHEN count(s.source_scope) FILTER (WHERE ${active})=0 THEN 'unknown'
+      WHEN bool_and(coalesce(c.status='complete',false)) FILTER (WHERE ${active}) THEN 'complete'
+      ELSE 'partial' END AS "currentCoverage"` : "";
   return (await client.query(`WITH dates AS (SELECT unnest($2::date[]) AS day)
     SELECT d.day::text AS date,(SELECT count(*)::int FROM eligible_work_facts f WHERE f.owner_id=$1 AND f.work_date=d.day) AS count,
     CASE WHEN count(s.source_scope)=0 THEN 'unknown'
-         WHEN bool_and(coalesce(c.status='complete',false)) THEN 'complete' ELSE 'partial' END AS coverage
+         WHEN bool_and(coalesce(c.status='complete',false)) THEN 'complete' ELSE 'partial' END AS coverage ${currentCoverage}
     FROM dates d LEFT JOIN work_sources s ON s.owner_id=$1 AND s.source_scope !~ '^(browser|materials|browse):' AND s.effective_from<=d.day AND (s.effective_to IS NULL OR s.effective_to>d.day)
     LEFT JOIN work_day_coverage c ON c.owner_id=$1 AND c.work_date=d.day AND c.source_scope=s.source_scope
     GROUP BY d.day ORDER BY d.day DESC`, [owner,dates])).rows;
