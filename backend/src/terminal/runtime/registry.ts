@@ -24,6 +24,7 @@ interface RuntimeSubscriber {
   onResize?(cols: number, rows: number): void;
   onRecoveryError?(failure: TerminalRecoveryFailure): void;
   onRestart?(): void;
+  onSessionClosing?(): void;
   onExit(event: { exitCode: number; signal?: number }): void;
 }
 
@@ -315,7 +316,14 @@ export class TerminalRuntimeRegistry {
     if (usesPtyHost()) await disconnectPtyHost();
   }
 
-  async disposeSessionRuntimes(terminalSessionId: string): Promise<void> {
+  async disposeSessionRuntimes(terminalSessionId: string, reason: "delete" | "rebuild" = "rebuild"): Promise<void> {
+    for (const entry of this.runtimes.values()) {
+      if (entry.terminalSessionId !== terminalSessionId) continue;
+      for (const subscriber of entry.subscribers) {
+        if (reason === "delete") subscriber.onSessionClosing?.();
+        else subscriber.onRestart?.();
+      }
+    }
     if (usesPtyHost()) await closeHostedSession(terminalSessionId);
     for (const [runtimeId, entry] of this.runtimes) {
       if (entry.terminalSessionId === terminalSessionId) {

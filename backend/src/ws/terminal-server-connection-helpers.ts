@@ -140,9 +140,10 @@ export function closeTerminalForRecovery(socket: WebSocket, failure: TerminalRec
   closeSlowTerminalSocket(socket, TERMINAL_RECOVERY_CLOSE_REASONS[failure.kind]);
 }
 
-export function closeTerminalForRestart(socket: WebSocket, batcher: { flush(): void }): void {
+export function closeTerminalForLifecycle(socket: WebSocket, batcher: { flush(): void }, reason: "delete" | "restart"): void {
   batcher.flush();
-  socket.close(1012, "Terminal runtime restarting");
+  if (reason === "delete") socket.close(1000, "Terminal session closed");
+  else socket.close(1012, "Terminal runtime restarting");
   socket.emit("terminal-output-stopped");
   const timer = setTimeout(() => { if (socket.readyState !== 3) socket.terminate(); }, 1000);
   timer.unref();

@@ -26,6 +26,7 @@ import { refreshSshAuthSockBridge } from "../tmux/ssh-auth-sock";
 import type { TerminalEventService } from "../state/terminal-event-service";
 import { logger } from "../../logging/index";
 import {
+  getSessionOrThrow,
   requireTmuxSession,
   TerminalPanelError,
   type TerminalPanelOptions,
@@ -91,11 +92,30 @@ export async function ensureTmuxPanelWorkspace(
   tmuxService: TmuxService,
   terminalEventService?: TerminalEventService,
 ) {
+  return tmuxService.withSessionLock(session.id, () => syncTmuxPanelWorkspace(
+    terminalSessionManager,
+    getSessionOrThrow(terminalSessionManager, session.id),
+    tmuxService,
+    terminalEventService,
+  ));
+}
+
+async function syncTmuxPanelWorkspace(
+  terminalSessionManager: TerminalSessionManager,
+  session: TerminalSessionRecord,
+  tmuxService: TmuxService,
+  terminalEventService?: TerminalEventService,
+) {
   void refreshSshAuthSockBridge(configuration().context.configRoot).catch(
     () => undefined,
   );
   const target = resolveTmuxTarget(session, tmuxService);
-  const panes = await tmuxService.listPanes(target);
+  const panes = await tmuxService.listPanes(target).catch(async (error) => {
+    if (!(await tmuxService.hasSession(target))) {
+      throw new TerminalPanelError(409, "Terminal tmux session is unavailable");
+    }
+    throw error;
+  });
   if (panes.length === 0) {
     throw new TerminalPanelError(409, "Terminal tmux session has no panes");
   }
@@ -464,7 +484,7 @@ export async function ensureTerminalPanelWorkspace(
   }
 
   const tmuxService = requireTmuxSession(session, options.tmuxService);
-  let currentSession = terminalSessionManager.getSession(session.id) ?? session;
+  const currentSession = getSessionOrThrow(terminalSessionManager, session.id);
   const hadTmuxSession = await tmuxService.hasSession(
     resolveTmuxTarget(currentSession, tmuxService),
   );
@@ -477,9 +497,10 @@ export async function ensureTerminalPanelWorkspace(
       ptyService: options.ptyService,
       tmuxService,
       tmuxOutputWatcher: options.tmuxOutputWatcher,
+    }).catch((error: unknown) => {
+      getSessionOrThrow(terminalSessionManager, session.id);
+      throw error;
     });
-    currentSession =
-      terminalSessionManager.getSession(currentSession.id) ?? currentSession;
   }
   await ensureTmuxPanelWorkspace(
     terminalSessionManager,
@@ -492,6 +513,7 @@ export async function ensureTerminalPanelWorkspace(
     currentSession.id,
   );
   if (!workspace) {
+    getSessionOrThrow(terminalSessionManager, session.id);
     throw new TerminalPanelError(500, "Terminal panel workspace missing");
   }
   return workspace;

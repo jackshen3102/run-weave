@@ -43,7 +43,7 @@ import {
 import { logTerminalConnectionOpened } from "./terminal-connection-logging";
 import { createTerminalMetadataSyncController } from "./terminal-metadata-sync";
 import { createTerminalOutputRecovery } from "./terminal-output-recovery";
-import { closeSlowTerminalSocket, registerTerminalSocketContext, closeTerminalForRecovery, closeTerminalForRestart } from "./terminal-server-connection-helpers";
+import { closeSlowTerminalSocket, registerTerminalSocketContext, closeTerminalForRecovery, closeTerminalForLifecycle } from "./terminal-server-connection-helpers";
 
 const terminalWsLogger = logger.child({ component: "terminal-ws" });
 
@@ -379,7 +379,8 @@ export function attachTerminalWebSocketServer(
     });
     socket.on("pong", () => heartbeat.markAlive());
     unsubscribe = runtimeRegistry.subscribe(runtimeId, {
-      onRestart: () => closeTerminalForRestart(socket, outputBatcher),
+      onRestart: () => closeTerminalForLifecycle(socket, outputBatcher, "restart"),
+      onSessionClosing: () => closeTerminalForLifecycle(socket, outputBatcher, "delete"),
       onOutputFrame: (frame) => outputRecovery?.onFrame(frame),
       onResize: (cols, rows) => outputRecovery?.onResize(cols, rows),
       onRecoveryError: failure => closeTerminalForRecovery(socket, failure),
