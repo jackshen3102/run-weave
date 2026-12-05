@@ -7157,6 +7157,15 @@
     "reason": "用户显式指定的配置导入或字段值输入；解析校验后只由 ConfigurationStore 写入。"
   },
   {
+    "file": "packages/runweave-cli/src/commands/eval-run-store.ts",
+    "kind": "file-io",
+    "expression": "readFile(filePath)",
+    "count": 1,
+    "line": 7,
+    "category": "runtime-state",
+    "reason": "读取本地评测运行的 manifest.json 和 summary.json 归档，属于评测结果数据。"
+  },
+  {
     "file": "packages/runweave-cli/src/commands/eval-store.ts",
     "kind": "environment",
     "expression": "env.RUNWEAVE_EVAL_HOME",
@@ -7187,10 +7196,10 @@
     "file": "packages/runweave-cli/src/commands/eval-store.ts",
     "kind": "file-io",
     "expression": "readFile(filePath)",
-    "count": 2,
-    "line": 353,
+    "count": 1,
+    "line": 369,
     "category": "runtime-state",
-    "reason": "读取仓内脱敏种子与 ~/.runweave/evals/ 本地评测用例、Few-Shot 判例及历史跑批归档，不作为业务配置来源。"
+    "reason": "读取仓内脱敏种子和 ~/.runweave/evals/ 本地评测用例及 Few-Shot 判例。"
   },
   {
     "file": "packages/runweave-cli/src/commands/eval.ts",
