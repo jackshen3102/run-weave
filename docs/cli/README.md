@@ -3,27 +3,27 @@
 当前命令实现位于 `packages/runweave-cli/`，修改 CLI 前先读
 `../../packages/runweave-cli/AGENTS.md`。
 
-| 任务                                                       | 文档                                                                                                                                                     |
-| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| NPM 服务端安装、运行、系统托管和更新                       | [服务端管理](./server-cli.md)                                                                                                                            |
-| 配置字段含义、约束与服务诊断                               | [字段参考](./configuration-reference.md)、[服务管理](./service-management.md)                                                                            |
-| 实例配置查询、迁移、预设列表（`agent-profile`）和显式加载  | [configuration.md](./configuration.md)                                                                                                                   |
-| Terminal、Project、输入投递与 Agent 控制                   | [terminal-cli.md](./terminal-cli.md)                                                                                                                     |
-| Terminal 快照分享、匿名读取与有效期                        | [terminal-snapshot-share.md](./terminal-snapshot-share.md)                                                                                               |
-| iOS 两台模拟器跨 worktree 复用                             | [ios-simulators.md](./ios-simulators.md)                                                                                                                 |
-| 原生 Agent 历史关键词检索、增量索引与原文定位              | [会话搜索](./session-search.md)                                                                                                                          |
-| 普通会话经验检索、历史盘点、增量审查与结果回执             | [experience-cli.md](./experience-cli.md)                                                                                                                 |
-| 本机 Codex 历史用量与执行疑点报告                          | [token-report.md](./token-report.md)                                                                                                                     |
-| 本机 Codex Skill 加载与候选使用统计                        | [skill-report.md](./skill-report.md)                                                                                                                     |
-| 按天整理本机 Agent 对话与事实记录、配置多机器定时上报      | [每日事实记录](../../packages/daily-record/README.md)、[定时上报配置与恢复](../../plugins/toolkit/skills/daily-record/references/scheduled-reporting.md) |
-| Agent Self-Evolution 操作                                  | [evolution-cli.md](./evolution-cli.md)                                                                                                                   |
-| 成果引用与 Agent 复查                                      | [knowledge-cli.md](./knowledge-cli.md)                                                                                                                   |
-| 自动质量证据、覆盖回执与每日归因台账                       | [quality-workflow.md](./quality-workflow.md)                                                                                                             |
-| 内置 AI Harness 评测（Case/Few-Shot CRUD、手跑与对比 UI）  | [eval-cli.md](./eval-cli.md)                                                                                                                             |
-| 跨终端 Trajectory 因果树查看、`<4 KiB` Digest 与 ATIF 导出 | `rw trajectory <show\|digest\|export> [--terminal <id> \| <trajectoryId>]`                                                                               |
-| 定时任务创建与编辑、按需运行、输出及快捷指令创建与执行     | [scheduled-task-cli.md](./scheduled-task-cli.md)                                                                                                         |
-| Browser Profile、网页工具、人工协助、下载取回与代理控制    | [browser-profile.md](./browser-profile.md)                                                                                                               |
-| 个人调查 MCP 常驻安装、停用与运行状态                      | [Research MCP 部署](../deployment/runweave-research-mcp.md)                                                                                              |
+| 任务                                                      | 文档                                                                                                                                                     |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| NPM 服务端安装、运行、系统托管和更新                      | [服务端管理](./server-cli.md)                                                                                                                            |
+| 配置字段含义、约束与服务诊断                              | [字段参考](./configuration-reference.md)、[服务管理](./service-management.md)                                                                            |
+| 实例配置查询、迁移、预设列表（`agent-profile`）和显式加载 | [configuration.md](./configuration.md)                                                                                                                   |
+| Terminal、Project、输入投递与 Agent 控制                  | [terminal-cli.md](./terminal-cli.md)                                                                                                                     |
+| Terminal 快照分享、匿名读取与有效期                       | [terminal-snapshot-share.md](./terminal-snapshot-share.md)                                                                                               |
+| iOS 两台模拟器跨 worktree 复用                            | [ios-simulators.md](./ios-simulators.md)                                                                                                                 |
+| 原生 Agent 历史关键词检索、增量索引与原文定位             | [会话搜索](./session-search.md)                                                                                                                          |
+| 普通会话经验检索、历史盘点、增量审查与结果回执            | [experience-cli.md](./experience-cli.md)                                                                                                                 |
+| 本机 Codex 历史用量与执行疑点报告                         | [token-report.md](./token-report.md)                                                                                                                     |
+| 本机 Codex Skill 加载与候选使用统计                       | [skill-report.md](./skill-report.md)                                                                                                                     |
+| 按天整理本机 Agent 对话与事实记录、配置多机器定时上报     | [每日事实记录](../../packages/daily-record/README.md)、[定时上报配置与恢复](../../plugins/toolkit/skills/daily-record/references/scheduled-reporting.md) |
+| Agent Self-Evolution 操作                                 | [evolution-cli.md](./evolution-cli.md)                                                                                                                   |
+| 成果引用与 Agent 复查                                     | [knowledge-cli.md](./knowledge-cli.md)                                                                                                                   |
+| 自动质量证据、覆盖回执与每日归因台账                      | [quality-workflow.md](./quality-workflow.md)                                                                                                             |
+| 内置 AI Harness 评测（Case/Few-Shot CRUD、手跑与对比 UI） | [eval-cli.md](./eval-cli.md)                                                                                                                             |
+| 查看跨终端轨迹、证据覆盖、摘要与 ATIF 导出                | [跨终端轨迹](./terminal-cli.md#跨终端轨迹)                                                                                                               |
+| 定时任务创建与编辑、按需运行、输出及快捷指令创建与执行    | [scheduled-task-cli.md](./scheduled-task-cli.md)                                                                                                         |
+| Browser Profile、网页工具、人工协助、下载取回与代理控制   | [browser-profile.md](./browser-profile.md)                                                                                                               |
+| 个人调查 MCP 常驻安装、停用与运行状态                     | [Research MCP 部署](../deployment/runweave-research-mcp.md)                                                                                              |
 
 命令、参数、JSON 输出或退出码变化时，同一改动内更新对应文档。
 

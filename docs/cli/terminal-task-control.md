@@ -319,6 +319,9 @@ Review 反馈使用 `[runweave-code-review-feedback:<reviewId>]` 标记，后续
 ## 独立计划 Review
 
 用终端界面选择计划，或在 `rw terminal review start` 中传入一个或多个 `--plan`。
+在 iOS 终端操作菜单选择「计划 Review」，可搜索 Markdown 文件或输入工作区相对路径，再选择
+Reviewer。已有计划报告支持重新发起 Review，当前计划文件由 Backend 重新校验并冻结。
+
 每轮最多冻结 5 份工作区内的相对路径 Markdown 文件，单份上限 2 MiB，总上限 8 MiB。
 报告依据冻结的计划与当前仓库事实评估可执行性、范围和验证要求。计划变更后旧报告标记为过期，
 需要对当前版本复审。历史可用 `rw terminal review list --kind plan` 查询。
