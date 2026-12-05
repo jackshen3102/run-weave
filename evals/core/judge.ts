@@ -51,6 +51,53 @@ export interface InvokeModelCliResult {
   rawStderr: string;
   provider: ModelCliProvider;
   model: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+}
+
+function parseCodexJsonlEvents(stdout: string): {
+  lastAgentMessage: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+} {
+  let lastAgentMessage = "";
+  let inputSum = 0;
+  let outputSum = 0;
+  let sawInput = false;
+  let sawOutput = false;
+  for (const line of stdout.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("{")) continue;
+    try {
+      const ev = JSON.parse(trimmed) as Record<string, unknown>;
+      if (ev.type === "turn.completed" && ev.usage && typeof ev.usage === "object") {
+        const u = ev.usage as Record<string, unknown>;
+        if (typeof u.input_tokens === "number" && Number.isFinite(u.input_tokens)) {
+          inputSum += u.input_tokens;
+          sawInput = true;
+        }
+        if (typeof u.output_tokens === "number" && Number.isFinite(u.output_tokens)) {
+          outputSum += u.output_tokens;
+          sawOutput = true;
+        }
+      }
+      if (ev.type === "item.completed" && ev.item && typeof ev.item === "object") {
+        const item = ev.item as Record<string, unknown>;
+        if (item.type === "agent_message" && typeof item.text === "string") {
+          lastAgentMessage = item.text;
+        }
+      }
+    } catch {
+      // ignore non-JSON lines
+    }
+  }
+  const inputTokens = sawInput ? inputSum : undefined;
+  const outputTokens = sawOutput ? outputSum : undefined;
+  const totalTokens =
+    sawInput || sawOutput ? (inputTokens ?? 0) + (outputTokens ?? 0) : undefined;
+  return { lastAgentMessage, inputTokens, outputTokens, totalTokens };
 }
 
 export function selectDefaultHeterogeneousJudge(
@@ -102,8 +149,8 @@ export async function invokeModelCli(options: InvokeModelCliOptions): Promise<In
 
   if (options.provider === "codex") {
     const tmpFile = path.join(os.tmpdir(), `rw-eval-codex-${process.pid}-${crypto.randomUUID()}.txt`);
-    const args = ["exec", "--ephemeral", "--skip-git-repo-check", "--color", "never", "-o", tmpFile];
-    if (options.jsonEvents) args.push("--json");
+    // Always pass --json so stdout emits structured turn.completed usage tokens while -o writes clean text.
+    const args = ["exec", "--ephemeral", "--skip-git-repo-check", "--color", "never", "--json", "-o", tmpFile];
     if (options.fullAccess) args.push("-s", "danger-full-access");
     for (const dir of options.extraDirs ?? []) args.push("--add-dir", dir);
     if (modelArg) args.push("-m", modelArg);
@@ -111,11 +158,22 @@ export async function invokeModelCli(options: InvokeModelCliOptions): Promise<In
     args.push("-");
     try {
       const res = await runSpawnWithTimeout("codex", args, { cwd, env, stdinText: options.prompt, timeoutMs });
+      const parsedEvents = parseCodexJsonlEvents(res.stdout);
       const fileText = fs.existsSync(tmpFile) ? fs.readFileSync(tmpFile, "utf8").trim() : "";
-      const text = fileText || res.stdout.trim();
+      const text = fileText || parsedEvents.lastAgentMessage.trim() || res.stdout.trim();
       if (res.timedOut) throw new Error(`codex exec timed out after ${timeoutMs}ms`);
       if (res.code !== 0 && !text) throw new Error(`codex exec exited with ${res.code}: ${res.stderr.slice(0, 500)}`);
-      return { text, latencyMs: Date.now() - started, rawStdout: res.stdout, rawStderr: res.stderr, provider: "codex", model: modelArg ?? "default" };
+      return {
+        text,
+        latencyMs: Date.now() - started,
+        rawStdout: res.stdout,
+        rawStderr: res.stderr,
+        provider: "codex",
+        model: modelArg ?? "default",
+        inputTokens: parsedEvents.inputTokens,
+        outputTokens: parsedEvents.outputTokens,
+        totalTokens: parsedEvents.totalTokens,
+      };
     } finally {
       try { fs.unlinkSync(tmpFile); } catch { /* ignore */ }
     }
@@ -496,6 +554,12 @@ export async function calibrateJudge(params: {
     };
   }
 
+  const allDimensionsPass =
+    Object.keys(perDimension).length > 0 &&
+    Object.values(perDimension).every(
+      (d) => d.cohenKappaVerdict >= threshold && d.weightedKappaScore >= threshold,
+    );
+
   return {
     suite: params.suite,
     judgeProvider: params.judgeProvider,
@@ -506,7 +570,11 @@ export async function calibrateJudge(params: {
     verdictAgreement,
     cohenKappaVerdict,
     weightedKappaScore,
-    passed: n > 0 && (cohenKappaVerdict >= threshold || weightedKappaScore >= threshold),
+    passed:
+      n > 0 &&
+      cohenKappaVerdict >= threshold &&
+      weightedKappaScore >= threshold &&
+      allDimensionsPass,
     threshold,
     perDimension,
     details,

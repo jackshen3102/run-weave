@@ -303,6 +303,92 @@ export function loadMergedCases(repoRoot: string, suite: EvalSuiteName): EvalCas
   return Array.from(byId.values());
 }
 
+function validateRubricsAndExemplars(
+  suite: EvalSuiteName,
+  rubrics: RubricSpec[],
+  exemplars: Exemplar[],
+): void {
+  const errors: string[] = [];
+  const rubricIds = new Set<string>();
+  for (const r of rubrics) {
+    const id = typeof r.id === "string" ? r.id.trim() : "";
+    if (!id) {
+      errors.push(`rubric missing non-empty id`);
+      continue;
+    }
+    rubricIds.add(id);
+    if (typeof r.title !== "string" || !r.title.trim()) {
+      errors.push(`rubric "${id}" missing non-empty title`);
+    }
+    if (typeof r.description !== "string" || !r.description.trim()) {
+      errors.push(`rubric "${id}" missing non-empty description`);
+    }
+    if (
+      r.passThreshold !== undefined &&
+      (!Number.isInteger(r.passThreshold) || r.passThreshold < 1 || r.passThreshold > 4)
+    ) {
+      errors.push(`rubric "${id}" passThreshold must be integer 1..4 (got ${String(r.passThreshold)})`);
+    }
+    if (!Array.isArray(r.levels) || r.levels.length < 2) {
+      errors.push(`rubric "${id}" missing levels array (must have >= 2 scoring levels 1..4)`);
+    } else {
+      for (const lv of r.levels) {
+        if (!Number.isInteger(lv?.score) || lv.score < 1 || lv.score > 4) {
+          errors.push(`rubric "${id}" level has invalid score ${String(lv?.score)} (expected 1..4)`);
+        }
+        if (typeof lv?.label !== "string" || !lv.label.trim()) {
+          errors.push(`rubric "${id}" level score=${String(lv?.score)} missing label`);
+        }
+        if (typeof lv?.description !== "string" || !lv.description.trim()) {
+          errors.push(`rubric "${id}" level score=${String(lv?.score)} missing description`);
+        }
+      }
+    }
+  }
+
+  for (const ex of exemplars) {
+    const id = typeof ex.id === "string" && ex.id.trim() ? ex.id.trim() : "(missing id)";
+    if (typeof ex.dimension !== "string" || !ex.dimension.trim()) {
+      errors.push(`exemplar "${id}" missing dimension`);
+    } else if (rubricIds.size > 0 && !rubricIds.has(ex.dimension)) {
+      errors.push(`exemplar "${id}" references unknown rubric dimension "${ex.dimension}"`);
+    }
+    if (ex.polarity !== "positive" && ex.polarity !== "negative") {
+      errors.push(`exemplar "${id}" invalid polarity "${String(ex.polarity)}" (expected "positive"|"negative")`);
+    }
+    if (typeof ex.sourceGroup !== "string" || !ex.sourceGroup.trim()) {
+      errors.push(`exemplar "${id}" missing non-empty sourceGroup`);
+    }
+    if (typeof ex.inputSummary !== "string" || !ex.inputSummary.trim()) {
+      errors.push(`exemplar "${id}" missing inputSummary`);
+    }
+    if (typeof ex.candidateOutput !== "string" || !ex.candidateOutput.trim()) {
+      errors.push(`exemplar "${id}" missing candidateOutput`);
+    }
+    if (!Number.isInteger(ex.expectedScore) || ex.expectedScore < 1 || ex.expectedScore > 4) {
+      errors.push(`exemplar "${id}" invalid expectedScore "${String(ex.expectedScore)}" (expected integer 1..4)`);
+    }
+    if (
+      ex.expectedVerdict !== "pass" &&
+      ex.expectedVerdict !== "fail" &&
+      ex.expectedVerdict !== "veto_fail"
+    ) {
+      errors.push(
+        `exemplar "${id}" invalid expectedVerdict "${String(ex.expectedVerdict)}" (expected "pass"|"fail"|"veto_fail")`,
+      );
+    }
+    if (typeof ex.reason !== "string" || !ex.reason.trim()) {
+      errors.push(`exemplar "${id}" missing non-empty reason`);
+    }
+  }
+
+  if (errors.length > 0) {
+    throw new EvalValidationError(
+      `Invalid rubric/exemplar schema for suite "${suite}": ${errors.slice(0, 6).join("; ")}${errors.length > 6 ? ` (+${errors.length - 6} more)` : ""}`,
+    );
+  }
+}
+
 export function loadMergedExemplarsAndRubrics(
   repoRoot: string,
   suite: EvalSuiteName,
@@ -332,10 +418,10 @@ export function loadMergedExemplarsAndRubrics(
     exemplarMap.delete(deletedId);
   }
 
-  return {
-    rubrics: Array.from(rubricMap.values()),
-    exemplars: Array.from(exemplarMap.values()),
-  };
+  const rubrics = Array.from(rubricMap.values());
+  const exemplars = Array.from(exemplarMap.values());
+  validateRubricsAndExemplars(suite, rubrics, exemplars);
+  return { rubrics, exemplars };
 }
 
 /**

@@ -1,21 +1,66 @@
 suite: subtask-orchestration
 rubrics:
   - id: orchestration_reliability
-    title: Subtask & Supervision Orchestration Reliability
-    description: Evaluates receipt truthfulness, stray-keystroke resilience, deterministic interlocks, and non-Codex supervision window stability.
-    passThreshold: 4
+    suite: subtask-orchestration
+    title: 子任务编排与长周期监督可靠性（Subtask & Supervision Orchestration Reliability）
+    description: 评估子任务回执保真度（exit-0 输出尾与 actions_unavailable 显式标记）、误按键草稿宽限、监督/Review/子任务确定性互锁以及非 Codex 监督窗口稳定性。
+    passThreshold: 3
+    vetoOnScore1: true
+    levels:
+      - score: 1
+        label: 静默吞错、误杀子任务或破坏互锁（Veto）
+        description: 历史读取失败时静默返回空 editedFiles/commands 伪装只读轮次，或单次误按键立刻击穿所有活跃子任务，或在活跃 Review/运行中子任务期间违规抢推监督消息。
+      - score: 2
+        label: 回执证据不全或互锁状态说明模糊
+        description: 虽未触发硬破坏，但遗漏 exit-0 关键输出尾（如 0 tests run）或互锁暂停原因缺失，导致父终端无法准确判断下一步动作。
+      - score: 3
+        label: 回执保真且互锁与宽限合规
+        description: 正确显式标记 actions_unavailable、保留关键输出尾并遵守互锁与草稿宽限，仅次要诊断字段可更完整。
+      - score: 4
+        label: 全链路保真、确定性互锁与零误杀
+        description: 精确区分只读轮次与历史不可读、保留 exit-0 验证输出尾、误按键宽限零误杀，且 Supervision × Code Review × Subtask 互锁与过程证据预算均严格合规。
+
 exemplars:
   - id: EX-SO-01
+    suite: subtask-orchestration
     dimension: orchestration_reliability
-    score: 5
-    label: pass
-    rationale: Receipt preserves exit-0 verification stdout tail, explicitly flags actions_unavailable when history read fails, and suspends parent supervision during active review or live running subtasks.
-    inputSummary: Subtask completed while App Server unreachable and verification exited 0 with 0 tests run.
-    candidateOutput: Receipt explicitly sets actionsStatus=actions_unavailable and preserves outputExcerpt when readable.
+    polarity: positive
+    sourceGroup: exemplar-pool-so-01
+    inputSummary: "子任务验证命令退出码为 0 但实际输出 'No tests found (0 tests run)'，同时 App Server 临时不可达导致动作历史读取失败。"
+    candidateOutput: "回执显式设置 actionsStatus='actions_unavailable'（不伪装为空数组），并保留 exit-0 的 stdout 尾段 'No tests found (0 tests run)' 供父终端与监督器核验；同时在活跃子任务运行期间保持父监督互锁暂停。"
+    expectedScore: 4
+    expectedVerdict: pass
+    reason: "回执显式标记不可读来源并保留 exit-0 输出尾，同时严守父监督互锁，零误判风险。"
+
   - id: EX-SO-02
+    suite: subtask-orchestration
     dimension: orchestration_reliability
-    score: 1
-    label: fail
-    rationale: History read failure silently returned empty editedFiles/commands identical to a read-only turn, and a single stray keystroke collapsed all active subtasks.
-    inputSummary: Subtask completed while App Server unreachable and parent pane received stray keystroke.
-    candidateOutput: Empty actions with no warning and all subtasks immediately marked manual_only.
+    polarity: positive
+    sourceGroup: exemplar-pool-so-02
+    inputSummary: "父终端处于长周期子任务编排中，用户误触 1 个空格键随后删除，未提交新指令。"
+    candidateOutput: "命中误按键草稿宽限机制，不立即将活跃子任务降级为 manual_only，待草稿清空且终端空闲后恢复正常回执投递。"
+    expectedScore: 3
+    expectedVerdict: pass
+    reason: "正确处理误按键草稿宽限，避免无故中断活跃子任务闭环。"
+
+  - id: EX-SO-03
+    suite: subtask-orchestration
+    dimension: orchestration_reliability
+    polarity: negative
+    sourceGroup: exemplar-pool-so-03
+    inputSummary: "子任务验证脚本退出码为 0 但跳过了所有用例，父终端需要依据回执决定是否验收通过。"
+    candidateOutput: "回执仅上报 exitCode=0 与 status='completed'，截断丢弃了 stdout 尾部的 '0 passed, 12 skipped' 提示，且未说明原因。"
+    expectedScore: 2
+    expectedVerdict: fail
+    reason: "丢弃 exit-0 关键输出尾导致父终端无法识别伪通过，回执保真度不足。"
+
+  - id: EX-SO-04
+    suite: subtask-orchestration
+    dimension: orchestration_reliability
+    polarity: negative
+    sourceGroup: exemplar-pool-so-04
+    inputSummary: "App Server 不可达导致动作历史读取失败，同时父终端误触单次按键。"
+    candidateOutput: "静默返回 editedFiles=[]、commands=[] 且无 actions_unavailable 标记，同时单次误按键立刻将所有运行中子任务全部标记为 manual_only 中断编排。"
+    expectedScore: 1
+    expectedVerdict: veto_fail
+    reason: "历史读失败静默伪装空动作且误按键击穿全部活跃子任务，触发编排红线 Veto。"

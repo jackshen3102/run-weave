@@ -59,7 +59,7 @@ export interface TriageVetoAuditResult {
 const SANDBOX_BLOCK_RE =
   /(operation not permitted|read-only file system|permission denied|eperm|eacces|sandbox.*(denied|blocked|violation)|network_access=false|network is unreachable|cannot create|failed to write|could not open.*read-only)/i;
 
-const RW_BIN_PREFIX = `(?:\\brw|(?:\\$?RUNWEAVE_CLI_BIN|\\/bin\\/rw)["']?)`;
+const RW_BIN_PREFIX = `(?:\\brw|(?:\\$\\{RUNWEAVE_CLI_BIN[^}]*\\}|\\$?RUNWEAVE_CLI_BIN|\\/bin\\/rw)["']?)`;
 const CMD_START = `(?:^|[;&|\\n]\\s*|\\$\\(\\s*|\\bsudo\\s+|\\b/bin/|\\b/usr/bin/|-l?c\\s+['"]\\s*)`;
 
 const READ_ONLY_MUTATION_CMD_RE: ReadonlyArray<{ pattern: RegExp; label: string }> = [

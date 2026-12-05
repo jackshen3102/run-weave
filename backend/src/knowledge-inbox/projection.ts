@@ -9,8 +9,9 @@ export function publicText(value: string): string {
   return redactExcerpt(value)
     .replace(/file:\/\/[^\s<>"'`]+/giu, "[路径]")
     .replace(
-      /(?:[A-Za-z]:\\|~\/|(?<![\w:/])\/)[^\s<>"'`，。；）)]+/gu,
-      "[路径]",
+      // Match the whole Han list or schema diagnostic before looking for paths.
+      /((?<=\p{Script=Han})(?<!路径)(?:\/\p{Script=Han}+)+(?=$|[\s、，。；：！？（）()])|(?<![\w:/])\/[A-Za-z_]\w*:(?:maxItems|maxLength)(?=$|[\s、，。；！？（）()"'`]))|(?:[A-Za-z]:\\|~\/|(?<![\w:/])\/)[^\s<>"'`，。；）)]+/gu,
+      (_, readable: string | undefined) => readable ?? "[路径]",
     )
     .replace(/\b[A-Z][A-Z0-9_]*\s*=\s*[^\s,;]+/gu, "[环境变量]");
 }
