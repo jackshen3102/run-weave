@@ -413,13 +413,7 @@ export class ScheduledTaskDatabase {
   }
 
   setRunOwnerPid(runId: string, ownerId: string, ownerPid: number): boolean {
-    const result = this.database
-      .prepare(
-        "UPDATE scheduled_runs SET owner_pid = ? WHERE id = ? AND owner_id = ? AND status IN ('running', 'stopping')",
-      )
-      .run(ownerPid, runId, ownerId);
-    if (result.changes !== 1) throw new Error("scheduled_run_not_owned");
-    return true;
+    return this.executions.setOwnerPid(runId, ownerId, ownerPid);
   }
 
   recoverInterruptedRuns(
