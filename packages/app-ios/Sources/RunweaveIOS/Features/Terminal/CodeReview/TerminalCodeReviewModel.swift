@@ -48,6 +48,7 @@ final class TerminalCodeReviewModel: ObservableObject {
   var latestCode: TerminalCodeReviewRun? { page?.runs.first(where: { !$0.isPlan }) }
   var latestPlan: TerminalCodeReviewRun? { page?.runs.first(where: { $0.isPlan }) }
   var activeReportReviewID: String? { selectedReportReviewID ?? latest?.reviewId }
+  var isPresentingSheet: Bool { showingReport || showingPlanLaunch }
 
   var canStartCode: Bool { canRead && !writingCode && !closingCode && latestCode?.busy != true }
   var canStartPlan: Bool { canRead && !writingPlan && !closingPlan && latestPlan?.busy != true }

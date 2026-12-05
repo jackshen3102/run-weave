@@ -78,8 +78,7 @@ struct TerminalScreen: View {
   }
   private var presentationCovered: Bool {
     showingConversation || showingComposer || browser.state == .presented || fileTap != nil
-      || sideChat.visible || showingBranchUpdates || showingHistory
-      || codeReview.showingReport || codeReview.showingPlanLaunch
+      || sideChat.visible || showingBranchUpdates || showingHistory || codeReview.isPresentingSheet
       || showingInfo || showingSupervision || sessionMetrics.isPresentingSheet
       || showingDiagnostics || replyContext != nil || snapshotShare != nil
   }
@@ -94,7 +93,7 @@ struct TerminalScreen: View {
     session.foreground && session.canWrite && session.terminal?.id == details.id
       && controller.canSend && controller.scrollPositionKnown && !controller.scrolledBack && tab == "Chat"
       && !showingBranchUpdates && !sideChat.visible && browser.state != .presented && !showingHistory && !showingConversation
-      && !codeReview.showingReport && !codeReview.showingPlanLaunch && !showingInfo && !showingSupervision && !sessionMetrics.isPresentingSheet
+      && !codeReview.isPresentingSheet && !showingInfo && !showingSupervision && !sessionMetrics.isPresentingSheet
       && !showingDiagnostics && !showingComposer && fileTap == nil
       && replyContext == nil && snapshotShare == nil && !deleting
   }
