@@ -137,6 +137,7 @@ function execute(command: ScheduledTaskWorkerCommand) {
         command.now,
         command.currentOwnerId,
         command.preserveRestartable,
+        command.activeRunIds,
       );
     case "request-run-stop":
       return database.requestRunStop(command.runId, command.now);

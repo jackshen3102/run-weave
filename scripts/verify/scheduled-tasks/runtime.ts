@@ -28,6 +28,7 @@ import { verifyMigrations } from "./migrations";
 import { verifyArchive, verifyConcurrent } from "./concurrent";
 import { verifyQuickInputTerminal } from "./quick-input-terminal";
 import { verifyAgyProbe } from "./agy-probe";
+import { verifyRestart } from "./restart";
 
 const selected = readSelectedCase(process.argv.slice(2));
 const cases: Record<string, () => Promise<void>> = {
@@ -41,7 +42,7 @@ const cases: Record<string, () => Promise<void>> = {
   maintenance: () => withStore(store => verifyMaintenance(store, taskFixture, runFixture)),
   time: verifyTime,
   dedupe: verifyDedupe,
-  restart: verifyRestart,
+  restart: () => verifyRestart(taskFixture, runFixture),
   catchUp: verifyCatchUp,
   catchUpExecution: verifyCatchUpExecution,
   previousBlocker: () => withStore((store, directory) => verifyPreviousBlocker(store, directory, taskFixture, runFixture)),
@@ -275,62 +276,6 @@ async function verifyDedupe(): Promise<void> {
       /run_busy/u,
     );
   });
-}
-
-async function verifyRestart(): Promise<void> {
-  const directory = await mkdtemp(
-    path.join(os.tmpdir(), "runweave-scheduled-"),
-  );
-  const databasePath = path.join(directory, "scheduled-tasks.sqlite");
-  try {
-    let store = await ScheduledTaskStore.create({ databasePath });
-    const task = taskFixture();
-    await store.createTask(task, "create-key", "create-hash");
-    const run = await store.createManualRun(
-      runFixture(task, "manual"),
-      "run-key",
-      "run-hash",
-    );
-    await store.claimNextRun("fixture-owner", new Date().toISOString());
-    await store.setRunOwnerPid(run.id, "fixture-owner", 2_147_483_647);
-    await store.dispose();
-    store = await ScheduledTaskStore.create({ databasePath });
-    const recovered = await store.recoverInterruptedRuns(
-      new Date().toISOString(),
-      "new-owner",
-    );
-    assert.equal(recovered[0]?.id, run.id);
-    assert.equal(recovered[0]?.status, "failed");
-    assert.equal(recovered[0]?.error?.code, "interrupted");
-    const liveTask = { ...taskFixture(), id: crypto.randomUUID() };
-    await store.createTask(
-      liveTask,
-      "live-create",
-      "live-hash",
-    );
-    const liveRun = await store.createManualRun(
-      runFixture(liveTask, "manual"),
-      "live-run",
-      "live-run-hash",
-    );
-    await store.claimNextRun("live-owner", new Date().toISOString());
-    await store.setRunOwnerPid(liveRun.id, "live-owner", process.pid);
-    const unresolved = await store.recoverInterruptedRuns(
-      new Date().toISOString(),
-      "new-owner",
-    );
-    assert.equal(
-      unresolved.find((item) => item.id === liveRun.id)?.status,
-      "waiting",
-    );
-    assert.equal(
-      unresolved.find((item) => item.id === liveRun.id)?.error?.code,
-      "owner_unresolved",
-    );
-    await store.dispose();
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
 }
 
 async function verifyCatchUp(): Promise<void> {

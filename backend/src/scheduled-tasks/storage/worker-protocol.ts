@@ -162,6 +162,7 @@ export type ScheduledTaskWorkerCommand =
       now: string;
       currentOwnerId: string;
       preserveRestartable?: boolean;
+      activeRunIds?: string[];
     }
   | { id: number; op: "request-run-stop"; runId: string; now: string }
   | {

@@ -185,6 +185,7 @@ export class ScheduledTaskRuntime {
       new Date().toISOString(),
       this.ownerId,
       false,
+      [...this.executions.keys()],
     );
   }
 

@@ -131,6 +131,16 @@ export class ScheduledExecutions {
     })();
   }
 
+  setOwnerPid(runId: string, ownerId: string, ownerPid: number): boolean {
+    const result = this.db
+      .prepare(
+        "UPDATE scheduled_runs SET owner_pid = ? WHERE id = ? AND owner_id = ? AND status IN ('running', 'stopping')",
+      )
+      .run(ownerPid, runId, ownerId);
+    if (result.changes !== 1) throw new Error("scheduled_run_not_owned");
+    return true;
+  }
+
   adoptRestartable(currentOwnerId: string): ScheduledRun[] {
     return this.db.transaction(() => {
       const rows = this.db
@@ -381,6 +391,7 @@ export class ScheduledExecutions {
     now: string,
     currentOwnerId: string,
     preserveRestartable = false,
+    activeRunIds?: string[],
   ): ScheduledRun[] {
     return this.db.transaction(() => {
       const rows = this.db
@@ -394,9 +405,20 @@ export class ScheduledExecutions {
         }
       >;
       return rows.flatMap((row) => {
-        if (row.owner_id === currentOwnerId) return [];
+        const sameOwner = row.owner_id === currentOwnerId;
+        if (sameOwner && (!activeRunIds || activeRunIds.includes(row.id))) return [];
         const run = this.read(row);
         if (!run) return [];
+        if (sameOwner) {
+          // A failed terminal stop can outlive its executor within this Backend.
+          if (
+            run.status !== "stopping" ||
+            run.terminalBinding?.error !== "provider_stop_unconfirmed" ||
+            run.executionLease?.survivesRestart ||
+            row.owner_pid === null
+          )
+            return [];
+        }
         if (preserveRestartable && run.executionLease?.survivesRestart)
           return [];
         if (
@@ -405,7 +427,8 @@ export class ScheduledExecutions {
           !row.owner_id
         )
           return [];
-        if (row.owner_pid && processIsAlive(row.owner_pid)) {
+        if (row.owner_pid !== null && processIsAlive(row.owner_pid)) {
+          if (sameOwner) return [];
           const unresolved: ScheduledRun = {
             ...run,
             status: "waiting",
@@ -489,10 +512,11 @@ export class ScheduledExecutions {
 }
 
 function processIsAlive(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return true;
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
   }
 }

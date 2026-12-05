@@ -5,16 +5,20 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 export const BLOCKING_SCHEDULED_RUNS_SQL = `
-SELECT id || ':' || status FROM scheduled_runs
+SELECT id, status, owner_pid, CASE
+  WHEN status = 'stopping' AND json_valid(payload_json) THEN
+    json_extract(payload_json, '$.terminalBinding.error') = 'provider_stop_unconfirmed'
+    AND COALESCE(json_extract(payload_json, '$.executionLease.survivesRestart'), 0) = 0
+END AS recoverable_stop
+FROM scheduled_runs
 WHERE status IN ('queued', 'stopping', 'waiting')
    OR (
      status = 'running'
-     AND (
-       NOT json_valid(payload_json)
-       OR COALESCE(json_extract(payload_json, '$.executionLease.survivesRestart'), 0) != 1
-     )
-   )
-LIMIT 5;
+     AND CASE WHEN json_valid(payload_json)
+       THEN COALESCE(json_extract(payload_json, '$.executionLease.survivesRestart'), 0) != 1
+       ELSE 1
+     END
+   );
 `.trim();
 
 export function scheduledTaskDatabasePath() {
@@ -31,10 +35,15 @@ export async function assertNoActiveScheduledRuns(databasePath) {
   if (!existsSync(databasePath)) {
     return;
   }
-  const rows = await queryDatabase(databasePath, BLOCKING_SCHEDULED_RUNS_SQL);
-  if (rows) {
+  const rows = await queryDatabase(databasePath, BLOCKING_SCHEDULED_RUNS_SQL, ["-json"]);
+  // Backend startup finalizes abandoned runs whose recorded execution PID has exited.
+  const blockers = (rows ? JSON.parse(rows) : [])
+    .filter((row) => !row.recoverable_stop || !hasProcessExited(row.owner_pid))
+    .slice(0, 5)
+    .map((row) => `${row.id}:${row.status}`);
+  if (blockers.length) {
     throw new Error(
-      `Desktop update deferred because non-restartable scheduled runs are active (${rows.replaceAll("\n", ", ")}). Retry after they finish.`,
+      `Desktop update deferred because non-restartable scheduled runs are active (${blockers.join(", ")}). Retry after they finish.`,
     );
   }
   const commandTable = await queryDatabase(
@@ -51,6 +60,16 @@ export async function assertNoActiveScheduledRuns(databasePath) {
         `Desktop update deferred because background commands are active (${commands.replaceAll("\n", ", ")}). Retry after they finish.`,
       );
     }
+  }
+}
+
+function hasProcessExited(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return error.code === "ESRCH";
   }
 }
 
@@ -171,9 +190,9 @@ export async function readProcessStartedAt(pid) {
   });
 }
 
-async function queryDatabase(databasePath, sql) {
+async function queryDatabase(databasePath, sql, options = []) {
   const rows = await new Promise((resolve, reject) => {
-    const child = spawn("/usr/bin/sqlite3", ["-readonly", databasePath, sql], {
+    const child = spawn("/usr/bin/sqlite3", ["-readonly", ...options, databasePath, sql], {
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";
