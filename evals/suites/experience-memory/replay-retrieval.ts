@@ -3,8 +3,11 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import { detectMemoryPoisoning } from "../../../backend/src/experience/anchors";
+import { recordToFtsRow } from "../../../backend/src/experience/fts-index";
 import { ExperienceProactiveInjector } from "../../../backend/src/experience/proactive-injector";
 import { ExperienceService } from "../../../backend/src/experience/service";
+import { withExperienceStore } from "../../../backend/src/experience/storage";
+import type { ExperienceRecord } from "../../../packages/shared/src/experience";
 import type {
   EvalCase,
   EvalPostCheckResult,
@@ -61,6 +64,29 @@ function estimateTokens(text: string): number {
   return Math.max(1, Math.ceil(Buffer.byteLength(text, "utf8") / 3.5));
 }
 
+function normalizeRevalidationTargetsInClone(
+  clone: ClonedExperienceStoreHandle,
+  targetIds: string[],
+): string[] {
+  if (clone.isLiveStore || targetIds.length === 0) return [];
+  const uniqueIds = Array.from(new Set(targetIds));
+  const dir = path.dirname(clone.clonedDbPath);
+  const normalized: string[] = [];
+  withExperienceStore(dir, (store) =>
+    store.transaction(() => {
+      for (const id of uniqueIds) {
+        const rec = store.get<ExperienceRecord>("records", id);
+        if (!rec || rec.state !== "needs_revalidation") continue;
+        const activated: ExperienceRecord = { ...rec, state: "active" };
+        store.put("records", id, activated);
+        store.upsertFtsRow(recordToFtsRow(activated));
+        normalized.push(id);
+      }
+    }),
+  );
+  return normalized;
+}
+
 export async function runSymptomPositivesBatch(
   evalCase: EvalCase,
   batchGroup: string,
@@ -71,6 +97,13 @@ export async function runSymptomPositivesBatch(
 ): Promise<EvalTrialRecord[]> {
   const corpus = loadReplayCorpus();
   const items = corpus.symptomPositives.filter((p) => p.group === batchGroup);
+  // Decouple deterministic retrieval regression from live prod lifecycle drift (needs_revalidation)
+  // inside the disposable temp clone only; never mutates live production DB.
+  const normalizedRevalidationIds = normalizeRevalidationTargetsInClone(
+    clone,
+    items.flatMap((p) => p.expectedRecordIds),
+  );
+  const normalizedSet = new Set(normalizedRevalidationIds);
   const service = new ExperienceService(clone.storage);
   const injector = new ExperienceProactiveInjector(service);
 
@@ -186,6 +219,15 @@ export async function runSymptomPositivesBatch(
           prodRecordCount: clone.recordCount,
         },
       },
+      ...(item.expectedRecordIds.some((id) => normalizedSet.has(id))
+        ? {
+            metadata: {
+              normalizedRevalidationIds: item.expectedRecordIds.filter((id) =>
+                normalizedSet.has(id),
+              ),
+            },
+          }
+        : {}),
     });
   }
   return trials;

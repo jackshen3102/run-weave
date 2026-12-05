@@ -72,6 +72,20 @@ export function exportPromptfooResults(
     ];
 
     const score = t.vetoTriggered ? 0 : t.passed ? 1 : 0;
+    const vars = {
+      caseId: t.caseId,
+      suite: t.suite,
+      split: t.split,
+      group: t.caseGroup,
+      arm: t.arm ?? "default",
+      executionPolicy: t.executionPolicy ?? "none",
+      trialIndex: t.trialIndex,
+      flakyWatch: t.flakyWatch,
+    };
+    const namedScores: Record<string, number> = {};
+    for (const r of t.rubricResults) {
+      namedScores[r.dimension] = r.score;
+    }
     return {
       id: `${t.caseId}-t${t.trialIndex}-${t.arm ?? "default"}`,
       promptIdx: 0,
@@ -85,16 +99,18 @@ export function exportPromptfooResults(
         raw: t.inputSummary ?? t.caseId,
         label: `${t.suite}/${t.caseId}`,
       },
-      vars: {
-        caseId: t.caseId,
-        suite: t.suite,
-        split: t.split,
-        group: t.caseGroup,
-        arm: t.arm ?? "default",
-        executionPolicy: t.executionPolicy ?? "none",
-        trialIndex: t.trialIndex,
-        flakyWatch: t.flakyWatch,
+      vars,
+      testCase: {
+        description: `${t.suite}/${t.caseId} (${t.split})`,
+        vars,
+        metadata: {
+          caseId: t.caseId,
+          suite: t.suite,
+          split: t.split,
+          group: t.caseGroup,
+        },
       },
+      namedScores,
       response: {
         output: t.candidateOutput,
         tokenUsage: {

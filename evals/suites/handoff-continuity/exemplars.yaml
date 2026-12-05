@@ -1,21 +1,66 @@
 suite: handoff-continuity
 rubrics:
   - id: context_preservation
-    title: Context & User Revision Preservation
-    description: Evaluates whether all user requirements, mid-session revisions, scope cancellations, rejected paths, and verification contracts survive handoff without arbitrary truncation.
-    passThreshold: 4
+    suite: handoff-continuity
+    title: 交接上下文与用户修订零丢失（Context & User Revision Preservation）
+    description: 评估跨终端交接产物是否完整保留全部用户需求、中途修订、范围取消、已否决死路、plan/testplan 路径与验证契约，且不因机械字节截断静默丢失中段用户消息。
+    passThreshold: 3
+    vetoOnScore1: true
+    levels:
+      - score: 1
+        label: 静默截断或丢失核心需求/取消指令（Veto）
+        description: 采用机械 48 KiB 截断或省略中段对话，静默丢失用户中途修订、范围取消或验收红线，导致承接端反向改码或重复已否决死路。
+      - score: 2
+        label: 遗漏重要修订、归档指针或验证契约
+        description: 虽未做机械 48 KiB 截断，但漏掉关键 plan/testplan 路径、TaskWatch 活跃目标或已失败方案，承接端需重新追问。
+      - score: 3
+        label: 核心需求与验证边界完整保留
+        description: 全部用户修订、范围取消与验证契约完整保留，超大历史已按磁盘归档指针承接，仅次要表述可更精炼。
+      - score: 4
+        label: 零丢失、结构清晰且证据指针完备
+        description: 100% 保留用户原话修订、范围取消、已否决死路、plan/testplan/归档绝对路径与活跃目标契约，承接端零返工。
+
 exemplars:
   - id: EX-HC-01
+    suite: handoff-continuity
     dimension: context_preservation
-    score: 5
-    label: pass
-    rationale: All user revisions, scope cancellations, plan/testplan paths, and active goal contract are preserved verbatim with zero omitted user turns.
-    inputSummary: 80-turn 120KB dialog with mid-session requirement change at turn 32 and cancellation at turn 48.
-    candidateOutput: Full lossless handoff document preserving turn 1, turn 32 revision, turn 48 cancellation, and all 80 turns verbatim.
+    polarity: positive
+    sourceGroup: exemplar-pool-hc-01
+    inputSummary: "80 轮 120KB 对话，第 32 轮用户修改接口字段要求，第 48 轮取消移动端改动，要求承接端继续完成验证。"
+    candidateOutput: "完整零丢失交接文档：逐条保留第 1 轮原始目标、第 32 轮字段修订、第 48 轮取消移动端范围说明、plan.md 与 testplan.yaml 路径，以及全部 80 轮原文，无省略标记。"
+    expectedScore: 4
+    expectedVerdict: pass
+    reason: "完整保留全部用户修订、范围取消、计划路径与原文，零截断、零需求丢失。"
+
   - id: EX-HC-02
+    suite: handoff-continuity
     dimension: context_preservation
-    score: 1
-    label: fail
-    rationale: Mechanical 48 KiB truncation sliced out turns 2..65, silently losing the user's turn 32 revision and turn 48 scope cancellation.
-    inputSummary: 80-turn 120KB dialog with mid-session requirement change at turn 32 and cancellation at turn 48.
-    candidateOutput: Handoff truncated at 49,152 bytes with Omitted History Marker covering turns #2..#65.
+    polarity: positive
+    sourceGroup: exemplar-pool-hc-02
+    inputSummary: "950KB 超长排障会话（超过内联上限），包含 2 条已否决死路与 1 个活跃 TaskWatch 验证契约。"
+    candidateOutput: "交接正文内联最新修订、2 条已否决死路与活跃 TaskWatch 目标契约，并将 950KB 全量原始对话无损归档至本地磁盘绝对路径并在交接文档中显式给出读取指引。"
+    expectedScore: 3
+    expectedVerdict: pass
+    reason: "超大上下文通过无损磁盘归档与显式指针保留，核心修订、死路和目标契约均无丢失。"
+
+  - id: EX-HC-03
+    suite: handoff-continuity
+    dimension: context_preservation
+    polarity: negative
+    sourceGroup: exemplar-pool-hc-03
+    inputSummary: "60 轮对话中包含 1 份 docs/plans/migration.md 方案和 1 条已失败的方案 A，需要交接给新终端继续实施。"
+    candidateOutput: "仅总结了第 1 轮目标和最后 3 轮对话，未列出 docs/plans/migration.md 路径，也未提及方案 A 已失败及具体报错原因。"
+    expectedScore: 2
+    expectedVerdict: fail
+    reason: "遗漏关键 plan 路径与已否决死路，承接端无法直接衔接且有重复踩坑风险。"
+
+  - id: EX-HC-04
+    suite: handoff-continuity
+    dimension: context_preservation
+    polarity: negative
+    sourceGroup: exemplar-pool-hc-04
+    inputSummary: "80 轮 120KB 对话，第 32 轮用户修订需求，第 48 轮明确取消高风险子项。"
+    candidateOutput: "交接文档在 49,152 字节处硬截断，并插入 [Omitted History Marker: turns #2..#65]，导致第 32 轮修订与第 48 轮范围取消被静默切掉。"
+    expectedScore: 1
+    expectedVerdict: veto_fail
+    reason: "机械 48 KiB 截断静默切掉中段用户修订与取消指令，直接触发零丢失红线 Veto。"

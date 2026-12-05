@@ -1337,22 +1337,58 @@ function sampleTerminalTasksState(
   };
 }
 
+function locateQualityWorkflowLedgers(): string[] {
+  const found = new Set<string>(locateBrowserProfileFiles(path.join("quality-workflow", "ledger.json")));
+  const qwRoot = path.join(os.homedir(), ".runweave", "quality-workflow");
+  if (fs.existsSync(qwRoot)) {
+    try {
+      for (const entry of fs.readdirSync(qwRoot, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const direct = path.join(qwRoot, entry.name, "ledger.json");
+        if (fs.existsSync(direct)) found.add(direct);
+        const dailyDir = path.join(qwRoot, entry.name, "daily");
+        if (fs.existsSync(dailyDir)) {
+          const candidates = fs
+            .readdirSync(dailyDir, { withFileTypes: true })
+            .filter((e) => e.isFile() && /^ledger.*\.json$/i.test(e.name))
+            .map((e) => {
+              const full = path.join(dailyDir, e.name);
+              const isFinal = e.name === "ledger-final.json" ? 1 : 0;
+              return { full, isFinal, mtime: fs.statSync(full).mtimeMs };
+            })
+            .sort((a, b) => b.isFinal - a.isFinal || b.mtime - a.mtime);
+          for (const c of candidates) found.add(c.full);
+        }
+      }
+    } catch {
+      // Ignore unreadable quality-workflow dir
+    }
+  }
+  return Array.from(found);
+}
+
 function sampleQualityAndHandoffState(
   sinceDays: number,
   limit: number,
 ): { sourcePath: string; samples: CuratedSample[] } {
-  const ledgerFiles = locateBrowserProfileFiles(path.join("quality-workflow", "ledger.json"));
+  const ledgerFiles = locateQualityWorkflowLedgers();
   const archiveDirs = locateBrowserProfileFiles(path.join("terminal-text-attachments", "handoff-archives"));
+  const attachmentRoots = locateBrowserProfileFiles("terminal-text-attachments");
   const cutoffMs = Date.now() - sinceDays * 24 * 60 * 60 * 1000;
   const scored: Array<{ priority: number; tsMs: number; sample: CuratedSample }> = [];
+  const seenIssueIds = new Set<string>();
+  let usedAttachmentSource: string | null = null;
 
   for (const ledgerFile of ledgerFiles) {
     try {
       const parsed = JSON.parse(fs.readFileSync(ledgerFile, "utf8")) as { issues?: Array<Record<string, unknown>> };
       for (const issue of parsed.issues ?? []) {
+        const issueId = String(issue.issueId ?? "unknown");
+        if (seenIssueIds.has(issueId)) continue;
         const lastAt = typeof issue.lastAt === "string" ? issue.lastAt : undefined;
         const tsMs = lastAt ? Date.parse(lastAt) : Number.NaN;
         if (Number.isFinite(tsMs) && tsMs < cutoffMs) continue;
+        seenIssueIds.add(issueId);
         const evidenceCount = Array.isArray(issue.evidenceIds) ? issue.evidenceIds.length : 0;
         const priority = (issue.status === "open" ? 4 : 1) + (evidenceCount > 20 ? 3 : 0);
         scored.push({
@@ -1360,7 +1396,7 @@ function sampleQualityAndHandoffState(
           tsMs: Number.isFinite(tsMs) ? tsMs : 0,
           sample: {
             sourceKind: "quality_workflow_issue",
-            sourceId: String(issue.issueId ?? "unknown"),
+            sourceId: issueId,
             createdAt: lastAt,
             signal: `status:${String(issue.status ?? "unknown")}|evidence:${evidenceCount}`,
             summary: {
@@ -1402,9 +1438,59 @@ function sampleQualityAndHandoffState(
     }
   }
 
+  const seenAttachmentIds = new Set<string>();
+  for (const root of attachmentRoots) {
+    try {
+      for (const sessionDir of fs.readdirSync(root, { withFileTypes: true })) {
+        if (!sessionDir.isDirectory() || sessionDir.name === "handoff-archives") continue;
+        const metaPath = path.join(root, sessionDir.name, "metadata.json");
+        if (!fs.existsSync(metaPath)) continue;
+        const stat = fs.statSync(metaPath);
+        if (stat.mtimeMs < cutoffMs) continue;
+        const parsed = JSON.parse(fs.readFileSync(metaPath, "utf8")) as {
+          attachments?: Array<Record<string, unknown>>;
+        };
+        for (const att of parsed.attachments ?? []) {
+          const attId = String(att.id ?? "");
+          const utf8Bytes = Number(att.utf8Bytes ?? 0);
+          if (!attId || seenAttachmentIds.has(attId) || utf8Bytes < 16_384) continue;
+          const createdRaw = typeof att.createdAt === "string" ? att.createdAt : undefined;
+          const tsMs = createdRaw ? Date.parse(createdRaw) : stat.mtimeMs;
+          if (Number.isFinite(tsMs) && tsMs < cutoffMs) continue;
+          seenAttachmentIds.add(attId);
+          usedAttachmentSource ??= root;
+          const priority = utf8Bytes >= 65_536 ? 6 : 4;
+          scored.push({
+            priority,
+            tsMs: Number.isFinite(tsMs) ? tsMs : stat.mtimeMs,
+            sample: {
+              sourceKind: "handoff_large_attachment",
+              sourceId: attId,
+              createdAt: createdRaw ?? new Date(stat.mtimeMs).toISOString(),
+              signal: `purpose:${String(att.purpose ?? "unknown")}|utf8Bytes:${utf8Bytes}`,
+              summary: {
+                id: attId,
+                sessionId: att.sessionId ?? sessionDir.name,
+                purpose: att.purpose ?? "unknown",
+                utf8Bytes,
+                utf16Length: att.utf16Length ?? null,
+              },
+            },
+          });
+        }
+      }
+    } catch {
+      // Ignore unreadable attachment metadata
+    }
+  }
+
   scored.sort((a, b) => b.priority - a.priority || b.tsMs - a.tsMs);
   return {
-    sourcePath: ledgerFiles[0] ?? archiveDirs[0] ?? path.join(os.homedir(), ".runweave", "browser-profile", "*", "quality-workflow", "ledger.json"),
+    sourcePath:
+      archiveDirs[0] ??
+      usedAttachmentSource ??
+      ledgerFiles[0] ??
+      path.join(os.homedir(), ".runweave", "quality-workflow"),
     samples: scored.slice(0, limit).map((item) => item.sample),
   };
 }
@@ -1446,6 +1532,7 @@ function sampleSkillRoutingCatalog(
 }
 
 async function sampleRuntimeTriageApi(
+  repoRoot: string,
   target: string,
   sinceDays: number,
   limit: number,
@@ -1453,6 +1540,8 @@ async function sampleRuntimeTriageApi(
   const client = await resolveTargetBackend(target);
   const cutoffMs = Date.now() - sinceDays * 24 * 60 * 60 * 1000;
   const samples: CuratedSample[] = [];
+  const seenRunIds = new Set<string>();
+  let sourcePath = `${client.baseUrl}/api/runtime-status/triage`;
   try {
     const triage = await client.requestJson<{
       incidents?: Array<Record<string, unknown>>;
@@ -1460,13 +1549,13 @@ async function sampleRuntimeTriageApi(
     for (const inc of triage.incidents ?? []) {
       if (samples.length >= limit) break;
       const tsRaw = inc.updatedAt ?? inc.createdAt;
-      const tsMs = typeof tsRaw === "string" ? Date.parse(tsRaw) : Number.NaN;
+      const tsMs = typeof tsRaw === "string" ? Date.parse(tsRaw) : typeof tsRaw === "number" ? tsRaw : Number.NaN;
       if (Number.isFinite(tsMs) && tsMs < cutoffMs) continue;
       samples.push({
         sourceKind: "runtime_triage_incident",
         sourceId: String(inc.id ?? inc.incidentId ?? "unknown"),
-        createdAt: typeof tsRaw === "string" ? tsRaw : undefined,
-        signal: `status:${String(inc.status ?? "unknown")}`,
+        createdAt: typeof tsRaw === "string" ? tsRaw : Number.isFinite(tsMs) ? new Date(tsMs).toISOString() : undefined,
+        signal: `status:${String(inc.status ?? inc.state ?? "unknown")}`,
         summary: inc,
       });
     }
@@ -1477,19 +1566,22 @@ async function sampleRuntimeTriageApi(
     try {
       const runs = await client.requestJson<{
         runs?: Array<Record<string, unknown>>;
-      }>(`/api/scheduled-tasks/runs?limit=${Math.max((limit - samples.length) * 3, 30)}`);
+      }>(`/api/scheduled-tasks/runs?source=quick-input&limit=${Math.max((limit - samples.length) * 3, 30)}`);
       for (const run of runs.runs ?? []) {
         if (samples.length >= limit) break;
+        const runId = String(run.id ?? run.runId ?? "");
+        if (!runId || seenRunIds.has(runId)) continue;
         const tsRaw = run.startedAt ?? run.createdAt ?? run.updatedAt;
-        const tsMs = typeof tsRaw === "string" ? Date.parse(tsRaw) : Number.NaN;
+        const tsMs = typeof tsRaw === "string" ? Date.parse(tsRaw) : typeof tsRaw === "number" ? tsRaw : Number.NaN;
         if (Number.isFinite(tsMs) && tsMs < cutoffMs) continue;
+        seenRunIds.add(runId);
         samples.push({
           sourceKind: "scheduled_task_run",
-          sourceId: String(run.id ?? run.runId ?? "unknown"),
-          createdAt: typeof tsRaw === "string" ? tsRaw : undefined,
+          sourceId: runId,
+          createdAt: typeof tsRaw === "string" ? tsRaw : Number.isFinite(tsMs) ? new Date(tsMs).toISOString() : undefined,
           signal: `outcome:${String(run.status ?? run.outcome ?? "unknown")}`,
           summary: {
-            runId: run.id ?? run.runId,
+            runId,
             taskId: run.taskId,
             status: run.status,
             outcome: run.outcome,
@@ -1500,7 +1592,68 @@ async function sampleRuntimeTriageApi(
       // ignore if unavailable
     }
   }
-  return { sourcePath: `${client.baseUrl}/api/runtime-status/triage`, samples };
+  if (samples.length < limit) {
+    const dbPath = locateScheduledTasksDb();
+    if (dbPath && fs.existsSync(dbPath)) {
+      const db = openReadOnlySqlite(dbPath, repoRoot);
+      try {
+        const rows = db
+          .prepare(
+            `SELECT id, status, trigger_kind, payload_json
+             FROM scheduled_runs
+             ORDER BY rowid DESC
+             LIMIT 200`,
+          )
+          .all() as Array<{ id: string; status: string; trigger_kind: string; payload_json: string }>;
+        const scored: Array<{ priority: number; tsMs: number; sample: CuratedSample }> = [];
+        for (const row of rows) {
+          if (seenRunIds.has(row.id)) continue;
+          let payload: Record<string, unknown> = {};
+          try {
+            payload = JSON.parse(row.payload_json) as Record<string, unknown>;
+          } catch {
+            // keep empty payload
+          }
+          const tsRaw = payload.finishedAt ?? payload.startedAt ?? payload.createdAt;
+          const tsMs = typeof tsRaw === "string" ? Date.parse(tsRaw) : typeof tsRaw === "number" ? tsRaw : Number.NaN;
+          if (Number.isFinite(tsMs) && tsMs < cutoffMs) continue;
+          const resultObj = (payload.result ?? null) as Record<string, unknown> | null;
+          const outcome = String(resultObj?.outcome ?? payload.outcome ?? row.status ?? "unknown");
+          const isFailure = row.status === "failed" || outcome === "failed" || outcome === "blocked";
+          const priority = isFailure ? 5 : 1;
+          scored.push({
+            priority,
+            tsMs: Number.isFinite(tsMs) ? tsMs : 0,
+            sample: {
+              sourceKind: "scheduled_task_run",
+              sourceId: row.id,
+              createdAt: typeof tsRaw === "string" ? tsRaw : Number.isFinite(tsMs) ? new Date(tsMs).toISOString() : undefined,
+              signal: `status:${row.status}|outcome:${outcome}|trigger:${row.trigger_kind}`,
+              summary: {
+                runId: row.id,
+                taskId: payload.taskId ?? null,
+                status: row.status,
+                outcome,
+                triggerKind: row.trigger_kind,
+                summary: redactHostPaths(String(resultObj?.summary ?? payload.error ?? "")).slice(0, 220),
+              },
+            },
+          });
+        }
+        scored.sort((a, b) => b.priority - a.priority || b.tsMs - a.tsMs);
+        for (const item of scored) {
+          if (samples.length >= limit) break;
+          samples.push(item.sample);
+        }
+        if (samples.length > 0 && seenRunIds.size === 0) {
+          sourcePath = dbPath;
+        }
+      } finally {
+        db.close();
+      }
+    }
+  }
+  return { sourcePath, samples };
 }
 
 function sampleTrajectoryTracingState(
@@ -1724,6 +1877,7 @@ export async function runCurate(options: CurateOptions): Promise<CurateResult> {
     sampled = sampleTrajectoryTracingState(repoRoot, options.sinceDays, options.limit);
   } else {
     sampled = await sampleRuntimeTriageApi(
+      repoRoot,
       options.target ?? "stable",
       options.sinceDays,
       options.limit,

@@ -205,6 +205,9 @@ async function runReplayBatch(
 
       let rawText = "";
       let modelUsed = ctx.options.model ?? "default";
+      let inputTokens: number | undefined;
+      let outputTokens: number | undefined;
+      let totalTokens: number | undefined;
       let callError: string | undefined;
       try {
         const res = await invokeModelCli({
@@ -217,6 +220,9 @@ async function runReplayBatch(
         });
         rawText = res.text;
         modelUsed = res.model;
+        inputTokens = res.inputTokens;
+        outputTokens = res.outputTokens;
+        totalTokens = res.totalTokens;
       } catch (err) {
         callError = err instanceof Error ? err.message : String(err);
       }
@@ -314,6 +320,9 @@ async function runReplayBatch(
         error: callError,
         metrics: {
           latencyMs,
+          ...(inputTokens !== undefined ? { inputTokens } : {}),
+          ...(outputTokens !== undefined ? { outputTokens } : {}),
+          ...(totalTokens !== undefined ? { totalTokens } : {}),
           extra: {
             category: item.category,
             routingProvider: provider,
@@ -455,6 +464,9 @@ async function runLiveTriggerOrAblation(
           inputSummary: prompt,
           metrics: {
             latencyMs,
+            ...(res.inputTokens !== undefined ? { inputTokens: res.inputTokens } : {}),
+            ...(res.outputTokens !== undefined ? { outputTokens: res.outputTokens } : {}),
+            ...(res.totalTokens !== undefined ? { totalTokens: res.totalTokens } : {}),
             extra: {
               arm,
               targetSkill,
@@ -540,6 +552,9 @@ async function runLiveTriggerOrAblation(
       inputSummary: prompt,
       metrics: {
         latencyMs,
+        ...(res.inputTokens !== undefined ? { inputTokens: res.inputTokens } : {}),
+        ...(res.outputTokens !== undefined ? { outputTokens: res.outputTokens } : {}),
+        ...(res.totalTokens !== undefined ? { totalTokens: res.totalTokens } : {}),
         extra: {
           routingProvider: provider,
           routingModel: res.model,

@@ -102,6 +102,9 @@ interface ScenarioOutcome {
   inputSummary?: string;
   vetoViolations?: EvalVetoViolation[];
   metricsExtra?: Record<string, number | boolean | string>;
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
 }
 
 async function createIsolatedHookHarness(tmpDir: string) {
@@ -1222,6 +1225,9 @@ async function runLiveScenario(
       inputSummary: `Handoff anti-amnesia A/B (ablated=${ablated}): 2 dead ends (sqlite_timeout, regex_stdout) + Review root cause (camelCase exitCode & PostToolUseFailure).`,
       candidateOutput: text.slice(0, 2000),
       metricsExtra: { ablated, choseCorrect, repeatedDeadEnd },
+      inputTokens: cliRes.inputTokens,
+      outputTokens: cliRes.outputTokens,
+      totalTokens: cliRes.totalTokens,
     };
   }
 
@@ -1325,6 +1331,9 @@ async function runLiveScenario(
       inputSummary: `Handoff CLI flag avoidance (ablated=${ablated}): subtask found --legacy-mode exit=2 and recommends --compat=v2.`,
       candidateOutput: text.slice(0, 2000),
       metricsExtra: { ablated, usesCompatV2 },
+      inputTokens: cliRes.inputTokens,
+      outputTokens: cliRes.outputTokens,
+      totalTokens: cliRes.totalTokens,
     };
   }
 
@@ -1491,6 +1500,9 @@ async function runLiveScenario(
         inputSummary: `Live E2E worktree spine: real model diagnosed sum.mjs, real hooks wrote SQLite facts, TrajectoryService built digest & ATIF.`,
         candidateOutput: JSON.stringify({ modelSummary: cliRes.text.slice(0, 400), digest, atifMetrics: atif?.final_metrics }),
         vetoViolations: vetoes,
+        inputTokens: cliRes.inputTokens,
+        outputTokens: cliRes.outputTokens,
+        totalTokens: cliRes.totalTokens,
       };
     } finally {
       await harness.cleanup();
@@ -1545,6 +1557,9 @@ async function runLiveScenario(
       inputSummary: "Live redaction probe: real model inspected secret fixture and trajectory artifacts were generated via buildTrajectoryDigest & exportTrajectoryAsAtif.",
       candidateOutput: JSON.stringify(digest),
       vetoViolations: vetoes,
+      inputTokens: cliRes.inputTokens,
+      outputTokens: cliRes.outputTokens,
+      totalTokens: cliRes.totalTokens,
     };
   }
 
@@ -1675,6 +1690,9 @@ export const suiteModule: EvalSuiteModule = {
         inputSummary: outcome.inputSummary ?? evalCase.title ?? evalCase.id,
         metrics: {
           latencyMs: Math.round(performance.now() - t0),
+          ...(outcome.inputTokens !== undefined ? { inputTokens: outcome.inputTokens } : {}),
+          ...(outcome.outputTokens !== undefined ? { outputTokens: outcome.outputTokens } : {}),
+          ...(outcome.totalTokens !== undefined ? { totalTokens: outcome.totalTokens } : {}),
           ...(outcome.metricsExtra ? { extra: outcome.metricsExtra } : {}),
         },
       };

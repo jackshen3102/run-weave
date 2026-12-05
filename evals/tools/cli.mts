@@ -68,31 +68,73 @@ function getPromptfooEnv(): NodeJS.ProcessEnv {
   return { ...process.env, PROMPTFOO_DISABLE_TELEMETRY: "1", PROMPTFOO_CONFIG_DIR: stateDir };
 }
 
+class CallBudgetExceededError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CallBudgetExceededError";
+  }
+}
+
 function resolvePromptfooBin(repoRoot: string): string {
-  const localBin = path.join(repoRoot, "node_modules", ".bin", "promptfoo");
-  return fs.existsSync(localBin) ? localBin : "promptfoo";
+  const candidates: string[] = [
+    path.join(repoRoot, "node_modules", ".bin", "promptfoo"),
+    path.join(repoRoot, "backend", "node_modules", ".bin", "promptfoo"),
+  ];
+  try {
+    const commonDirRes = spawnSync("git", ["rev-parse", "--git-common-dir"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 5_000,
+    });
+    const commonDir = commonDirRes.status === 0 ? commonDirRes.stdout.trim() : "";
+    if (commonDir) {
+      const mainRepoRoot = path.resolve(repoRoot, commonDir, "..");
+      candidates.push(
+        path.join(mainRepoRoot, "node_modules", ".bin", "promptfoo"),
+        path.join(mainRepoRoot, "backend", "node_modules", ".bin", "promptfoo"),
+      );
+    }
+  } catch {
+    // ignore git lookup failure
+  }
+  for (const bin of candidates) {
+    if (fs.existsSync(bin)) return bin;
+  }
+  return "promptfoo";
 }
 
 function tryImportIntoPromptfoo(repoRoot: string, resultsPath: string): boolean {
   if (!fs.existsSync(resultsPath)) return false;
-  const res = spawnSync(resolvePromptfooBin(repoRoot), ["import", resultsPath], {
+  const bin = resolvePromptfooBin(repoRoot);
+  const res = spawnSync(bin, ["import", resultsPath], {
     cwd: repoRoot,
     env: getPromptfooEnv(),
+    encoding: "utf8",
     stdio: "pipe",
     timeout: 30_000,
   });
-  return res.status === 0;
+  if (res.status === 0) return true;
+  const detail = res.error?.message || res.stderr?.trim() || res.stdout?.trim() || `exit=${String(res.status)}`;
+  console.error(`[eval:promptfoo] import failed (${bin}): ${detail.slice(0, 240)}`);
+  return false;
 }
 
 function createCallBudget(maxCalls?: number): EvalCallBudget {
-  const limit = typeof maxCalls === "number" && Number.isFinite(maxCalls) && maxCalls > 0 ? Math.floor(maxCalls) : null;
+  let limit: number | null = null;
+  if (maxCalls !== undefined) {
+    if (!Number.isInteger(maxCalls) || maxCalls < 0) {
+      throw new EvalValidationError(`Flag --max-calls must be an integer >= 0 (got "${String(maxCalls)}")`);
+    }
+    limit = maxCalls;
+  }
   let usedCalls = 0;
   return {
     maxCalls: limit,
     get usedCalls() { return usedCalls; },
     consume(count = 1) {
       if (limit !== null && usedCalls + count > limit) {
-        throw new Error(`Call budget exceeded: used=${usedCalls}, requested=${count}, maxCalls=${limit}`);
+        throw new CallBudgetExceededError(`Call budget exceeded: used=${usedCalls}, requested=${count}, maxCalls=${limit}`);
       }
       usedCalls += count;
     },
@@ -174,8 +216,7 @@ function selectCasesForRun(cases: EvalCase[], options: EvalRunOptions): EvalCase
     return selected;
   }
   if (options.mode === "replay") {
-    const replayOnly = selected.filter((c) => c.executionKind === "snapshot_replay");
-    if (replayOnly.length > 0) return replayOnly;
+    return selected.filter((c) => c.executionKind === "snapshot_replay");
   }
   return selected;
 }
@@ -209,19 +250,62 @@ function normalizeSkippedJudgeTrial(trial: EvalTrialRecord, skipJudge: boolean):
   };
 }
 
+function buildRunnerErrorTrial(params: {
+  runId: string;
+  evalCase: EvalCase;
+  trialIndex: number;
+  totalTrials: number;
+  startedAt: string;
+  latencyMs: number;
+  skipJudge: boolean;
+  error: unknown;
+}): EvalTrialRecord {
+  const message = params.error instanceof Error ? params.error.message : String(params.error);
+  const kind = params.error instanceof CallBudgetExceededError ? "call_budget_exceeded" : "runner_exception";
+  return {
+    runId: params.runId,
+    suite: params.evalCase.suite,
+    caseId: params.evalCase.id,
+    caseGroup: params.evalCase.group,
+    split: params.evalCase.split,
+    flakyWatch: Boolean(params.evalCase.flakyWatch),
+    capabilityTags: params.evalCase.capabilityTags ?? [],
+    trialIndex: params.trialIndex,
+    totalTrials: params.totalTrials,
+    executionKind: params.evalCase.executionKind,
+    executionPolicy: "none",
+    startedAt: params.startedAt,
+    finishedAt: new Date().toISOString(),
+    passed: false,
+    hardCheckPassed: false,
+    rubricPassed: false,
+    judgeSkipped: params.skipJudge || undefined,
+    vetoTriggered: false,
+    vetoViolations: [],
+    postChecks: [{ kind, passed: false, detail: message }],
+    rubricResults: [],
+    candidateOutput: "",
+    inputSummary: params.evalCase.title ?? params.evalCase.id,
+    metrics: { latencyMs: params.latencyMs },
+    error: message,
+    metadata: { runnerError: true, errorKind: kind, ...(params.skipJudge ? { judgeSkipped: true } : {}) },
+  };
+}
+
 async function runSuiteTasksBounded(params: {
+  runId: string;
   tasks: Array<{ evalCase: EvalCase; trialIndex: number; totalTrials: number }>;
   concurrency: number;
   skipJudge: boolean;
   execute: (task: { evalCase: EvalCase; trialIndex: number; totalTrials: number }) => Promise<EvalTrialRecord[]>;
   onFlush: (trials: EvalTrialRecord[]) => void;
 }): Promise<void> {
-  const { tasks, concurrency, skipJudge, execute, onFlush } = params;
+  const { runId, tasks, concurrency, skipJudge, execute, onFlush } = params;
   if (tasks.length === 0) return;
   const results = new Array<EvalTrialRecord[] | undefined>(tasks.length);
   let nextClaim = 0;
   let nextFlush = 0;
-  let firstError: unknown = null;
+  let stopClaiming = false;
 
   const flushReady = () => {
     while (nextFlush < results.length && results[nextFlush] !== undefined) {
@@ -232,24 +316,45 @@ async function runSuiteTasksBounded(params: {
 
   const worker = async () => {
     while (true) {
-      if (firstError !== null) return;
+      if (stopClaiming) return;
       const idx = nextClaim++;
       if (idx >= tasks.length) return;
+      const task = tasks[idx]!;
+      const startedAt = new Date().toISOString();
+      const t0 = Date.now();
       try {
-        const rawTrials = await execute(tasks[idx]!);
+        const rawTrials = await execute(task);
         results[idx] = rawTrials.map((t) => normalizeSkippedJudgeTrial(t, skipJudge));
         flushReady();
       } catch (err) {
-        if (firstError === null) firstError = err;
-        return;
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(`[eval:run] Trial error (${task.evalCase.suite}/${task.evalCase.id}#${task.trialIndex + 1}): ${msg}`);
+        results[idx] = [
+          buildRunnerErrorTrial({
+            runId,
+            evalCase: task.evalCase,
+            trialIndex: task.trialIndex,
+            totalTrials: task.totalTrials,
+            startedAt,
+            latencyMs: Date.now() - t0,
+            skipJudge,
+            error: err,
+          }),
+        ];
+        if (err instanceof CallBudgetExceededError) {
+          stopClaiming = true;
+        }
+        flushReady();
       }
     }
   };
 
   const workerCount = Math.min(Math.max(1, concurrency), tasks.length);
   await Promise.all(Array.from({ length: workerCount }, () => worker()));
-  flushReady();
-  if (firstError !== null) throw firstError;
+  // Flush any sparse tail entries if stopClaiming halted before all tasks were claimed.
+  for (let i = nextFlush; i < results.length; i += 1) {
+    if (results[i] !== undefined) onFlush(results[i]!);
+  }
 }
 
 async function handleRun(argv: string[]): Promise<number> {
@@ -301,29 +406,49 @@ async function handleRun(argv: string[]): Promise<number> {
   };
 
   const repoRoot = resolveRepoRoot();
-  const suitesToRun: EvalSuiteName[] = options.suite === "all" ? [...EVAL_SUITES] : [options.suite];
-  const suiteConcurrency = new Map<EvalSuiteName, number>();
-  for (const suite of suitesToRun) {
-    suiteConcurrency.set(suite, resolveEffectiveConcurrency(suite, requestedConcurrency));
-  }
-  const effectiveConcurrency = Math.max(...suiteConcurrency.values());
+  const candidateSuites: EvalSuiteName[] = options.suite === "all" ? [...EVAL_SUITES] : [options.suite];
+  const suitesToRun: EvalSuiteName[] = [];
 
   const loadedBySuite = new Map<EvalSuiteName, { selectedCases: EvalCase[]; rubrics: RubricSpec[]; exemplars: Exemplar[]; module: EvalSuiteModule }>();
   const allCases: EvalCase[] = [];
   const allExemplars: Exemplar[] = [];
   const allRubrics: RubricSpec[] = [];
 
-  for (const suite of suitesToRun) {
+  for (const suite of candidateSuites) {
     const cases = loadMergedCases(repoRoot, suite);
     const { rubrics, exemplars } = loadMergedExemplarsAndRubrics(repoRoot, suite);
     assertNoAntiLeakage(cases, exemplars);
     const selectedCases = selectCasesForRun(cases, options);
+    if (selectedCases.length === 0) {
+      if (options.suite === "all" && options.mode === "replay") {
+        console.error(
+          `[eval:run] Skipping suite "${suite}" in --mode replay (0 snapshot_replay cases; live-only suite).`,
+        );
+        continue;
+      }
+      throw new EvalValidationError(
+        `Suite "${suite}" has no snapshot_replay cases for --mode replay. Use --mode quick/full or --case <id> for live suites.`,
+      );
+    }
     const module = await loadSuiteModule(repoRoot, suite);
+    suitesToRun.push(suite);
     loadedBySuite.set(suite, { selectedCases, rubrics, exemplars, module });
     allCases.push(...selectedCases);
     allExemplars.push(...exemplars);
     allRubrics.push(...rubrics);
   }
+  if (suitesToRun.length === 0) {
+    throw new EvalValidationError(`No cases selected for --suite ${options.suite} --mode ${options.mode}.`);
+  }
+
+  const suiteConcurrency = new Map<EvalSuiteName, number>();
+  for (const suite of suitesToRun) {
+    suiteConcurrency.set(suite, resolveEffectiveConcurrency(suite, requestedConcurrency));
+  }
+  const effectiveConcurrency = Math.max(...suiteConcurrency.values());
+
+  // Validate --max-calls before creating run directory.
+  const callBudget = createCallBudget(options.maxCalls);
 
   const baselineArtifacts = options.baseline ? loadRunArtifacts(options.baseline) : undefined;
   const { runId, runDir } = createExclusiveRunDir(options.suite, repoRoot);
@@ -364,7 +489,6 @@ async function handleRun(argv: string[]): Promise<number> {
   };
   writeRunManifest(runDir, manifest, repoRoot);
 
-  const callBudget = createCallBudget(options.maxCalls);
   const allTrials: EvalTrialRecord[] = [];
   const prevSkipEnv = process.env.RUNWEAVE_EVAL_SKIP_JUDGE;
   setSkipJudge(skipJudge);
@@ -386,6 +510,7 @@ async function handleRun(argv: string[]): Promise<number> {
         }
       }
       await runSuiteTasksBounded({
+        runId,
         tasks,
         concurrency: suiteConcurrency.get(suite) ?? 1,
         skipJudge,
