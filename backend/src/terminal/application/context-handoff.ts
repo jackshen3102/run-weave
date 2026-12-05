@@ -1,6 +1,7 @@
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { TRAJECTORY_SPAN_ID_PREFIX } from "@runweave/shared/trajectory";
 import { settingText } from "@runweave/config-node";
 import { logger } from "../../logging/index";
 import {
@@ -100,6 +101,7 @@ export class TerminalContextHandoffService {
     private readonly options: TerminalSessionCreationOptions,
     private readonly attachments?: TerminalTextAttachmentDelivery,
     private readonly goalSummaryProvider?: (terminalSessionId: string) => string | null,
+    private readonly trajectoryDigestProvider?: (terminalSessionId: string) => Promise<string | null>,
   ) {
     this.nativeFork = new TerminalAgentForkService(manager, options, true);
   }
@@ -140,12 +142,19 @@ export class TerminalContextHandoffService {
     if (!target || conversation.availability !== "available")
       throw new TerminalPanelError(409, "当前面板没有可读取的来源会话");
     const goalDefinition = this.goalSummaryProvider?.(id) ?? null;
+    const trajectoryDigestMarkdown =
+      process.env.RUNWEAVE_EVAL_DISABLE_TRAJECTORY_DIGEST === "1"
+        ? null
+        : (await this.trajectoryDigestProvider?.(id).catch(() => null)) ?? null;
     const handoff = handoffSnapshot(
       conversation,
       target.provider,
       target.threadId,
       cwd,
-      { goalDefinition },
+      {
+        goalDefinition,
+        ...(trajectoryDigestMarkdown ? { trajectoryDigestMarkdown } : {}),
+      },
     );
     const { document, coverage, revision } = handoff;
     const native =
@@ -182,7 +191,7 @@ export class TerminalContextHandoffService {
       detectedPlanFiles,
       ...coverage,
     };
-    return { preview, document, handoff, conversation, goalDefinition, cwd, contexts, native, eligibility };
+    return { preview, document, handoff, conversation, goalDefinition, trajectoryDigestMarkdown, cwd, contexts, native, eligibility };
   }
 
   async preview(id: string) {
@@ -268,6 +277,7 @@ export class TerminalContextHandoffService {
         threadId: preview.sourceThreadId,
         cwd: source.cwd,
         goalDefinition: source.goalDefinition,
+        trajectoryDigestMarkdown: source.trajectoryDigestMarkdown,
         operationId: request.operationId,
         attachmentsRoot: this.attachments.files.root,
         assertManagedDirectory,
@@ -420,6 +430,10 @@ export class TerminalContextHandoffService {
 
     let createdId: string | undefined;
     try {
+      const inheritedTrajectoryId = await this.manager.ensureSessionTrajectoryId(id);
+      const handoffSpanId = inheritedTrajectoryId
+        ? `${TRAJECTORY_SPAN_ID_PREFIX}${randomUUID()}`
+        : undefined;
       let panelId: string;
       let generation: string | undefined;
       if (mode === "native_fork") {
@@ -443,6 +457,12 @@ export class TerminalContextHandoffService {
             terminalSessionId: id,
             relation: "context-handoff",
           },
+          inheritedTrajectoryId
+            ? {
+                trajectoryId: inheritedTrajectoryId,
+                parentTrajectorySpanId: handoffSpanId,
+              }
+            : undefined,
         );
         createdId = result.terminalSessionId;
         panelId = result.panelId;
@@ -474,7 +494,12 @@ export class TerminalContextHandoffService {
         const session = await createTerminalSession(
           this.manager,
           { projectId, cwd, runtimePreference: "tmux" },
-          { ...this.options, strictDefaultPanel: true },
+          {
+            ...this.options,
+            strictDefaultPanel: true,
+            ...(inheritedTrajectoryId ? { trajectoryId: inheritedTrajectoryId } : {}),
+            ...(handoffSpanId ? { parentTrajectorySpanId: handoffSpanId } : {}),
+          },
           {
             type: "terminal",
             terminalSessionId: id,

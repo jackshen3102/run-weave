@@ -52,7 +52,7 @@ type ParsedOptions = Record<string, string | boolean>;
 
 const EVAL_USAGE = [
   "Usage:",
-  "  rw eval case <list|show|add|update|delete> --suite <task-supervision|experience-memory|runtime-status-triage|skill-routing|code-review-loop|handoff-continuity|subtask-orchestration> [options]",
+  "  rw eval case <list|show|add|update|delete> --suite <task-supervision|experience-memory|runtime-status-triage|skill-routing|code-review-loop|handoff-continuity|subtask-orchestration|trajectory-tracing> [options]",
   "  rw eval exemplar <list|show|add|update|delete> --suite <suite> [options]",
   "  rw eval run --suite <suite|terminal-state|all> [--mode quick|full|replay|ablation] [--target stable|<url>] [--concurrency <N>] [--skip-judge] [options]",
   "  rw eval runs <list|show> [runId] [options]",

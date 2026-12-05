@@ -56,6 +56,8 @@ export interface TerminalSessionRecord {
   doneAt?: string | null;
   id: string;
   projectId: string;
+  trajectoryId?: string;
+  parentTrajectorySpanId?: string;
   alias: string | null;
   threadId?: string;
   threadProvider?: TerminalAgentKind;
@@ -90,6 +92,8 @@ export interface TerminalSessionRecord {
   completionRevision: number;
   acknowledgedCompletionRevision: number;
   panelSplitEnabled: boolean;
+  /** Ephemeral in-memory operationId from the most recent client terminal input (short TTL). */
+  lastInputOperation?: { operationId: string; recordedAt: number };
 }
 
 export interface TerminalPanelRecord {
@@ -156,6 +160,8 @@ export interface RuntimeTerminalSessionRecord extends Omit<
 export interface CreateTerminalSessionOptions {
   source?: TerminalSessionSource;
   projectId?: string;
+  trajectoryId?: string;
+  parentTrajectorySpanId?: string;
   command: string;
   args?: string[];
   cwd: string;
@@ -200,6 +206,10 @@ export function buildSessionRecord(
     source: persisted.source,
     id: persisted.id,
     projectId: persisted.projectId,
+    ...(persisted.trajectoryId ? { trajectoryId: persisted.trajectoryId } : {}),
+    ...(persisted.parentTrajectorySpanId
+      ? { parentTrajectorySpanId: persisted.parentTrajectorySpanId }
+      : {}),
     alias: persisted.alias ?? null,
     pinnedAt: persisted.pinnedAt ?? null,
     doneAt: persisted.doneAt ?? null,
@@ -289,6 +299,10 @@ export function toPersistedSession(
     source: session.source,
     id: session.id,
     projectId: session.projectId,
+    ...(session.trajectoryId ? { trajectoryId: session.trajectoryId } : {}),
+    ...(session.parentTrajectorySpanId
+      ? { parentTrajectorySpanId: session.parentTrajectorySpanId }
+      : {}),
     alias: session.alias,
     pinnedAt: session.pinnedAt ?? null,
     doneAt: session.doneAt ?? null,

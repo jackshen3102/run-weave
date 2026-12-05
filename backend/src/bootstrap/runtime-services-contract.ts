@@ -87,6 +87,7 @@ export interface RuntimeServices extends DeviceMonitoringRuntime {
   raceService: RaceService;
   appServerHistoryGateway: AppServerHistoryGateway;
   workHistoryService: WorkHistoryService;
+  trajectoryService: import("../trajectory").TrajectoryService;
   taskSupervisionService: TaskSupervisionService;
   textAttachmentDelivery: TerminalTextAttachmentDelivery;
   terminalQuestionsService: TerminalQuestionsService;

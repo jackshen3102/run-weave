@@ -122,7 +122,8 @@
     "./terminal/shell": "./src/terminal/shell.ts",
     "./terminal/pty-host": "./src/terminal/pty-host.ts",
     "./session-search": "./src/session-search.ts",
-    "./daily-overview": "./src/monitoring/daily-overview.ts"
+    "./daily-overview": "./src/monitoring/daily-overview.ts",
+    "./trajectory": "./src/trajectory/index.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

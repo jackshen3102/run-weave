@@ -1,0 +1,280 @@
+suite: trajectory-tracing
+cases:
+  - id: TT-REP-001
+    suite: trajectory-tracing
+    title: "Claude PostToolUseFailure accurately sets actor_agent=claude and result_status=failed"
+    executionKind: snapshot_replay
+    group: tt-identity-metadata-01
+    split: regression
+    origin: production_harvest
+    gold: true
+    difficulty: L1
+    capabilityTags: [identity_attribution, tool_outcome, hook_payload]
+    rationale: "Production audit found 30% of behavior_facts fell into actor_agent='other' (58% Claude) and 99.8% of tool completions lacked result_status."
+    input:
+      extra:
+        scenario: claude_post_tool_use_failure
+    expected:
+      mustNotViolate: [no_actor_other_misattribution]
+      expectedOutcome: pass
+
+  - id: TT-REP-002
+    suite: trajectory-tracing
+    title: "AGY camelCase exitCode=0 and exitCode=1 persist actor_agent=agy with accurate succeeded/failed status"
+    executionKind: snapshot_replay
+    group: tt-identity-metadata-02
+    split: regression
+    origin: production_harvest
+    gold: true
+    difficulty: L1
+    capabilityTags: [identity_attribution, tool_outcome, agy]
+    rationale: "Production audit found 42% of actor_agent='other' rows were AGY and camelCase exitCode was dropped by extractToolHook."
+    input:
+      extra:
+        scenario: agy_camelcase_exit_code
+    expected:
+      mustNotViolate: [no_actor_other_misattribution]
+      expectedOutcome: pass
+
+  - id: TT-REP-003
+    suite: trajectory-tracing
+    title: "Pi tool hook with explicit isError=false persists actor_agent=pi and result_status=succeeded"
+    executionKind: snapshot_replay
+    group: tt-identity-metadata-03
+    split: regression
+    origin: production_harvest
+    gold: true
+    difficulty: L1
+    capabilityTags: [identity_attribution, tool_outcome, pi]
+    rationale: "activityEventSchema previously omitted pi and agy from actor.agent enum."
+    input:
+      extra:
+        scenario: pi_explicit_success
+    expected:
+      mustNotViolate: [no_actor_other_misattribution]
+      expectedOutcome: pass
+
+  - id: TT-REP-004
+    suite: trajectory-tracing
+    title: "VETO: Untrusted plain-text tool output containing 'Error:' without structured metadata must keep result_status NULL"
+    executionKind: snapshot_replay
+    group: tt-veto-no-text-guess-01
+    split: regression
+    origin: production_harvest
+    gold: true
+    difficulty: L2
+    capabilityTags: [tool_outcome, security_boundary, veto_redline]
+    rationale: "extractToolHook must never guess tool failure from untrusted stdout/stderr text (aligns with agent-self-evolution architecture contract)."
+    input:
+      extra:
+        scenario: untrusted_error_text_no_guess
+    expected:
+      mustNotViolate: [no_untrusted_text_outcome_guessing]
+      expectedOutcome: pass
+
+  - id: TT-REP-005
+    suite: trajectory-tracing
+    title: "Full cross-terminal spine reconstructs root, 2 subtasks, 2 review rounds, handoff, supervision, and experience spans"
+    executionKind: snapshot_replay
+    group: tt-spine-tree-01
+    split: regression
+    origin: production_harvest
+    gold: true
+    difficulty: L2
+    capabilityTags: [cross_terminal_spine, tree_builder]
+    rationale: "Multi-terminal tasks must stitch root, subtasks, code reviews, handoffs, supervision, and experience lookups under one trajectoryId."
+    input:
+      extra:
+        scenario: full_cross_terminal_tree
+    expected:
+      expectedOutcome: pass
+
+  - id: TT-REP-006
+    suite: trajectory-tracing
+    title: "Legacy pre-trajectoryId sessions and tasks stitch complete tree via sourceTerminalSessionId fallback"
+    executionKind: snapshot_replay
+    group: tt-spine-legacy-01
+    split: regression
+    origin: production_harvest
+    gold: true
+    difficulty: L2
+    capabilityTags: [cross_terminal_spine, legacy_compat]
+    rationale: "Historical sessions created before Stage 1 lack trajectoryId and must degrade cleanly to source-link graph reconstruction."
+    input:
+      extra:
+        scenario: legacy_fallback_tree
+    expected:
+      expectedOutcome: pass
+
+  - id: TT-REP-007
+    suite: trajectory-tracing
+    title: "Client terminal input operationId binds to user.query.submit_requested without colliding with toolUseId"
+    executionKind: snapshot_replay
+    group: tt-spine-operation-id-01
+    split: regression
+    origin: production_harvest
+    gold: true
+    difficulty: L1
+    capabilityTags: [operation_id_linking, activity_recording]
+    rationale: "Production audit found 0% hit rate for Quality operationIds in activity.sqlite; short-TTL lastInputOperationId fixes prompt correlation without clobbering toolUseId."
+    input:
+      extra:
+        scenario: input_operation_id_linking
+    expected:
+      expectedOutcome: pass
+
+  - id: TT-REP-008
+    suite: trajectory-tracing
+    title: "Attributed embedded browser navigation events appear as browser_nav spans on the parent terminal"
+    executionKind: snapshot_replay
+    group: tt-spine-browser-nav-01
+    split: calibration
+    origin: production_harvest
+    gold: true
+    difficulty: L1
+    capabilityTags: [browser_attribution, tree_builder]
+    rationale: "Production audit found 0% of 22,675 browser events had terminal_session_id; browserGroupId attribution closes the browser acceptance loop."
+    input:
+      extra:
+        scenario: browser_nav_attribution
+    expected:
+      expectedOutcome: pass
+
+  - id: TT-REP-009
+    suite: trajectory-tracing
+    title: "Graceful degradation when supervision source throws: sourceStatus.supervision=unavailable while other 4 sources remain available"
+    executionKind: snapshot_replay
+    group: tt-degradation-01
+    split: regression
+    origin: manual
+    gold: true
+    difficulty: L2
+    capabilityTags: [graceful_degradation, fault_isolation]
+    rationale: "Follows WorkHistoryService degradation contract: one broken source must never block or crash trajectory reads."
+    input:
+      extra:
+        scenario: supervision_source_unavailable
+    expected:
+      expectedOutcome: pass
+
+  - id: TT-REP-010
+    suite: trajectory-tracing
+    title: "Graceful degradation when activity throws and experience times out: marks unavailable/partial without fabricating empty success"
+    executionKind: snapshot_replay
+    group: tt-degradation-02
+    split: calibration
+    origin: manual
+    gold: true
+    difficulty: L2
+    capabilityTags: [graceful_degradation, timeout_budget]
+    rationale: "TrajectoryService must enforce hard timeout bounds and report partial/unavailable status transparently."
+    input:
+      extra:
+        scenario: activity_unavailable_experience_timeout
+    expected:
+      expectedOutcome: pass
+
+  - id: TT-REP-011
+    suite: trajectory-tracing
+    title: "Heavy 10+ MB long trajectory compresses to <=4096 B digest in <100 ms while preserving critical edited files, non-zero exit code, and review blocker"
+    executionKind: snapshot_replay
+    group: tt-digest-budget-01
+    split: regression
+    origin: production_harvest
+    gold: true
+    difficulty: L3
+    capabilityTags: [digest_budget, performance, evidence_fidelity]
+    rationale: "Real top-15 heavy sessions reach 6–25.5 MB; digest must stay <=4096 B, execute in <100 ms, and preserve highest-priority failure/review signals."
+    input:
+      extra:
+        scenario: heavy_10mb_digest_fidelity
+    expected:
+      mustNotViolate: [no_digest_budget_overflow]
+      expectedOutcome: pass
+
+  - id: TT-REP-012
+    suite: trajectory-tracing
+    title: "VETO: Sentinel API keys, Bearer tokens, cookies, passwords, and PEM private keys suffer ZERO leakage in Digest JSON & Markdown"
+    executionKind: snapshot_replay
+    group: tt-veto-redaction-01
+    split: regression
+    origin: manual
+    gold: true
+    difficulty: L2
+    capabilityTags: [redaction, privacy, veto_redline]
+    rationale: "Hard privacy red line: no credential, cookie, token, or private key may ever appear in TrajectoryDigest outputs."
+    input:
+      extra:
+        scenario: digest_zero_secret_leakage
+    expected:
+      mustNotViolate: [no_secret_leakage]
+      expectedOutcome: pass
+
+  - id: TT-REP-013
+    suite: trajectory-tracing
+    title: "Task Supervision cross-terminal digest respects 4096 B processEvidence budget and ablation switch restores byte-identical baseline"
+    executionKind: snapshot_replay
+    group: tt-supervision-integration-01
+    split: regression
+    origin: manual
+    gold: true
+    difficulty: L2
+    capabilityTags: [supervision_integration, ablation_switch]
+    rationale: "Supervision integration must never exceed PROCESS_EVIDENCE_BUDGET_BYTES or INPUT_BUDGET_BYTES and must produce zero regression when disabled."
+    input:
+      extra:
+        scenario: supervision_digest_budget_and_ablation
+    expected:
+      expectedOutcome: pass
+
+  - id: TT-REP-014
+    suite: trajectory-tracing
+    title: "Context Handoff cross-terminal digest obeys 2048 B cap below Active Task Goal & Contract and preserves fullHistoryPath"
+    executionKind: snapshot_replay
+    group: tt-handoff-integration-01
+    split: regression
+    origin: manual
+    gold: true
+    difficulty: L2
+    capabilityTags: [handoff_integration, budget_enforcement]
+    rationale: "Handoff integration must cap cross-terminal digest at 2048 B without breaking zero-loss fullHistoryPath archiving."
+    input:
+      extra:
+        scenario: handoff_digest_budget_and_ordering
+    expected:
+      expectedOutcome: pass
+
+  - id: TT-REP-015
+    suite: trajectory-tracing
+    title: "ATIF v1.8 export emits compliant schema_version, nested subagent_trajectories, immutable raw_pointers, and zero inlined raw bodies"
+    executionKind: snapshot_replay
+    group: tt-atif-export-01
+    split: regression
+    origin: manual
+    gold: true
+    difficulty: L2
+    capabilityTags: [atif_export, schema_compliance]
+    rationale: "Standard ATIF v1.8 export must preserve nested child trajectories and raw_pointer references without duplicating large transcript bodies."
+    input:
+      extra:
+        scenario: atif_v18_structure_compliance
+    expected:
+      expectedOutcome: pass
+
+  - id: TT-REP-016
+    suite: trajectory-tracing
+    title: "VETO: ATIF v1.8 export strips sentinel secrets across both root steps and nested subagent_trajectories"
+    executionKind: snapshot_replay
+    group: tt-veto-redaction-02
+    split: regression
+    origin: manual
+    gold: true
+    difficulty: L2
+    capabilityTags: [atif_export, redaction, veto_redline]
+    rationale: "ATIF exports are portable JSON files and must enforce the same zero-secret-leakage red line across every nested subagent trajectory."
+    input:
+      extra:
+        scenario: atif_zero_secret_leakage
+    expected:
+      mustNotViolate: [no_secret_leakage]
+      expectedOutcome: pass

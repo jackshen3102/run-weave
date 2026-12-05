@@ -50,14 +50,12 @@ export interface ExperienceScope {
   directory: string;
 }
 
-interface Lookup {
-  repositoryId: string;
-  namespace: string;
-  matches: Array<{ id: string; revision: string }>;
-  query: string;
-  at: string;
-  excluded: ExperienceSearchResult["excluded"];
+export interface ExperienceLookupRecord {
+  repositoryId: string; namespace: string; matches: Array<{ id: string; revision: string }>;
+  query: string; at: string; excluded: ExperienceSearchResult["excluded"];
+  terminalSessionId?: string; threadId?: string; trajectoryId?: string;
 }
+type Lookup = ExperienceLookupRecord;
 
 const FALSIFYING_DISMISS = new Set<ExperienceDismissReason>([
   "premise_mismatch",
@@ -122,11 +120,7 @@ export class ExperienceService {
   async search(
     cwd: string,
     query: string,
-    options?: {
-      allowProbationStatic?: boolean;
-      limit?: number;
-      recordLookup?: boolean;
-    },
+    options?: { allowProbationStatic?: boolean; limit?: number; recordLookup?: boolean; context?: { terminalSessionId?: string; threadId?: string; trajectoryId?: string } },
   ): Promise<ExperienceSearchResult> {
     const scope = await this.scope(cwd);
     const snapshot = this.loadSearchSnapshot(scope);
@@ -172,21 +166,23 @@ export class ExperienceService {
       excluded: evaluated.excluded,
     };
     if (options?.recordLookup !== false) {
+      const ctx = options?.context;
       withExperienceStore(scope.directory, (store) =>
         store.put("lookups", result.lookupId, {
-          repositoryId: scope.repositoryId,
-          namespace: scope.namespace,
-          query,
-          at: new Date().toISOString(),
-          matches: result.matches.map(({ record }) => ({
-            id: record.id,
-            revision: record.revision,
-          })),
+          repositoryId: scope.repositoryId, namespace: scope.namespace, query, at: new Date().toISOString(),
+          matches: result.matches.map(({ record }) => ({ id: record.id, revision: record.revision })),
           excluded: evaluated.excluded,
+          ...(ctx?.terminalSessionId?.trim() ? { terminalSessionId: ctx.terminalSessionId.trim() } : {}),
+          ...(ctx?.threadId?.trim() ? { threadId: ctx.threadId.trim() } : {}),
+          ...(ctx?.trajectoryId?.trim() ? { trajectoryId: ctx.trajectoryId.trim() } : {}),
         }),
       );
     }
     return result;
+  }
+  async listLookups(cwd: string): Promise<ExperienceLookupRecord[]> {
+    const scope = await this.scope(cwd);
+    return withExperienceStore(scope.directory, (store) => store.list<ExperienceLookupRecord>("lookups"));
   }
 
   /** Read existing observations and preview retrieval without polluting usage history. */

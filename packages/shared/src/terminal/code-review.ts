@@ -143,6 +143,8 @@ export interface CodeReviewRun {
   scope?: CodeReviewScope;
   resultDelivery?: "source_conversation";
   reviewId: string;
+  trajectoryId?: string;
+  parentSpanId?: string;
   /** One case can contain multiple immutable snapshot/report rounds. */
   caseId: string;
   caseStatus: CodeReviewCaseStatus;

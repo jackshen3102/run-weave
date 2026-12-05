@@ -36,6 +36,8 @@ export interface TerminalSessionCreationOptions {
   strictDefaultPanel?: boolean;
   activate?: boolean;
   launchEnv?: Record<string, string | undefined>;
+  trajectoryId?: string;
+  parentTrajectorySpanId?: string;
   /** Persist an external task binding before launching the runtime. */
   onSessionCreated?: (sessionId: string) => Promise<void>;
 }
@@ -47,7 +49,14 @@ export async function createTerminalSession(
   source?: TerminalSessionSource,
 ) {
   const defaults = resolveTerminalCreateDefaults(request, manager);
-  const session = await manager.createSession({ ...defaults, source });
+  const session = await manager.createSession({
+    ...defaults,
+    source,
+    ...(options.trajectoryId ? { trajectoryId: options.trajectoryId } : {}),
+    ...(options.parentTrajectorySpanId
+      ? { parentTrajectorySpanId: options.parentTrajectorySpanId }
+      : {}),
+  });
   try {
     await options.onSessionCreated?.(session.id);
     if (options.ptyService && options.runtimeRegistry) {

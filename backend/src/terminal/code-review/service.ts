@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { TRAJECTORY_SPAN_ID_PREFIX } from "@runweave/shared/trajectory";
 import { chmod, realpath } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -78,6 +79,24 @@ export class CodeReviewService {
       if (active(record.run) || record.run.delivery === "pending" || record.run.delivery === "writing") return true;
     }
     return false;
+  }
+  /** Read-only snapshot of review runs for cross-terminal trajectory aggregation. */
+  listRunsSnapshot(): Array<{
+    sourceTerminalId: string;
+    trajectoryId?: string;
+    parentSpanId?: string;
+    run: CodeReviewRun;
+  }> {
+    return [...this.store.records.values()].map((record) => ({
+      sourceTerminalId: record.source.terminalId,
+      ...(record.trajectoryId ?? record.run.trajectoryId
+        ? { trajectoryId: record.trajectoryId ?? record.run.trajectoryId }
+        : {}),
+      ...(record.parentSpanId ?? record.run.parentSpanId
+        ? { parentSpanId: record.parentSpanId ?? record.run.parentSpanId }
+        : {}),
+      run: structuredClone(record.run),
+    }));
   }
   async initialize() {
     await this.store.initialize();
@@ -298,6 +317,10 @@ export class CodeReviewService {
         (previous.reviewerModel ?? null) === selection.model &&
         (previous.reviewerReasoningEffort ?? null) === selection.reasoningEffort;
       const id = randomUUID(); const now = new Date().toISOString();
+      const inheritedTrajectoryId = await this.manager.ensureSessionTrajectoryId(terminalId);
+      const reviewSpanId = inheritedTrajectoryId
+        ? `${TRAJECTORY_SPAN_ID_PREFIX}${randomUUID()}`
+        : undefined;
       let frozenPlanSnapshotId: string | null = null;
       let frozenPlanFingerprint: string | null = null;
       if (kind === "plan" && canonicalPlanPaths) {
@@ -311,6 +334,8 @@ export class CodeReviewService {
         frozenPlanFingerprint = planSnapshot.fingerprint;
       }
       const record: ReviewRecord = { source, requests: [{ terminalId, request }],
+        ...(inheritedTrajectoryId ? { trajectoryId: inheritedTrajectoryId } : {}),
+        ...(reviewSpanId ? { parentSpanId: reviewSpanId } : {}),
         snapshotId: frozenPlanSnapshotId,
         snapshotFingerprint: frozenPlanFingerprint,
         reviewerTaskId: `code-review:${id}`, reviewerThreadId: null,
@@ -322,7 +347,10 @@ export class CodeReviewService {
         run: {
           kind,
           ...(canonicalPlanPaths ? { planFilePaths: canonicalPlanPaths } : {}),
-          reviewId: id, caseId: continuing ? previous.run.caseId : id, caseStatus: "open", round: continuing ? previous.run.round + 1 : 1,
+          reviewId: id,
+          ...(inheritedTrajectoryId ? { trajectoryId: inheritedTrajectoryId } : {}),
+          ...(reviewSpanId ? { parentSpanId: reviewSpanId } : {}),
+          caseId: continuing ? previous.run.caseId : id, caseStatus: "open", round: continuing ? previous.run.round + 1 : 1,
           ...(reply ? { resultDelivery: "source_conversation" as const } : {}),
           requestId: request.requestId, projectId: source.projectId, phase: "preparing", createdAt: now, updatedAt: now,
           reviewerTerminalId: null, reviewerPanelId: null,

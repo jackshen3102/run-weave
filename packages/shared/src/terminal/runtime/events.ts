@@ -505,6 +505,8 @@ export interface AgentHookStateRequest {
   pi?: PiAgentContext;
   activityEventId?: string;
   operationId?: string;
+  trajectoryId?: string;
+  parentSpanId?: string;
   terminalSessionId: string;
   projectId?: string;
   threadId?: string;

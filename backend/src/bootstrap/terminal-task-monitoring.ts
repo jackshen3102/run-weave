@@ -15,9 +15,12 @@ import {
   terminalInputAdmission,
 } from "../terminal/runtime/input-admission";
 import path from "node:path";
+import type { ActivityQueryService } from "../activity/database/service";
 import type { ExperienceLearningRuntime } from "../experience/learning-runtime";
+import type { ExperienceService } from "../experience/service";
 import { TaskSupervisionService } from "../task-supervision/service";
 import { resolveSupervisionTarget } from "../task-supervision/target";
+import { TrajectoryService } from "../trajectory";
 import { TerminalCompletionEventService } from "../terminal/completion/event-service";
 import type { TerminalSessionManager } from "../terminal/manager/manager";
 import type { TerminalEventService } from "../terminal/state/terminal-event-service";
@@ -65,6 +68,10 @@ export async function createTerminalTaskServices(
   resources: ResourceScope,
   supervision: TaskSupervisionService,
   modelCatalog: AgentModelCatalogService,
+  trajectoryDeps?: {
+    activityQueryService?: ActivityQueryService;
+    experienceService?: ExperienceService;
+  },
 ) {
   const agentProfilesService = new AgentProfilesService(modelCatalog);
   resources.defer("agy-configuration", (await import("@runweave/config-node")).configuration().register("agents.agy", () => modelCatalog.invalidateProvider("agy")));
@@ -130,11 +137,26 @@ export async function createTerminalTaskServices(
       terminalTaskSourceDeliveryService.hasPendingAutoSubtask(target) ||
       codeReviews.hasActiveCodeReview(target.terminalSessionId),
   );
+  const trajectoryService = new TrajectoryService({
+    terminalSessionManager: manager,
+    activityQueryService: trajectoryDeps?.activityQueryService,
+    terminalTaskService: tasks,
+    codeReviewService: codeReviews,
+    taskSupervisionService: supervision,
+    experienceService: trajectoryDeps?.experienceService,
+  });
+  supervision.setTrajectoryDigestProvider((terminalSessionId) =>
+    trajectoryService.getDigestMarkdownByTerminal(terminalSessionId, {
+      maxBytes: 1_536,
+      onlyCrossTerminal: true,
+    }),
+  );
   return {
     agentProfilesService,
     prWatchService,
     terminalTaskService: tasks,
     terminalTaskSourceDeliveryService,
     codeReviewService: codeReviews,
+    trajectoryService,
   };
 }

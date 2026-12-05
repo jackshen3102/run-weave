@@ -20,8 +20,12 @@ import { resolveEffectiveTerminalState } from "../../terminal/application/termin
 import type { TmuxService } from "../../terminal/tmux/service";
 import type { TerminalActivityDependencies } from "../../terminal/runtime/activity-events";
 import type { ActivityEventInput } from "@runweave/shared/activity";
-import crypto from "node:crypto";
 import { existsSync, unlinkSync } from "node:fs";
+import {
+  recordAgentHookActivity,
+  resolveActivityActorAgent,
+} from "./state-activity";
+export { resolveActivityActorAgent };
 import { processTerminalAgentHook } from "../../terminal/application/agent-hook-processor";
 import type { TerminalQuestionNotifications } from "../../terminal/questions/notifications";
 import type { TerminalQuestionsService } from "../../terminal/questions/service";
@@ -53,6 +57,8 @@ const agentHookStateSchema = z
       .optional(),
     activityEventId: z.string().uuid().optional(),
     operationId: z.string().trim().min(1).max(256).optional(),
+    trajectoryId: z.string().trim().min(1).max(256).optional(),
+    parentSpanId: z.string().trim().min(1).max(256).optional(),
     terminalSessionId: z.string().trim().min(1),
     projectId: z.string().trim().min(1).optional(),
     threadId: z.string().trim().min(1).optional(),
@@ -317,6 +323,7 @@ export function createInternalTerminalAgentHookRouter(options: {
         parsed.data,
         hookActivityEvents,
         toolCwd,
+        session,
       );
       const experienceInjection = await resolveHookInjection(
         parsed.data,
@@ -397,6 +404,7 @@ export function createInternalTerminalAgentHookRouter(options: {
           parsed.data,
           hookActivityEvents,
           replayCwd,
+          options.terminalSessionManager.getSession(result.terminalSessionId),
         );
         experienceInjection = await resolveHookInjection(
           parsed.data,
@@ -441,6 +449,7 @@ export function createInternalTerminalAgentHookRouter(options: {
         parsed.data,
         hookActivityEvents,
         hookCwd,
+        options.terminalSessionManager.getSession(result.terminalSessionId),
       );
     }
     const experienceInjection = await resolveHookInjection(
@@ -477,115 +486,4 @@ function resolveHookActivityCwd(
     return panel?.cwd ?? undefined;
   }
   return session.cwd;
-}
-
-function recordAgentHookActivity(
-  activity: TerminalActivityDependencies | undefined,
-  hook: AgentHookStateRequest,
-  hookActivityEvents: Map<string, ActivityEventInput>,
-  cwd?: string,
-): void {
-  if (!activity || hook.hookEvent === "AgentMetadata") return;
-  const rawHookEvent = hook.rawHookEvent?.toLowerCase() ?? "";
-  if (rawHookEvent.includes("subagent")) return;
-  const eventName =
-    hook.hookEvent === "ToolRequested"
-      ? "agent.tool.requested"
-      : hook.hookEvent === "ToolCompleted"
-        ? "agent.tool.completed"
-        : hook.hookEvent === "SessionStart"
-          ? hook.sessionSource === "resume"
-            ? "agent.thread.resumed"
-            : "agent.thread.started"
-          : hook.hookEvent === "UserPromptSubmit"
-            ? "user.query.submit_requested"
-            : "agent.response.observed";
-  const content =
-    hook.hookEvent === "ToolRequested"
-      ? hook.toolInput
-      : hook.hookEvent === "ToolCompleted"
-        ? hook.toolResult
-        : hook.hookEvent === "UserPromptSubmit"
-          ? hook.query
-          : hook.hookEvent === "Stop"
-            ? hook.response
-            : undefined;
-  const existingEvent = hook.activityEventId
-    ? hookActivityEvents.get(hook.activityEventId)
-    : undefined;
-  if (existingEvent) {
-    activity.recorder.record(existingEvent);
-    return;
-  }
-  const execution = hook.hookEvent === "ToolCompleted" ? hook.toolExecution : undefined;
-  const result: ActivityEventInput["result"] =
-    execution?.exitCode !== undefined || execution?.isError !== undefined
-      ? {
-          status: execution.isError === true ||
-            (execution.exitCode !== undefined && execution.exitCode !== 0)
-            ? "failed" : "succeeded",
-          ...(execution.exitCode !== undefined
-            ? { code: `exit_code:${execution.exitCode}` } : {}),
-        }
-      : undefined;
-  const event = activity.eventFactory.create({
-    eventName,
-    result,
-    actorType: hook.hookEvent === "UserPromptSubmit" ? "user" : "agent",
-    actorAgent:
-      hook.agent === "pi"
-        ? "pi"
-        : hook.agent === "codex"
-          ? "codex"
-          : hook.agent.startsWith("trae")
-            ? "trae"
-            : "other",
-    scope: {
-      cwd,
-      projectId: hook.projectId,
-      terminalSessionId: hook.terminalSessionId,
-      panelId: hook.panelId ?? undefined,
-      tmuxPaneId: hook.tmuxPaneId ?? undefined,
-      threadId: hook.threadId,
-      operationId: hook.toolUseId,
-    },
-    payload: {
-      agent: hook.agent,
-      source: hook.sessionSource ?? "unknown",
-      ...(hook.toolUseId ? { toolUseId: hook.toolUseId } : {}),
-      ...(hook.toolName ? { toolName: hook.toolName } : {}),
-      ...(hook.toolStepIndex !== undefined ? { stepIdx: hook.toolStepIndex } : {}),
-    },
-  });
-  if (hook.activityEventId) {
-    event.eventId = hook.activityEventId;
-  }
-  if (content !== undefined && content !== null) {
-    const text =
-      typeof content === "string" ? content : JSON.stringify(content);
-    event.contents.push({
-      contentId: crypto.randomUUID(),
-      role:
-        hook.hookEvent === "ToolRequested"
-          ? "tool_args"
-          : hook.hookEvent === "ToolCompleted"
-            ? "tool_result"
-            : hook.hookEvent === "UserPromptSubmit"
-              ? "query"
-              : "response",
-      mediaType:
-        typeof content === "string"
-          ? "text/plain; charset=utf-8"
-          : "application/json",
-      bytesBase64: Buffer.from(text, "utf8").toString("base64"),
-    });
-  }
-  if (hook.activityEventId) {
-    hookActivityEvents.set(hook.activityEventId, event);
-    if (hookActivityEvents.size > 10_000) {
-      const oldestEventId = hookActivityEvents.keys().next().value;
-      if (oldestEventId) hookActivityEvents.delete(oldestEventId);
-    }
-  }
-  activity.recorder.record(event);
 }

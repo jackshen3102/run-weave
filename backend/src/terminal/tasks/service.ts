@@ -30,10 +30,10 @@ import { readPersistedTaskReceipt } from "./receipt-reader";
 import { TerminalTaskStore } from "./store";
 import {
   applyTaskReviewDecision,
-  assertSubtaskConcurrencyQuota, bindParentReplyForTask, buildPtyLaunchEnvOverrides,
+  assertSubtaskConcurrencyQuota, bindParentReplyForTask,
   hasActiveDeliverToSourceChildren, isDeliverToSourceChild, markTaskDispatchesManualOnly,
   matchesExistingTaskCreation, prepareRoundSourceDelivery,
-  resolveControlledSubtaskLaunchSpec, resolveTaskExecutionSelection,
+  resolveControlledSubtaskLaunchSpec, resolveSubtaskTrajectoryLaunch, resolveTaskExecutionSelection,
   syncSubtaskDepthSessionEnv, validateCreateSubtaskRequest,
 } from "./subtask-policy";
 import { readNativeTaskTurns, reconcileTaskDispatchesWithTurns } from "./turn-observation";
@@ -227,7 +227,7 @@ export class TerminalTaskService {
   private bootstrap(task: TerminalTask): string { return `RW_TASK_READY_${digest(task.taskId).slice(0, 20)}`; }
   private bootstrapPrompt(task: TerminalTask): string { return `初始化任务终端。只回复 ${this.bootstrap(task)}，不要执行其他工作。`; }
 
-  create(request: CreateTerminalTaskRequest, ptyLaunch?: { command: string; args: string[]; env?: NodeJS.ProcessEnv }, sessionSource?: TerminalSessionSource): Promise<TerminalTask> {
+  create(request: CreateTerminalTaskRequest, ptyLaunch?: { command: string; args: string[]; env?: NodeJS.ProcessEnv }, sessionSource?: TerminalSessionSource, trajectoryContext?: { trajectoryId?: string; parentSpanId?: string }): Promise<TerminalTask> {
     const deliverToSource = request.deliverToSource === true;
     const sourceTerminalSessionId = request.sourceTerminalSessionId?.trim() || undefined;
     const normalized = sourceTerminalSessionId === request.sourceTerminalSessionId ? request : { ...request, sourceTerminalSessionId };
@@ -254,28 +254,27 @@ export class TerminalTaskService {
         });
       }
       const now = new Date().toISOString();
+      const traj = await resolveSubtaskTrajectoryLaunch({ manager: this.manager, sourceTerminalSessionId, ptyLaunch, trajectoryContext, provider: selection.provider, deliverToSource });
       const task: TerminalTask = {
         taskId: request.taskId, projectId: request.projectId, cwd: request.cwd, goal: request.goal,
         ...(sourceTerminalSessionId ? { sourceTerminalSessionId } : {}),
+        ...(traj.trajectoryId ? { trajectoryId: traj.trajectoryId } : {}), ...(traj.parentSpanId ? { parentSpanId: traj.parentSpanId } : {}),
         ...(deliverToSource ? { deliverToSource: true, sourceReplyTarget: boundReply?.target ?? null, idleRecycleAt: null } : {}),
         terminalSessionId: null, panelId: null, provider: selection.provider, profileId: selection.profileId,
         model: selection.model, reasoningEffort: selection.reasoningEffort, threadId: null, launchOperationId: null,
         phase: "creating", control: "supervisor", controlReason: "created", revision: 0, createdAt: now, updatedAt: now,
         dispatches: [], reviews: [],
       };
-      this.store.tasks.set(task.taskId, task);
-      await this.touch(task);
+      this.store.tasks.set(task.taskId, task); await this.touch(task);
       try {
         const launch = ptyLaunch ? {
           runtimePreference: "pty" as const, command: ptyLaunch.command,
-          args: selection.provider === "agy" ? [...ptyLaunch.args, "-i", this.bootstrapPrompt(task)]
-            : ["-c", "check_for_update_on_startup=false", ...ptyLaunch.args, this.bootstrapPrompt(task)],
+          args: selection.provider === "agy" ? [...ptyLaunch.args, "-i", this.bootstrapPrompt(task)] : ["-c", "check_for_update_on_startup=false", ...ptyLaunch.args, this.bootstrapPrompt(task)],
         } : { runtimePreference: "tmux" as const };
-        const source: TerminalSessionSource | undefined = sessionSource ?? (sourceTerminalSessionId
-          ? { type: "terminal", terminalSessionId: sourceTerminalSessionId, relation: "task" } : undefined);
+        const source: TerminalSessionSource | undefined = sessionSource ?? (sourceTerminalSessionId ? { type: "terminal", terminalSessionId: sourceTerminalSessionId, relation: "task" } : undefined);
         const session = await createTerminalSession(this.manager, { projectId: task.projectId, cwd: task.cwd, ...launch }, {
-          ...this.options, launchEnv: buildPtyLaunchEnvOverrides(ptyLaunch, selection.provider, deliverToSource),
-          strictDefaultPanel: true, onSessionCreated: async (id) => { task.terminalSessionId = id; await this.touch(task); },
+          ...this.options, launchEnv: traj.launchEnv, trajectoryId: traj.trajectoryId, parentTrajectorySpanId: traj.parentSpanId, strictDefaultPanel: true,
+          onSessionCreated: async (id) => { task.terminalSessionId = id; await this.touch(task); },
         }, source);
         await syncSubtaskDepthSessionEnv(this.manager, this.options, session.id, deliverToSource);
         if (ptyLaunch) {

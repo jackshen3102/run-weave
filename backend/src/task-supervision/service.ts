@@ -87,11 +87,8 @@ export class TaskSupervisionService {
     offer: ContinueOffer,
     valid: () => void,
   ) => Promise<void>;
-  private hasPendingAutoSubtask?: (target: {
-    terminalSessionId: string;
-    panelId: string | null;
-    threadId: string;
-  }) => boolean;
+  private hasPendingAutoSubtask?: (target: { terminalSessionId: string; panelId: string | null; threadId: string }) => boolean;
+  private trajectoryDigestProvider?: (terminalSessionId: string) => Promise<string | null>;
   private maintenance: Promise<void> | null = null;
   private readonly timer: ReturnType<typeof setInterval>;
   private readonly classifier: TaskSupervisionClassifier;
@@ -144,6 +141,7 @@ export class TaskSupervisionService {
     return this.ready;
   }
 
+  setTrajectoryDigestProvider(provider: ((terminalSessionId: string) => Promise<string | null>) | undefined) { this.trajectoryDigestProvider = provider; }
   /** Subscribe once to the same completion stream used by notifications, regardless of switches. */
   attach(
     events: TerminalEventService,
@@ -217,6 +215,7 @@ export class TaskSupervisionService {
     }
     return watch.goal?.trim() ? `- Objective: ${watch.goal.trim()}` : null;
   }
+  listWatchesSnapshot(): TaskWatch[] { return structuredClone(this.journal.watches); }
   private find(id: string) {
     const watch = this.journal.watches.find((w) => w.watchId === id);
     if (!watch) throw new SupervisionError("监控不存在。", 404);
@@ -542,6 +541,9 @@ export class TaskSupervisionService {
             threadId: candidate.threadId,
           }),
         ),
+      readCrossTerminalDigest: this.trajectoryDigestProvider
+        ? (terminalSessionId) => this.trajectoryDigestProvider!(terminalSessionId)
+        : undefined,
     }, id, target, event, controller, inputRevision);
   }
   private async reconcile() {

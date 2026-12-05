@@ -1,0 +1,477 @@
+import type { ActivityFactDto } from "@runweave/shared/activity";
+import type { TaskWatch } from "@runweave/shared/task-supervision";
+import type { CodeReviewRun } from "@runweave/shared/terminal/code-review";
+import type { TerminalTask } from "@runweave/shared/terminal/task";
+import {
+  TRAJECTORY_SPAN_ID_PREFIX,
+  type TrajectoryId,
+  type TrajectorySpan,
+  type TrajectorySpanStatus,
+} from "@runweave/shared/trajectory";
+import type { TerminalSessionRecord } from "../terminal/manager/manager";
+import { redactTrajectoryText } from "./redaction";
+
+export interface TrajectoryReviewSnapshotItem {
+  sourceTerminalId: string;
+  trajectoryId?: string;
+  parentSpanId?: string;
+  run: CodeReviewRun;
+}
+
+export function terminalSpanId(terminalSessionId: string): string {
+  return `${TRAJECTORY_SPAN_ID_PREFIX}term_${terminalSessionId}`;
+}
+
+function mapResultStatus(status: string | undefined): TrajectorySpanStatus {
+  if (status === "succeeded") return "succeeded";
+  if (status === "failed") return "failed";
+  if (status === "cancelled") return "cancelled";
+  return "unknown";
+}
+
+function mapTaskStatus(task: TerminalTask): TrajectorySpanStatus {
+  const latestDispatch = task.dispatches.at(-1);
+  const receipt = latestDispatch?.sourceDelivery?.receipt;
+  if (receipt) {
+    if (receipt.outcome === "completed") return "succeeded";
+    if (
+      receipt.outcome === "turn_failed" ||
+      receipt.outcome === "startup_failed" ||
+      receipt.outcome === "dispatch_failed" ||
+      receipt.outcome === "execution_failed"
+    ) {
+      return "failed";
+    }
+  }
+  if (task.phase === "unavailable") return "failed";
+  if (latestDispatch?.turnStatus === "failed") return "failed";
+  if (latestDispatch?.turnStatus === "interrupted") return "cancelled";
+  if (latestDispatch?.turnStatus === "completed") return "succeeded";
+  if (
+    task.phase === "creating" ||
+    task.phase === "created" ||
+    task.phase === "starting" ||
+    task.phase === "ready"
+  ) {
+    return "running";
+  }
+  return "unknown";
+}
+
+function mapReviewStatus(run: CodeReviewRun): TrajectorySpanStatus {
+  if (run.phase === "preparing" || run.phase === "starting" || run.phase === "reviewing") {
+    return "running";
+  }
+  if (run.phase === "blocked") return "blocked";
+  if (run.phase === "failed") return "failed";
+  if (run.phase === "cancelled") return "cancelled";
+  if (run.phase === "completed") {
+    return run.caseStatus === "passed" || run.findingCount === 0 ? "succeeded" : "blocked";
+  }
+  return "unknown";
+}
+
+function mapSupervisionStatus(watch: TaskWatch): TrajectorySpanStatus {
+  if (watch.status === "watching" || watch.status === "classifying") return "running";
+  if (watch.status === "error") return "failed";
+  if (watch.status === "paused") return "blocked";
+  if (watch.verdictStatus === "succeeded") return "succeeded";
+  if (watch.loopAction === "needs_human" || watch.verdictStatus === "needs_clarification") {
+    return "blocked";
+  }
+  if (watch.status === "ended") return "succeeded";
+  return "unknown";
+}
+
+function parseExitCodeFromCode(code: string | undefined): number | null {
+  if (!code) return null;
+  const match = /^exit_code:(-?\d+)$/.exec(code.trim());
+  if (!match) return null;
+  const parsed = Number.parseInt(match[1]!, 10);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+function readStringPayload(
+  payload: Record<string, unknown>,
+  keys: readonly string[],
+): string | undefined {
+  for (const key of keys) {
+    const value = payload[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return undefined;
+}
+
+function readNumberPayload(
+  payload: Record<string, unknown>,
+  keys: readonly string[],
+): number | undefined {
+  for (const key of keys) {
+    const value = payload[key];
+    if (typeof value === "number" && Number.isSafeInteger(value)) return value;
+  }
+  return undefined;
+}
+
+export function buildTerminalAndHandoffSpans(params: {
+  trajectoryId: TrajectoryId;
+  rootTerminalSessionId: string;
+  rootStartedAt: string;
+  terminalIds: ReadonlySet<string>;
+  sessionsById: ReadonlyMap<string, TerminalSessionRecord>;
+  terminalParentSpanMap: Map<string, string>;
+}): TrajectorySpan[] {
+  const { trajectoryId, rootTerminalSessionId, rootStartedAt, terminalIds, sessionsById, terminalParentSpanMap } = params;
+  const spans: TrajectorySpan[] = [];
+  const rootSession = sessionsById.get(rootTerminalSessionId);
+  spans.push({
+    spanId: terminalSpanId(rootTerminalSessionId),
+    trajectoryId,
+    kind: "root_terminal",
+    label: redactTrajectoryText(
+      rootSession?.alias?.trim() || rootSession?.command || rootTerminalSessionId,
+      120,
+    ),
+    ...(rootSession?.threadProvider ? { agent: rootSession.threadProvider } : {}),
+    terminalSessionId: rootTerminalSessionId,
+    ...(rootSession?.threadId ? { threadId: rootSession.threadId } : {}),
+    startedAt: rootStartedAt,
+    ...(rootSession?.status === "exited"
+      ? { endedAt: rootSession.lastActivityAt.toISOString() }
+      : {}),
+    status:
+      rootSession?.status === "exited"
+        ? rootSession.exitCode && rootSession.exitCode !== 0
+          ? "failed"
+          : "succeeded"
+        : rootSession
+          ? "running"
+          : "unknown",
+    pointer: { authority: "activity", locator: `terminal://${rootTerminalSessionId}` },
+  });
+  terminalParentSpanMap.set(rootTerminalSessionId, terminalSpanId(rootTerminalSessionId));
+
+  for (const tid of terminalIds) {
+    if (tid === rootTerminalSessionId) continue;
+    const session = sessionsById.get(tid);
+    if (
+      session?.source?.type === "terminal" &&
+      (session.source.relation === "context-handoff" || session.source.relation === "agent-fork")
+    ) {
+      const spanId = session.parentTrajectorySpanId || terminalSpanId(tid);
+      terminalParentSpanMap.set(tid, spanId);
+      spans.push({
+        spanId,
+        parentSpanId: terminalSpanId(session.source.terminalSessionId),
+        trajectoryId,
+        kind: "handoff",
+        label: redactTrajectoryText(
+          `${session.source.relation === "agent-fork" ? "Fork" : "Handoff"} -> ${session.alias?.trim() || session.threadProvider || tid}`,
+          120,
+        ),
+        ...(session.threadProvider ? { agent: session.threadProvider } : {}),
+        terminalSessionId: tid,
+        ...(session.threadId ? { threadId: session.threadId } : {}),
+        startedAt: session.createdAt.toISOString(),
+        ...(session.status === "exited"
+          ? { endedAt: session.lastActivityAt.toISOString() }
+          : {}),
+        status:
+          session.status === "exited"
+            ? session.exitCode && session.exitCode !== 0
+              ? "failed"
+              : "succeeded"
+            : "running",
+        pointer: { authority: "activity", locator: `terminal://${tid}` },
+      });
+    }
+  }
+  return spans;
+}
+
+export function buildSubtaskSpans(params: {
+  trajectoryId: TrajectoryId;
+  rootTerminalSessionId: string;
+  tasks: readonly TerminalTask[];
+  reviews: readonly TrajectoryReviewSnapshotItem[];
+  terminalParentSpanMap: Map<string, string>;
+}): TrajectorySpan[] {
+  const { trajectoryId, rootTerminalSessionId, tasks, reviews, terminalParentSpanMap } = params;
+  const spans: TrajectorySpan[] = [];
+  const reviewTaskIds = new Set(reviews.map((item) => `code-review:${item.run.reviewId}`));
+  for (const task of tasks) {
+    if (reviewTaskIds.has(task.taskId)) continue;
+    const spanId = task.parentSpanId || `${TRAJECTORY_SPAN_ID_PREFIX}task_${task.taskId}`;
+    const parentTermId = task.sourceTerminalSessionId ?? rootTerminalSessionId;
+    if (task.terminalSessionId) {
+      terminalParentSpanMap.set(task.terminalSessionId, spanId);
+    }
+    const receipt = task.dispatches.at(-1)?.sourceDelivery?.receipt;
+    const editedFiles = receipt?.actions?.editedFiles?.slice(0, 20);
+    const summary = receipt?.finalSummary || receipt?.error?.message || task.error || undefined;
+    const status = mapTaskStatus(task);
+    const endedAt = receipt?.completedAt ?? (status !== "running" ? task.updatedAt : undefined);
+    const durationMs =
+      endedAt && Number.isFinite(Date.parse(endedAt)) && Number.isFinite(Date.parse(task.createdAt))
+        ? Math.max(0, Date.parse(endedAt) - Date.parse(task.createdAt))
+        : undefined;
+    spans.push({
+      spanId,
+      parentSpanId: terminalParentSpanMap.get(parentTermId) ?? terminalSpanId(parentTermId),
+      trajectoryId,
+      kind: "subtask",
+      label: redactTrajectoryText(task.goal, 140),
+      agent: task.provider,
+      ...(task.terminalSessionId ? { terminalSessionId: task.terminalSessionId } : {}),
+      ...(task.threadId ? { threadId: task.threadId } : {}),
+      startedAt: task.createdAt,
+      ...(endedAt ? { endedAt } : {}),
+      ...(durationMs !== undefined ? { durationMs } : {}),
+      status,
+      ...(receipt?.error?.code ? { code: receipt.error.code } : {}),
+      details: {
+        taskId: task.taskId,
+        ...(summary ? { summary: redactTrajectoryText(summary, 200) } : {}),
+        ...(editedFiles?.length ? { editedFiles } : {}),
+      },
+      pointer: { authority: "terminal_task", locator: `task://${task.taskId}` },
+    });
+
+    if (receipt?.actions?.commands?.length) {
+      for (let idx = 0; idx < receipt.actions.commands.length; idx += 1) {
+        const cmd = receipt.actions.commands[idx]!;
+        const exitCode = cmd.exitCode ?? null;
+        spans.push({
+          spanId: `${spanId}_cmd_${idx}`,
+          parentSpanId: spanId,
+          trajectoryId,
+          kind: "tool_exec",
+          label: redactTrajectoryText(cmd.command, 120),
+          agent: task.provider,
+          ...(task.terminalSessionId ? { terminalSessionId: task.terminalSessionId } : {}),
+          startedAt: receipt.completedAt,
+          endedAt: receipt.completedAt,
+          status: exitCode === null ? "unknown" : exitCode === 0 ? "succeeded" : "failed",
+          ...(exitCode !== null ? { code: `exit_code:${exitCode}` } : {}),
+          details: { command: redactTrajectoryText(cmd.command, 140), exitCode },
+          pointer: { authority: "terminal_task", locator: `task://${task.taskId}#cmd-${idx}` },
+        });
+      }
+    }
+  }
+  return spans;
+}
+
+export function buildReviewAndSupervisionSpans(params: {
+  trajectoryId: TrajectoryId;
+  reviews: readonly TrajectoryReviewSnapshotItem[];
+  watches: readonly TaskWatch[];
+  terminalParentSpanMap: Map<string, string>;
+}): TrajectorySpan[] {
+  const { trajectoryId, reviews, watches, terminalParentSpanMap } = params;
+  const spans: TrajectorySpan[] = [];
+
+  for (const entry of reviews) {
+    const { run } = entry;
+    const spanId = entry.parentSpanId || `${TRAJECTORY_SPAN_ID_PREFIX}review_${run.reviewId}`;
+    if (run.reviewerTerminalId) {
+      terminalParentSpanMap.set(run.reviewerTerminalId, spanId);
+    }
+    const status = mapReviewStatus(run);
+    const endedAt = status !== "running" ? run.updatedAt : undefined;
+    const durationMs =
+      endedAt && Number.isFinite(Date.parse(endedAt)) && Number.isFinite(Date.parse(run.createdAt))
+        ? Math.max(0, Date.parse(endedAt) - Date.parse(run.createdAt))
+        : undefined;
+    spans.push({
+      spanId,
+      parentSpanId:
+        terminalParentSpanMap.get(entry.sourceTerminalId) ?? terminalSpanId(entry.sourceTerminalId),
+      trajectoryId,
+      kind: "code_review",
+      label: redactTrajectoryText(`${run.kind === "plan" ? "Plan" : "Code"} Review round ${run.round}`, 120),
+      ...(run.reviewerProvider ? { agent: run.reviewerProvider } : {}),
+      ...(run.reviewerTerminalId ? { terminalSessionId: run.reviewerTerminalId } : {}),
+      startedAt: run.createdAt,
+      ...(endedAt ? { endedAt } : {}),
+      ...(durationMs !== undefined ? { durationMs } : {}),
+      status,
+      ...(run.error?.code ? { code: run.error.code } : {}),
+      metrics: { round: run.round },
+      details: {
+        reviewId: run.reviewId,
+        reviewKind: run.kind ?? "code",
+        findingCount: run.findingCount,
+        ...(run.summary ? { summary: redactTrajectoryText(run.summary, 200) } : {}),
+        ...(run.error?.message ? { blocker: redactTrajectoryText(run.error.message, 180) } : {}),
+      },
+      pointer: { authority: "code_review", locator: `review://${run.reviewId}` },
+    });
+  }
+
+  for (const watch of watches) {
+    const ownerTerm = watch.target.terminalSessionId;
+    const summaryParts = [
+      `status=${watch.status}`,
+      watch.verdictStatus ? `verdict=${watch.verdictStatus}` : null,
+      watch.loopAction ? `action=${watch.loopAction}` : null,
+      watch.continuationCount ? `continuations=${watch.continuationCount}` : null,
+      watch.goal ? `goal=${redactTrajectoryText(watch.goal, 90)}` : null,
+    ].filter(Boolean);
+    spans.push({
+      spanId: `${TRAJECTORY_SPAN_ID_PREFIX}sup_${watch.watchId}`,
+      parentSpanId: terminalParentSpanMap.get(ownerTerm) ?? terminalSpanId(ownerTerm),
+      trajectoryId,
+      kind: "supervision",
+      label: `Supervision (${watch.status})`,
+      terminalSessionId: ownerTerm,
+      threadId: watch.target.threadId,
+      startedAt: watch.createdAt,
+      endedAt: watch.updatedAt,
+      status: mapSupervisionStatus(watch),
+      details: { summary: summaryParts.join(", ") },
+      pointer: { authority: "supervision", locator: `supervision://${watch.watchId}` },
+    });
+  }
+  return spans;
+}
+
+export function buildActivityFactSpans(params: {
+  trajectoryId: TrajectoryId;
+  rootTerminalSessionId: string;
+  facts: readonly ActivityFactDto[];
+  terminalParentSpanMap: ReadonlyMap<string, string>;
+}): TrajectorySpan[] {
+  const { trajectoryId, rootTerminalSessionId, facts, terminalParentSpanMap } = params;
+  const sorted = [...facts].sort(
+    (a, b) => a.occurredAt.localeCompare(b.occurredAt) || a.activityOffset - b.activityOffset,
+  );
+  const requestedStartByToolUseId = new Map<string, string>();
+  const completedToolUseIds = new Set<string>();
+  for (const fact of sorted) {
+    const toolUseId = fact.scope.operationId ?? readStringPayload(fact.payload, ["toolUseId"]);
+    if (fact.eventName === "agent.tool.requested" && toolUseId) {
+      requestedStartByToolUseId.set(toolUseId, fact.occurredAt);
+    } else if (fact.eventName === "agent.tool.completed" && toolUseId) {
+      completedToolUseIds.add(toolUseId);
+    }
+  }
+
+  const spans: TrajectorySpan[] = [];
+  for (const fact of sorted) {
+    const factTermId = fact.scope.terminalSessionId ?? rootTerminalSessionId;
+    const parentSpanId =
+      fact.parentEventId ?? terminalParentSpanMap.get(factTermId) ?? terminalSpanId(factTermId);
+
+    if (fact.eventName === "agent.tool.completed") {
+      const toolUseId = fact.scope.operationId ?? readStringPayload(fact.payload, ["toolUseId"]);
+      const toolName = readStringPayload(fact.payload, ["toolName", "name"]) ?? "tool";
+      const startedAt = (toolUseId ? requestedStartByToolUseId.get(toolUseId) : undefined) ?? fact.occurredAt;
+      const durationMs =
+        Number.isFinite(Date.parse(fact.occurredAt)) && Number.isFinite(Date.parse(startedAt))
+          ? Math.max(0, Date.parse(fact.occurredAt) - Date.parse(startedAt))
+          : undefined;
+      const command = readStringPayload(fact.payload, ["command"]);
+      const exitCode =
+        readNumberPayload(fact.payload, ["exitCode", "exit_code"]) ??
+        parseExitCodeFromCode(fact.result?.code);
+      spans.push({
+        spanId: `${TRAJECTORY_SPAN_ID_PREFIX}act_${fact.eventId}`,
+        parentSpanId,
+        trajectoryId,
+        kind: "tool_exec",
+        label: redactTrajectoryText(command ? `${toolName}: ${command}` : toolName, 120),
+        ...(fact.actor.agent ? { agent: fact.actor.agent } : {}),
+        terminalSessionId: factTermId,
+        ...(fact.scope.threadId ? { threadId: fact.scope.threadId } : {}),
+        startedAt,
+        endedAt: fact.occurredAt,
+        ...(durationMs !== undefined ? { durationMs } : {}),
+        status: mapResultStatus(fact.result?.status),
+        ...(fact.result?.code ? { code: redactTrajectoryText(fact.result.code, 80) } : {}),
+        ...(command || exitCode !== null
+          ? { details: { ...(command ? { command: redactTrajectoryText(command, 140) } : {}), ...(exitCode !== null ? { exitCode } : {}) } }
+          : {}),
+        pointer: { authority: "activity", locator: `activity://event/${fact.eventId}` },
+      });
+    } else if (fact.eventName === "agent.tool.requested") {
+      const toolUseId = fact.scope.operationId ?? readStringPayload(fact.payload, ["toolUseId"]);
+      if (toolUseId && completedToolUseIds.has(toolUseId)) continue;
+      const toolName = readStringPayload(fact.payload, ["toolName", "name"]) ?? "tool";
+      spans.push({
+        spanId: `${TRAJECTORY_SPAN_ID_PREFIX}act_${fact.eventId}`,
+        parentSpanId,
+        trajectoryId,
+        kind: "tool_exec",
+        label: redactTrajectoryText(toolName, 120),
+        ...(fact.actor.agent ? { agent: fact.actor.agent } : {}),
+        terminalSessionId: factTermId,
+        ...(fact.scope.threadId ? { threadId: fact.scope.threadId } : {}),
+        startedAt: fact.occurredAt,
+        status: "running",
+        pointer: { authority: "activity", locator: `activity://event/${fact.eventId}` },
+      });
+    } else if (fact.eventName === "terminal.command.completed") {
+      const command = readStringPayload(fact.payload, ["command", "argv"]) ?? "command";
+      const exitCode =
+        readNumberPayload(fact.payload, ["exitCode", "exit_code"]) ??
+        parseExitCodeFromCode(fact.result?.code);
+      spans.push({
+        spanId: `${TRAJECTORY_SPAN_ID_PREFIX}act_${fact.eventId}`,
+        parentSpanId,
+        trajectoryId,
+        kind: "tool_exec",
+        label: redactTrajectoryText(command, 120),
+        ...(fact.actor.agent ? { agent: fact.actor.agent } : {}),
+        terminalSessionId: factTermId,
+        startedAt: fact.occurredAt,
+        endedAt: fact.occurredAt,
+        status: mapResultStatus(fact.result?.status),
+        ...(fact.result?.code ? { code: redactTrajectoryText(fact.result.code, 80) } : {}),
+        details: { command: redactTrajectoryText(command, 140), exitCode },
+        pointer: { authority: "activity", locator: `activity://event/${fact.eventId}` },
+      });
+    } else if (
+      fact.eventName === "user.query.submit_requested" ||
+      fact.eventName === "agent.response.observed" ||
+      fact.eventName === "agent.thread.started" ||
+      fact.eventName === "agent.thread.resumed"
+    ) {
+      spans.push({
+        spanId: `${TRAJECTORY_SPAN_ID_PREFIX}act_${fact.eventId}`,
+        parentSpanId,
+        trajectoryId,
+        kind: "agent_turn",
+        label: fact.eventName,
+        ...(fact.actor.agent ? { agent: fact.actor.agent } : {}),
+        terminalSessionId: factTermId,
+        ...(fact.scope.threadId ? { threadId: fact.scope.threadId } : {}),
+        startedAt: fact.occurredAt,
+        endedAt: fact.occurredAt,
+        status: fact.result ? mapResultStatus(fact.result.status) : "succeeded",
+        pointer: { authority: "activity", locator: `activity://event/${fact.eventId}` },
+      });
+    } else if (
+      fact.eventName === "browser.navigation.completed" ||
+      fact.eventName === "browser.navigation.failed" ||
+      fact.eventName === "browser.navigation.cancelled"
+    ) {
+      const to = readStringPayload(fact.payload, ["to"]) ?? "browser navigation";
+      spans.push({
+        spanId: `${TRAJECTORY_SPAN_ID_PREFIX}act_${fact.eventId}`,
+        parentSpanId,
+        trajectoryId,
+        kind: "browser_nav",
+        label: redactTrajectoryText(to, 140),
+        ...(fact.actor.agent ? { agent: fact.actor.agent } : {}),
+        terminalSessionId: factTermId,
+        startedAt: fact.occurredAt,
+        endedAt: fact.occurredAt,
+        status: mapResultStatus(fact.result?.status),
+        ...(fact.result?.code ? { code: redactTrajectoryText(fact.result.code, 80) } : {}),
+        pointer: { authority: "activity", locator: `activity://event/${fact.eventId}` },
+      });
+    }
+  }
+  return spans;
+}

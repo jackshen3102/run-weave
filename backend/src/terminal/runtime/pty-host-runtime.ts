@@ -112,7 +112,13 @@ async function launchHostedTerminal(options: HostedTerminalOptions, creating: bo
   const fallback = creating ? resolveTerminalFallbackLaunchConfig(session) : null;
   const terminalEnv = {
     ...options.launchEnv,
-    ...buildTerminalRuntimeEnvironment({ terminalSessionId: session.id, projectId: session.projectId, source: session.source }),
+    ...buildTerminalRuntimeEnvironment({
+      terminalSessionId: session.id,
+      projectId: session.projectId,
+      trajectoryId: session.trajectoryId,
+      parentTrajectorySpanId: session.parentTrajectorySpanId,
+      source: session.source,
+    }),
   };
   const runtime = await createHostedPty({ terminalSessionId: session.id, binding,
     onProgramStatus: status => {

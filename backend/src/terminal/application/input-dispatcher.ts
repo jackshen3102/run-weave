@@ -158,6 +158,14 @@ export async function sendInputToSession(
     const attachImagesOnReplace = (agent: ReturnType<typeof getAgentForCommand>) =>
       usesStandaloneClipboardImagePaste(agent) && (agent !== "agy" || submit === true);
     const exitTmuxCopyMode = mode === "tmux_exit_copy_mode";
+    if (
+      operationId &&
+      !exitTmuxCopyMode &&
+      intent.kind !== "browse" &&
+      (mode !== "prompt_replace" || submit === true)
+    ) {
+      session.lastInputOperation = { operationId, recordedAt: Date.now() };
+    }
     aiDiagnosticLog("terminal input dispatch requested", {
       terminalSessionId: session.id,
       runtimeKind: isTmuxBackedSession(session) ? "tmux" : "pty",

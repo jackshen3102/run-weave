@@ -23,6 +23,7 @@ import { readFinalReply, alreadyProcessedReply, isRuntimeErrorReply } from "./re
 import {
   buildSupervisionInput,
   digest,
+  isEvalTrajectoryDigestDisabled,
   isTaskResultPrompt,
   refreshReferencedPlans,
   taskCandidates,
@@ -60,6 +61,7 @@ interface ReplyOperations {
     id: string,
   ) => Parameters<typeof sendSupervisionOffer>[3];
   hasPendingAutoSubtask?: (target: SupervisionTarget) => boolean;
+  readCrossTerminalDigest?: (terminalSessionId: string) => Promise<string | null>;
 }
 const ALLOW: SupervisionHookResponse = { action: "allow-stop" };
 
@@ -278,7 +280,17 @@ export async function processSupervisionReply(
     };
     const previous = previousContinuation(snapshot,
       snapshot.lastObservedContinuationId ? operations.store.summary(id, snapshot.lastObservedContinuationId) : undefined);
-    const input = buildSupervisionInput(snapshot, source, reply, previous);
+    const crossTerminalDigest =
+      !isEvalTrajectoryDigestDisabled() && operations.readCrossTerminalDigest
+        ? (await operations.readCrossTerminalDigest(target.terminalSessionId).catch(() => null)) ?? undefined
+        : undefined;
+    const input = buildSupervisionInput(
+      snapshot,
+      source,
+      reply,
+      previous,
+      crossTerminalDigest ? { crossTerminalDigest } : undefined,
+    );
     input.deliverables = native.role === "runtime_error" ? { items: [], omittedCount: 0 } : await collectDeliverables(
       operations.resolve(target.terminalSessionId, target.panelId).root,
       { ...reply, role: "assistant" },

@@ -9,6 +9,7 @@ import type {
 import { desktopChannel, desktopSourceRevision } from "../desktop/config.js";
 import { desktopRuntime } from "../desktop/runtime-state.js";
 import { readPackagedBackendCredentials } from "../backend/packaged/auth.js";
+import { resolveAttributedTerminalSessionId } from "../browser/automation/attribution.js";
 
 const bootId = crypto.randomUUID();
 const bootStartedAt = new Date().toISOString();
@@ -84,6 +85,7 @@ function record(params: {
   result?: ActivityEventInput["result"];
 }): void {
   const now = new Date().toISOString();
+  const terminalSessionId = resolveAttributedTerminalSessionId(params.browserGroupId);
   const event: ActivityEventInput = {
     eventId: crypto.randomUUID(),
     eventName: params.eventName,
@@ -107,6 +109,7 @@ function record(params: {
     scope: {
       browserGroupId: params.browserGroupId,
       tabId: params.tabId,
+      ...(terminalSessionId ? { terminalSessionId } : {}),
       ...(params.operationId ? { operationId: params.operationId } : {}),
     },
     ...(params.result ? { result: params.result } : {}),

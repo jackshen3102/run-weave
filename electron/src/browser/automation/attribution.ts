@@ -16,10 +16,19 @@ interface AttributionTokenRecord {
 interface TerminalBinding {
   profileId: TerminalBrowserProfileId;
   connectionCount: number;
+  browserGroupIds: Set<string>;
 }
 
 const tokens = new Map<string, AttributionTokenRecord>();
 const terminalBindings = new Map<string, TerminalBinding>();
+const browserGroupToTerminal = new Map<string, string>();
+
+export function resolveAttributedTerminalSessionId(
+  browserGroupId: string,
+): string | undefined {
+  if (!browserGroupId) return undefined;
+  return browserGroupToTerminal.get(browserGroupId);
+}
 
 export function normalizeAutomationTerminalSessionId(
   value: unknown,
@@ -104,10 +113,14 @@ export function acceptAutomationAttribution(input: {
 
   assertAutomationProfileAvailable(record.terminalSessionId, input.profileId);
   const binding = terminalBindings.get(record.terminalSessionId);
+  const browserGroupIds = binding?.browserGroupIds ?? new Set<string>();
+  browserGroupIds.add(record.browserGroupId);
   terminalBindings.set(record.terminalSessionId, {
     profileId: input.profileId,
     connectionCount: (binding?.connectionCount ?? 0) + 1,
+    browserGroupIds,
   });
+  browserGroupToTerminal.set(record.browserGroupId, record.terminalSessionId);
   return { kind: "terminal", terminalSessionId: record.terminalSessionId };
 }
 
@@ -119,6 +132,13 @@ export function releaseAutomationAttribution(
   }
   const binding = terminalBindings.get(actor.terminalSessionId);
   if (!binding || binding.connectionCount <= 1) {
+    if (binding) {
+      for (const browserGroupId of binding.browserGroupIds) {
+        if (browserGroupToTerminal.get(browserGroupId) === actor.terminalSessionId) {
+          browserGroupToTerminal.delete(browserGroupId);
+        }
+      }
+    }
     terminalBindings.delete(actor.terminalSessionId);
     return;
   }

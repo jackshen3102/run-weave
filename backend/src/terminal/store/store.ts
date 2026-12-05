@@ -47,6 +47,8 @@ export interface PersistedTerminalSessionRecord {
   doneAt?: string | null;
   id: string;
   projectId: string;
+  trajectoryId?: string;
+  parentTrajectorySpanId?: string;
   alias?: string | null;
   threadId?: string;
   threadProvider?: TerminalAgentKind;
@@ -346,6 +348,11 @@ export interface TerminalSessionStore {
   ): Promise<void>;
   updateSessionLaunch(params: UpdateTerminalSessionLaunchParams): Promise<void>;
   updateSessionAlias(params: UpdateTerminalSessionAliasParams): Promise<void>;
+  updateSessionTrajectory?(
+    terminalSessionId: string,
+    trajectoryId: string,
+    parentTrajectorySpanId?: string,
+  ): Promise<void>;
   clearSessionSource(terminalSessionId: string): Promise<void>;
   setSessionPinned(terminalSessionId: string, pinned: boolean): Promise<string | null>;
   setSessionDone(terminalSessionId: string, doneAt: string | null): Promise<string | null>;

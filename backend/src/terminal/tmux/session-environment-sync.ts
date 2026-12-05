@@ -28,6 +28,8 @@ export async function syncExistingTmuxSessionEnvironments(
     Array<{
       terminalSessionId: string;
       projectId: string;
+      trajectoryId?: string;
+      parentTrajectorySpanId?: string;
       source?: TerminalSessionSource;
       target: TmuxTarget;
     }>
@@ -44,6 +46,8 @@ export async function syncExistingTmuxSessionEnvironments(
     socketSessions.push({
       terminalSessionId: session.id,
       projectId: session.projectId,
+      trajectoryId: session.trajectoryId,
+      parentTrajectorySpanId: session.parentTrajectorySpanId,
       source: session.source,
       target,
     });
@@ -87,6 +91,8 @@ export async function syncExistingTmuxSessionEnvironments(
                     {
                       terminalSessionId: session.terminalSessionId,
                       projectId: session.projectId,
+                      trajectoryId: session.trajectoryId,
+                      parentTrajectorySpanId: session.parentTrajectorySpanId,
                       source: session.source,
                       tmuxSessionName: session.target.sessionName,
                       tmuxSocketPath: session.target.socketPath,

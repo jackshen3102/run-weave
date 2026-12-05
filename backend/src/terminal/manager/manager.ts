@@ -1,4 +1,5 @@
 import { v4 as uuidv4 } from "uuid";
+import { TRAJECTORY_ID_PREFIX } from "@runweave/shared/trajectory";
 import { applyProjectOrder, applySessionOrder } from "./ordering";
 import {
   createRuntimeRecord,
@@ -239,12 +240,18 @@ export class TerminalSessionManager extends TerminalManagerPanelOperations {
   ): Promise<TerminalSessionRecord> {
     const now = new Date();
     const projectId = options.projectId ?? this.getDefaultProjectId();
+    const trajectoryId =
+      options.trajectoryId?.trim() || `${TRAJECTORY_ID_PREFIX}${uuidv4()}`;
+    const parentTrajectorySpanId =
+      options.parentTrajectorySpanId?.trim() || undefined;
     const session = createRuntimeRecord({
       source: options.source,
       id: createUniqueTerminalSessionId((candidate) =>
         this.sessions.has(candidate),
       ),
       projectId,
+      trajectoryId,
+      ...(parentTrajectorySpanId ? { parentTrajectorySpanId } : {}),
       alias: null,
       command: options.command,
       args: options.args ?? [],
@@ -265,5 +272,25 @@ export class TerminalSessionManager extends TerminalManagerPanelOperations {
     this.sessions.set(session.id, session);
     await this.observeActiveCommand(session.id, null, session.activeCommand);
     return session;
+  }
+
+  async ensureSessionTrajectoryId(
+    terminalSessionId: string,
+  ): Promise<string | undefined> {
+    const session = this.sessions.get(terminalSessionId);
+    if (!session) return undefined;
+    if (session.trajectoryId?.trim()) {
+      return session.trajectoryId.trim();
+    }
+    const trajectoryId = `${TRAJECTORY_ID_PREFIX}${uuidv4()}`;
+    session.trajectoryId = trajectoryId;
+    await this.sessionStore
+      .updateSessionTrajectory?.(
+        terminalSessionId,
+        trajectoryId,
+        session.parentTrajectorySpanId,
+      )
+      .catch(() => undefined);
+    return trajectoryId;
   }
 }

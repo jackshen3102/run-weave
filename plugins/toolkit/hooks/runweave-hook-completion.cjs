@@ -91,6 +91,8 @@ async function postAgentHook({
   toolHook,
   activityEventId,
   operationId,
+  trajectoryId,
+  parentSpanId,
   pi,
   claude,
   agy,
@@ -101,6 +103,8 @@ async function postAgentHook({
     ...(claude ? { claude } : {}),
     ...(agy ? { agy } : {}),
     ...(operationId ? { operationId } : {}),
+    ...(trajectoryId ? { trajectoryId } : {}),
+    ...(parentSpanId ? { parentSpanId } : {}),
     terminalSessionId,
     projectId,
     ...(threadId ? { threadId } : {}),
@@ -149,10 +153,10 @@ async function postAgentHook({
         body,
         signal: AbortSignal.timeout(timeoutMs),
       });
-      if (response.status === 400 && attempt === 1 && (turnId || toolHook?.toolExecution || toolHook?.toolStepIndex !== undefined)) {
+      if (response.status === 400 && attempt === 1 && (turnId || trajectoryId || parentSpanId || toolHook?.toolExecution || toolHook?.toolStepIndex !== undefined)) {
         const error = await response.json().catch(() => null);
         const rejected = error?.errors?.formErrors ?? [];
-        const legacyFields = ["turnId", "toolExecution", "toolStepIndex"].filter((field) =>
+        const legacyFields = ["turnId", "trajectoryId", "parentSpanId", "toolExecution", "toolStepIndex"].filter((field) =>
           rejected.some((msg) => typeof msg === "string" && msg.includes(`'${field}'`)),
         );
         if (legacyFields.length > 0) {

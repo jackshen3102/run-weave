@@ -16,6 +16,8 @@ export const TERMINAL_RUNTIME_ENV_KEYS = [
   "RUNWEAVE_TERMINAL_SESSION_ID",
   "RUNWEAVE_TERMINAL_PANEL_ID",
   "RUNWEAVE_PROJECT_ID",
+  "RUNWEAVE_TRAJECTORY_ID",
+  "RUNWEAVE_PARENT_SPAN_ID",
   "RUNWEAVE_BROWSER_GROUP_ID",
   "RUNWEAVE_TMUX_SESSION_NAME",
   "RUNWEAVE_TMUX_SOCKET_PATH",
@@ -35,6 +37,8 @@ export function buildTerminalRuntimeEnvironment(
   identity: {
     terminalSessionId: string;
     projectId: string;
+    trajectoryId?: string;
+    parentTrajectorySpanId?: string;
     source?: TerminalSessionSource;
     terminalPanelId?: string;
     tmuxSessionName?: string;
@@ -55,6 +59,8 @@ export function buildTerminalRuntimeEnvironment(
     RUNWEAVE_TERMINAL_SESSION_ID: identity.terminalSessionId,
     RUNWEAVE_TERMINAL_PANEL_ID: identity.terminalPanelId,
     RUNWEAVE_PROJECT_ID: identity.projectId,
+    RUNWEAVE_TRAJECTORY_ID: identity.trajectoryId,
+    RUNWEAVE_PARENT_SPAN_ID: identity.parentTrajectorySpanId,
     RUNWEAVE_BROWSER_GROUP_ID:
       identity.source?.type === "scheduled-task"
         ? scheduledBrowserGroupId(identity.source.runId)
@@ -80,6 +86,8 @@ export function buildTmuxSessionRuntimeEnvironment(
   identity: {
     terminalSessionId: string;
     projectId: string;
+    trajectoryId?: string;
+    parentTrajectorySpanId?: string;
     source?: TerminalSessionSource;
     tmuxSessionName: string;
     tmuxSocketPath?: string;

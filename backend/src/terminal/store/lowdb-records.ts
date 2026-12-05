@@ -16,6 +16,10 @@ export function toMetadataRecord(
     feishuNotificationState: session.feishuNotificationState,
     id: session.id,
     projectId: session.projectId,
+    ...(session.trajectoryId !== undefined ? { trajectoryId: session.trajectoryId } : {}),
+    ...(session.parentTrajectorySpanId !== undefined
+      ? { parentTrajectorySpanId: session.parentTrajectorySpanId }
+      : {}),
     alias: session.alias ?? null,
     pinnedAt: session.pinnedAt ?? null,
     doneAt: session.doneAt ?? null,

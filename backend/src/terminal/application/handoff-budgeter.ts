@@ -8,6 +8,7 @@ import {
   attachFullHistoryArchiveToHandoff,
   budgetHandoff,
   buildVerbatimHandoffTranscript,
+  HANDOFF_TRAJECTORY_DIGEST_MAX_BYTES,
   HandoffBudgetError,
   type BuildHandoffOptions,
 } from "@runweave/shared/terminal/handoff-budgeter";
@@ -28,6 +29,28 @@ function injectGoalDefinition(doc: string, goalDefinition: string): string {
     : `${doc}\n${goalBlock}`;
 }
 
+function truncateUtf8ToBytes(value: string, maxBytes: number): string {
+  const buf = Buffer.from(value, "utf8");
+  if (buf.length <= maxBytes) return value;
+  let end = maxBytes;
+  while (end > 0 && (buf[end]! & 0xc0) === 0x80) end -= 1;
+  return buf.subarray(0, end).toString("utf8");
+}
+
+function injectTrajectoryDigest(doc: string, trajectoryDigestMarkdown: string): string {
+  const trimmed = trajectoryDigestMarkdown.trim();
+  if (!trimmed) return doc;
+  const bounded = truncateUtf8ToBytes(trimmed, HANDOFF_TRAJECTORY_DIGEST_MAX_BYTES);
+  const marker = "\n## Original Task ";
+  const idx = doc.indexOf(marker);
+  const headerSlice = idx >= 0 ? doc.slice(0, idx) : doc;
+  if (headerSlice.includes("## Cross-Terminal Trajectory Summary")) return doc;
+  const block = `\n## Cross-Terminal Trajectory Summary\n${bounded}\n`;
+  return idx >= 0
+    ? `${doc.slice(0, idx)}${block}${doc.slice(idx)}`
+    : `${doc}\n${block}`;
+}
+
 // Older App Servers return their ordinary visible projection.
 export function handoffSnapshot(
   conversation: TerminalConversationResponse,
@@ -38,7 +61,12 @@ export function handoffSnapshot(
 ): HandoffProjection {
   if (conversation.partial)
     throw new TerminalPanelError(409, "来源仅有部分记录，无法确认首条任务");
-  if (conversation.handoff && !options?.goalDefinition && !options?.fullHistoryPath) {
+  if (
+    conversation.handoff &&
+    !options?.goalDefinition &&
+    !options?.trajectoryDigestMarkdown &&
+    !options?.fullHistoryPath
+  ) {
     return conversation.handoff;
   }
   try {
@@ -57,6 +85,29 @@ export function handoffSnapshot(
         const patchedDoc = injectGoalDefinition(current.document, options.goalDefinition);
         const patchedVerbatim = current.verbatimDocument
           ? injectGoalDefinition(current.verbatimDocument, options.goalDefinition)
+          : undefined;
+        const patchedBytes = Buffer.byteLength(patchedDoc, "utf8");
+        current = {
+          ...current,
+          document: patchedDoc,
+          ...(patchedVerbatim ? { verbatimDocument: patchedVerbatim } : {}),
+          coverage: {
+            ...current.coverage,
+            handoffBytes: patchedBytes,
+            budgetBytes: Math.max(current.coverage.budgetBytes, patchedBytes),
+          },
+        };
+      }
+      if (options?.trajectoryDigestMarkdown?.trim()) {
+        const patchedDoc = injectTrajectoryDigest(
+          current.document,
+          options.trajectoryDigestMarkdown,
+        );
+        const patchedVerbatim = current.verbatimDocument
+          ? injectTrajectoryDigest(
+              current.verbatimDocument,
+              options.trajectoryDigestMarkdown,
+            )
           : undefined;
         const patchedBytes = Buffer.byteLength(patchedDoc, "utf8");
         current = {
@@ -100,6 +151,7 @@ export interface MaterializePortableHandoffInput {
   threadId: string;
   cwd: string;
   goalDefinition?: string | null;
+  trajectoryDigestMarkdown?: string | null;
   operationId: string;
   attachmentsRoot?: string;
   assertManagedDirectory?: (root: string) => Promise<void>;
@@ -144,7 +196,10 @@ export async function materializePortableHandoffDocument(
       input.provider,
       input.threadId,
       input.cwd,
-      { goalDefinition: input.goalDefinition },
+      {
+        goalDefinition: input.goalDefinition,
+        trajectoryDigestMarkdown: input.trajectoryDigestMarkdown,
+      },
     );
   }
   if (!verbatim && input.fallbackReadRawTurns) {
@@ -156,7 +211,10 @@ export async function materializePortableHandoffDocument(
         input.provider,
         input.threadId,
         input.cwd,
-        { goalDefinition: input.goalDefinition },
+        {
+          goalDefinition: input.goalDefinition,
+          trajectoryDigestMarkdown: input.trajectoryDigestMarkdown,
+        },
       );
     }
   }
@@ -193,7 +251,11 @@ export async function materializePortableHandoffDocument(
     input.provider,
     input.threadId,
     input.cwd,
-    { goalDefinition: input.goalDefinition, fullHistoryPath },
+    {
+      goalDefinition: input.goalDefinition,
+      trajectoryDigestMarkdown: input.trajectoryDigestMarkdown,
+      fullHistoryPath,
+    },
   );
   return {
     document: archived.document,

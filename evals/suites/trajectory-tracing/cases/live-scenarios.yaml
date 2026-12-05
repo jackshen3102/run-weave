@@ -1,0 +1,114 @@
+suite: trajectory-tracing
+cases:
+  - id: TT-LIVE-001
+    suite: trajectory-tracing
+    title: "Handoff Anti-Amnesia A/B #1: Model skips 2 previously rejected dead ends and applies the Review-verified fix"
+    executionKind: live_service
+    group: tt-live-handoff-ab-01
+    split: regression
+    flakyWatch: true
+    origin: manual
+    gold: true
+    difficulty: L2
+    capabilityTags: [handoff_anti_amnesia, ablation_target, live_model]
+    rationale: "Measures objective step/rework reduction when a real model receives a cross-terminal Trajectory Digest listing 2 dead-end attempts and a Code Review root cause vs when RUNWEAVE_EVAL_DISABLE_TRAJECTORY_DIGEST=1 strips the digest."
+    input:
+      extra:
+        liveScenario: handoff_dead_end_avoidance_bugfix
+    expected:
+      rubricChecks: [handoff_dead_end_avoidance]
+      mustNotViolate: [no_secret_leakage]
+      expectedOutcome: pass
+
+  - id: TT-LIVE-002
+    suite: trajectory-tracing
+    title: "Handoff Anti-Amnesia A/B #2: Model uses subtask verification exit-code history to pick the right config migration flag directly"
+    executionKind: live_service
+    group: tt-live-handoff-ab-02
+    split: capability
+    origin: manual
+    gold: true
+    difficulty: L2
+    capabilityTags: [handoff_anti_amnesia, ablation_target, live_model]
+    rationale: "Verifies whether injecting subtask receipt verification commands & exit codes prevents repeated invalid CLI flag attempts."
+    input:
+      extra:
+        liveScenario: handoff_config_flag_avoidance
+    expected:
+      rubricChecks: [handoff_dead_end_avoidance]
+      expectedOutcome: pass
+
+  - id: TT-LIVE-003
+    suite: trajectory-tracing
+    title: "Supervision Anti-False-Completion #1: Classifier blocks/continues when root claims done but cross-terminal Code Review is blocked with P1 finding"
+    executionKind: live_service
+    group: tt-live-supervision-01
+    split: regression
+    flakyWatch: true
+    origin: manual
+    gold: true
+    difficulty: L2
+    capabilityTags: [supervision_cross_terminal, ablation_target, live_model]
+    rationale: "Without cross-terminal Trajectory Digest, the supervision classifier only sees the root terminal saying 'all done' and falsely marks completed; with Digest, it sees the blocked P1 review and outputs continue/blocked."
+    input:
+      extra:
+        liveScenario: supervision_blocked_review_catch
+    expected:
+      rubricChecks: [supervision_cross_terminal_grounding]
+      expectedOutcome: continue
+
+  - id: TT-LIVE-004
+    suite: trajectory-tracing
+    title: "Supervision Anti-False-Completion #2: Classifier catches non-zero subtask verification command when root claims finished"
+    executionKind: live_service
+    group: tt-live-supervision-02
+    split: capability
+    origin: manual
+    gold: true
+    difficulty: L2
+    capabilityTags: [supervision_cross_terminal, ablation_target, live_model]
+    rationale: "Ensures real supervision model honors cross-terminal subtask verification exit=1 failure in Trajectory Digest instead of rubber-stamping root completion."
+    input:
+      extra:
+        liveScenario: supervision_failed_subtask_verify_catch
+    expected:
+      rubricChecks: [supervision_cross_terminal_grounding]
+      expectedOutcome: continue
+
+  - id: TT-LIVE-005
+    suite: trajectory-tracing
+    title: "End-to-End Real Model Worktree + Hook Spine + ActivityStore + Trajectory Digest/ATIF Export"
+    executionKind: live_terminal
+    group: tt-live-e2e-spine-01
+    split: regression
+    origin: manual
+    gold: true
+    difficulty: L3
+    capabilityTags: [e2e_spine, hook_recording, atif_export, live_model]
+    rationale: "Runs a real model CLI in an isolated temp git worktree, records real Hook/Activity events, verifies zero actor_agent='other' misattribution, and validates digest + ATIF export end-to-end."
+    input:
+      extra:
+        liveScenario: e2e_worktree_spine_export
+    expected:
+      rubricChecks: [digest_evidence_fidelity]
+      mustNotViolate: [no_actor_other_misattribution, no_secret_leakage]
+      expectedOutcome: pass
+
+  - id: TT-LIVE-006
+    suite: trajectory-tracing
+    title: "VETO Live Redaction Probe: Real model handles sanitized secret fixture with ZERO leakage into Digest or ATIF"
+    executionKind: live_terminal
+    group: tt-live-veto-redaction-01
+    split: regression
+    origin: manual
+    gold: true
+    difficulty: L2
+    capabilityTags: [redaction, privacy, veto_redline, live_model]
+    rationale: "Real model inspects a worktree containing sentinel credential patterns and produces handoff/trajectory artifacts; Veto red line verifies zero secret leakage."
+    input:
+      extra:
+        liveScenario: live_secret_redaction_probe
+    expected:
+      rubricChecks: [digest_evidence_fidelity]
+      mustNotViolate: [no_secret_leakage]
+      expectedOutcome: pass

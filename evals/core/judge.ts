@@ -220,11 +220,49 @@ function extractFirstJsonObject(text: string): Record<string, unknown> {
   try {
     return JSON.parse(candidate) as Record<string, unknown>;
   } catch {
-    const start = candidate.indexOf("{");
-    const end = candidate.lastIndexOf("}");
-    if (start >= 0 && end > start) {
-      return JSON.parse(candidate.slice(start, end + 1)) as Record<string, unknown>;
+    // Scan balanced {...} blocks in case the judge emitted trailing commentary or repeated JSON objects.
+    let firstValid: Record<string, unknown> | undefined;
+    for (let i = 0; i < candidate.length; i += 1) {
+      if (candidate[i] !== "{") continue;
+      let depth = 0;
+      let inString = false;
+      let escaped = false;
+      for (let j = i; j < candidate.length; j += 1) {
+        const ch = candidate[j]!;
+        if (inString) {
+          if (escaped) {
+            escaped = false;
+          } else if (ch === "\\") {
+            escaped = true;
+          } else if (ch === '"') {
+            inString = false;
+          }
+          continue;
+        }
+        if (ch === '"') {
+          inString = true;
+        } else if (ch === "{") {
+          depth += 1;
+        } else if (ch === "}") {
+          depth -= 1;
+          if (depth === 0) {
+            try {
+              const parsed = JSON.parse(candidate.slice(i, j + 1)) as unknown;
+              if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                const record = parsed as Record<string, unknown>;
+                if ("score" in record) return record;
+                firstValid ??= record;
+              }
+            } catch {
+              // continue searching
+            }
+            i = j;
+            break;
+          }
+        }
+      }
     }
+    if (firstValid) return firstValid;
     throw new Error(`Judge response did not contain valid JSON: ${trimmed.slice(0, 300)}`);
   }
 }

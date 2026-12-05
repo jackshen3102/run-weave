@@ -15,9 +15,13 @@ export class HandoffBudgetError extends Error {
   }
 }
 
+export const HANDOFF_TRAJECTORY_DIGEST_MAX_BYTES = 2_048;
+
 export interface BuildHandoffOptions {
   /** Active TaskWatch goal contract carried across handoff. */
   goalDefinition?: string | null;
+  /** Compact cross-terminal trajectory digest (bounded <= 2048 UTF-8 bytes). */
+  trajectoryDigestMarkdown?: string | null;
   /** Path to complete verbatim transcript archive on disk when a dialog exceeds the inline attachment envelope. */
   fullHistoryPath?: string | null;
   /** Inline envelope before switching from full verbatim inline to anchored-all-user + disk archive (defaults to 768 KiB). */
@@ -80,6 +84,14 @@ function buildHeader(
   if (options?.goalDefinition?.trim()) {
     header += `\n## Active Task Goal & Contract\n${options.goalDefinition.trim()}\n`;
   }
+  if (options?.trajectoryDigestMarkdown?.trim()) {
+    const boundedDigest = excerpt(
+      options.trajectoryDigestMarkdown.trim(),
+      HANDOFF_TRAJECTORY_DIGEST_MAX_BYTES,
+      false,
+    );
+    header += `\n## Cross-Terminal Trajectory Summary\n${boundedDigest}\n`;
+  }
   return header;
 }
 
@@ -92,7 +104,10 @@ export function buildVerbatimHandoffTranscript(
   provider: string,
   threadId: string,
   cwd: string,
-  options?: Pick<BuildHandoffOptions, "goalDefinition" | "fullHistoryPath">,
+  options?: Pick<
+    BuildHandoffOptions,
+    "goalDefinition" | "trajectoryDigestMarkdown" | "fullHistoryPath"
+  >,
 ): string {
   const visible = turns.filter((turn) => turn.messages.length);
   const firstIndex = visible.findIndex((turn) =>

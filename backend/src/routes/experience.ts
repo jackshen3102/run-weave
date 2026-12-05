@@ -136,7 +136,19 @@ export function createExperienceRouter(
         .object({ cwd: cwdSchema, query: z.string().trim().min(2).max(4000) })
         .strict()
         .parse(request.body);
-      response.json(await service.search(input.cwd, input.query));
+      const readHeader = (name: string): string | undefined => {
+        const value = request.header(name)?.trim();
+        return value && value.length <= 256 ? value : undefined;
+      };
+      response.json(
+        await service.search(input.cwd, input.query, {
+          context: {
+            terminalSessionId: readHeader("x-runweave-terminal-session-id"),
+            threadId: readHeader("x-runweave-thread-id"),
+            trajectoryId: readHeader("x-runweave-trajectory-id"),
+          },
+        }),
+      );
     } catch (error) {
       next(error);
     }
