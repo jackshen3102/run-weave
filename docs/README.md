@@ -16,6 +16,7 @@
 | 查找 tmux / Windows 压力验收与取证预算                 | [终端压力验收合同](./testing/README.md#终端压力验收合同)                                                                                                                             |
 | 查看 Claude Code 正文、生命周期、通知与验收边界        | [配置与能力](./cli/configuration.md#claude-code-原生引用与能力)、[验收入口](./testing/README.md#claude-code-集成验收)                                                                |
 | 使用或修改 `rw` CLI、会话搜索、终端快照分享            | [CLI 文档](./cli/README.md)                                                                                                                                                          |
+| 追查跨终端任务、Review 与验证证据                      | [跨终端轨迹](./cli/terminal-cli.md#跨终端轨迹)                                                                                                                                       |
 | 在同一工作区派发子任务、处理回执或关闭父终端           | [子任务操作](./cli/terminal-task-control.md#桌面与-web-子任务操作)                                                                                                                   |
 | 发起独立代码或计划 Review、读取报告                    | [独立代码 Review](./cli/terminal-task-control.md#原生-cli-与终端页面独立代码-review)、[计划 Review](./cli/terminal-task-control.md#独立计划-review)                                  |
 | 启动、部署、管理 Beta / Dev Session 或接入 ChatGPT MCP | [deployment/README.md](./deployment/README.md)                                                                                                                                       |

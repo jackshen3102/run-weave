@@ -311,3 +311,28 @@ agy --print-timeout 60s --disable-slash-commands --print 'Reply with exactly: AG
 模型返回 `AGY_OK` 才算恢复。守门器只能处理本地 `free-tier` 资格分支；Google 服务端直接按
 出口、账号地区或最低客户端版本拒绝时，最后可用版本也可能失效，须修复代理/账号条件或审核并
 更新固定补丁，不能把二进制状态当作真实模型调用成功。
+
+## 跨终端轨迹
+
+用 `show` 核对各来源的证据覆盖，用 `digest` 快速查看子任务、Review、验证命令和近期失败，
+用 `export` 将带原始证据指针的轻量 ATIF v1.8 JSON 保存到文件。三个命令均可用
+`--terminal <id>` 或位置参数 `<trajectoryId>` 选定目标。省略目标时读取
+`RUNWEAVE_TERMINAL_SESSION_ID`。
+
+```bash
+rw trajectory show --terminal "$TERMINAL_ID" --json
+rw trajectory digest --terminal "$TERMINAL_ID" --max-bytes 4096 --json
+rw trajectory export --terminal "$TERMINAL_ID" --format atif --out ./trajectory.json
+```
+
+认证后的只读 API 基址为 `/api/trajectory/:trajectoryId` 或
+`/api/trajectory/by-terminal/:terminalSessionId`。原路径返回树，`/digest` 支持
+`format=json|markdown`，`/export` 返回 ATIF JSON。JSON 摘要默认预算为 4 KiB，
+可用 `truncated` 检查是否裁剪。遇到树中标为 `partial` 或 `unavailable` 的来源，
+需要回查原始证据才能判断事件是否发生。
+
+Backend 按需聚合已有终端、Activity、子任务、Review、监控和经验记录。新会话通过
+`trajectoryId` 和父节点关联，旧会话按可用的来源终端、子任务和 Review 关系回溯。
+摘要与导出使用脱敏文本及原文定位，完整记录由各来源保管。长任务监控和上下文交接可选用
+有界的跨终端摘要。开发验证用 `pnpm trajectory:verify-stage1`，评测入口见
+[评测 CLI](./eval-cli.md#跨终端轨迹评测)。
