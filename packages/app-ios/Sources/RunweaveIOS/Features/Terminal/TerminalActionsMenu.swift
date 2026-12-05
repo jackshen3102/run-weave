@@ -18,8 +18,11 @@ struct TerminalActionsMenu: View, Equatable {
   let reviewAgain: Bool
   let reviewProfiles: [AgentProfile]
   let review: (String?) -> Void
+  let canPlanReview: Bool
+  let planReviewAgain: Bool
+  let openPlanReview: () -> Void
   let hasReview: Bool
-  @Binding var showingReview: Bool
+  let openReviewReport: () -> Void
   let canReply: Bool
   let reply: () -> Void
   let openDesktop: () -> Void
@@ -45,6 +48,8 @@ struct TerminalActionsMenu: View, Equatable {
       && lhs.canReview == rhs.canReview
       && lhs.reviewAgain == rhs.reviewAgain
       && lhs.reviewProfiles == rhs.reviewProfiles
+      && lhs.canPlanReview == rhs.canPlanReview
+      && lhs.planReviewAgain == rhs.planReviewAgain
       && lhs.hasReview == rhs.hasReview
       && lhs.canFork == rhs.canFork && lhs.canReply == rhs.canReply
   }
@@ -66,7 +71,7 @@ struct TerminalActionsMenu: View, Equatable {
         .accessibilityIdentifier("terminal-menu-handoff")
       Text(cwd)
       if reviewProfiles.isEmpty {
-        Button { review(nil) } label: { Label(reviewAgain ? "重新 Review" : "代码 Review", systemImage: "checkmark.bubble") }
+        Button { review(nil) } label: { Label(reviewAgain ? "重新代码 Review" : "代码 Review", systemImage: "checkmark.bubble") }
           .disabled(!canReview).accessibilityIdentifier("terminal-menu-code-review")
       } else {
         Menu {
@@ -88,11 +93,16 @@ struct TerminalActionsMenu: View, Equatable {
             }.disabled(!profile.isAvailable)
           }
         } label: {
-          Label(reviewAgain ? "重新 Review" : "代码 Review", systemImage: "checkmark.bubble")
+          Label(reviewAgain ? "重新代码 Review" : "代码 Review", systemImage: "checkmark.bubble")
         }.disabled(!canReview).accessibilityIdentifier("terminal-menu-code-review")
       }
+      Button(action: openPlanReview) {
+        Label(planReviewAgain ? "重新计划 Review" : "计划 Review", systemImage: "doc.text.magnifyingglass")
+      }
+      .disabled(!canPlanReview)
+      .accessibilityIdentifier("terminal-menu-plan-review")
       if hasReview {
-        Button { showingReview = true } label: { Label("审查报告", systemImage: "doc.text.magnifyingglass") }
+        Button(action: openReviewReport) { Label("审查报告", systemImage: "doc.plaintext") }
           .accessibilityIdentifier("terminal-menu-code-review-report")
       }
       if canReply {

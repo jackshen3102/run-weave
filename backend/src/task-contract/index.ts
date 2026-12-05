@@ -1,4 +1,5 @@
 export * from "./schemas";
+export * from "./command-specs";
 export * from "./violations";
 export * from "./evidence";
 export * from "./evaluator";

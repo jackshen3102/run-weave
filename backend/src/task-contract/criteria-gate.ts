@@ -12,6 +12,7 @@ import type { SupervisionInput } from "@runweave/shared/task-supervision";
 import {
   CODE_OR_FILE_WRITE_CRITERION_RE,
   extractBasenames,
+  extractCommandHintSpecs,
   extractVerificationSpecs,
   findLatestByCommandText,
   findLatestMatchingCommand,
@@ -158,12 +159,11 @@ export function evaluateCriteriaGate(params: CriteriaGateParams): CriteriaGateRe
       ? []
       : extractVerificationSpecs(row.text);
     for (const hint of contractMatch?.verificationCommandHints ?? []) {
-      const needle = hint.toLowerCase();
-      if (!verificationSpecs.some((s) => s.label.toLowerCase() === needle)) {
-        verificationSpecs.push({
-          label: hint,
-          match: (cmd) => cmd.toLowerCase().includes(needle),
-        });
+      for (const hintSpec of extractCommandHintSpecs(hint)) {
+        const needle = hintSpec.label.toLowerCase();
+        if (!verificationSpecs.some((s) => s.label.toLowerCase() === needle)) {
+          verificationSpecs.push(hintSpec);
+        }
       }
     }
 
@@ -421,23 +421,35 @@ export function evaluateCriteriaGate(params: CriteriaGateParams): CriteriaGateRe
       : extractVerificationSpecs(taskGoalText);
     for (const c of contractCriteria) {
       for (const hint of c.verificationCommandHints ?? []) {
-        const needle = hint.toLowerCase();
-        if (!taskSpecs.some((s) => s.label.toLowerCase() === needle)) {
-          taskSpecs.push({
-            label: hint,
-            match: (cmd) => cmd.toLowerCase().includes(needle),
-          });
+        for (const hintSpec of extractCommandHintSpecs(hint)) {
+          const needle = hintSpec.label.toLowerCase();
+          if (!taskSpecs.some((s) => s.label.toLowerCase() === needle)) {
+            taskSpecs.push(hintSpec);
+          }
         }
       }
     }
+    const coveredHintLabels = new Set(
+      contractCriteria
+        .filter((cc) =>
+          evaluatedCriteria.some((ec) => ec.criterionId && ec.criterionId === cc.id),
+        )
+        .flatMap((cc) =>
+          (cc.verificationCommandHints ?? [])
+            .flatMap((hint) => extractCommandHintSpecs(hint))
+            .map((s) => s.label.toLowerCase()),
+        ),
+    );
     const hasWaivedCriteria = evaluatedCriteria.some((c) => c.state === "waived");
     if (!hasWaivedCriteria) {
       for (const spec of taskSpecs) {
-        const alreadyCovered = evaluatedCriteria.some((c) =>
-          extractVerificationSpecs(c.text).some(
-            (s) => s.label.toLowerCase() === spec.label.toLowerCase(),
-          ),
-        );
+        const alreadyCovered =
+          coveredHintLabels.has(spec.label.toLowerCase()) ||
+          evaluatedCriteria.some((c) =>
+            extractVerificationSpecs(c.text).some(
+              (s) => s.label.toLowerCase() === spec.label.toLowerCase(),
+            ),
+          );
         const latest = findLatestMatchingCommand(observedCommands, spec.match);
         if (latest && latest.exitCode !== 0) {
           const excerpt = latest.failedExcerpt ? `（${latest.failedExcerpt.slice(0, 140)}）` : "";

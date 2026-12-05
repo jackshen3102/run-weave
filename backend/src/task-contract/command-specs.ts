@@ -18,9 +18,72 @@ export const CODE_OR_FILE_WRITE_CRITERION_RE =
 const EXPLICIT_FILE_BASENAME_RE =
   /\b([A-Za-z0-9._-]+\.(?:ts|tsx|mts|mjs|js|jsx|md|yaml|yml|swift|json|sh|py|txt))\b/g;
 
+const CJK_OR_PROSE_PUNCT_RE = /[\u4e00-\u9fff，。！？；：]/u;
+
+const EXECUTABLE_COMMAND_PREFIX_RE =
+  /^(?:pnpm|npm|yarn|bun|npx|node|tsx|ts-node|python3?|pip|uv|pytest|vitest|jest|mocha|playwright|agent-device|rw|git|gh|curl|wget|bash|sh|zsh|swift|xcodebuild|cargo|go|rustc|tsc|eslint|prettier|vite|webpack|esbuild|make|cmake|docker|kubectl|sqlite3)\b/i;
+
+const EXECUTABLE_PATH_OR_SCRIPT_RE =
+  /^(?:(?:\.\.?\/|\/)[A-Za-z0-9._/-]+|--[a-z0-9][a-z0-9._-]*|[a-z0-9._/-]+(?::[a-z0-9._-]+|\.(?:sh|mjs|cjs|js|ts|mts|py)))(?:\s+\S+){0,8}$/i;
+
+const VERIFICATION_HARNESS_CMD_RE =
+  /(?:\b(?:playwright|agent-device|vitest|jest|pytest|mocha|cypress|detox)\b|\b(?:xcodebuild|swift|cargo|go)\s+test\b|\bdev:session\b|\b(?:typecheck|testplan:validate|architecture:check|task-contract:verify|docs:check)\b|\bverify(?:[-_.a-z0-9]*)\.(?:c?js|mjs|ts|mts|sh|py)\b|\be2e\b)/i;
+
 export interface VerificationTokenSpec {
   label: string;
   match: (command: string) => boolean;
+}
+
+export function isExecutableCommandHint(hint: string): boolean {
+  const trimmed = hint.replace(/\s+/g, " ").trim();
+  if (!trimmed || /[\r\n]/.test(hint)) return false;
+  if (CJK_OR_PROSE_PUNCT_RE.test(trimmed)) return false;
+  return (
+    EXECUTABLE_COMMAND_PREFIX_RE.test(trimmed) ||
+    EXECUTABLE_PATH_OR_SCRIPT_RE.test(trimmed)
+  );
+}
+
+export function extractCommandHintSpecs(hint: string): VerificationTokenSpec[] {
+  const trimmed = hint.replace(/\s+/g, " ").trim();
+  if (!trimmed) return [];
+  const extracted = extractVerificationSpecs(trimmed);
+  if (extracted.length > 0) return extracted;
+  if (!isExecutableCommandHint(trimmed)) return [];
+  const needle = trimmed.toLowerCase();
+  return [
+    {
+      label: trimmed,
+      match: (cmd) => cmd.replace(/\s+/g, " ").toLowerCase().includes(needle),
+    },
+  ];
+}
+
+export function sanitizeVerificationCommandHints(
+  hints: readonly string[],
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (value: string) => {
+    const normalized = value.replace(/\s+/g, " ").trim();
+    if (!normalized) return;
+    const key = normalized.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(normalized);
+  };
+  for (const hint of hints) {
+    const trimmed = hint.replace(/\s+/g, " ").trim();
+    if (!trimmed) continue;
+    if (isExecutableCommandHint(trimmed)) {
+      add(trimmed);
+      continue;
+    }
+    for (const spec of extractVerificationSpecs(trimmed)) {
+      add(spec.label);
+    }
+  }
+  return out.slice(0, 4);
 }
 
 export function isPureExplanationRequest(text: string): boolean {
@@ -251,5 +314,19 @@ export function isCommandRelevantToCriterion(
   const critAscii = (critLower.match(/[a-z][a-z0-9._:-]{2,}/g) ?? []).filter(
     (w) => !["the", "and", "for", "with", "from", "that", "this", "pass", "fail"].includes(w),
   );
-  return critAscii.some((tok) => cmdLower.includes(tok));
+  if (critAscii.some((tok) => cmdLower.includes(tok))) return true;
+
+  const requiresSpecificNonVerificationAction =
+    /(?:构建|编译|打包|\bbuild\b|删除|移除|清理|部署|发布|安装)/iu.test(critLower) &&
+    !/(?:测试|验证|验收|自检|回归|观察|显示|一致|区分|状态|界面|交互|行为|功能|test|verify|check)/iu.test(
+      critLower,
+    );
+  if (
+    !isPureTextCriterion(criterionText) &&
+    !requiresSpecificNonVerificationAction &&
+    VERIFICATION_HARNESS_CMD_RE.test(command)
+  ) {
+    return true;
+  }
+  return false;
 }

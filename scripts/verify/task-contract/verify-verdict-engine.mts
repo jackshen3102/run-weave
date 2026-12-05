@@ -39,6 +39,7 @@ const {
   buildTaskEvidenceBundle,
   collectTaskEvidence,
   evaluateTaskVerdict,
+  sanitizeVerificationCommandHints,
   verifyScheduledHeadlessResult,
 } = unwrap(taskContractNs);
 const { TaskSupervisionStore } = unwrap(storeNs);
@@ -1556,6 +1557,211 @@ await runCheck(
       else process.env.CODEX_HOME = prevCodexHome;
       await fs.rm(tmpCodexHome, { recursive: true, force: true });
     }
+  },
+);
+
+// P1-7: Prose verificationCommandHints do not block UI verification commands; executable CLI hints & anti-cheat remain strict
+await runCheck(
+  "P1-7",
+  "Natural-language verificationCommandHints do not block real Playwright/verify commands, while CLI hints & probe rejection stay strict",
+  () => {
+    // 1. Sanitization drops Chinese/English manual UI observation prose and preserves executable CLI hints
+    assert.deepEqual(
+      sanitizeVerificationCommandHints([
+        "启动应用，在快捷指令未打开的状态下观察任务数量显示。",
+        "Open the app and inspect the badge count",
+        "运行 pnpm --filter @runweave/frontend typecheck 确认通过",
+        "pnpm exec playwright cli",
+      ]),
+      ["frontend typecheck", "pnpm exec playwright cli"],
+    );
+
+    // 2. Live production regression (seq 1509): already-persisted contract with Chinese prose hints
+    // + pure-Chinese UI criteria + real passing Playwright & verify-simplified.cjs commands -> succeeded/stop
+    const liveProseContract: TaskContract = {
+      version: 1,
+      objective: "为快捷指令增加当前正在运行的任务数量显示，让用户无需点开即可清晰判断是否有任务在运行及其数量。",
+      inputs: ["用户关于快捷指令运行任务数量显示的原始需求。"],
+      allowedActions: ["修改实现以显示当前运行任务数量。", "运行与该功能直接相关的验证。"],
+      forbiddenActions: [],
+      expectedOutputs: ["快捷指令运行任务数量显示功能及对应代码改动。"],
+      acceptanceCriteria: [
+        {
+          id: "AC1",
+          text: "无需点开快捷指令即可清晰看到当前运行任务数量。",
+          required: true,
+          minimumEvidence: "observed_action",
+          verificationCommandHints: [
+            "启动应用，在快捷指令未打开的状态下观察任务数量显示。",
+          ],
+          sourceMessageIds: ["u1"],
+        },
+        {
+          id: "AC2",
+          text: "显示数量与当前运行状态一致，并能区分有任务运行和没有任务运行。",
+          required: true,
+          minimumEvidence: "observed_action",
+          verificationCommandHints: [
+            "观察任务开始和结束时的数量变化，与实际运行任务数量核对。",
+          ],
+          sourceMessageIds: ["u1"],
+        },
+      ],
+      failureExits: [],
+      sourceMessageIds: ["u1"],
+      createdAt: "2026-12-04T13:54:11.316Z",
+    };
+
+    const uiInput = makeBaseInput({
+      goal: liveProseContract.objective,
+      task: {
+        id: "u1",
+        role: "user",
+        text: "为快捷指令增加当前正在运行的任务数量显示，无需点开即可看到。",
+        timestamp: "2026-12-04T13:50:00Z",
+      },
+      currentReply: {
+        id: "a1",
+        role: "assistant",
+        text: "已完成改动，Playwright 及 verify-simplified.cjs 实测验证面板关闭态和任务起停数量变化均通过。",
+        timestamp: "2026-12-04T14:40:00Z",
+      },
+      contract: liveProseContract,
+    });
+
+    const uiBundle = buildTaskEvidenceBundle({
+      currentReply: uiInput.currentReply,
+      turnActionsAvailable: true,
+      turnActions: {
+        editedFiles: ["frontend/src/components/terminal/input/quick-input-popover.tsx"],
+        commands: [
+          { command: "pnpm --filter @runweave/frontend typecheck", exitCode: 0 },
+          {
+            command:
+              "pnpm exec playwright cli -s=dvs-1b4d47-desktop --raw run-code 'async page=>{const b=page.getByRole(\"button\",{name:/^快捷指令/});return await b.innerText();}'",
+            exitCode: 0,
+          },
+          {
+            command:
+              "set -eo pipefail; node \"$vdir/verify-simplified.cjs\" | tee \"$vdir/simplified-lifecycle.log\"",
+            exitCode: 0,
+          },
+        ],
+      },
+    });
+
+    const uiRes = evaluateTaskVerdict({
+      input: uiInput,
+      evidenceBundle: uiBundle,
+      hasExplicitContract: true,
+      alignment: makeBaseAlignment({
+        criteria: [
+          {
+            text: "无需点开快捷指令即可清晰看到当前运行任务数量。",
+            required: true,
+            minimumEvidence: "observed_action",
+            state: "verified",
+            sourceMessageIds: ["u1", "a1"],
+            evidenceIds: ["obs:cmd:1", "obs:cmd:2"],
+            note: "面板关闭时的数量显示已有通过的实测支持。",
+          },
+          {
+            text: "显示数量与运行状态一致，并区分有任务和无任务。",
+            required: true,
+            minimumEvidence: "observed_action",
+            state: "verified",
+            sourceMessageIds: ["u1", "a1"],
+            evidenceIds: ["obs:cmd:2"],
+            note: "真实任务数量变化及零任务状态均已验证通过。",
+          },
+        ],
+      }),
+    });
+    assert.equal(uiRes.verdict.status, "succeeded");
+    assert.equal(uiRes.verdict.loopAction, "stop");
+    assert.equal(uiRes.verdict.exitReason, "completed_verified");
+    assert.equal(uiRes.verdict.blockingMissingEvidence.length, 0);
+
+    // 3. Unrelated probe (`node --version`) MUST still be rejected on pure-Chinese UI criteria
+    const probeOnlyBundle = buildTaskEvidenceBundle({
+      currentReply: uiInput.currentReply,
+      turnActionsAvailable: true,
+      turnActions: {
+        editedFiles: [],
+        commands: [{ command: "node --version", exitCode: 0 }],
+      },
+    });
+    const probeRes = evaluateTaskVerdict({
+      input: uiInput,
+      evidenceBundle: probeOnlyBundle,
+      hasExplicitContract: true,
+      alignment: makeBaseAlignment({
+        criteria: [
+          {
+            text: "无需点开快捷指令即可清晰看到当前运行任务数量。",
+            required: true,
+            minimumEvidence: "observed_action",
+            state: "verified",
+            sourceMessageIds: ["u1", "a1"],
+            evidenceIds: ["obs:cmd:0"],
+            note: "仅跑了无关探针",
+          },
+          {
+            text: "显示数量与运行状态一致，并区分有任务和无任务。",
+            required: true,
+            minimumEvidence: "observed_action",
+            state: "verified",
+            sourceMessageIds: ["u1", "a1"],
+            evidenceIds: ["obs:cmd:0"],
+            note: "仅跑了无关探针",
+          },
+        ],
+      }),
+    });
+    assert.notEqual(probeRes.verdict.status, "succeeded");
+    assert.equal(probeRes.verdict.criteria[0]!.state, "reported_only");
+
+    // 4. Executable CLI verificationCommandHints MUST still strictly block when unobserved
+    const cliHintContract: TaskContract = {
+      ...liveProseContract,
+      acceptanceCriteria: [
+        {
+          id: "AC1",
+          text: "前端静态检查通过。",
+          required: true,
+          minimumEvidence: "observed_action",
+          verificationCommandHints: ["pnpm --filter @runweave/frontend lint"],
+          sourceMessageIds: ["u1"],
+        },
+      ],
+    };
+    const cliHintRes = evaluateTaskVerdict({
+      input: makeBaseInput({
+        goal: "前端静态检查通过",
+        task: { id: "u1", role: "user", text: "确认前端静态检查通过。", timestamp: "2026-12-04T13:50:00Z" },
+        contract: cliHintContract,
+      }),
+      evidenceBundle: uiBundle,
+      hasExplicitContract: true,
+      alignment: makeBaseAlignment({
+        criteria: [
+          {
+            text: "前端静态检查通过。",
+            required: true,
+            minimumEvidence: "observed_action",
+            state: "verified",
+            sourceMessageIds: ["u1", "a1"],
+            evidenceIds: ["obs:cmd:0"],
+            note: "仅跑了 typecheck，未跑 frontend lint",
+          },
+        ],
+      }),
+    });
+    assert.notEqual(cliHintRes.verdict.status, "succeeded");
+    assert.equal(cliHintRes.verdict.criteria[0]!.state, "reported_only");
+    assert.ok(cliHintRes.verdict.blockingMissingEvidence.some((m) => m.includes("frontend lint")));
+
+    return `proseUi=${uiRes.verdict.status}/${uiRes.verdict.loopAction}, probeRejected=${probeRes.verdict.criteria[0]!.state}, cliHintEnforced=${cliHintRes.verdict.criteria[0]!.state}`;
   },
 );
 
