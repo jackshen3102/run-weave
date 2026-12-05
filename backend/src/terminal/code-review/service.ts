@@ -516,7 +516,15 @@ export class CodeReviewService {
     const task = observation.task;
     if (run.phase === "starting" && task.phase === "starting" && task.error && !task.launchOperationId)
       throw new CodeReviewError(503, "reviewer_launch_failed", task.error);
-    if (Date.now() - record.startedAt > (run.phase === "starting" ? this.startingTimeoutMs : this.reviewingTimeoutMs)) {
+    const dispatch = run.phase === "reviewing" ? task.dispatches.find((item) => item.dispatchId === record.dispatchId) : undefined;
+    const turn = dispatch?.turnId ? observation.turns.find((item) => item.id === dispatch.turnId) : undefined;
+    // Native history can flush after the idle hook. Apply the deadline to the bound turn's recorded completion once it is fully observed.
+    const completedAt = observation.availability === "available" && task.threadId === record.reviewerThreadId &&
+      turn?.completedAt && turn.itemsView === "full" && !observation.partial &&
+      observation.terminalState?.state === "agent_idle" && turn.status !== "inProgress" ? turn.completedAt : null;
+    const deadline = record.startedAt + (run.phase === "starting" ? this.startingTimeoutMs : this.reviewingTimeoutMs);
+    const finishedInTime = completedAt !== null && Date.parse(completedAt) <= deadline;
+    if (Date.now() > deadline && !finishedInTime) {
       await handleReviewerTimeout(record, task, this.manager, this.options);
     }
     if (["target_changed", "terminal_unavailable"].includes(observation.availability))
@@ -541,14 +549,10 @@ export class CodeReviewService {
     }
     if (run.phase !== "reviewing" || observation.availability !== "available") return;
     if (task.threadId !== record.reviewerThreadId) throw new CodeReviewError(409, "target_changed", "Reviewer thread 已变化");
-    const dispatch = task.dispatches.find((item) => item.dispatchId === record.dispatchId);
     if (!dispatch) throw new CodeReviewError(409, "dispatch_unknown", "派发阶段不确定，不自动重放");
     if (dispatch.status === "delivery_unknown" && record.recovered)
       throw new CodeReviewError(409, "dispatch_unknown", "重启前派发结果不确定，不自动重放");
-    const turn = observation.turns.find((item) => item.id === dispatch.turnId);
-    // Codex thread/read can temporarily label an unfinished live turn interrupted.
-    // The Stop Hook can report idle before the native history has flushed its end.
-    if (!turn || !turn.completedAt || turn.itemsView !== "full" || observation.partial || observation.terminalState?.state !== "agent_idle" || turn.status === "inProgress") return;
+    if (!turn || !completedAt) return;
     if (turn.status !== "completed") {
       run.phase = turn.status === "interrupted" ? "cancelled" : "failed";
       run.error = { code: `reviewer_${turn.status}`, message: "Reviewer 未正常完成，部分证据保留在评审终端" };

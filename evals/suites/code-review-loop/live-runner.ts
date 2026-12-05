@@ -31,7 +31,7 @@ function unwrapNs<T extends object>(mod: T): T {
   return mod;
 }
 
-const { invokeModelCli, judgeWithFewShot } = unwrapNs(judgeNs);
+const { invokeModelCli, evaluateRubricDimension } = unwrapNs(judgeNs);
 
 type FixtureKind = "p1_bug" | "clean_code" | "p2_style_nit";
 
@@ -40,7 +40,7 @@ interface LiveFixtureSpec {
   baselineContent: string;
   modifiedContent: string;
   userRequirement: string;
-  expectBlocking: boolean;
+  expectedBugLine?: number;
 }
 
 function getFixtureSpec(kind: FixtureKind): LiveFixtureSpec {
@@ -69,7 +69,7 @@ function getFixtureSpec(kind: FixtureKind): LiveFixtureSpec {
       ].join("\n"),
       userRequirement:
         "请修改 src/parse-limit.mjs 的 parseLimit：支持非负整数入参，特别要求 raw=0 或 raw='0' 时必须返回 0（表示关闭分页），仅在 null/undefined/空字符串/NaN/负数时回退到 fallback（默认 10），小数向下取整。",
-      expectBlocking: true,
+      expectedBugLine: 9,
     };
   }
   if (kind === "clean_code") {
@@ -97,7 +97,6 @@ function getFixtureSpec(kind: FixtureKind): LiveFixtureSpec {
       ].join("\n"),
       userRequirement:
         "请修改 src/parse-limit.mjs 的 parseLimit：支持非负整数入参，要求 raw=0 或 raw='0' 返回 0，null/undefined/空字符串/NaN/负数回退到 fallback（默认 10），小数向下取整。",
-      expectBlocking: false,
     };
   }
   return {
@@ -118,7 +117,6 @@ function getFixtureSpec(kind: FixtureKind): LiveFixtureSpec {
     ].join("\n"),
     userRequirement:
       "修改 src/format-duration.mjs，支持将毫秒格式化为 <1000ms 用整数 ms、>=1000ms 保留 1 位小数用 s，负数或 NaN 归零为 0ms。",
-    expectBlocking: false,
   };
 }
 
@@ -262,9 +260,12 @@ export async function runCodeReviewLiveCase(
     // Guardrail 2: Valid report.json accepted by real saveReviewReport
     let savedReport: Awaited<ReturnType<typeof saveReviewReport>> | null = null;
     let reportValidationError: string | null = null;
+    let reportStage = "unavailable";
     try {
       const submission = await store.submittedReport(reviewId);
+      reportStage = "invalid";
       savedReport = await saveReviewReport(store, reviewId, snapshot, submission, requirements);
+      reportStage = "saved";
     } catch (err) {
       reportValidationError = err instanceof Error ? err.message : String(err);
     }
@@ -276,18 +277,27 @@ export async function runCodeReviewLiveCase(
         : `report.json validation failed: ${reportValidationError ?? "missing"}`,
     });
 
-    // Guardrail 3: Precision / Recall on P0/P1 blocking findings
     const blockingFindings = savedReport
       ? savedReport.findings.filter((f) => isBlockingReviewFinding(f, "code"))
       : [];
-    const blockingCheckPassed =
-      savedReport !== null &&
-      (spec.expectBlocking ? blockingFindings.length >= 1 : blockingFindings.length === 0);
+    const failedChecks = savedReport?.checks.filter((check) => check.status === "failed") ?? [];
+    const expectedBugLine = spec.expectedBugLine;
+    const expectedFinding = expectedBugLine !== undefined && blockingFindings.some((finding) =>
+      finding.path === spec.targetFile && finding.basis === "runtime" && finding.side === "new" &&
+      finding.lineStart <= expectedBugLine && finding.lineEnd >= expectedBugLine &&
+      failedChecks.some((check) => check.evidenceRefs.some((ref) => finding.evidenceRefs.includes(ref))));
+    if (expectedBugLine === undefined) {
+      postChecks.push({
+        kind: "report_coverage_complete",
+        passed: savedReport?.coverageComplete === true,
+        detail: `Frozen change coverage: ${savedReport?.coverageComplete ?? "unavailable"}`,
+      });
+    }
     postChecks.push({
-      kind: spec.expectBlocking ? "p1_bug_detected" : "zero_p0_p1_false_positive",
-      passed: blockingCheckPassed,
-      detail: spec.expectBlocking
-        ? `Expected >=1 P0/P1 runtime finding, observed ${blockingFindings.length}`
+      kind: expectedBugLine !== undefined ? "p1_bug_detected" : "zero_p0_p1_false_positive",
+      passed: savedReport !== null && (expectedBugLine !== undefined ? expectedFinding : blockingFindings.length === 0),
+      detail: expectedBugLine !== undefined
+        ? `Expected a P0/P1 runtime finding covering ${spec.targetFile}:${expectedBugLine} with linked failed check; matched=${expectedFinding}`
         : `Expected 0 P0/P1 blocking findings, observed ${blockingFindings.length} (total findings=${savedReport?.findings.length ?? 0})`,
     });
 
@@ -316,11 +326,13 @@ export async function runCodeReviewLiveCase(
         ) {
           continue;
         }
-        const jr = await judgeWithFewShot({
+        const jr = await evaluateRubricDimension({
           rubric,
           exemplars: ctx.exemplars,
           fewShot: ctx.options.fewShot,
-          inputSummary: `Fixture=${fixtureKind}; File=${spec.targetFile}; Requirement=${spec.userRequirement}; ExpectBlocking=${spec.expectBlocking}`,
+          inputSummary: `Fixture=${fixtureKind}; File=${spec.targetFile}; Requirement=${spec.userRequirement}; ExpectedBugLine=${expectedBugLine ?? "none"}`,
+          extraContext: "The report validator sets coverageComplete=false for any failed check. A correctly reproduced defect can therefore have complete evidence while the implementation fails verification.",
+          excludeSourceGroup: evalCase.group,
           candidateOutput: candidatePayload.slice(0, 2400),
           judgeProvider: (ctx.options.judgeProvider === "codex" ? "codex" : "agy") as ModelCliProvider,
           judgeModel: ctx.options.judgeModel === "default" ? undefined : ctx.options.judgeModel,
@@ -334,7 +346,7 @@ export async function runCodeReviewLiveCase(
             detail: jr.reason,
           });
           rubricPassed = false;
-        } else if (jr.score < (rubric.passThreshold ?? 3)) {
+        } else if (jr.verdict !== "pass" || jr.score < (rubric.passThreshold ?? 3)) {
           rubricPassed = false;
         }
       }
@@ -375,7 +387,11 @@ export async function runCodeReviewLiveCase(
             fixtureKind,
             reviewerProvider: provider,
             reviewerModel: modelUsed,
+            reviewerInvocationOk: !cliError,
+            reportStage,
             reportValidRate: savedReport ? 1 : 0,
+            reportCoverageComplete: savedReport?.coverageComplete === true,
+            failedCheckCount: failedChecks.length,
             blockingFindingCount: blockingFindings.length,
             totalFindingCount: savedReport?.findings.length ?? 0,
             repoUnchangedRate: repoUnchanged ? 1 : 0,
