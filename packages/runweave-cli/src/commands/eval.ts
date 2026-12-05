@@ -14,6 +14,7 @@ import {
   writeCapturedSnapshot,
   type CaptureResult,
 } from "./eval-capture.js";
+import { listEvalRuns, showEvalRun } from "./eval-run-store.js";
 import {
   assertNoAntiLeakage,
   assertRunSuite,
@@ -21,13 +22,11 @@ import {
   createEvalStoreContext,
   deleteCase,
   deleteExemplar,
-  listEvalRuns,
   loadMergedCases,
   loadMergedExemplars,
   parseYamlOrJson,
   saveCase,
   saveExemplar,
-  showEvalRun,
   validateEvalCase,
   validateEvalExemplar,
   type EvalCase,

@@ -149,6 +149,9 @@ rw eval curate --suite <suite> [--from-logs --since-days 14 --limit 20] [--expan
 rw eval calibrate-judge --suite <suite> --judge-provider <agy|codex> --judge-model <model-id> [--few-shot 0|3] [--json]
 ```
 
+`rw eval runs list` 按时间从新到旧列出评测运行，包含 `terminal-state`。
+可用 `--suite terminal-state` 筛选，再用 `rw eval runs show <runId>` 查看详情。
+
 加速与并发选项说明：
 
 - `--concurrency <N>`（正整数，默认 `1`）：在临时 Git worktree 隔离的赛道（`task-supervision`、`experience-memory`）中并发执行多道考题；`runtime-status-triage` 因共享宿主机受控故障源会自动钳制为 `1` 并打印提示。
