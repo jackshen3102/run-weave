@@ -36,6 +36,7 @@ const {
   readHookEvent,
   readNotificationType,
   readThreadId,
+  readTrajectoryContext,
   toAgentHookStateEvent,
 } = require("./runweave-hook-payload.cjs");
 const { normalizeTmuxSocketPath, parseTmuxSocketPath, readTmuxPaneContext, readTmuxSessionEnv } = require("./runweave-hook-tmux.cjs");
@@ -412,6 +413,7 @@ async function runHookBridge(options = {}) {
 
     if (stateHookEvent && stateEndpoint) {
       const activityEventId = payload.runweaveHookEventId;
+      const { trajectoryId, parentSpanId } = readTrajectoryContext();
       const result = await postAgentHook({
         endpoint: stateEndpoint,
         token,
@@ -450,8 +452,8 @@ async function runHookBridge(options = {}) {
         ...(source === "claude" ? { claude: payload.claude } : {}),
         ...(source === "agy" ? { agy: payload.agy } : {}),
         operationId: process.env.RUNWEAVE_TERMINAL_AGENT_OPERATION_ID || null,
-        trajectoryId: process.env.RUNWEAVE_TRAJECTORY_ID?.trim() || undefined,
-        parentSpanId: process.env.RUNWEAVE_PARENT_SPAN_ID?.trim() || undefined,
+        trajectoryId: trajectoryId ?? undefined,
+        parentSpanId: parentSpanId ?? undefined,
       });
       appendDebugLog("hook bridge posted agent hook", {
         terminalSessionId,

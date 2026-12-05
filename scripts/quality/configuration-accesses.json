@@ -1547,6 +1547,15 @@
   {
     "file": "backend/src/task-supervision/context.ts",
     "kind": "environment",
+    "expression": "env.RUNWEAVE_EVAL_DISABLE_TRAJECTORY_DIGEST",
+    "count": 1,
+    "line": 220,
+    "category": "test",
+    "reason": "评测运行可关闭任务监控的跨终端轨迹摘要以对比上下文注入效果。"
+  },
+  {
+    "file": "backend/src/task-supervision/context.ts",
+    "kind": "environment",
     "expression": "env.RUNWEAVE_EVAL_MODE",
     "count": 1,
     "line": 202,
@@ -1615,6 +1624,15 @@
     "line": 84,
     "category": "runtime-state",
     "reason": "任务监督监听状态或临时 JSON 输出合同，由服务持久化或清理，不是用户业务配置文件。"
+  },
+  {
+    "file": "backend/src/terminal/application/context-handoff.ts",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_EVAL_DISABLE_TRAJECTORY_DIGEST",
+    "count": 1,
+    "line": 146,
+    "category": "test",
+    "reason": "评测运行可关闭终端交接的跨终端轨迹摘要以对比上下文注入效果。"
   },
   {
     "file": "backend/src/terminal/application/hook-token.ts",
@@ -3190,6 +3208,24 @@
   {
     "file": "electron/resources/hooks/pi/bridge/runweave-hook-payload.cjs",
     "kind": "environment",
+    "expression": "env?.RUNWEAVE_PARENT_SPAN_ID",
+    "count": 1,
+    "line": 500,
+    "category": "runtime-context",
+    "reason": "读取托管 Agent 进程继承的父 Span 标识，供 Hook 事件关联。"
+  },
+  {
+    "file": "electron/resources/hooks/pi/bridge/runweave-hook-payload.cjs",
+    "kind": "environment",
+    "expression": "env?.RUNWEAVE_TRAJECTORY_ID",
+    "count": 1,
+    "line": 499,
+    "category": "runtime-context",
+    "reason": "读取托管 Agent 进程继承的轨迹标识，供 Hook 事件关联。"
+  },
+  {
+    "file": "electron/resources/hooks/pi/bridge/runweave-hook-payload.cjs",
+    "kind": "environment",
     "expression": "process.env.PWD",
     "count": 2,
     "category": "system",
@@ -3613,6 +3649,24 @@
     "line": 107,
     "category": "runtime-context",
     "reason": "PreToolUse Worktree 边界门禁读取 .git 指针以定位父项目根路径，不作为业务配置来源。"
+  },
+  {
+    "file": "electron/resources/hooks/runweave-hook-payload.cjs",
+    "kind": "environment",
+    "expression": "env?.RUNWEAVE_PARENT_SPAN_ID",
+    "count": 1,
+    "line": 500,
+    "category": "runtime-context",
+    "reason": "读取托管 Agent 进程继承的父 Span 标识，供 Hook 事件关联。"
+  },
+  {
+    "file": "electron/resources/hooks/runweave-hook-payload.cjs",
+    "kind": "environment",
+    "expression": "env?.RUNWEAVE_TRAJECTORY_ID",
+    "count": 1,
+    "line": 499,
+    "category": "runtime-context",
+    "reason": "读取托管 Agent 进程继承的轨迹标识，供 Hook 事件关联。"
   },
   {
     "file": "electron/resources/hooks/runweave-hook-payload.cjs",
@@ -5703,6 +5757,24 @@
   {
     "file": "packages/agent-bridge/hooks/runweave-hook-payload.cjs",
     "kind": "environment",
+    "expression": "env?.RUNWEAVE_PARENT_SPAN_ID",
+    "count": 1,
+    "line": 500,
+    "category": "runtime-context",
+    "reason": "读取托管 Agent 进程继承的父 Span 标识，供 Hook 事件关联。"
+  },
+  {
+    "file": "packages/agent-bridge/hooks/runweave-hook-payload.cjs",
+    "kind": "environment",
+    "expression": "env?.RUNWEAVE_TRAJECTORY_ID",
+    "count": 1,
+    "line": 499,
+    "category": "runtime-context",
+    "reason": "读取托管 Agent 进程继承的轨迹标识，供 Hook 事件关联。"
+  },
+  {
+    "file": "packages/agent-bridge/hooks/runweave-hook-payload.cjs",
+    "kind": "environment",
     "expression": "process.env.PWD",
     "count": 2,
     "category": "system",
@@ -7402,6 +7474,24 @@
     "reason": "按调用者显式传入的 --prompt-file 路径读取单轮任务说明正文，不属于实例业务配置。"
   },
   {
+    "file": "packages/runweave-cli/src/commands/trajectory.ts",
+    "kind": "environment",
+    "expression": "env.RUNWEAVE_TERMINAL_SESSION_ID",
+    "count": 1,
+    "line": 48,
+    "category": "runtime-context",
+    "reason": "当前托管终端身份提供轨迹查询的默认目标，显式目标优先。"
+  },
+  {
+    "file": "packages/runweave-cli/src/commands/trajectory.ts",
+    "kind": "file-io",
+    "expression": "writeFile(outPath)",
+    "count": 1,
+    "line": 219,
+    "category": "runtime-state",
+    "reason": "仅在 CLI 显式传入 --out 时写入调用者指定路径，保存脱敏 ATIF 导出。"
+  },
+  {
     "file": "packages/runweave-cli/src/feishu/node-notifier.ts",
     "kind": "environment",
     "expression": "env.RUNWEAVE_COMPLETION_HOOK_ENDPOINT",
@@ -8528,6 +8618,24 @@
     "count": 1,
     "category": "runtime-state",
     "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；readFileSync(path.join(directory, \"package.json\"))"
+  },
+  {
+    "file": "plugins/toolkit/hooks/runweave-hook-payload.cjs",
+    "kind": "environment",
+    "expression": "env?.RUNWEAVE_PARENT_SPAN_ID",
+    "count": 1,
+    "line": 500,
+    "category": "runtime-context",
+    "reason": "读取托管 Agent 进程继承的父 Span 标识，供 Hook 事件关联。"
+  },
+  {
+    "file": "plugins/toolkit/hooks/runweave-hook-payload.cjs",
+    "kind": "environment",
+    "expression": "env?.RUNWEAVE_TRAJECTORY_ID",
+    "count": 1,
+    "line": 499,
+    "category": "runtime-context",
+    "reason": "读取托管 Agent 进程继承的轨迹标识，供 Hook 事件关联。"
   },
   {
     "file": "plugins/toolkit/skills/browse-record/scripts/browse_job.py",

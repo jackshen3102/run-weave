@@ -494,8 +494,11 @@ function buildCompletionHookBody({
 }
 
 function readTrajectoryContext(env = process.env) {
-  const s = (k) => (typeof env?.[k] === "string" && env[k].trim() ? env[k].trim() : null);
-  return { trajectoryId: s("RUNWEAVE_TRAJECTORY_ID"), parentSpanId: s("RUNWEAVE_PARENT_SPAN_ID") };
+  const readId = (value) => (typeof value === "string" ? value.trim() || null : null);
+  return {
+    trajectoryId: readId(env?.RUNWEAVE_TRAJECTORY_ID),
+    parentSpanId: readId(env?.RUNWEAVE_PARENT_SPAN_ID),
+  };
 }
 
 function buildAppServerBaseEvent({
