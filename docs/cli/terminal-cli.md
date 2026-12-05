@@ -272,8 +272,9 @@ Windows PTY 的 Codex / TraeX 在使用 Enter 提交的 `line`、`prompt_paste` 
 与验收结果可复现；更新提交前需重新完成同一套分析、签名与真实模型调用验收。
 
 仅当 macOS arm64 的 `agy` 报 `Eligibility check failed`，且海外代理出口正常时使用；
-出口仍为 `CN` 时先修代理。本流程实测于 `agy 1.5.18` 和 `1.5.19`，其他版本只在只读分析
-返回 `status: unpatched` 并命中 `ValidateAndOnboardAccount` 时继续。
+出口仍为 `CN` 时先修代理。本流程实测于 `agy 1.5.18`、`1.5.19` 和 `1.5.25`。
+`1.5.25` 将地区判断移到 `authclient.checkFreeTierEligibility`，守门器会匹配该函数的
+`free-tier` 分支并在签名校验后修补；其他版本只在只读分析安全命中已知分支时继续。
 
 源码工作区通过托管守门器安装固定补丁、启动前检查与 macOS LaunchAgent。安装器保留官方
 `agy` 自动升级；升级替换二进制后，文件监听会重新分析，只有安全命中原资格分支时才原子修补、
