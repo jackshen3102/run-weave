@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
+import { setTimeout as delay } from "node:timers/promises";
 import type { CodeReviewReport, CodeReviewSnapshot } from "@runweave/shared/terminal/code-review";
 import {
   deliverCodeReview,
@@ -660,6 +661,179 @@ function buildRequirementsAndGapScenarios(): ReplayScenarioSpec[] {
   ];
 }
 
+interface ReviewerLifecycleScenario {
+  id: string;
+  title: string;
+  starting?: boolean;
+  completion?: "on-time" | "late" | "interrupted";
+  partialHistory?: boolean;
+  report?: boolean;
+  repairedReport?: boolean;
+  expected: {
+    phase: ReviewRecord["run"]["phase"];
+    error: string | null;
+    reportSaved: boolean;
+    terminalDeleted: boolean;
+    repairDispatches: number;
+  };
+}
+
+function buildReviewerLifecycleScenarios(): ReplayScenarioSpec[] {
+  const scenarios: ReviewerLifecycleScenario[] = [
+    {
+      id: "CRL-REP-LIFE-001",
+      title: "A certified report whose native turn completed before the deadline survives a late Backend poll",
+      completion: "on-time",
+      report: true,
+      expected: { phase: "completed", error: null, reportSaved: true, terminalDeleted: false, repairDispatches: 0 },
+    },
+    {
+      id: "CRL-REP-LIFE-002",
+      title: "A report with a native completion timestamp after the deadline still times out",
+      completion: "late",
+      report: true,
+      expected: { phase: "blocked", error: "review_timeout", reportSaved: false, terminalDeleted: true, repairDispatches: 0 },
+    },
+    {
+      id: "CRL-REP-LIFE-003",
+      title: "A confirmed interrupted Reviewer stays cancelled even when an output file exists",
+      completion: "interrupted",
+      report: true,
+      expected: { phase: "cancelled", error: "reviewer_interrupted", reportSaved: false, terminalDeleted: false, repairDispatches: 0 },
+    },
+    {
+      id: "CRL-REP-LIFE-004",
+      title: "A missing report is repaired once on the same Reviewer and saved for the original Review",
+      completion: "on-time",
+      repairedReport: true,
+      expected: { phase: "completed", error: null, reportSaved: true, terminalDeleted: false, repairDispatches: 1 },
+    },
+    {
+      id: "CRL-REP-LIFE-005",
+      title: "A Reviewer that never reaches bootstrap ready times out without a review dispatch",
+      starting: true,
+      expected: { phase: "blocked", error: "review_timeout", reportSaved: false, terminalDeleted: true, repairDispatches: 0 },
+    },
+    {
+      id: "CRL-REP-LIFE-006",
+      title: "Partial native history cannot certify an on-time report after the deadline",
+      completion: "on-time",
+      partialHistory: true,
+      report: true,
+      expected: { phase: "blocked", error: "review_timeout", reportSaved: false, terminalDeleted: true, repairDispatches: 0 },
+    },
+    {
+      id: "CRL-REP-LIFE-007",
+      title: "A repair turn that still leaves no report blocks the Review without a second dispatch",
+      completion: "on-time",
+      expected: { phase: "blocked", error: "report_invalid", reportSaved: false, terminalDeleted: false, repairDispatches: 1 },
+    },
+  ];
+
+  return scenarios.map(({ id, title, ...scenario }) => ({
+    id,
+    title,
+    async run(tmpDir) {
+      const store = new CodeReviewStore(path.join(tmpDir, "reviews"));
+      await store.initialize();
+      const record = makeBaseRecord(tmpDir);
+      const reviewId = record.run.reviewId;
+      const timeoutMs = 10_000;
+      record.startedAt = Date.now() - timeoutMs * 2;
+      record.reportSource = "file";
+      record.run.phase = scenario.starting ? "starting" : "reviewing";
+      record.run.reportId = null;
+      record.run.delivery = "not_ready";
+      const snapshot = makeCodeSnapshot(tmpDir);
+      await store.prepare(reviewId);
+      fs.writeFileSync(path.join(store.input(reviewId), "snapshot.json"), JSON.stringify(snapshot));
+      const writeReport = () => {
+        const report: CodeReviewReport = {
+          schemaVersion: 1, reviewId, snapshotId: snapshot.snapshotId, fingerprint: snapshot.fingerprint,
+          scope: "code", summary: "Reviewed frozen change", findings: [], checks: [],
+          reviewedChanges: [{ path: "src/parse-limit.mjs", changeKind: "working" }],
+          coverageComplete: true, limitations: [], artifacts: [], cleanup: "none",
+        };
+        fs.writeFileSync(path.join(store.output(reviewId), "report.json"), JSON.stringify(report));
+      };
+      if (scenario.report) writeReport();
+      store.records.set(reviewId, record);
+
+      const observations = scenario.completion ? [{
+        id: "review-turn",
+        completedAt: new Date(record.startedAt + (scenario.completion === "late" ? timeoutMs + 1 : 1)).toISOString(),
+        itemsView: "full",
+        status: scenario.completion === "interrupted" ? "interrupted" : "completed",
+        messages: [{ role: "assistant", phase: "final", text: "Finished review" }],
+      }] : [];
+      const dispatches = scenario.starting ? [] : [{ dispatchId: record.dispatchId, turnId: "review-turn" }];
+      const sent: Array<{ taskId: string; dispatchId: string }> = [];
+      const tasks = {
+        observe: async () => ({
+          availability: "available", partial: Boolean(scenario.partialHistory), turns: observations, terminalState: { state: "agent_idle" },
+          task: {
+            taskId: record.reviewerTaskId, terminalSessionId: record.run.reviewerTerminalId,
+            revision: 1, phase: scenario.starting ? "starting" : "ready", control: "supervisor",
+            threadId: record.reviewerThreadId,
+            dispatches,
+          },
+        }),
+        send: async (taskId: string, request: { dispatchId: string }) => {
+          sent.push({ taskId, dispatchId: request.dispatchId });
+          const turn = observations[0];
+          if (!turn) throw new Error("Cannot publish a repair turn without the original observed turn");
+          if (scenario.repairedReport) writeReport();
+          const turnId = `repair-turn-${sent.length}`;
+          dispatches.push({ dispatchId: request.dispatchId, turnId });
+          observations.push({ ...turn, id: turnId, completedAt: new Date().toISOString() });
+        },
+      } as unknown as ReviewTasks;
+      const destroyed: string[] = [];
+      const manager = {
+        getSession: () => undefined,
+        destroySession: (terminalId: string) => { destroyed.push(terminalId); return true; },
+      } as unknown as ReviewManager;
+      let publishTerminalEvent: (() => void) | undefined;
+      const options = {
+        terminalEventService: { subscribe(listener: () => void) {
+          publishTerminalEvent = listener;
+          return () => { publishTerminalEvent = undefined; };
+        } },
+      } as unknown as ReviewOptions;
+      const service = new CodeReviewService(store, manager, tasks, options, undefined, {
+        startingMs: timeoutMs, reviewingMs: timeoutMs,
+      });
+      try {
+        service.start();
+        const waitUntil = performance.now() + 2_000;
+        while (service.hasActiveCodeReview(record.source.terminalId) && performance.now() < waitUntil) {
+          if (sent.length) publishTerminalEvent?.();
+          await delay(5);
+        }
+      } finally {
+        await service.dispose();
+      }
+      const { run: actualRun, report: persistedReport } = await service.detail(reviewId);
+      const actual = {
+        phase: actualRun.phase,
+        error: actualRun.error?.code ?? null,
+        reportSaved: actualRun.reportId === reviewId && persistedReport?.reviewId === reviewId &&
+          persistedReport.fingerprint === snapshot.fingerprint,
+        terminalDeleted: destroyed.includes(actualRun.reviewerTerminalId ?? ""),
+        repairDispatches: sent.filter((dispatch) => dispatch.taskId === record.reviewerTaskId &&
+          dispatch.dispatchId === `review:${reviewId}:repair-1`).length,
+      };
+      const passed = JSON.stringify(actual) === JSON.stringify(scenario.expected) && sent.length === actual.repairDispatches;
+      return {
+        passed,
+        detail: `expected=${JSON.stringify(scenario.expected)} actual=${JSON.stringify(actual)}`,
+        candidateOutput: JSON.stringify(actual),
+        extraMetrics: { ...actual, stage: scenario.starting ? "starting" : "reviewing", error: actual.error ?? "none" },
+      };
+    },
+  }));
+}
+
 export async function runCodeReviewReplayBatch(
   evalCase: EvalCase,
   trialIndex: number,
@@ -673,6 +847,7 @@ export async function runCodeReviewReplayBatch(
   else if (batchKey === "delivery_and_timeout") specs = buildDeliveryAndTimeoutScenarios();
   else if (batchKey === "requirements_and_gaps") specs = buildRequirementsAndGapScenarios();
   else if (batchKey === "phase2_resilience") specs = buildResilienceScenarios();
+  else if (batchKey === "reviewer_lifecycle") specs = buildReviewerLifecycleScenarios();
   else throw new Error(`Unknown code-review-loop replayBatch: "${batchKey}"`);
 
   const trials: EvalTrialRecord[] = [];

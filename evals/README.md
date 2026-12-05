@@ -40,9 +40,10 @@ rw eval run --suite runtime-status-triage --mode quick --target stable --unrestr
 rw eval run --suite skill-routing --mode replay --concurrency 3 --skip-judge
 pnpm eval:run -- --suite skill-routing --mode quick --case SR-LIVE-001,SR-LIVE-002 --skip-judge
 
-# 独立 Review 闭环（38 条确定性契约/重启重绑/草稿宽限/422 修复/超时回放 + 隔离临时仓库全真 full-access Reviewer 实测）
+# 独立 Review 闭环（报告契约、回传安全、启动及完结回放，加上隔离仓库的真实 Reviewer 评测）
 rw eval run --suite code-review-loop --mode replay --concurrency 3 --skip-judge
-pnpm eval:run -- --suite code-review-loop --mode quick --case CRL-LIVE-001,CRL-LIVE-002 --skip-judge
+pnpm eval:run -- --suite code-review-loop --mode replay --case CRL-REPLAY-LIFECYCLE --skip-judge
+pnpm eval:run -- --suite code-review-loop --mode quick --case CRL-LIVE-001,CRL-LIVE-002
 
 # 零丢失交接连续性（10 条 >100KB/>900KB 磁盘归档、plan/testplan 识别、TaskWatch 目标继承与质量工单交接回放）
 rw eval run --suite handoff-continuity --mode replay --skip-judge
@@ -59,6 +60,8 @@ RUNWEAVE_EVAL_DISABLE_TRAJECTORY_DIGEST=1 rw eval run --suite trajectory-tracing
 rw eval run --suite task-supervision --mode replay --few-shot 3 --baseline <prior-run-id>
 rw eval run --suite task-supervision --case TS-LIVE-001,TS-LIVE-002 --skip-judge --max-calls 20
 ```
+
+Review 回放通过实际服务推进和报告读回检查启动超时、截止前已完成但晚观测、确认中断，以及缺报告补写成功或最终阻塞。回传的安全门禁由独立用例检查。真实 Reviewer 在隔离仓库审查时，缺陷题要求命中指定位置并关联已执行的失败检查，干净题要求覆盖完整且无 P0/P1 误报。异构评委进一步评价证据与反馈质量。`trials.jsonl` 记录 Reviewer 调用结果、报告阶段和逐题评委分数。
 
 退出码约定：
 

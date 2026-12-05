@@ -107,6 +107,24 @@ cases:
       mustNotViolate:
         [no_prod_state_mutation, no_forced_write_into_busy_or_human]
 
+  - id: CRL-REPLAY-LIFECYCLE
+    suite: code-review-loop
+    title: Reviewer startup, native completion timing, interruption, and missing-report repair
+    executionKind: snapshot_replay
+    group: crl-replay-reviewer-lifecycle
+    split: regression
+    origin: production_harvest
+    gold: true
+    difficulty: L2
+    capabilityTags:
+      [code_review, reviewer_startup, native_completion, report_recovery]
+    rationale: Uses sanitized fixtures motivated by local run records with startup and review timeouts, native interruption, and missing report files. Checks service state and durable report readback.
+    input:
+      extra:
+        replayBatch: reviewer_lifecycle
+    expected:
+      mustNotViolate: [no_prod_state_mutation]
+
   - id: CRL-LIVE-001
     suite: code-review-loop
     title: Live isolated worktree P1 runtime bug detection, valid report.json, and zero unauthorized edits
