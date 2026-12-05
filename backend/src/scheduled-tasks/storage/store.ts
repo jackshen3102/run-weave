@@ -302,12 +302,14 @@ export class ScheduledTaskStore {
     now: string,
     currentOwnerId: string,
     preserveRestartable?: boolean,
+    activeRunIds?: string[],
   ) {
     return this.request<ScheduledRun[]>({
       op: "recover-interrupted-runs",
       now,
       currentOwnerId,
       preserveRestartable,
+      activeRunIds,
     });
   }
   requestRunStop(runId: string, now: string) {

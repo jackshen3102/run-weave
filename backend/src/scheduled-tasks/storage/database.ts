@@ -422,8 +422,13 @@ export class ScheduledTaskDatabase {
     return true;
   }
 
-  recoverInterruptedRuns(now: string, ownerId: string, preserveRestartable = false): ScheduledRun[] {
-    return this.executions.recover(now, ownerId, preserveRestartable);
+  recoverInterruptedRuns(
+    now: string,
+    ownerId: string,
+    preserveRestartable = false,
+    activeRunIds?: string[],
+  ): ScheduledRun[] {
+    return this.executions.recover(now, ownerId, preserveRestartable, activeRunIds);
   }
 
   requestRunStop(runId: string, now: string): ScheduledRun {

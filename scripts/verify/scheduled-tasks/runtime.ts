@@ -302,6 +302,30 @@ async function verifyRestart(): Promise<void> {
     assert.equal(recovered[0]?.id, run.id);
     assert.equal(recovered[0]?.status, "failed");
     assert.equal(recovered[0]?.error?.code, "interrupted");
+
+    const stoppedRun = await store.createManualRun(
+      runFixture(task, "manual"),
+      "stopped-run",
+      "stopped-run",
+    );
+    const now = new Date().toISOString();
+    await store.claimNextRun("new-owner", now);
+    await store.setRunOwnerPid(stoppedRun.id, "new-owner", 2_147_483_647);
+    await store.putBinding(stoppedRun.id, {
+      terminalSessionId: "gone-session",
+      panelId: "gone-panel",
+      attachmentState: "failed",
+      error: "provider_stop_unconfirmed",
+    });
+    await store.requestRunStop(stoppedRun.id, now);
+    const executing = await store.recoverInterruptedRuns(now, "new-owner", false, [stoppedRun.id]);
+    assert.deepEqual(executing, []);
+    const settled = await store.recoverInterruptedRuns(now, "new-owner", false, []);
+    assert.equal(settled[0]?.id, stoppedRun.id);
+    assert.equal(settled[0]?.status, "failed");
+    assert.equal(settled[0]?.error?.code, "interrupted");
+    assert.ok((await store.listAttempts(stoppedRun.id))[0]?.finishedAt);
+
     const liveTask = { ...taskFixture(), id: crypto.randomUUID() };
     await store.createTask(
       liveTask,

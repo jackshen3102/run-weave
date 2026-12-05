@@ -51,16 +51,17 @@ export const guardCases = [
             id TEXT PRIMARY KEY,
             status TEXT NOT NULL,
             owner_id TEXT,
+            owner_pid INTEGER,
             payload_json TEXT NOT NULL
           );
-          INSERT INTO scheduled_runs VALUES
+          INSERT INTO scheduled_runs (id, status, owner_id, payload_json) VALUES
             ('completed-1', 'completed', NULL, '{"id":"completed-1"}'),
             ('terminal-safe', 'running', 'owner-1', '{"id":"terminal-safe","executionLease":{"kind":"quick-input-terminal","survivesRestart":true}}');
         `);
         await assert.doesNotReject(() => assertNoActiveScheduledRuns(dbPath));
 
         execSql(`
-          INSERT INTO scheduled_runs VALUES
+          INSERT INTO scheduled_runs (id, status, owner_id, payload_json) VALUES
             ('queued-1', 'queued', NULL, '{"id":"queued-1"}');
         `);
         await assert.rejects(
@@ -70,7 +71,7 @@ export const guardCases = [
         execSql(`DELETE FROM scheduled_runs WHERE id = 'queued-1';`);
 
         execSql(`
-          INSERT INTO scheduled_runs VALUES
+          INSERT INTO scheduled_runs (id, status, owner_id, payload_json) VALUES
             ('waiting-backoff', 'waiting', NULL, '{"id":"waiting-backoff"}');
         `);
         await assert.rejects(
@@ -80,7 +81,7 @@ export const guardCases = [
         execSql(`DELETE FROM scheduled_runs WHERE id = 'waiting-backoff';`);
 
         execSql(`
-          INSERT INTO scheduled_runs VALUES
+          INSERT INTO scheduled_runs (id, status, owner_id, payload_json) VALUES
             ('headless-running', 'running', 'owner-1', '{"id":"headless-running","executionLease":null}');
         `);
         await assert.rejects(
@@ -90,12 +91,23 @@ export const guardCases = [
 
         execSql(`DELETE FROM scheduled_runs WHERE id = 'headless-running';`);
         execSql(`
-          INSERT INTO scheduled_runs VALUES
+          INSERT INTO scheduled_runs (id, status, owner_id, payload_json) VALUES
             ('stopping-run', 'stopping', 'owner-1', '{"id":"stopping-run","executionLease":{"kind":"quick-input-terminal","survivesRestart":true}}');
         `);
         await assert.rejects(
           () => assertNoActiveScheduledRuns(dbPath),
           /stopping-run:stopping/,
+        );
+        execSql(`
+          DELETE FROM scheduled_runs WHERE id = 'stopping-run';
+          INSERT INTO scheduled_runs (id, status, owner_id, owner_pid, payload_json) VALUES
+            ('exited-stop', 'stopping', 'owner-1', 2147483647, '{"terminalBinding":{"error":"provider_stop_unconfirmed"}}');
+        `);
+        await assert.doesNotReject(() => assertNoActiveScheduledRuns(dbPath));
+        execSql(`UPDATE scheduled_runs SET owner_pid = ${process.pid} WHERE id = 'exited-stop';`);
+        await assert.rejects(
+          () => assertNoActiveScheduledRuns(dbPath),
+          /exited-stop:stopping/,
         );
       } finally {
         await fs.rm(dir, { recursive: true, force: true });
