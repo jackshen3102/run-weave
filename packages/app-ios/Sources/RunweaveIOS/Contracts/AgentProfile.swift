@@ -24,4 +24,5 @@ struct AgentProfile: Decodable, Identifiable, Equatable {
 struct AgentProfilesResponse: Decodable, Equatable {
   let profiles: [AgentProfile]
   let defaultCodeReviewProfileId: String?
+  let codeReviewHeterogeneous: Bool?
 }

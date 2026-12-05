@@ -3,57 +3,133 @@ import Foundation
 @MainActor
 final class TerminalCodeReviewModel: ObservableObject {
   @Published var showingReport = false
+  @Published var selectedReportReviewID: String?
+  @Published var showingPlanLaunch = false
   @Published private(set) var page: TerminalCodeReviewPage?
   @Published private(set) var profiles: [AgentProfile] = []
-  @Published private(set) var writing = false
+  @Published private(set) var defaultProfileID: String?
+  @Published private(set) var codeReviewHeterogeneous = false
+  @Published private(set) var writingCode = false
+  @Published private(set) var writingPlan = false
   @Published private(set) var failure: String?
-  @Published private(set) var actionFailure: String?
-  @Published private(set) var closing = false
+  @Published private(set) var codeActionFailure: String?
+  @Published private(set) var planActionFailure: String?
+  @Published private(set) var closingCode = false
+  @Published private(set) var closingPlan = false
   private weak var session: AppSession?
   private weak var controller: SessionController?
-  private let terminalID: String
+  let terminalID: String
   private let generation: Int
-  private var sequence = 0
+  private var lifecycleSequence = 0
+  private var codeSequence = 0
+  private var planSequence = 0
   private var loading = false
-  private var requestID: String?
-  private var requestProfileID: String?
-  private var operation: Task<Void, Never>?
+  private var codeRequestID: String?
+  private var codeRequestOptions: TerminalCodeReviewStartOptions?
+  private var planRequestID: String?
+  private var planRequestOptions: TerminalCodeReviewStartOptions?
+  private var codeOperation: Task<Void, Never>?
+  private var planOperation: Task<Void, Never>?
+
   init(session: AppSession, controller: SessionController, terminalID: String) {
-    self.session = session; self.controller = controller; self.terminalID = terminalID; generation = session.generation
+    self.session = session
+    self.controller = controller
+    self.terminalID = terminalID
+    generation = session.generation
   }
+
   private var current: Bool {
     guard let session, let controller else { return false }
     return session.generation == generation && session.terminal?.id == terminalID && session.terminalController === controller
   }
+
   var canRead: Bool { current && session?.foreground == true && session?.authenticated == true && session?.health.status == .online }
-  var canStart: Bool { canRead && !writing && !closing && latest?.active != true && !["pending", "writing"].contains(latest?.delivery ?? "") }
   var latest: TerminalCodeReviewRun? { page?.runs.first }
-  var canDismissStatus: Bool {
-    guard canRead, !writing, !closing, let latest else { return false }
-    return !latest.caseEnded && !latest.active && !["pending", "writing"].contains(latest.delivery)
+  var latestCode: TerminalCodeReviewRun? { page?.runs.first(where: { !$0.isPlan }) }
+  var latestPlan: TerminalCodeReviewRun? { page?.runs.first(where: { $0.isPlan }) }
+  var activeReportReviewID: String? { selectedReportReviewID ?? latest?.reviewId }
+  var isPresentingSheet: Bool { showingReport || showingPlanLaunch }
+
+  var canStartCode: Bool { canRead && !writingCode && !closingCode && latestCode?.busy != true }
+  var canStartPlan: Bool { canRead && !writingPlan && !closingPlan && latestPlan?.busy != true }
+  var codeReviewAgain: Bool { latestCode?.caseStatus == "open" && latestCode?.reportId != nil }
+  var planReviewAgain: Bool { latestPlan?.caseStatus == "open" && latestPlan?.reportId != nil }
+
+  func run(for kind: TerminalCodeReviewKind) -> TerminalCodeReviewRun? {
+    kind == .plan ? latestPlan : latestCode
   }
-  var statusVisible: Bool {
-    writing || actionFailure != nil || (latest != nil && latest?.caseEnded != true)
+
+  func writing(for kind: TerminalCodeReviewKind) -> Bool {
+    kind == .plan ? writingPlan : writingCode
   }
-  func dismissStatus() {
-    guard canDismissStatus, let latest, let session else { return }
-    sequence += 1; loading = false; closing = true; actionFailure = nil
-    let revision = sequence
-    operation = Task { [weak self] in
-      guard let self else { return }
-      defer { if self.sequence == revision { self.closing = false; self.operation = nil } }
-      do {
-        _ = try await session.withConnection(reportFailure: false) { try await TerminalCodeReviewService(api: $0).close(latest.reviewId) }
-      } catch {
-        guard self.current, self.sequence == revision, !Task.isCancelled else { return }
-        self.actionFailure = self.message(error)
-      }
-      guard self.current, self.sequence == revision, !Task.isCancelled else { return }
-      self.closing = false
-      await self.refresh()
-      if self.latest?.caseEnded == true { self.actionFailure = nil }
+
+  func actionFailure(for kind: TerminalCodeReviewKind) -> String? {
+    kind == .plan ? planActionFailure : codeActionFailure
+  }
+
+  func canDismissStatus(for kind: TerminalCodeReviewKind) -> Bool {
+    let busyAction = kind == .plan ? (writingPlan || closingPlan) : (writingCode || closingCode)
+    guard canRead, !busyAction, let target = run(for: kind) else { return false }
+    return !target.caseEnded && !target.busy
+  }
+
+  func statusVisible(for kind: TerminalCodeReviewKind) -> Bool {
+    let target = run(for: kind)
+    return writing(for: kind) || actionFailure(for: kind) != nil || (target != nil && target?.caseEnded != true)
+  }
+
+  func openReport(reviewID: String? = nil) {
+    guard let target = reviewID ?? latest?.reviewId else { return }
+    selectedReportReviewID = target
+    showingReport = true
+  }
+
+  func dismissStatus(for kind: TerminalCodeReviewKind) {
+    guard canDismissStatus(for: kind), let target = run(for: kind), let session else { return }
+    let life = lifecycleSequence
+    let revision: Int
+    if kind == .plan {
+      planSequence += 1
+      revision = planSequence
+      closingPlan = true
+      planActionFailure = nil
+    } else {
+      codeSequence += 1
+      revision = codeSequence
+      closingCode = true
+      codeActionFailure = nil
     }
+    let task = Task { [weak self] in
+      guard let self else { return }
+      defer {
+        if self.lifecycleSequence == life {
+          if kind == .plan, self.planSequence == revision { self.closingPlan = false; self.planOperation = nil }
+          if kind == .code, self.codeSequence == revision { self.closingCode = false; self.codeOperation = nil }
+        }
+      }
+      do {
+        _ = try await session.withConnection(reportFailure: false) {
+          try await TerminalCodeReviewService(api: $0).close(target.reviewId)
+        }
+      } catch {
+        guard self.current, self.lifecycleSequence == life,
+          (kind == .plan ? self.planSequence == revision : self.codeSequence == revision),
+          !Task.isCancelled else { return }
+        if kind == .plan { self.planActionFailure = self.message(error, kind: .plan) }
+        else { self.codeActionFailure = self.message(error, kind: .code) }
+      }
+      guard self.current, self.lifecycleSequence == life,
+        (kind == .plan ? self.planSequence == revision : self.codeSequence == revision),
+        !Task.isCancelled else { return }
+      if kind == .plan { self.closingPlan = false } else { self.closingCode = false }
+      await self.refresh()
+      if self.run(for: kind)?.caseEnded == true {
+        if kind == .plan { self.planActionFailure = nil } else { self.codeActionFailure = nil }
+      }
+    }
+    if kind == .plan { planOperation = task } else { codeOperation = task }
   }
+
   func poll() async {
     while canRead && !Task.isCancelled {
       await refresh()
@@ -61,74 +137,191 @@ final class TerminalCodeReviewModel: ObservableObject {
       do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
     }
   }
-  private func message(_ error: Error) -> String {
-    if case APIError.http(let status) = error, [404, 501].contains(status) { return "此电脑尚不支持代码 Review" }
+
+  private func message(_ error: Error, kind: TerminalCodeReviewKind = .code) -> String {
+    if case APIError.http(let status) = error, [404, 501].contains(status) {
+      return kind == .plan ? "此电脑尚不支持计划 Review" : "此电脑尚不支持代码 Review"
+    }
     return displayError(error)
   }
+
   func refresh() async {
-    guard canRead, !writing, !closing, !loading, let session else { return }
-    let revision = sequence; loading = true
-    defer { if revision == sequence { loading = false } }
+    guard canRead, !loading, let session else { return }
+    let life = lifecycleSequence
+    loading = true
+    defer { if lifecycleSequence == life { loading = false } }
     do {
-      let (value, loadedProfiles) = try await session.withConnection(reportFailure: false) { api -> (TerminalCodeReviewPage, [AgentProfile]?) in
+      let (value, profileResponse) = try await session.withConnection(reportFailure: false) { api -> (TerminalCodeReviewPage, AgentProfilesResponse?) in
         let service = TerminalCodeReviewService(api: api)
         let page = try await service.list(terminalID: self.terminalID)
-        let profileList = try? await service.profiles().profiles
-        return (page, profileList)
+        let profiles = try? await service.profiles()
+        return (page, profiles)
       }
-      guard current, revision == sequence, !Task.isCancelled else { return }
-      page = value; failure = nil
-      if let loadedProfiles { profiles = loadedProfiles }
-      if value.runs.contains(where: { $0.requestId == requestID }) { requestID = nil; requestProfileID = nil }
+      guard current, lifecycleSequence == life, !Task.isCancelled else { return }
+      page = value
+      failure = nil
+      if let profileResponse {
+        profiles = profileResponse.profiles
+        defaultProfileID = profileResponse.defaultCodeReviewProfileId
+        codeReviewHeterogeneous = profileResponse.codeReviewHeterogeneous == true
+      }
+      if let codeRequestID, value.runs.contains(where: { $0.requestId == codeRequestID }) {
+        self.codeRequestID = nil
+        self.codeRequestOptions = nil
+      }
+      if let planRequestID, value.runs.contains(where: { $0.requestId == planRequestID }) {
+        self.planRequestID = nil
+        self.planRequestOptions = nil
+      }
     } catch {
-      guard current, revision == sequence, !Task.isCancelled, !(error is CancellationError) else { return }
+      guard current, lifecycleSequence == life, !Task.isCancelled, !(error is CancellationError) else { return }
       failure = message(error)
     }
   }
-  func start(profileID: String? = nil) {
-    guard canStart, let session else { return }
-    sequence += 1; loading = false; writing = true; actionFailure = nil
-    let revision = sequence
-    if requestID == nil || requestProfileID != profileID {
-      requestID = UUID().uuidString
-      requestProfileID = profileID
+
+  func startCode(profileID: String? = nil) {
+    guard canStartCode, let session else { return }
+    let options = TerminalCodeReviewStartOptions(kind: .code, profileID: profileID)
+    let life = lifecycleSequence
+    codeSequence += 1
+    let revision = codeSequence
+    writingCode = true
+    codeActionFailure = nil
+    if codeRequestID == nil || codeRequestOptions != options {
+      codeRequestID = UUID().uuidString
+      codeRequestOptions = options
     }
-    let requestID = self.requestID!
-    operation = Task { [weak self] in
-      guard self != nil else { return }
-      defer { if self?.sequence == revision { self?.writing = false; self?.operation = nil } }
+    let requestID = codeRequestID!
+    codeOperation = Task { [weak self] in
+      guard let self else { return }
+      defer {
+        if self.lifecycleSequence == life, self.codeSequence == revision {
+          self.writingCode = false
+          self.codeOperation = nil
+        }
+      }
       do {
         _ = try await session.withConnection(reportFailure: false) {
-          try await TerminalCodeReviewService(api: $0).start(terminalID: self!.terminalID, requestID: requestID, profileID: profileID)
+          try await TerminalCodeReviewService(api: $0).start(terminalID: self.terminalID, requestID: requestID, options: options)
         }
-        guard let self, self.current, self.sequence == revision, !Task.isCancelled else { return }
-        self.requestID = nil
-        self.requestProfileID = nil
+        guard self.current, self.lifecycleSequence == life, self.codeSequence == revision, !Task.isCancelled else { return }
+        self.codeRequestID = nil
+        self.codeRequestOptions = nil
       } catch {
-        guard let self, self.current, self.sequence == revision, !Task.isCancelled, !(error is CancellationError) else { return }
-        self.actionFailure = self.message(error)
+        guard self.current, self.lifecycleSequence == life, self.codeSequence == revision, !Task.isCancelled, !(error is CancellationError) else { return }
+        self.codeActionFailure = self.message(error, kind: .code)
       }
-      guard let self, self.current, self.sequence == revision, !Task.isCancelled else { return }
-      self.writing = false
+      guard self.current, self.lifecycleSequence == life, self.codeSequence == revision, !Task.isCancelled else { return }
+      self.writingCode = false
       await self.refresh()
     }
   }
+
+  func startPlan(
+    planFilePaths: [String],
+    profileID: String? = nil,
+    provider: String? = nil,
+    heterogeneous: Bool? = nil
+  ) async -> String? {
+    guard canStartPlan, let session else { return "当前连接不可用，请稍后重试" }
+    let panelID = session.home.terminal(terminalID)?.activePanelId
+    let options = TerminalCodeReviewStartOptions(
+      kind: .plan,
+      planFilePaths: planFilePaths,
+      panelID: panelID,
+      profileID: profileID,
+      provider: provider,
+      heterogeneous: heterogeneous
+    )
+    let life = lifecycleSequence
+    planSequence += 1
+    let revision = planSequence
+    writingPlan = true
+    planActionFailure = nil
+    if planRequestID == nil || planRequestOptions != options {
+      planRequestID = UUID().uuidString
+      planRequestOptions = options
+    }
+    let requestID = planRequestID!
+    defer {
+      if lifecycleSequence == life, planSequence == revision {
+        writingPlan = false
+      }
+    }
+    do {
+      _ = try await session.withConnection(reportFailure: false) {
+        try await TerminalCodeReviewService(api: $0).start(terminalID: self.terminalID, requestID: requestID, options: options)
+      }
+      guard current, lifecycleSequence == life, planSequence == revision, !Task.isCancelled else { return nil }
+      planRequestID = nil
+      planRequestOptions = nil
+      writingPlan = false
+      await refresh()
+      return nil
+    } catch {
+      guard current, lifecycleSequence == life, planSequence == revision, !Task.isCancelled, !(error is CancellationError) else {
+        return nil
+      }
+      let text = message(error, kind: .plan)
+      planActionFailure = text
+      writingPlan = false
+      await refresh()
+      return text
+    }
+  }
+
+  func planCandidates() async throws -> TerminalCodeReviewPlanCandidatesResponse {
+    guard canRead, let session else { throw CancellationError() }
+    let value = try await session.withConnection(reportFailure: false) {
+      try await TerminalCodeReviewService(api: $0).planCandidates(terminalID: self.terminalID)
+    }
+    guard current, !Task.isCancelled else { throw CancellationError() }
+    return value
+  }
+
+  func searchMarkdownFiles(projectID: String, query: String) async throws -> [String] {
+    guard canRead, let session else { throw CancellationError() }
+    let response = try await session.withConnection(reportFailure: false) {
+      try await $0.searchFiles(projectID: projectID, query: query)
+    }
+    guard current, !Task.isCancelled else { throw CancellationError() }
+    return response.items.map(\.path).filter { $0.lowercased().hasSuffix(".md") }
+  }
+
   func detail(_ id: String) async throws -> TerminalCodeReviewDetail {
     guard canRead, let session else { throw CancellationError() }
-    let value = try await session.withConnection(reportFailure: false) { try await TerminalCodeReviewService(api: $0).detail(id) }
+    let value = try await session.withConnection(reportFailure: false) {
+      try await TerminalCodeReviewService(api: $0).detail(id)
+    }
     guard current, !Task.isCancelled, value.run.reviewId == id else { throw CancellationError() }
     return value
   }
+
   func artifact(reviewID: String, artifact: TerminalCodeReviewReport.Artifact) async throws -> URL {
     guard canRead, let session else { throw CancellationError() }
-    let url = try await session.withConnection(reportFailure: false) { try await TerminalCodeReviewService(api: $0).artifact(reviewID: reviewID, artifact: artifact) }
+    let url = try await session.withConnection(reportFailure: false) {
+      try await TerminalCodeReviewService(api: $0).artifact(reviewID: reviewID, artifact: artifact)
+    }
     guard current, !Task.isCancelled else {
-      try? FileManager.default.removeItem(at: url.deletingLastPathComponent()); throw CancellationError()
+      try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+      throw CancellationError()
     }
     return url
   }
+
   func suspend() {
-    sequence += 1; operation?.cancel(); operation = nil; loading = false; writing = false; closing = false
-    // Cancelling UI work never cancels the Backend run. Retain the request key after uncertain writes.
+    lifecycleSequence += 1
+    codeSequence += 1
+    planSequence += 1
+    codeOperation?.cancel()
+    codeOperation = nil
+    planOperation?.cancel()
+    planOperation = nil
+    loading = false
+    writingCode = false
+    writingPlan = false
+    closingCode = false
+    closingPlan = false
+    // Cancelling UI work never cancels the Backend run. Retain request keys after uncertain writes.
   }
 }

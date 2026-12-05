@@ -36,9 +36,14 @@ extension TerminalScreen {
         cwd: cwd, canReturnToBottom: session.canWrite && controller.canSend,
         canReconnect: session.canReconnect, canDelete: session.canWrite,
         canShare: session.canWrite, sharing: sharing, share: shareSnapshot,
-        canReview: codeReview.canStart, reviewAgain: codeReview.latest?.caseStatus == "open" && codeReview.latest?.reportId != nil,
-        reviewProfiles: codeReview.profiles, review: { codeReview.start(profileID: $0) },
-        hasReview: codeReview.latest != nil, showingReview: $codeReview.showingReport,
+        canReview: codeReview.canStartCode, reviewAgain: codeReview.codeReviewAgain,
+        reviewProfiles: codeReview.profiles, review: { codeReview.startCode(profileID: $0) },
+        canPlanReview: codeReview.canStartPlan, planReviewAgain: codeReview.planReviewAgain,
+        openPlanReview: {
+          controller.surface.view.window?.endEditing(true)
+          codeReview.showingPlanLaunch = true
+        },
+        hasReview: codeReview.latest != nil, openReviewReport: { codeReview.openReport() },
         canReply: currentTerminal?.terminalState.agent == "codex", reply: openReplyAssistant,
         openDesktop: { remoteDesktop.requestOpen(backendConnectionID: session.connection?.id) },
         supervisionEnabled: supervision.watch?.enabled == true,

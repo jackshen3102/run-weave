@@ -78,7 +78,7 @@ struct TerminalScreen: View {
   }
   private var presentationCovered: Bool {
     showingConversation || showingComposer || browser.state == .presented || fileTap != nil
-      || sideChat.visible || showingBranchUpdates || showingHistory || codeReview.showingReport
+      || sideChat.visible || showingBranchUpdates || showingHistory || codeReview.isPresentingSheet
       || showingInfo || showingSupervision || sessionMetrics.isPresentingSheet
       || showingDiagnostics || replyContext != nil || snapshotShare != nil
   }
@@ -93,7 +93,7 @@ struct TerminalScreen: View {
     session.foreground && session.canWrite && session.terminal?.id == details.id
       && controller.canSend && controller.scrollPositionKnown && !controller.scrolledBack && tab == "Chat"
       && !showingBranchUpdates && !sideChat.visible && browser.state != .presented && !showingHistory && !showingConversation
-      && !codeReview.showingReport && !showingInfo && !showingSupervision && !sessionMetrics.isPresentingSheet
+      && !codeReview.isPresentingSheet && !showingInfo && !showingSupervision && !sessionMetrics.isPresentingSheet
       && !showingDiagnostics && !showingComposer && fileTap == nil
       && replyContext == nil && snapshotShare == nil && !deleting
   }
@@ -149,7 +149,8 @@ struct TerminalScreen: View {
         terminalID: details.id, title: title, snapshot: presentation.value, active: metricsActive,
         onDismissSheet: resumePresentation)
       TerminalMonitoringStrips(codeReview: codeReview, supervision: supervision, session: session,
-        controller: controller, showingSupervision: $showingSupervision)
+        controller: controller, projectID: projectID, showingSupervision: $showingSupervision,
+        onDismissReviewSheet: resumePresentation)
       ZStack {
         chat.opacity(tab == "Chat" ? 1 : 0).allowsHitTesting(tab == "Chat").accessibilityHidden(
           tab != "Chat")
