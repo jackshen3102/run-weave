@@ -45,13 +45,7 @@ function paths() {
     installedScript: path.join(root, "agy-guard.mjs"),
     installation: path.join(root, "installation.json"),
     vendor: path.join(root, "vendor", "antigravity-hakimi"),
-    patchTool: path.join(
-      root,
-      "vendor",
-      "antigravity-hakimi",
-      "scripts",
-      "cli-unlock.js",
-    ),
+    patchTool: path.join(root, "agy-cli-unlock-wrapper.mjs"),
     launcher: path.join(root, "bin", "agy"),
     lastGood: path.join(root, "last-good", "agy"),
     fallback: path.join(state, "fallback-runtime", "agy"),
@@ -404,6 +398,10 @@ function installManagedFiles(guardPaths, installation) {
   copyAtomic(
     fileURLToPath(new URL(storageFile, import.meta.url)),
     path.join(guardPaths.root, storageFile),
+  );
+  copyAtomic(
+    fileURLToPath(new URL("agy-cli-unlock-wrapper.mjs", import.meta.url)),
+    path.join(guardPaths.root, "agy-cli-unlock-wrapper.mjs"),
   );
   copyAtomic(sourceScript, guardPaths.installedScript);
   writeAtomic(

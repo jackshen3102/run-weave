@@ -9529,6 +9529,30 @@
     "reason": "读取用户 shell 文件以幂等迁移或移除带边界标记的守门器 PATH 块。"
   },
   {
+    "file": "scripts/agents/agy-cli-unlock-wrapper.mjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(detected.realPath)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取守门器已解析的 AGY 二进制，仅用于兼容性分析和安全的地区分支匹配。"
+  },
+  {
+    "file": "scripts/agents/agy-cli-unlock-wrapper.mjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(pre.realPath)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取守门器已解析的 AGY 二进制，仅用于应用已验证的兼容性补丁。"
+  },
+  {
+    "file": "scripts/agents/agy-cli-unlock-wrapper.mjs",
+    "kind": "file-io",
+    "expression": "fs.writeFileSync(temporary)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "通过同目录临时文件原子写入 AGY 兼容性补丁，避免替换过程产生中间态。"
+  },
+  {
     "file": "scripts/agents/build.mjs",
     "kind": "file-io",
     "expression": "writeFile(path.join(destination, \"runweave.js\"))",
