@@ -112,7 +112,7 @@ const activityEventSchema = z.object({
   }),
   actor: z.object({
     type: z.enum(["user", "agent", "system", "unknown"]),
-    agent: z.enum(["codex", "claude", "trae", "playwright", "other"]).optional(),
+    agent: z.enum(["pi", "codex", "claude", "agy", "trae", "playwright", "other"]).optional(),
   }),
   runtime: z.object({
     channel: z.enum(["stable", "beta", "dev", "external"]),

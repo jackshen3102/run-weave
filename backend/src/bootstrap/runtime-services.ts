@@ -308,7 +308,7 @@ async function assembleRuntimeServices(
     storagePaths.browserProfileDir, terminalSessionManager,
     { ptyService, runtimeRegistry: terminalRuntimeRegistry, tmuxService, tmuxOutputWatcher,
       terminalEventService, terminalStateService, activity: terminalActivity },
-    appServerHistoryGateway, resources, taskSupervisionService, agentModelCatalogService,
+    appServerHistoryGateway, resources, taskSupervisionService, agentModelCatalogService, { activityQueryService, experienceService },
   );
   prWatchOwner = terminalTaskServices.prWatchService;
   const scheduledTasks = await createScheduledTasks(resources, {

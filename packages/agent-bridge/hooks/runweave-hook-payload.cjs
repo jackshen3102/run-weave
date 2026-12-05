@@ -291,8 +291,14 @@ function extractToolHook(payload) {
   }
   // Read provider metadata only. Text output (including JSON-looking text) is
   // untrusted tool content and cannot establish execution success or failure.
-  const exitCode = payload?.exit_code ?? toolResult?.exit_code;
-  const isError = payload?.is_error ?? toolResult?.is_error ?? (typeof payload?.error === "string" && payload.error.length > 0 ? true : undefined);
+  const obj = toolResult && typeof toolResult === "object" && !Array.isArray(toolResult) ? toolResult : null;
+  const ev = normalizeEventName(readHookEvent(payload));
+  const exitCode = [payload?.exit_code, payload?.exitCode, obj?.exit_code, obj?.exitCode].find(Number.isSafeInteger);
+  const explicitErr = [payload?.is_error, payload?.isError, obj?.is_error, obj?.isError].find((v) => typeof v === "boolean");
+  const isError = ev === "posttoolusefailure" || ev === "post_tool_use_failure" ? true
+    : explicitErr !== undefined ? explicitErr
+    : typeof payload?.error === "string" && payload.error.length > 0 ? true
+    : exitCode === undefined && obj?.interrupted === false && !payload?.error ? false : undefined;
   const toolExecution = {
     ...(Number.isSafeInteger(exitCode) ? { exitCode } : {}),
     ...(typeof isError === "boolean" ? { isError } : {}),
@@ -451,12 +457,7 @@ function toAgentHookStateEvent(normalizedEvent) {
   if (normalizedEvent === "pretooluse" || normalizedEvent === "pre_tool_use") {
     return "ToolRequested";
   }
-  if (
-    normalizedEvent === "posttooluse" ||
-    normalizedEvent === "post_tool_use"
-  ) {
-    return "ToolCompleted";
-  }
+  if (["posttooluse", "post_tool_use", "posttoolusefailure", "post_tool_use_failure"].includes(normalizedEvent)) return "ToolCompleted";
   return null;
 }
 
@@ -492,6 +493,11 @@ function buildCompletionHookBody({
   };
 }
 
+function readTrajectoryContext(env = process.env) {
+  const s = (k) => (typeof env?.[k] === "string" && env[k].trim() ? env[k].trim() : null);
+  return { trajectoryId: s("RUNWEAVE_TRAJECTORY_ID"), parentSpanId: s("RUNWEAVE_PARENT_SPAN_ID") };
+}
+
 function buildAppServerBaseEvent({
   kind,
   payload,
@@ -506,6 +512,7 @@ function buildAppServerBaseEvent({
 }) {
   const terminalPanelId = process.env.RUNWEAVE_TERMINAL_PANEL_ID || null;
   const tmuxPaneId = process.env.TMUX_PANE || null;
+  const { trajectoryId, parentSpanId } = readTrajectoryContext(process.env);
   const toolHook = extractToolHook(payload);
   return {
     kind,
@@ -527,13 +534,15 @@ function buildAppServerBaseEvent({
     dedupeKey: payload.pi ? `${dedupePrefix}:pi:${payload.pi.instanceId}:${payload.pi.sequence}` : `${dedupePrefix}:${source}:${terminalSessionId}:${String(
       rawEvent || "Unknown",
     )}:${threadId || "no-thread"}:${Date.now()}`,
-    correlationId: threadId,
+    correlationId: trajectoryId || threadId,
     payload: {
       source,
       ...(source === "pi" && payload.pi ? { pi: payload.pi } : {}),
     ...(source === "agy" && payload.agy ? { agy: payload.agy } : {}),
       ...(source === "claude" && payload.claude ? { claude: payload.claude } : {}),
       threadId,
+      ...(trajectoryId ? { trajectoryId } : {}),
+      ...(parentSpanId ? { parentSpanId } : {}),
       rawHookEvent: String(rawEvent || "Unknown"),
       normalizedEvent,
       stateHookEvent,
@@ -570,6 +579,7 @@ module.exports = {
   readHookEvent,
   readNotificationType,
   readThreadId,
+  readTrajectoryContext,
   toAgentHookStateEvent,
 };
 

@@ -18,6 +18,7 @@ export type ActivityActorAgent =
   | "pi"
   | "codex"
   | "claude"
+  | "agy"
   | "trae"
   | "playwright"
   | "other";

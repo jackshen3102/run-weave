@@ -235,6 +235,20 @@ export function locateScheduledTasksDb(): string | null {
   );
 }
 
+export function locateActivitySqlite(): string | null {
+  if (process.env.RUNWEAVE_ACTIVITY_DB?.trim()) {
+    return process.env.RUNWEAVE_ACTIVITY_DB.trim();
+  }
+  const runweaveHome = path.join(os.homedir(), ".runweave");
+  return (
+    findNewestFile(
+      path.join(runweaveHome, "activity"),
+      (p) => path.basename(p) === "activity.sqlite",
+    ) ??
+    findNewestFile(runweaveHome, (p) => path.basename(p) === "activity.sqlite")
+  );
+}
+
 const PUSHBACK_USER_PATTERN =
   /不对|漏了|遗漏|还没|没改|没修|没跑|失败|报错|为什么没有|再检查|有问题|缺失|并没有|不是这样|没完成|少做了|忘了|怎么没/;
 
@@ -1489,6 +1503,196 @@ async function sampleRuntimeTriageApi(
   return { sourcePath: `${client.baseUrl}/api/runtime-status/triage`, samples };
 }
 
+function sampleTrajectoryTracingState(
+  repoRoot: string,
+  sinceDays: number,
+  limit: number,
+): { sourcePath: string; samples: CuratedSample[] } {
+  const cutoffIso = new Date(Date.now() - sinceDays * 24 * 60 * 60 * 1000).toISOString();
+  const cutoffMs = Date.parse(cutoffIso);
+  const scored: Array<{ priority: number; tsMs: number; sample: CuratedSample }> = [];
+  const sourcesUsed: string[] = [];
+
+  // 1. Read-only scan of activity.sqlite for heavy sessions, actor_agent='other', and missing result_status.
+  const activityDbPath = locateActivitySqlite();
+  if (activityDbPath && fs.existsSync(activityDbPath)) {
+    sourcesUsed.push(activityDbPath);
+    let db: SqliteDatabase | null = null;
+    try {
+      db = openReadOnlySqlite(activityDbPath, repoRoot);
+      const rows = db
+        .prepare(
+          `SELECT
+             terminal_session_id AS terminalSessionId,
+             correlation_id AS correlationId,
+             COUNT(*) AS factCount,
+             SUM(CASE WHEN actor_agent = 'other' THEN 1 ELSE 0 END) AS otherAgentCount,
+             SUM(CASE WHEN event_name = 'agent.tool.completed' AND result_status IS NULL THEN 1 ELSE 0 END) AS missingToolResultCount,
+             SUM(CASE WHEN result_status = 'failed' THEN 1 ELSE 0 END) AS failedCount,
+             MAX(occurred_at) AS latestAt
+           FROM behavior_facts
+           WHERE occurred_at >= ? AND terminal_session_id IS NOT NULL
+           GROUP BY terminal_session_id
+           ORDER BY factCount DESC
+           LIMIT ?`,
+        )
+        .all(cutoffIso, Math.max(limit * 3, 40)) as Array<{
+        terminalSessionId: string;
+        correlationId: string | null;
+        factCount: number;
+        otherAgentCount: number;
+        missingToolResultCount: number;
+        failedCount: number;
+        latestAt: string;
+      }>;
+      for (const row of rows) {
+        const tsMs = Date.parse(row.latestAt) || 0;
+        const isHeavy = row.factCount >= 200;
+        const hasGap = row.otherAgentCount > 0 || row.missingToolResultCount > 0;
+        const hasFailures = row.failedCount > 0;
+        const priority =
+          (isHeavy ? 8 : 0) +
+          (hasFailures ? 6 : 0) +
+          (hasGap ? 5 : 0) +
+          (row.correlationId?.startsWith("traj_") ? 2 : 4);
+        scored.push({
+          priority,
+          tsMs,
+          sample: {
+            sourceKind: "trajectory_activity_session",
+            sourceId: row.terminalSessionId,
+            createdAt: row.latestAt,
+            signal: [
+              `facts:${row.factCount}`,
+              row.failedCount > 0 ? `failed:${row.failedCount}` : null,
+              row.otherAgentCount > 0 ? `otherAgent:${row.otherAgentCount}` : null,
+              row.missingToolResultCount > 0 ? `nullToolResult:${row.missingToolResultCount}` : null,
+              row.correlationId?.startsWith("traj_") ? "has_traj_id" : "legacy_no_traj_id",
+            ]
+              .filter(Boolean)
+              .join("|"),
+            summary: {
+              terminalSessionId: row.terminalSessionId,
+              hasTrajectoryId: Boolean(row.correlationId?.startsWith("traj_")),
+              factCount: row.factCount,
+              failedCount: row.failedCount,
+              otherAgentCount: row.otherAgentCount,
+              missingToolResultCount: row.missingToolResultCount,
+            },
+          },
+        });
+      }
+    } catch {
+      // Read-only failure must never break curation.
+    } finally {
+      try {
+        db?.close();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  // 2. Read-only scan of terminal-tasks & code-reviews for multi-subtask / multi-round review chains.
+  const runweaveHome = path.join(os.homedir(), ".runweave", "browser-profile");
+  const tasksBySource = new Map<string, { count: number; failed: number; latestAt: string }>();
+  const reviewsBySource = new Map<string, { rounds: number; blocked: number; latestAt: string }>();
+  if (fs.existsSync(runweaveHome)) {
+    const profileDirs = fs.readdirSync(runweaveHome, { withFileTypes: true }).filter((d) => d.isDirectory());
+    for (const dir of profileDirs) {
+      const taskStatePath = path.join(runweaveHome, dir.name, "terminal-tasks", "state.json");
+      if (fs.existsSync(taskStatePath)) {
+        sourcesUsed.push(taskStatePath);
+        try {
+          const parsed = JSON.parse(fs.readFileSync(taskStatePath, "utf8")) as {
+            tasks?: Array<{
+              sourceTerminalSessionId?: string;
+              updatedAt?: string;
+              phase?: string;
+              dispatches?: Array<{ sourceDelivery?: { receipt?: { outcome?: string } } }>;
+            }>;
+          };
+          for (const task of parsed.tasks ?? []) {
+            if (!task.sourceTerminalSessionId) continue;
+            const ts = task.updatedAt ?? "";
+            if (ts && Date.parse(ts) < cutoffMs) continue;
+            const cur = tasksBySource.get(task.sourceTerminalSessionId) ?? { count: 0, failed: 0, latestAt: ts };
+            cur.count += 1;
+            const failed =
+              task.phase === "unavailable" ||
+              Boolean(task.dispatches?.some((d) => d.sourceDelivery?.receipt?.outcome && d.sourceDelivery.receipt.outcome !== "completed"));
+            if (failed) cur.failed += 1;
+            if (ts > cur.latestAt) cur.latestAt = ts;
+            tasksBySource.set(task.sourceTerminalSessionId, cur);
+          }
+        } catch {
+          // ignore
+        }
+      }
+      const reviewStatePath = path.join(runweaveHome, dir.name, "terminal-code-reviews", "state.json");
+      if (fs.existsSync(reviewStatePath)) {
+        sourcesUsed.push(reviewStatePath);
+        try {
+          const parsed = JSON.parse(fs.readFileSync(reviewStatePath, "utf8")) as {
+            records?: Array<{
+              source?: { terminalId?: string };
+              run?: { round?: number; phase?: string; updatedAt?: string };
+            }>;
+          };
+          for (const rec of parsed.records ?? []) {
+            const srcId = rec.source?.terminalId;
+            if (!srcId) continue;
+            const ts = rec.run?.updatedAt ?? "";
+            if (ts && Date.parse(ts) < cutoffMs) continue;
+            const cur = reviewsBySource.get(srcId) ?? { rounds: 0, blocked: 0, latestAt: ts };
+            cur.rounds += 1;
+            if (rec.run?.phase === "blocked" || rec.run?.phase === "failed") cur.blocked += 1;
+            if (ts > cur.latestAt) cur.latestAt = ts;
+            reviewsBySource.set(srcId, cur);
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  const allMultiSources = new Set([...tasksBySource.keys(), ...reviewsBySource.keys()]);
+  for (const srcTerminalId of allMultiSources) {
+    const taskInfo = tasksBySource.get(srcTerminalId);
+    const revInfo = reviewsBySource.get(srcTerminalId);
+    const subtasks = taskInfo?.count ?? 0;
+    const reviews = revInfo?.rounds ?? 0;
+    if (subtasks + reviews < 2 && (revInfo?.blocked ?? 0) === 0) continue;
+    const latestAt = [taskInfo?.latestAt ?? "", revInfo?.latestAt ?? ""].sort().at(-1) || undefined;
+    const tsMs = latestAt ? Date.parse(latestAt) || 0 : 0;
+    const priority = 10 + subtasks * 2 + reviews * 3 + (revInfo?.blocked ?? 0) * 4 + (taskInfo?.failed ?? 0) * 3;
+    scored.push({
+      priority,
+      tsMs,
+      sample: {
+        sourceKind: "trajectory_cross_terminal_chain",
+        sourceId: srcTerminalId,
+        createdAt: latestAt,
+        signal: `subtasks:${subtasks}|reviews:${reviews}|blockedReviews:${revInfo?.blocked ?? 0}|failedSubtasks:${taskInfo?.failed ?? 0}`,
+        summary: {
+          rootTerminalSessionId: srcTerminalId,
+          subtaskCount: subtasks,
+          failedSubtaskCount: taskInfo?.failed ?? 0,
+          reviewRounds: reviews,
+          blockedReviewRounds: revInfo?.blocked ?? 0,
+        },
+      },
+    });
+  }
+
+  scored.sort((a, b) => b.priority - a.priority || b.tsMs - a.tsMs);
+  return {
+    sourcePath: sourcesUsed[0] ?? path.join(os.homedir(), ".runweave", "activity", "activity.sqlite"),
+    samples: scored.slice(0, limit).map((item) => item.sample),
+  };
+}
+
 export async function runCurate(options: CurateOptions): Promise<CurateResult> {
   const repoRoot = resolveRepoRoot();
   let sampled: {
@@ -1516,6 +1720,8 @@ export async function runCurate(options: CurateOptions): Promise<CurateResult> {
     sampled = sampleTerminalTasksState(options.sinceDays, options.limit);
   } else if (options.suite === "handoff-continuity") {
     sampled = sampleQualityAndHandoffState(options.sinceDays, options.limit);
+  } else if (options.suite === "trajectory-tracing") {
+    sampled = sampleTrajectoryTracingState(repoRoot, options.sinceDays, options.limit);
   } else {
     sampled = await sampleRuntimeTriageApi(
       options.target ?? "stable",
@@ -1636,7 +1842,7 @@ function parseArgs(argv: string[]): CurateOptions {
 
   if (!isEvalSuiteName(suiteRaw)) {
     throw new EvalValidationError(
-      `--suite must be one of: task-supervision, experience-memory, runtime-status-triage (got "${suiteRaw}")`,
+      `--suite must be one of: task-supervision, experience-memory, runtime-status-triage, skill-routing, code-review-loop, handoff-continuity, subtask-orchestration, trajectory-tracing (got "${suiteRaw}")`,
     );
   }
   return {

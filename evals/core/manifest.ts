@@ -269,14 +269,27 @@ function readYamlIfExists(filePath: string, repoRoot: string): unknown {
 }
 
 export function loadMergedCases(repoRoot: string, suite: EvalSuiteName): EvalCase[] {
-  const repoFile = path.join(getSuiteRepoDir(repoRoot, suite), "cases", "live-scenarios.yaml");
+  const casesDir = path.join(getSuiteRepoDir(repoRoot, suite), "cases");
   const userFile = path.join(getSuiteUserDir(suite), "cases", "user-cases.yaml");
 
-  const repoPayload = normalizeCasePayload(readYamlIfExists(repoFile, repoRoot), suite);
+  const repoCases: EvalCase[] = [];
+  if (fs.existsSync(casesDir)) {
+    const files = fs
+      .readdirSync(casesDir)
+      .filter((f) => f.endsWith(".yaml") || f.endsWith(".yml"))
+      .sort();
+    for (const file of files) {
+      const payload = normalizeCasePayload(
+        readYamlIfExists(path.join(casesDir, file), repoRoot),
+        suite,
+      );
+      repoCases.push(...payload.cases);
+    }
+  }
   const userPayload = normalizeCasePayload(readYamlIfExists(userFile, repoRoot), suite);
 
   const byId = new Map<string, EvalCase>();
-  for (const item of repoPayload.cases) {
+  for (const item of repoCases) {
     if (!item.id) continue;
     byId.set(item.id, item);
   }

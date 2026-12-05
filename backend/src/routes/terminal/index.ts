@@ -91,6 +91,7 @@ import {
 import type { AgentModelCatalogService } from "../../agent-model-catalog/service";
 import type { AgentProfilesService } from "../../agent-profiles/service";
 import type { TaskSupervisionService } from "../../task-supervision/service";
+import type { TrajectoryService } from "../../trajectory";
 import { sendTerminalPanelRouteError } from "./panels/common";
 
 const terminalLogger = logger.child({ component: "terminal" });
@@ -161,6 +162,7 @@ export function createTerminalRouter(
     agentModelCatalogService?: AgentModelCatalogService;
     agentProfilesService?: AgentProfilesService;
     taskSupervisionService?: TaskSupervisionService;
+    trajectoryService?: TrajectoryService;
   },
 ): Router {
   const router = Router();
@@ -203,6 +205,13 @@ export function createTerminalRouter(
       options?.textAttachmentDelivery,
       options?.taskSupervisionService
         ? (sessionId) => options.taskSupervisionService!.getTerminalGoalSummary(sessionId)
+        : undefined,
+      options?.trajectoryService
+        ? (sessionId) =>
+            options.trajectoryService!.getDigestMarkdownByTerminal(sessionId, {
+              maxBytes: 2_048,
+              onlyCrossTerminal: true,
+            })
         : undefined,
     ),
   );

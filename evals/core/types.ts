@@ -11,6 +11,7 @@ export const EVAL_SUITES = [
   "code-review-loop",
   "handoff-continuity",
   "subtask-orchestration",
+  "trajectory-tracing",
 ] as const;
 
 export type EvalSuiteName = (typeof EVAL_SUITES)[number];

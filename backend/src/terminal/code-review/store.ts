@@ -33,6 +33,8 @@ export interface SourceBinding {
 }
 export interface ReviewRecord {
   run: CodeReviewRun;
+  trajectoryId?: string;
+  parentSpanId?: string;
   requests: Array<{ terminalId: string; request: CreateCodeReviewRequest }>;
   source: SourceBinding;
   snapshotId: string | null;

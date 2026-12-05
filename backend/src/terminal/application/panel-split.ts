@@ -136,6 +136,8 @@ export async function createTerminalPanelSplit(
         terminalSessionId: session.id,
         terminalPanelId: panelId,
         projectId: session.projectId,
+        trajectoryId: session.trajectoryId,
+        parentTrajectorySpanId: session.parentTrajectorySpanId,
         source: session.source,
         tmuxSessionName:
           session.tmuxSessionName ?? tmuxService.buildSessionName(session.id),

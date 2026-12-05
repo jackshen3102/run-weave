@@ -8,6 +8,7 @@ import { runServerCommand } from "./commands/server.js";
 import { runAppServerCommand } from "./commands/app-server.js";
 import { runAppCommand } from "./commands/app.js";
 import { runActivityCommand } from "./commands/activity.js";
+import { runTrajectoryCommand } from "./commands/trajectory.js";
 import { runAuthCommand } from "./commands/auth.js";
 import { runExperienceCommand } from "./commands/experience.js";
 import { runEvolutionCommand } from "./commands/evolution.js";
@@ -121,6 +122,10 @@ export async function runCli(
       await runActivityCommand(subcommand, args, io);
       return 0;
     }
+    if (group === "trajectory") {
+      await runTrajectoryCommand(subcommand, args, io);
+      return 0;
+    }
     if (group === "experience") {
       await runExperienceCommand(subcommand, args, io);
       return 0;
@@ -159,7 +164,7 @@ export async function runCli(
       return 0;
     }
     io.stderr.write(
-      "Usage: rw [--version|version] | rw health [options] | rw status [options] | rw <server|config|agent-profile|session-search|quality|activity|app|app-server|research-mcp|auth|browser|eval|evolution|experience|knowledge|feishu|project|quick-input|scheduled-task|screen-recording|terminal> <command> [options]\n",
+      "Usage: rw [--version|version] | rw health [options] | rw status [options] | rw <server|config|agent-profile|session-search|quality|activity|trajectory|app|app-server|research-mcp|auth|browser|eval|evolution|experience|knowledge|feishu|project|quick-input|scheduled-task|screen-recording|terminal> <command> [options]\n",
     );
     return 2;
   } catch (error) {

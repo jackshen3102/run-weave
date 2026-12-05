@@ -239,6 +239,11 @@ export class ExperienceProactiveInjector {
       const searchRes = await this.service.search(cwd, symptom, {
         allowProbationStatic: false,
         limit: 2,
+        context: {
+          terminalSessionId: hook.terminalSessionId,
+          threadId: hook.threadId,
+          trajectoryId: hook.trajectoryId,
+        },
       });
       if (options?.signal?.aborted) return undefined;
       const freshMatches = searchRes.matches.filter(
@@ -292,6 +297,11 @@ export class ExperienceProactiveInjector {
         const res = await this.service.search(cwd, searchableQuery, {
           allowProbationStatic: false,
           limit: 2,
+          context: {
+            terminalSessionId: hook.terminalSessionId,
+            threadId: hook.threadId,
+            trajectoryId: hook.trajectoryId,
+          },
         });
         if (options?.signal?.aborted) return undefined;
         searchedQuery = searchableQuery;

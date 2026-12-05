@@ -53,6 +53,7 @@ import { createPrototypePreviewRouter } from "./routes/prototype/preview";
 import { createHtmlPreviewRouter } from "./routes/prototype/html-preview";
 import { createVoiceRouter } from "./routes/voice";
 import { createWorkHistoryRouter } from "./routes/work-history";
+import { createTrajectoryRouter } from "./routes/trajectory";
 import { createAttentionRouter } from "./routes/attention";
 import { registerMonitoringRoutes } from "./routes/registration/monitoring";
 import { registerInternalTerminalRoutes } from "./routes/registration/internal-terminal";
@@ -272,6 +273,11 @@ function createHttpApp(
     createWorkHistoryRouter(services.workHistoryService),
   );
   app.use(
+    "/api/trajectory",
+    requireAuth,
+    createTrajectoryRouter(services.trajectoryService),
+  );
+  app.use(
     "/api/attention",
     requireAuth,
     createAttentionRouter(services.attentionService),
@@ -341,6 +347,7 @@ function createHttpApp(
       agentModelCatalogService: services.agentModelCatalogService,
       agentProfilesService: services.agentProfilesService,
       taskSupervisionService: services.taskSupervisionService,
+      trajectoryService: services.trajectoryService,
       activity: services.terminalActivity,
       workspaceServiceManager: services.workspaceServiceManager,
       worktreeDeletionOwnerHooks: {

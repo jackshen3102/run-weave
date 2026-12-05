@@ -56,6 +56,7 @@ export class TerminalAgentForkService {
     terminalId: string,
     request: ForkTerminalAgentRequest,
     source?: TerminalSessionSource,
+    trajectoryContext?: { trajectoryId?: string; parentTrajectorySpanId?: string },
   ): Promise<ForkTerminalAgentResponse> {
     const fingerprint = JSON.stringify([terminalId, request.panelId, request.expectedThreadId, request.expectedRevision]);
     const existing = this.operations.get(request.operationId);
@@ -76,7 +77,7 @@ export class TerminalAgentForkService {
       terminalSessionId: terminalId,
       relation: "agent-fork",
     };
-    const operation: Operation = { fingerprint, result: this.create(terminalId, request, resolvedSource) };
+    const operation: Operation = { fingerprint, result: this.create(terminalId, request, resolvedSource, trajectoryContext) };
     this.operations.set(request.operationId, operation);
     void operation.result.finally(() => {
       operation.settledAt = Date.now();
@@ -138,16 +139,24 @@ export class TerminalAgentForkService {
     terminalId: string,
     request: ForkTerminalAgentRequest,
     source: TerminalSessionSource,
+    trajectoryContext?: { trajectoryId?: string; parentTrajectorySpanId?: string },
   ): Promise<ForkTerminalAgentResponse> {
     const target = await this.target(terminalId);
     this.assertSource(terminalId, request);
     if (target.panelId !== request.panelId) throw new TerminalPanelError(409, "来源终端面板已切换");
     if (this.manager.getSession(terminalId)?.runtimeKind === "pty") {
-      return this.createPtyFork(terminalId, request, target, source);
+      return this.createPtyFork(terminalId, request, target, source, trajectoryContext);
     }
     const session = await createTerminalSession(this.manager, {
       inheritFromTerminalSessionId: terminalId, cwd: target.cwd, runtimePreference: "tmux",
-    }, { ...this.options, strictDefaultPanel: true }, source);
+    }, {
+      ...this.options,
+      strictDefaultPanel: true,
+      ...(trajectoryContext?.trajectoryId ? { trajectoryId: trajectoryContext.trajectoryId } : {}),
+      ...(trajectoryContext?.parentTrajectorySpanId
+        ? { parentTrajectorySpanId: trajectoryContext.parentTrajectorySpanId }
+        : {}),
+    }, source);
     try {
       const panelId = this.manager.getPanelWorkspace(session.id)?.activePanelId;
       if (!panelId) throw new Error("新终端面板尚未就绪");
@@ -187,6 +196,7 @@ export class TerminalAgentForkService {
     request: ForkTerminalAgentRequest,
     target: TerminalAgentForkTarget,
     source: TerminalSessionSource,
+    trajectoryContext?: { trajectoryId?: string; parentTrajectorySpanId?: string },
   ): Promise<ForkTerminalAgentResponse> {
     const { command } = resolveCodexLaunchPlan(process.env, "codex");
     let forkedThreadId: string | undefined;
@@ -200,6 +210,10 @@ export class TerminalAgentForkService {
         args: ["-c", "check_for_update_on_startup=false", "-c", 'tui.resume_cwd="current"', "resume", threadId],
       }, {
         ...this.options,
+        ...(trajectoryContext?.trajectoryId ? { trajectoryId: trajectoryContext.trajectoryId } : {}),
+        ...(trajectoryContext?.parentTrajectorySpanId
+          ? { parentTrajectorySpanId: trajectoryContext.parentTrajectorySpanId }
+          : {}),
         onSessionCreated: async (id) => {
           await this.manager.updateSessionMetadata(id, { cwd: target.cwd, activeCommand: "codex" });
           await this.manager.updateSessionThreadId(id, threadId, "codex");

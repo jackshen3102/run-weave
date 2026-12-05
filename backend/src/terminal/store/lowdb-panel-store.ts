@@ -284,4 +284,25 @@ export class LowDbPanelStore extends LowDbScrollbackStore {
       await database.write();
     });
   }
+
+  async updateSessionTrajectory(
+    terminalSessionId: string,
+    trajectoryId: string,
+    parentTrajectorySpanId?: string,
+  ): Promise<void> {
+    await this.enqueueWrite(async () => {
+      const database = this.getDatabase();
+      const session = database.data.sessions.find(
+        (candidate) => candidate.id === terminalSessionId,
+      );
+      if (!session) {
+        return;
+      }
+      session.trajectoryId = trajectoryId;
+      if (parentTrajectorySpanId !== undefined) {
+        session.parentTrajectorySpanId = parentTrajectorySpanId;
+      }
+      await database.write();
+    });
+  }
 }

@@ -21,6 +21,10 @@ export function recordTerminalSessionCreated(
         terminalSessionId: session.id,
         cwd: session.cwd,
       },
+      ...(session.trajectoryId ? { correlationId: session.trajectoryId } : {}),
+      ...(session.parentTrajectorySpanId
+        ? { parentEventId: session.parentTrajectorySpanId }
+        : {}),
       payload: { runtimeKind: session.runtimeKind, status: session.status },
     }),
   );
@@ -40,6 +44,10 @@ export function recordTerminalSessionDeleted(
         terminalSessionId: session.id,
         cwd: session.cwd,
       },
+      ...(session.trajectoryId ? { correlationId: session.trajectoryId } : {}),
+      ...(session.parentTrajectorySpanId
+        ? { parentEventId: session.parentTrajectorySpanId }
+        : {}),
       payload: {
         previousStatus: session.status,
         ...(session.exitCode !== undefined ? { exitCode: session.exitCode } : {}),

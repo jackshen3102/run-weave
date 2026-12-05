@@ -139,6 +139,12 @@ export async function launchOrReuseReviewer(params: {
       terminalSessionId: record.source.terminalId,
       relation: "code-review",
     },
+    record.trajectoryId || record.parentSpanId
+      ? {
+          trajectoryId: record.trajectoryId ?? record.run.trajectoryId,
+          parentSpanId: record.parentSpanId ?? record.run.parentSpanId,
+        }
+      : undefined,
   );
   run.reviewerTerminalId = task.terminalSessionId;
   run.reviewerPanelId = task.panelId;

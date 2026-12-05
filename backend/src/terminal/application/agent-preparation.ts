@@ -283,6 +283,8 @@ export async function prepareTerminalAgent(
               terminalSessionId: session.id,
               terminalPanelId: panel.id,
               projectId: session.projectId,
+              trajectoryId: session.trajectoryId,
+              parentTrajectorySpanId: session.parentTrajectorySpanId,
               source: session.source,
               tmuxSessionName:
                 session.tmuxSessionName ??

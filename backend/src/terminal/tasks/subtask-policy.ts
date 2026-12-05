@@ -1,5 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import path from "node:path";
+import { TRAJECTORY_SPAN_ID_PREFIX } from "@runweave/shared/trajectory";
 import {
   readTerminalTaskMaxActivePerSource,
   settingText,
@@ -98,6 +100,40 @@ export async function syncSubtaskDepthSessionEnv(
       RUNWEAVE_SUBTASK_DEPTH: deliverToSource ? "1" : undefined,
     })
     .catch(() => undefined);
+}
+
+export async function resolveSubtaskTrajectoryLaunch(input: {
+  manager: TerminalSessionManager;
+  sourceTerminalSessionId?: string;
+  ptyLaunch?: { env?: NodeJS.ProcessEnv };
+  trajectoryContext?: { trajectoryId?: string; parentSpanId?: string };
+  provider: TerminalTaskProvider;
+  deliverToSource: boolean;
+}) {
+  const trajectoryId =
+    input.trajectoryContext?.trajectoryId?.trim() ||
+    input.ptyLaunch?.env?.RUNWEAVE_TRAJECTORY_ID?.trim() ||
+    (input.sourceTerminalSessionId
+      ? await input.manager.ensureSessionTrajectoryId(input.sourceTerminalSessionId)
+      : undefined);
+  const parentSpanId =
+    input.trajectoryContext?.parentSpanId?.trim() ||
+    input.ptyLaunch?.env?.RUNWEAVE_PARENT_SPAN_ID?.trim() ||
+    (trajectoryId ? `${TRAJECTORY_SPAN_ID_PREFIX}${randomUUID()}` : undefined);
+  const baseLaunchEnv = buildPtyLaunchEnvOverrides(
+    input.ptyLaunch,
+    input.provider,
+    input.deliverToSource,
+  );
+  const launchEnv =
+    trajectoryId || parentSpanId
+      ? {
+          ...(baseLaunchEnv ?? {}),
+          ...(trajectoryId ? { RUNWEAVE_TRAJECTORY_ID: trajectoryId } : {}),
+          ...(parentSpanId ? { RUNWEAVE_PARENT_SPAN_ID: parentSpanId } : {}),
+        }
+      : baseLaunchEnv;
+  return { trajectoryId, parentSpanId, launchEnv };
 }
 
 export function buildPtyLaunchEnvOverrides(

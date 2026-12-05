@@ -190,6 +190,8 @@ export interface TerminalTask {
   cwd: string;
   goal: string;
   sourceTerminalSessionId?: string;
+  trajectoryId?: string;
+  parentSpanId?: string;
   deliverToSource?: boolean;
   sourceReplyTarget?: TerminalTaskSourceReplyTarget | null;
   idleRecycleAt?: string | null;

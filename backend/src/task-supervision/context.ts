@@ -213,6 +213,13 @@ export function isEvalDeliverablesDisabled(
   );
 }
 
+/** Eval-only ablation switch for cross-terminal trajectory digest injection. */
+export function isEvalTrajectoryDigestDisabled(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return env.RUNWEAVE_EVAL_DISABLE_TRAJECTORY_DIGEST === "1";
+}
+
 /** Strips deliverable snapshots only during explicit eval ablation runs. */
 export function applyEvalSupervisionContextAblation(
   input: SupervisionInput,
@@ -243,6 +250,7 @@ export function applyEvalSupervisionContextAblation(
 export function buildSupervisionProcessEvidence(
   content: Pick<ConversationContent, "turns">,
   maxBytes = PROCESS_EVIDENCE_BUDGET_BYTES,
+  options?: { crossTerminalDigest?: string },
 ): string | undefined {
   const sections: string[] = [];
   let usedBytes = 0;
@@ -292,7 +300,29 @@ export function buildSupervisionProcessEvidence(
     if (usedBytes >= maxBytes - 64) break;
   }
 
-  return sections.length ? sections.reverse().join("\n\n") : undefined;
+  const ordered = sections.reverse();
+  const crossDigest =
+    !isEvalTrajectoryDigestDisabled() && options?.crossTerminalDigest?.trim()
+      ? options.crossTerminalDigest.trim()
+      : "";
+  if (crossDigest) {
+    const header = "[Cross-Terminal Trajectory Summary]\n";
+    const maxCrossBytes = Math.min(1_536, maxBytes);
+    const boundedCross =
+      Buffer.byteLength(`${header}${crossDigest}`, "utf8") <= maxCrossBytes
+        ? `${header}${crossDigest}`
+        : `${header}${Buffer.from(crossDigest, "utf8").subarray(0, Math.max(0, maxCrossBytes - Buffer.byteLength(header, "utf8") - 3)).toString("utf8")}...`;
+    const crossCost = Buffer.byteLength(boundedCross, "utf8");
+    // Ensure combined processEvidence strictly stays within maxBytes.
+    while (ordered.length > 0 && Buffer.byteLength([...ordered, boundedCross].join("\n\n"), "utf8") > maxBytes) {
+      ordered.shift();
+    }
+    if (crossCost <= maxBytes) {
+      ordered.push(boundedCross);
+    }
+  }
+
+  return ordered.length ? ordered.join("\n\n") : undefined;
 }
 
 export function buildSupervisionInput(
@@ -300,6 +330,7 @@ export function buildSupervisionInput(
   content: ConversationContent,
   reply: SupervisionInput["currentReply"],
   previousContinuation?: PreviousSupervisionContinuation,
+  options?: { crossTerminalDigest?: string },
 ): SupervisionInput {
   const messages = messagesFrom(content);
   const start = messages.findIndex(
@@ -320,7 +351,11 @@ export function buildSupervisionInput(
     (m) =>
       m.id !== reply.id && m.role === "assistant" && m.phase !== "commentary",
   );
-  const processEvidence = buildSupervisionProcessEvidence(content);
+  const processEvidence = buildSupervisionProcessEvidence(
+    content,
+    PROCESS_EVIDENCE_BUDGET_BYTES,
+    options,
+  );
   const goalText = watch.goalDefinition?.objective ?? watch.goalOverride ?? task.text;
   const contract =
     watch.goalDefinition?.contract ??

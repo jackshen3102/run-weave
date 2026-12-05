@@ -195,7 +195,9 @@ async function runHookBridge(options = {}) {
       normalizedEvent === "pretooluse" ||
       normalizedEvent === "pre_tool_use" ||
       normalizedEvent === "posttooluse" ||
-      normalizedEvent === "post_tool_use";
+      normalizedEvent === "post_tool_use" ||
+      normalizedEvent === "posttoolusefailure" ||
+      normalizedEvent === "post_tool_use_failure";
     const hasWarmRunweaveEnv = Boolean(
       process.env.RUNWEAVE_HOOK_TOKEN && process.env.RUNWEAVE_TERMINAL_SESSION_ID,
     );
@@ -448,6 +450,8 @@ async function runHookBridge(options = {}) {
         ...(source === "claude" ? { claude: payload.claude } : {}),
         ...(source === "agy" ? { agy: payload.agy } : {}),
         operationId: process.env.RUNWEAVE_TERMINAL_AGENT_OPERATION_ID || null,
+        trajectoryId: process.env.RUNWEAVE_TRAJECTORY_ID?.trim() || undefined,
+        parentSpanId: process.env.RUNWEAVE_PARENT_SPAN_ID?.trim() || undefined,
       });
       appendDebugLog("hook bridge posted agent hook", {
         terminalSessionId,

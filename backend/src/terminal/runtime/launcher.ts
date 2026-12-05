@@ -303,6 +303,8 @@ async function ensureTerminalRuntimeInternal(
         buildTmuxSessionRuntimeEnvironment({
           terminalSessionId: currentSession.id,
           projectId: currentSession.projectId,
+          trajectoryId: currentSession.trajectoryId,
+          parentTrajectorySpanId: currentSession.parentTrajectorySpanId,
           source: currentSession.source,
           tmuxSessionName: target.sessionName,
           tmuxSocketPath: target.socketPath,
@@ -373,6 +375,8 @@ async function ensureTerminalRuntimeInternal(
       ...buildTerminalRuntimeEnvironment({
         terminalSessionId: options.session.id,
         projectId: options.session.projectId,
+        trajectoryId: options.session.trajectoryId,
+        parentTrajectorySpanId: options.session.parentTrajectorySpanId,
         source: options.session.source,
       }),
     },
