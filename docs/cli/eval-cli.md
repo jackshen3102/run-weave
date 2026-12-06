@@ -2,7 +2,7 @@
 
 `rw eval` 用于管理 Runweave 内置 AI 能力 Harness 评测资产（考题 Case、Few-Shot 判例库 Exemplar），并手动触发全真评测、查看历史报告、打开 Promptfoo 本地对比 UI、从生产日志采样扩题及校准异构 Judge。
 
-Case 与 Exemplar 管理支持八个赛道（`--suite`）：
+Case 与 Exemplar 管理支持以下赛道（`--suite`）：
 
 - `task-supervision`（长任务监控）
 - `experience-memory`（主动经验记忆）
@@ -12,9 +12,11 @@ Case 与 Exemplar 管理支持八个赛道（`--suite`）：
 - `handoff-continuity`（终端交接连续性）
 - `subtask-orchestration`（子任务编排）
 - `trajectory-tracing`（跨终端轨迹）
+- `agent-role-prompts`（内置 Agent 角色约束）
 
+`--suite all` 选择上述赛道。在 `replay` 模式中会跳过没有回放用例的赛道。
 `terminal-state` 提供独立的运行入口。`rw eval run --suite terminal-state` 默认运行回放，
-`--mode quick|full` 须连接隔离 Dev Session。`--suite all` 运行上述八个赛道。
+`--mode quick|full` 须连接隔离 Dev Session。
 运行参数、结果查询及门禁见[终端状态评测](../testing/README.md#终端状态防劣化与全真评测)。
 
 ## 跨终端轨迹评测
@@ -27,6 +29,11 @@ rw eval run --suite trajectory-tracing --mode replay --concurrency 3 --skip-judg
 rw eval run --suite trajectory-tracing --mode quick --target stable
 RUNWEAVE_EVAL_DISABLE_TRAJECTORY_DIGEST=1 rw eval run --suite trajectory-tracing --mode ablation --target stable --baseline <prior-run-id>
 ```
+
+## 内置 Agent 角色评测
+
+`agent-role-prompts` 的回放检查内置角色的提示词约束，`quick` 使用真实模型检查角色边界
+与提示注入抵抗。运行示例见[评测工程指南](../../evals/README.md)。
 
 ## 退出码与输出
 

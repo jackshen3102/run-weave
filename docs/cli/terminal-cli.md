@@ -333,6 +333,9 @@ rw trajectory export --terminal "$TERMINAL_ID" --format atif --out ./trajectory.
 
 Backend 按需聚合已有终端、Activity、子任务、Review、监控和经验记录。新会话通过
 `trajectoryId` 和父节点关联，旧会话按可用的来源终端、子任务和 Review 关系回溯。
+App Server 事件优先用 `payload.threadId` 识别原生会话。旧事件只有在 `correlationId`
+并非轨迹 ID 时才用它回退识别会话。浏览器导航归属优先使用事件中的终端 ID，
+缺少时可用终端或定时任务运行的浏览器分组关联。
 摘要与导出使用脱敏文本及原文定位，完整记录由各来源保管。长任务监控和上下文交接可选用
 有界的跨终端摘要。开发验证用 `pnpm trajectory:verify-stage1`，评测入口见
 [评测 CLI](./eval-cli.md#跨终端轨迹评测)。
