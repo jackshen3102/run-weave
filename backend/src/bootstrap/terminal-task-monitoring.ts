@@ -17,6 +17,7 @@ import {
 import path from "node:path";
 import type { ActivityQueryService } from "../activity/database/service";
 import type { ExperienceLearningRuntime } from "../experience/learning-runtime";
+import type { ExperienceProactiveInjector } from "../experience/proactive-injector";
 import type { ExperienceService } from "../experience/service";
 import { TaskSupervisionService } from "../task-supervision/service";
 import { resolveSupervisionTarget } from "../task-supervision/target";
@@ -31,11 +32,35 @@ export function createTerminalCompletionEvents(
   terminalEventService: TerminalEventService,
   terminalSessionManager: TerminalSessionManager,
   experienceLearning: Pick<ExperienceLearningRuntime, "enqueue">,
+  turnAttribution?: {
+    injector: Pick<ExperienceProactiveInjector, "onTurnCompleted">;
+    history: Pick<AppServerHistoryGateway, "getConversation">;
+  },
 ): TerminalCompletionEventService {
+  const turnActionsReader = turnAttribution
+    ? {
+        readLatestTurnActions: async ({
+          threadId,
+          provider,
+        }: {
+          threadId: string;
+          provider?: "codex" | "agy" | "claude";
+        }) => {
+          const conversation = await turnAttribution.history.getConversation(
+            threadId,
+            { ...(provider ? { provider } : {}), includeActions: true },
+          );
+          return conversation?.turns.at(-1)?.actions ?? null;
+        },
+      }
+    : null;
   return new TerminalCompletionEventService(
     terminalEventService,
     terminalSessionManager,
     async (event) => {
+      if (turnAttribution && turnActionsReader) {
+        turnAttribution.injector.onTurnCompleted(event, turnActionsReader);
+      }
       await experienceLearning.enqueue(event);
     },
   );

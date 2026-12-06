@@ -939,6 +939,229 @@ async function verifyDeterministicCases(): Promise<void> {
         queue007.dispose();
       }
     }
+
+    // --- EXPACTIVE-010: Stop-time TurnActions auto-attribution (Codex/AGY closure + anti-spam + 2-strike circuit breaker) ---
+    {
+      const repo = path.join(root, "repo-010");
+      initGitRepo(repo);
+      const proof = path.join(root, "proof-010.log");
+      fs.writeFileSync(proof, "runtime output exit_code:0\n");
+      const service = new ExperienceService({
+        home: path.join(root, "store"),
+        namespace: "ns-010",
+      });
+      const injector = new ExperienceProactiveInjector(service);
+
+      await service.save(repo, {
+        id: "stop-attr-sqlite-rule",
+        title: "native sqlite abi 不匹配时清理预编译缓存重装",
+        triggers: [
+          ["sqlite", "abi"],
+          ["ERR_DLOPEN_FAILED", "reinstall"],
+        ],
+        kind: "workflow",
+        applicability: "Node 与 Electron ABI 不一致",
+        avoid: ["不要混用全局 node_modules"],
+        actions: ["使用对应 ABI 重建 better-sqlite3"],
+        verification: ["运行 pnpm --filter @runweave/backend typecheck 返回 0"],
+        expiresAt: futureExpiry(),
+        state: "active",
+        evidence: [{ path: proof, startLine: 1, endLine: 1, note: "runtime verification" }],
+      });
+      await service.save(repo, {
+        id: "stop-attr-probe-rule",
+        title: "排查模型目录探针超时配置",
+        triggers: [
+          ["model", "catalog"],
+          ["probe_timeout", "agy"],
+        ],
+        kind: "workflow",
+        applicability: "模型目录探针超时",
+        avoid: ["不要忽略 stderr"],
+        actions: ["核对 AGY CLI 二进制和环境"],
+        verification: ["运行 agy models 退出码 0"],
+        expiresAt: futureExpiry(),
+        state: "active",
+        evidence: [{ path: proof, startLine: 1, endLine: 1, note: "runtime verification" }],
+      });
+
+      const makeStopEvent = (
+        terminalSessionId: string,
+        threadId: string,
+        source: "codex" | "agy" = "codex",
+      ) => ({
+        id: crypto.randomUUID(),
+        kind: "completion" as const,
+        terminalSessionId,
+        projectId: "proj-010",
+        createdAt: new Date().toISOString(),
+        payload: {
+          source,
+          completionReason: "hook_stop" as const,
+          completionRevision: 1,
+          commandName: source,
+          rawHookEvent: "Stop",
+          hookEvent: "Stop",
+          cwd: repo,
+          summary: "done",
+          threadId,
+          operationId: null,
+          panelId: null,
+          tmuxPaneId: null,
+        },
+      });
+
+      // 1. UserPromptSubmit injection (without threadId yet -> ::default) + Stop with passing substantive command -> auto_trajectory succeeded
+      const inj1 = await injector.resolve(
+        {
+          terminalSessionId: "sess-010-ok",
+          agent: "codex",
+          hookEvent: "UserPromptSubmit",
+          query: "sqlite abi ERR_DLOPEN_FAILED reinstall 怎么解决",
+        },
+        repo,
+      );
+      assert.ok(inj1?.items.some((i) => i.id === "stop-attr-sqlite-rule"));
+      let readerCalls = 0;
+      const stop1 = makeStopEvent("sess-010-ok", "thread-010-ok", "codex");
+      injector.onTurnCompleted(stop1, {
+        readLatestTurnActions: async () => {
+          readerCalls += 1;
+          return {
+            editedFiles: ["backend/src/db.ts"],
+            readFiles: ["backend/src/db.ts"],
+            commands: [
+              { command: "git status", exitCode: 0 },
+              { command: "pnpm --filter @runweave/backend typecheck", exitCode: 0 },
+            ],
+          };
+        },
+      });
+      // Duplicate Stop must NOT re-trigger reader or double-write feedback
+      injector.onTurnCompleted(stop1, {
+        readLatestTurnActions: async () => {
+          readerCalls += 1;
+          return { editedFiles: [], readFiles: [], commands: [{ command: "pnpm typecheck", exitCode: 0 }] };
+        },
+      });
+      await injector.flushPendingAttribution();
+      assert.equal(readerCalls, 1, "Duplicate Stop must not re-read TurnActions");
+      const history1 = await service.history(repo);
+      const autoOk = history1.filter(
+        (fb) => fb.id === "stop-attr-sqlite-rule" && fb.attribution === "auto_trajectory",
+      );
+      assert.equal(autoOk.length, 1);
+      assert.equal(autoOk[0]!.result, "succeeded");
+      assert.equal(autoOk[0]!.lookupId, inj1!.lookupId);
+
+      // 2. Pure read-only probe turn (ls / git status only) -> MUST NOT write spam feedback
+      const inj2 = await injector.resolve(
+        {
+          terminalSessionId: "sess-010-probe",
+          threadId: "thread-010-probe",
+          agent: "agy",
+          hookEvent: "UserPromptSubmit",
+          query: "model catalog probe_timeout agy 什么原因",
+        },
+        repo,
+      );
+      assert.ok(inj2?.items.some((i) => i.id === "stop-attr-probe-rule"));
+      injector.onTurnCompleted(makeStopEvent("sess-010-probe", "thread-010-probe", "agy"), {
+        readLatestTurnActions: async () => ({
+          editedFiles: [],
+          readFiles: ["backend/src/agent-providers/providers/agy/catalog.ts"],
+          commands: [
+            { command: "ls -la", exitCode: 0 },
+            { command: "git status", exitCode: 0 },
+          ],
+        }),
+      });
+      await injector.flushPendingAttribution();
+      const history2 = await service.history(repo);
+      assert.equal(
+        history2.filter((fb) => fb.id === "stop-attr-probe-rule").length,
+        0,
+        "Read-only probe turn must not emit auto_trajectory feedback",
+      );
+
+      // 3. AGY PostToolUse error -> staged into PreInvocation merged with another prompt match -> Stop passing command attributes BOTH lookupIds
+      await injector.resolve(
+        {
+          terminalSessionId: "sess-010-merged",
+          threadId: "thread-010-merged",
+          agent: "agy",
+          hookEvent: "ToolCompleted",
+          toolName: "run_command",
+          toolInput: { CommandLine: "pnpm start" },
+          toolResult: "Error: sqlite abi ERR_DLOPEN_FAILED reinstall",
+          toolExecution: { isError: true },
+        },
+        repo,
+      );
+      const mergedInj = await injector.resolve(
+        {
+          terminalSessionId: "sess-010-merged",
+          threadId: "thread-010-merged",
+          agent: "agy",
+          hookEvent: "UserPromptSubmit",
+          query: "同时看下 model catalog probe_timeout agy",
+        },
+        repo,
+      );
+      assert.equal(mergedInj?.items.length, 2, "Merged staged + prompt matches should deliver both");
+      injector.onTurnCompleted(makeStopEvent("sess-010-merged", "thread-010-merged", "agy"), {
+        readLatestTurnActions: async () => ({
+          editedFiles: [],
+          readFiles: [],
+          commands: [
+            { command: "pnpm start", exitCode: 1 },
+            { command: "pnpm start", exitCode: 0 },
+          ],
+        }),
+      });
+      await injector.flushPendingAttribution();
+      const history3 = await service.history(repo);
+      assert.equal(
+        history3.filter((fb) => fb.id === "stop-attr-probe-rule" && fb.result === "succeeded").length,
+        1,
+        "Prompt-matched second item must resolve its own lookupId on merged delivery",
+      );
+
+      // 4. Two distinct turns ending in repeated command failures -> 2 auto_trajectory failed feedbacks -> needs_revalidation
+      for (const turnTag of ["fail-a", "fail-b"]) {
+        const failInj = await injector.resolve(
+          {
+            terminalSessionId: `sess-010-${turnTag}`,
+            threadId: `thread-010-${turnTag}`,
+            agent: "codex",
+            hookEvent: "UserPromptSubmit",
+            query: "model catalog probe_timeout agy 反复失败",
+          },
+          repo,
+        );
+        assert.ok(failInj?.items.some((i) => i.id === "stop-attr-probe-rule"));
+        injector.onTurnCompleted(makeStopEvent(`sess-010-${turnTag}`, `thread-010-${turnTag}`, "codex"), {
+          readLatestTurnActions: async () => ({
+            editedFiles: [],
+            readFiles: [],
+            commands: [
+              { command: "pnpm agy:verify-contract", exitCode: 1 },
+              { command: "pnpm agy:verify-contract", exitCode: 1 },
+            ],
+          }),
+        });
+        await injector.flushPendingAttribution();
+      }
+      const probeRecord = (await service.show(repo, "stop-attr-probe-rule")).record;
+      assert.equal(
+        probeRecord?.state,
+        "needs_revalidation",
+        "2 distinct auto_trajectory TurnActions failures must circuit-break record to needs_revalidation",
+      );
+      console.log(
+        "EXPACTIVE-010 PASS: Stop-time TurnActions attribution closes Codex/AGY loop, ignores probes, preserves per-item lookupIds, and trips 2-strike invalidation",
+      );
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -983,7 +1206,7 @@ async function main() {
       "Production experience SQLite database must remain 100% untouched",
     );
     console.log(
-      "ALL EXPACTIVE-001..009 CASES PASSED (production experience DB untouched)",
+      "ALL EXPACTIVE-001..010 CASES PASSED (production experience DB untouched)",
     );
   } finally {
     fs.rmSync(configTmp, { recursive: true, force: true });
