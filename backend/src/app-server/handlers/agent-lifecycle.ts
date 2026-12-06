@@ -1,6 +1,7 @@
 import { isAgyAgentContext } from "@runweave/shared/terminal/agy-agent";
 import { isPiAgentContext } from "@runweave/shared/terminal/pi-agent";
 import type { AppServerEventEnvelope } from "@runweave/shared/app-server-events";
+import { resolveAppServerEventThreadId } from "@runweave/shared/trajectory";
 import type { TerminalAgentKind } from "@runweave/shared/terminal/state";
 import type { TerminalActivityDependencies } from "../../terminal/runtime/activity-events";
 import { processTerminalAgentHook } from "../../terminal/application/agent-hook-processor";
@@ -31,7 +32,7 @@ export async function handleAgentLifecycleEvent(
   },
 ): Promise<void> {
   const terminalSessionId = event.scope?.terminalSessionId;
-  const threadId = event.correlationId?.trim();
+  const threadId = resolveAppServerEventThreadId(event);
   const provider = readProvider(event.payload);
   const observedStatus = readAppServerPayloadString(
     event.payload,

@@ -1,5 +1,6 @@
 import { isPiAgentContext } from "@runweave/shared/terminal/pi-agent";
 import type { AppServerEventEnvelope } from "@runweave/shared/app-server-events";
+import { resolveAppServerEventThreadId } from "@runweave/shared/trajectory";
 import { logger } from "../../logging/index";
 import { processTerminalAgentHook } from "../../terminal/application/agent-hook-processor";
 import type { TerminalSessionManager } from "../../terminal/manager/manager";
@@ -99,7 +100,7 @@ export async function handleAgentCompletionEvent(
     terminalSessionId,
     agent,
     hookEvent: "Stop",
-    threadId: event.correlationId,
+    threadId: resolveAppServerEventThreadId(event),
     panelId,
     tmuxPaneId,
     commandName,
