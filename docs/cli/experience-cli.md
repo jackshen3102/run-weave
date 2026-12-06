@@ -242,6 +242,10 @@ Stable 默认启用后台学习；`RUNWEAVE_EXPERIENCE_LEARNING=false` 可关闭
 5. 终端 Hook 默认启用三段式主动经验参考注入（可通过 `knowledge.experience.proactive=false` 或环境变量 `RUNWEAVE_EXPERIENCE_PROACTIVE=false` 关闭）：
    `SessionStart` 注入不超过 2 KiB 的 L0 热索引；`UserPromptSubmit` / `PreInvocation` 与工具失败 `PostToolUse` 按症状门禁注入至多 2 条已核实参考（包裹于 `<project-experience-reference advisory="true" non-authoritative="true">`，同一会话同一 `id@revision` 只注入一次；`Agy` 的 `PostToolUse` 严格输出 `{}` 并在紧邻的下一次 `PreInvocation` 投递暂存结果；请求硬超时放行绝不阻塞终端）。
 
+   Codex、AGY 和 Claude 的原生 `Stop` 可补充主动注入的自动反馈。Backend 读取同一 thread
+   的结构化命令退出码，对仍在 15 分钟归因窗口内且未归因的注入记录结果。
+   提交提示词时注入的参考需要实质命令作为依据。仅有只读探查或缺少可用退出码时跳过。
+
 `status` 返回本仓库最近五十个任务（queued/running/completed/skipped/failed）、失败或跳过原因，
 以及按经验正文更新时间排序的最近五十个候选和复核理由。`candidateTotal` 是候选总数，
 `candidatesTruncated` 表示是否还有未展示候选；旧 Backend 不提供这两个字段。
