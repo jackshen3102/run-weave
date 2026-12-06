@@ -2,6 +2,7 @@ import { isAgyAgentContext } from "@runweave/shared/terminal/agy-agent";
 import { isClaudeAgentContext } from "@runweave/shared/terminal/claude-agent";
 import { isPiAgentContext } from "@runweave/shared/terminal/pi-agent";
 import type { AppServerEventEnvelope } from "@runweave/shared/app-server-events";
+import { resolveAppServerEventThreadId } from "@runweave/shared/trajectory";
 import { logger } from "../../logging/index";
 import { processTerminalAgentHook } from "../../terminal/application/agent-hook-processor";
 import type { TerminalSessionManager } from "../../terminal/manager/manager";
@@ -64,7 +65,7 @@ export async function handleAgentHookEvent(
     hookEvent,
     query: readAppServerPayloadString(event.payload, "query"),
     activityEventId: readAppServerPayloadString(event.payload, "activityEventId") ?? undefined,
-    threadId: event.correlationId,
+    threadId: resolveAppServerEventThreadId(event),
     panelId,
     tmuxPaneId,
     commandName,

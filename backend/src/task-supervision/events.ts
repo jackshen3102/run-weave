@@ -1,4 +1,5 @@
 import type { AppServerEventEnvelope } from "@runweave/shared/app-server-events";
+import { resolveAppServerEventThreadId } from "@runweave/shared/trajectory";
 import type { TerminalEventEnvelope } from "@runweave/shared/terminal/events";
 import { readAppServerPayloadString } from "../app-server/handlers/agent-event-payload";
 import { isSupervisionPrompt } from "./context";
@@ -52,7 +53,7 @@ export function supervisionEvent(event: AppServerEventEnvelope) {
     source: "app-server" as const,
     terminalSessionId,
     panelId: event.scope?.terminalPanelId ?? read("panelId"),
-    threadId: event.correlationId ?? read("threadId"),
+    threadId: resolveAppServerEventThreadId(event),
     createdAt: event.createdAt,
   };
   if (event.kind === "agent.lifecycle.observed" && read("source") === "codex") {

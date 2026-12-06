@@ -9,6 +9,7 @@ import type {
   AppServerThreadDetail,
   AppServerThreadRef,
 } from "@runweave/shared/app-server-events";
+import { resolveAppServerEventThreadId } from "@runweave/shared/trajectory";
 import type { CodexThreadStatusReader } from "../codex/client.js";
 import type { CodexRolloutLifecycleReaderLike } from "../codex/lifecycle-reader.js";
 import { CodexLifecycleMonitor, type CodexLifecycleHint } from "../codex/lifecycle-monitor.js";
@@ -83,7 +84,7 @@ export class AgentThreadStatusReconciler {
       this.monitor = new CodexLifecycleMonitor(this.options.codexRolloutLifecycleReader,
         (hint) => this.reconcileNativeHint(hint));
       this.unsubscribe = this.options.eventCenter.subscribe((event) => {
-        const id = event.correlationId;
+        const id = resolveAppServerEventThreadId(event);
         if (!id || this.stopped) return;
         const thread = this.options.eventCenter.getStateStore().getThread(id);
         if (!thread || thread.agent !== "codex") return;

@@ -8,6 +8,7 @@ import type {
   AppServerEventEnvelope,
   AppServerThreadRef,
 } from "@runweave/shared/app-server-events";
+import { resolveAppServerEventThreadId } from "@runweave/shared/trajectory";
 import {
   AppServerStateStore,
   buildFallbackThreadId,
@@ -103,8 +104,7 @@ function buildProjection(event: AppServerEventEnvelope): StateRefUpdate | null {
   }
 
   const threadId =
-    readString(payload, "threadId") ??
-    event.correlationId?.trim() ??
+    resolveAppServerEventThreadId(event) ??
     buildFallbackThreadId({
       agent,
       terminalSessionId: event.scope?.terminalSessionId ?? null,

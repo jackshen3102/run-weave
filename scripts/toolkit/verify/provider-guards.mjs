@@ -1,4 +1,6 @@
 import { handleAgentHookEvent } from "../../../backend/src/app-server/handlers/agent-hook.ts";
+import { handleAgentCompletionEvent } from "../../../backend/src/app-server/handlers/agent-completion.ts";
+import { supervisionEvent } from "../../../backend/src/task-supervision/events.ts";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createInternalTerminalCompletionRouter } from "../../../backend/src/routes/terminal/completion.ts";
@@ -39,6 +41,7 @@ export async function verifyToolkitHookProviderGuards() {
   await verifyClaudeNativeLifecycle();
   await verifyAgyNativeLifecycle();
   await runAgyHookBridgeSubprocess();
+  await verifyTrajectoryCorrelationThreadIsolation();
   verifyAgentThreadResumeFallback();
   assert.equal(buildAgentResumeCommand({ provider: "claude", threadId: "session-claude" }),
     "claude --resume session-claude\n");
@@ -369,4 +372,129 @@ async function verifyClaudeNativeLifecycle() {
     server.closeAllConnections();
     await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
+}
+
+async function verifyTrajectoryCorrelationThreadIsolation() {
+  const realThreadId = "01a247a1-c54e-7833-ac2c-a2bafd32109d";
+  const trajectoryId = "traj_d8a12398-1acc-4ed8-a674-2dda6b13eb52";
+  const session = {
+    id: "traj-thread-isolation",
+    projectId: "fixture",
+    status: "running",
+    cwd: "/tmp",
+    activeCommand: "codex",
+    terminalState: { state: "shell_idle", agent: null },
+    threadId: null,
+    threadProvider: null,
+    lastThreadId: null,
+    lastThreadProvider: null,
+    lastThreadStatus: null,
+  };
+  const manager = {
+    getSession: (id) => (id === session.id ? session : undefined),
+    listPanels: () => [],
+    getPanel: () => undefined,
+    hasSessionAgentPreparation: () => false,
+    getRecentAgentActivity: () => null,
+    acknowledgeSessionCompletion: async () => {},
+    feishuNotifications: { beginTurn: async () => {} },
+    updateSessionThreadId: async (_id, threadId, provider) => {
+      session.threadId = threadId ?? null;
+      session.threadProvider = threadId ? (provider ?? null) : null;
+      return session;
+    },
+    updateSessionLastThread: async (_id, threadId, status, _at, provider) => {
+      session.lastThreadId = threadId;
+      session.lastThreadStatus = status;
+      session.lastThreadProvider = provider ?? null;
+      return session;
+    },
+    updateSessionPreview: async () => session,
+    updateSessionTerminalState: async (_id, next) => {
+      session.terminalState = next;
+      return session;
+    },
+  };
+  const state = {
+    getCurrent: () => session.terminalState,
+    handleAgentHook: (_id, agent, event) => {
+      session.terminalState = {
+        agent,
+        state: event === "UserPromptSubmit" ? "agent_running" : "agent_idle",
+      };
+      return session.terminalState;
+    },
+  };
+  await handleAgentHookEvent(
+    {
+      id: "traj-user-prompt",
+      version: 1,
+      kind: "agent.hook",
+      source: { app: "hook", instanceId: "fixture" },
+      scope: { terminalSessionId: session.id },
+      correlationId: trajectoryId,
+      payload: { source: "codex", threadId: realThreadId, trajectoryId, stateHookEvent: "UserPromptSubmit" },
+      createdAt: new Date().toISOString(),
+    },
+    { terminalSessionManager: manager, terminalStateService: state },
+  );
+  assert.equal(session.threadId, realThreadId, "UserPromptSubmit hook must bind payload.threadId instead of traj_ correlationId");
+  assert.equal(session.lastThreadId, realThreadId);
+
+  await handleAgentCompletionEvent(
+    {
+      id: "traj-stop-completion",
+      version: 1,
+      kind: "agent.completion",
+      source: { app: "hook", instanceId: "fixture" },
+      scope: { terminalSessionId: session.id },
+      correlationId: trajectoryId,
+      payload: { source: "codex", threadId: realThreadId, trajectoryId, completionReason: "hook_stop", rawHookEvent: "Stop" },
+      createdAt: new Date().toISOString(),
+    },
+    { terminalSessionManager: manager, terminalStateService: state },
+  );
+  assert.equal(session.threadId, null, "Stop completion clears active threadId");
+  assert.equal(session.lastThreadId, realThreadId, "Stop completion must preserve real threadId, never overwrite with traj_");
+
+  await handleAgentHookEvent(
+    {
+      id: "traj-no-thread",
+      version: 1,
+      kind: "agent.hook",
+      source: { app: "hook", instanceId: "fixture" },
+      scope: { terminalSessionId: session.id },
+      correlationId: trajectoryId,
+      payload: { source: "codex", trajectoryId, stateHookEvent: "UserPromptSubmit" },
+      createdAt: new Date().toISOString(),
+    },
+    { terminalSessionManager: manager, terminalStateService: state },
+  );
+  assert.equal(session.threadId, null, "Hook without payload.threadId must not fall back to traj_ correlationId");
+  assert.equal(session.lastThreadId, realThreadId);
+
+  const supervisedWithThread = supervisionEvent({
+    id: "sup-1",
+    version: 1,
+    kind: "agent.completion",
+    source: { app: "hook", instanceId: "fixture" },
+    scope: { terminalSessionId: session.id },
+    correlationId: trajectoryId,
+    payload: { source: "codex", threadId: realThreadId, completionReason: "hook_stop", rawHookEvent: "Stop", summary: "ok" },
+    createdAt: new Date().toISOString(),
+  });
+  assert.equal(supervisedWithThread?.threadId, realThreadId);
+
+  const supervisedWithoutThread = supervisionEvent({
+    id: "sup-2",
+    version: 1,
+    kind: "agent.completion",
+    source: { app: "hook", instanceId: "fixture" },
+    scope: { terminalSessionId: session.id },
+    correlationId: trajectoryId,
+    payload: { source: "codex", completionReason: "hook_stop", rawHookEvent: "Stop", summary: "ok" },
+    createdAt: new Date().toISOString(),
+  });
+  assert.equal(supervisedWithoutThread?.threadId, null);
+  console.log("Trajectory correlationId isolation across app-server hook/completion/supervision passed");
 }

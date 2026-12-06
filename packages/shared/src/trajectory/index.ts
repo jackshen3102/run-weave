@@ -9,6 +9,32 @@ export function isTrajectoryId(value: string): boolean {
   return typeof value === "string" && value.startsWith(TRAJECTORY_ID_PREFIX) && value.length > TRAJECTORY_ID_PREFIX.length;
 }
 
+/**
+ * Resolve the provider conversation/thread identity carried by an App Server event.
+ * Prefer `payload.threadId`; fall back to `correlationId` only for legacy events
+ * that did not store a trajectory id (`traj_...`) in `correlationId`.
+ */
+export function resolveAppServerEventThreadId(event: {
+  payload?: unknown;
+  correlationId?: string | null;
+}): string | null {
+  if (
+    event.payload &&
+    typeof event.payload === "object" &&
+    !Array.isArray(event.payload)
+  ) {
+    const payloadThreadId = (event.payload as Record<string, unknown>).threadId;
+    if (typeof payloadThreadId === "string" && payloadThreadId.trim()) {
+      return payloadThreadId.trim();
+    }
+  }
+  const correlationId = event.correlationId?.trim();
+  if (correlationId && !isTrajectoryId(correlationId)) {
+    return correlationId;
+  }
+  return null;
+}
+
 export type TrajectoryNodeKind =
   | "root_terminal"
   | "agent_turn"

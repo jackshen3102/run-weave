@@ -72,6 +72,7 @@ try {
   let context = await readContext(stateDir);
 
   await verifyStateProjection(context, syncDir);
+  await verifyTrajectoryCorrelationProjection(context);
   await verifyClaudeNativeProjection(context);
   await verifyCompletionSemantics(context);
   await verifyIsolationAndFallbackKeys(context);
@@ -566,4 +567,14 @@ async function verifyClaudeNativeProjection(context) {
   assert.equal((await send("sessionstart", { instanceId: "200:200", startedAt: 200 })).status, "idle");
   assert.equal((await send("userpromptsubmit")).status, "idle", "previous process cannot replace a new generation");
   console.log("Claude native App Server lifecycle and stale event guards passed");
+}
+
+async function verifyTrajectoryCorrelationProjection(context) {
+  const realThreadId = "01a247a1-c54e-7833-ac2c-a2bafd32109d";
+  const traj = "traj_415b7782-5b50-4a06-8a6b-2dd01dd02e91";
+  const basePayload = { source: "codex", rawHookEvent: "SessionStart", normalizedEvent: "sessionstart", stateHookEvent: "SessionStart" };
+  assert.equal((await postEvent(context, { ...hookEvent("SessionStart"), correlationId: traj, payload: { ...basePayload, threadId: realThreadId, trajectoryId: traj } })).status, 201);
+  assert.equal((await getThread(context, realThreadId)).thread.threadId, realThreadId);
+  assert.equal((await postEvent(context, { ...hookEvent("SessionStart"), correlationId: "traj_99999999-9999-9999-9999-999999999999", payload: { ...basePayload, trajectoryId: "traj_99999999-9999-9999-9999-999999999999" } })).status, 201);
+  assert.equal((await getJson(context, "/threads")).threads.some((t) => t.threadId.startsWith("traj_")), false);
 }
