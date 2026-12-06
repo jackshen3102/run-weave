@@ -14,6 +14,7 @@ export const EVAL_SUITES = [
   "handoff-continuity",
   "subtask-orchestration",
   "trajectory-tracing",
+  "agent-role-prompts",
 ] as const;
 export type EvalSuiteName = (typeof EVAL_SUITES)[number];
 export const RUN_EVAL_SUITES = [...EVAL_SUITES, "terminal-state"] as const;

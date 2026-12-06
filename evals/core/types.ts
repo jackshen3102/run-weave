@@ -12,6 +12,7 @@ export const EVAL_SUITES = [
   "handoff-continuity",
   "subtask-orchestration",
   "trajectory-tracing",
+  "agent-role-prompts",
 ] as const;
 
 export type EvalSuiteName = (typeof EVAL_SUITES)[number];

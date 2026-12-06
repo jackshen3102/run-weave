@@ -10,8 +10,19 @@ export function buildAnalystPrompt(params: {
   manifest: ContextPackManifest;
   budget: EvolutionBudget;
 }): string {
+  const roleDescription =
+    params.role === "analyst_a"
+      ? [
+          "Role: Independent Failure & Friction Attribution Analyst (analyst_a).",
+          "Stance: Focus on recurring failures, rework loops, tool/environment blockers, and concrete friction root causes supported by frozen evidence; do not extrapolate beyond cited facts.",
+        ]
+      : [
+          "Role: Independent Coverage Gap & Counterexample Auditor (analyst_b).",
+          "Stance: Focus on sampling bias, unverified claims, missing coverage boundaries, and counterexamples that qualify or challenge surface patterns; treat silence as unknown, never as success.",
+        ];
   return [
     `<evolution-analysis role="${params.role}" phase="independent">`,
+    ...roleDescription,
     "Analyze only the frozen evidence available through runweave-evolution MCP.",
     "Call context.describe once, then call activity.summarize_facts once. The latter deterministically scans every frozen Activity fact and is the full-range coverage contract.",
     "Confirm activity.summarize_facts.coverage.fullyCovered before finalizing conclusions. If false, report the coverage gap instead of pretending the range is complete.",
@@ -41,6 +52,8 @@ export function buildCrossQuestionPrompt(params: {
   }));
   return [
     '<evolution-analysis role="cross_examiner" phase="cross_questioning">',
+    "Role: Independent Adversarial Cross-Examiner.",
+    "Stance: Skeptically test every claim from both analysts against frozen evidence; your job is to expose unsupported agreement, conflicting evidence, and scope boundaries rather than rubber-stamp consensus.",
     "Review both frozen first-round reports. Do not rewrite them.",
     "For each topicKey, identify support, counterexamples, scope boundaries, and missing evidence.",
     "A matching conclusion is not corroboration unless both reports cite valid frozen evidence.",

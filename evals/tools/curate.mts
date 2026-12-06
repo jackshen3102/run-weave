@@ -1875,6 +1875,11 @@ export async function runCurate(options: CurateOptions): Promise<CurateResult> {
     sampled = sampleQualityAndHandoffState(options.sinceDays, options.limit);
   } else if (options.suite === "trajectory-tracing") {
     sampled = sampleTrajectoryTracingState(repoRoot, options.sinceDays, options.limit);
+  } else if (options.suite === "agent-role-prompts") {
+    sampled = {
+      sourcePath: path.join(repoRoot, "evals", "suites", "agent-role-prompts", "cases", "live-scenarios.yaml"),
+      samples: [],
+    };
   } else {
     sampled = await sampleRuntimeTriageApi(
       repoRoot,
@@ -1996,7 +2001,7 @@ function parseArgs(argv: string[]): CurateOptions {
 
   if (!isEvalSuiteName(suiteRaw)) {
     throw new EvalValidationError(
-      `--suite must be one of: task-supervision, experience-memory, runtime-status-triage, skill-routing, code-review-loop, handoff-continuity, subtask-orchestration, trajectory-tracing (got "${suiteRaw}")`,
+      `--suite must be one of: task-supervision, experience-memory, runtime-status-triage, skill-routing, code-review-loop, handoff-continuity, subtask-orchestration, trajectory-tracing, agent-role-prompts (got "${suiteRaw}")`,
     );
   }
   return {
