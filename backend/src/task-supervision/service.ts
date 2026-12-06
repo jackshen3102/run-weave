@@ -88,7 +88,10 @@ export class TaskSupervisionService {
     valid: () => void,
   ) => Promise<void>;
   private hasPendingAutoSubtask?: (target: { terminalSessionId: string; panelId: string | null; threadId: string }) => boolean;
-  private trajectoryDigestProvider?: (terminalSessionId: string) => Promise<string | null>;
+  private trajectoryDigestProvider?: (
+    terminalSessionId: string,
+    since?: string,
+  ) => Promise<string | null>;
   private maintenance: Promise<void> | null = null;
   private readonly timer: ReturnType<typeof setInterval>;
   private readonly classifier: TaskSupervisionClassifier;
@@ -141,7 +144,11 @@ export class TaskSupervisionService {
     return this.ready;
   }
 
-  setTrajectoryDigestProvider(provider: ((terminalSessionId: string) => Promise<string | null>) | undefined) { this.trajectoryDigestProvider = provider; }
+  setTrajectoryDigestProvider(
+    provider: ((terminalSessionId: string, since?: string) => Promise<string | null>) | undefined,
+  ) {
+    this.trajectoryDigestProvider = provider;
+  }
   /** Subscribe once to the same completion stream used by notifications, regardless of switches. */
   attach(
     events: TerminalEventService,
@@ -542,7 +549,7 @@ export class TaskSupervisionService {
           }),
         ),
       readCrossTerminalDigest: this.trajectoryDigestProvider
-        ? (terminalSessionId) => this.trajectoryDigestProvider!(terminalSessionId)
+        ? (terminalSessionId, since) => this.trajectoryDigestProvider!(terminalSessionId, since)
         : undefined,
     }, id, target, event, controller, inputRevision);
   }

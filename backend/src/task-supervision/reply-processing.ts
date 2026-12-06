@@ -61,7 +61,10 @@ interface ReplyOperations {
     id: string,
   ) => Parameters<typeof sendSupervisionOffer>[3];
   hasPendingAutoSubtask?: (target: SupervisionTarget) => boolean;
-  readCrossTerminalDigest?: (terminalSessionId: string) => Promise<string | null>;
+  readCrossTerminalDigest?: (
+    terminalSessionId: string,
+    since?: string,
+  ) => Promise<string | null>;
 }
 const ALLOW: SupervisionHookResponse = { action: "allow-stop" };
 
@@ -280,9 +283,19 @@ export async function processSupervisionReply(
     };
     const previous = previousContinuation(snapshot,
       snapshot.lastObservedContinuationId ? operations.store.summary(id, snapshot.lastObservedContinuationId) : undefined);
+    const digestAnchorId = snapshot.contextStartMessageId ?? snapshot.taskStartMessageId;
+    const digestAnchorIso =
+      messages.find((message) => message.id === digestAnchorId && message.createdAt)?.createdAt ??
+      messages.find((message) => message.createdAt)?.createdAt ??
+      snapshot.enabledAt ??
+      snapshot.createdAt;
+    const digestAnchorMs = digestAnchorIso ? Date.parse(digestAnchorIso) : Number.NaN;
+    const digestSince = Number.isFinite(digestAnchorMs)
+      ? new Date(Math.max(0, digestAnchorMs - 60_000)).toISOString()
+      : undefined;
     const crossTerminalDigest =
       !isEvalTrajectoryDigestDisabled() && operations.readCrossTerminalDigest
-        ? (await operations.readCrossTerminalDigest(target.terminalSessionId).catch(() => null)) ?? undefined
+        ? (await operations.readCrossTerminalDigest(target.terminalSessionId, digestSince).catch(() => null)) ?? undefined
         : undefined;
     const input = buildSupervisionInput(
       snapshot,

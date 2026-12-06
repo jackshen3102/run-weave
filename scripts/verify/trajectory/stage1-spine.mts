@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import http from "node:http";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -21,6 +21,7 @@ import { ActivityEventFactory } from "../../../backend/src/activity/recording/ev
 import { ActivityRecorder } from "../../../backend/src/activity/recording/recorder";
 import { parseActivityEvents } from "../../../backend/src/activity/recording/registry";
 import { ActivityStore } from "../../../backend/src/activity/recording/store";
+import { createActivityRouter } from "../../../backend/src/routes/activity/index";
 import { createInternalTerminalAgentHookRouter, resolveActivityActorAgent } from "../../../backend/src/routes/terminal/state";
 import { createTrajectoryRouter } from "../../../backend/src/routes/trajectory";
 import {
@@ -36,6 +37,7 @@ import { TerminalStateStore } from "../../../backend/src/terminal/state/terminal
 import { LowDbTerminalSessionStore } from "../../../backend/src/terminal/store/lowdb-store";
 import {
   buildTrajectoryDigest,
+  deriveTerminalBrowserGroupId,
   exportTrajectoryAsAtif,
   formatTrajectoryDigestMarkdown,
   TrajectoryService,
@@ -464,6 +466,18 @@ async function main() {
     });
 
     app.use("/api/trajectory", createTrajectoryRouter(trajectoryService));
+    app.use(
+      "/api/activity",
+      createActivityRouter({
+        queryService: activityQueryService,
+        store: activityStore,
+        authService: {
+          verifyAccessToken: () => ({ sub: "stage1-verify" }),
+        } as unknown as import("../../../backend/src/auth/service").AuthService,
+        backendInstanceId: "stage1-verify",
+        terminalSessionManager: terminalManager,
+      }),
+    );
     const server = await listenExpress(app);
     closeServer = server.close;
 
@@ -840,6 +854,460 @@ async function main() {
     const trajIdx = enrichedHandoff.document.indexOf("## Cross-Terminal Trajectory Summary");
     const origIdx = enrichedHandoff.document.indexOf("## Original Task ");
     assert.ok(goalIdx > 0 && trajIdx > goalIdx && origIdx > trajIdx);
+
+    // 7. Verify data-quality optimizations:
+    // 7a. Legacy running agy terminal without trajectoryId auto-backfills traj_* on hook,
+    //     extracts redacted command & filePath from PreToolUse -> PostToolUse, and suppresses duplicate hooks.
+    const legacyActiveAgy = await terminalManager.createSession({
+      projectId: project.id,
+      command: "agy",
+      args: [],
+      cwd: tempDir,
+    });
+    delete legacyActiveAgy.trajectoryId;
+    legacyActiveAgy.createdAt = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+
+    // Pre-existing historical review & handoff from 15 days ago must NOT contaminate newly backfilled trajectory!
+    const oldHistoryTs = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000).toISOString();
+    const oldHandoff = await terminalManager.createSession({
+      projectId: project.id,
+      command: "codex",
+      args: [],
+      cwd: tempDir,
+      source: {
+        type: "terminal",
+        terminalSessionId: legacyActiveAgy.id,
+        relation: "context-handoff",
+      },
+    });
+    delete oldHandoff.trajectoryId;
+    oldHandoff.createdAt = new Date(oldHistoryTs);
+    oldHandoff.lastActivityAt = new Date(oldHistoryTs);
+
+    const isolatedTrajectoryService = new TrajectoryService({
+      terminalSessionManager: terminalManager,
+      activityQueryService,
+      terminalTaskService: { list: () => [] },
+      codeReviewService: {
+        listRunsSnapshot: () => [
+          {
+            sourceTerminalId: legacyActiveAgy.id,
+            run: {
+              reviewId: "rev-ancient-15d",
+              projectId: project.id,
+              kind: "code",
+              round: 1,
+              phase: "blocked",
+              caseStatus: "open",
+              findingCount: 3,
+              summary: "Ancient review from 15 days ago",
+              createdAt: oldHistoryTs,
+              updatedAt: oldHistoryTs,
+            } as CodeReviewRun,
+          },
+        ],
+      },
+    });
+
+    const agyLegacyInst = "agy-legacy-inst";
+    const agySecretToken = "sk-legacy-secret-token-9876543210";
+    // PreToolUse with CommandLine (contains secret!) + PostToolUse (no toolInput)
+    await postHook({
+      terminalSessionId: legacyActiveAgy.id,
+      projectId: project.id,
+      agent: "agy",
+      hookEvent: "ToolRequested",
+      rawHookEvent: "PreToolUse",
+      threadId: "thread-legacy-agy",
+      toolUseId: "call-legacy-cmd-1",
+      toolName: "run_command",
+      toolInput: { CommandLine: `TOKEN=${agySecretToken} pnpm --filter @runweave/backend typecheck` },
+      agy: {
+        version: 1,
+        instanceId: agyLegacyInst,
+        startedAt: claudeStartedAt,
+        observedAt: Date.now(),
+        event: "pretooluse",
+        eventId: crypto.randomUUID(),
+        conversationId: "thread-legacy-agy",
+      },
+    });
+    // Simulate duplicate hook delivery with a DIFFERENT activityEventId
+    await postHook({
+      activityEventId: crypto.randomUUID(),
+      terminalSessionId: legacyActiveAgy.id,
+      projectId: project.id,
+      agent: "agy",
+      hookEvent: "ToolRequested",
+      rawHookEvent: "PreToolUse",
+      threadId: "thread-legacy-agy",
+      toolUseId: "call-legacy-cmd-1",
+      toolName: "run_command",
+      toolInput: { CommandLine: `TOKEN=${agySecretToken} pnpm --filter @runweave/backend typecheck` },
+      agy: {
+        version: 1,
+        instanceId: agyLegacyInst,
+        startedAt: claudeStartedAt,
+        observedAt: Date.now(),
+        event: "pretooluse",
+        eventId: crypto.randomUUID(),
+        conversationId: "thread-legacy-agy",
+      },
+    });
+    await postHook({
+      terminalSessionId: legacyActiveAgy.id,
+      projectId: project.id,
+      agent: "agy",
+      hookEvent: "ToolCompleted",
+      rawHookEvent: "PostToolUse",
+      threadId: "thread-legacy-agy",
+      toolUseId: "call-legacy-cmd-1",
+      toolName: "run_command",
+      toolExecution: { exitCode: 0 },
+      agy: {
+        version: 1,
+        instanceId: agyLegacyInst,
+        startedAt: claudeStartedAt,
+        observedAt: Date.now() + 10,
+        event: "posttooluse",
+        eventId: crypto.randomUUID(),
+        conversationId: "thread-legacy-agy",
+      },
+    });
+    // File edit PreToolUse + PostToolUse
+    await postHook({
+      terminalSessionId: legacyActiveAgy.id,
+      projectId: project.id,
+      agent: "agy",
+      hookEvent: "ToolRequested",
+      rawHookEvent: "PreToolUse",
+      threadId: "thread-legacy-agy",
+      toolUseId: "call-legacy-edit-1",
+      toolName: "edit_file",
+      toolInput: { Path: path.join(tempDir, "backend/src/trajectory/tree-builder.ts") },
+      agy: {
+        version: 1,
+        instanceId: agyLegacyInst,
+        startedAt: claudeStartedAt,
+        observedAt: Date.now() + 20,
+        event: "pretooluse",
+        eventId: crypto.randomUUID(),
+        conversationId: "thread-legacy-agy",
+      },
+    });
+    await postHook({
+      terminalSessionId: legacyActiveAgy.id,
+      projectId: project.id,
+      agent: "agy",
+      hookEvent: "ToolCompleted",
+      rawHookEvent: "PostToolUse",
+      threadId: "thread-legacy-agy",
+      toolUseId: "call-legacy-edit-1",
+      toolName: "edit_file",
+      toolExecution: { isError: false },
+      agy: {
+        version: 1,
+        instanceId: agyLegacyInst,
+        startedAt: claudeStartedAt,
+        observedAt: Date.now() + 30,
+        event: "posttooluse",
+        eventId: crypto.randomUUID(),
+        conversationId: "thread-legacy-agy",
+      },
+    });
+
+    // 7b. Electron browser.navigation.completed posted with ONLY browserGroupId ->
+    //     backend enriches terminalSessionId AND correlationId=traj_*!
+    const legacyBrowserGroupId = deriveTerminalBrowserGroupId(legacyActiveAgy.id);
+    const electronBatchRes = await fetch(`${server.baseUrl}/api/activity/electron-events/batch`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        events: [
+          {
+            eventId: crypto.randomUUID(),
+            eventName: "browser.navigation.completed",
+            schemaVersion: 1,
+            occurredAt: new Date().toISOString(),
+            producer: {
+              name: "runweave-electron",
+              version: "35.0.0",
+              instanceId: "desktop:verify",
+              bootId: crypto.randomUUID(),
+              bootStartedAt: new Date(Date.now() - 5_000).toISOString(),
+              sequence: 1,
+            },
+            actor: { type: "user" },
+            runtime: { channel: "dev", surface: "desktop" },
+            scope: {
+              browserGroupId: legacyBrowserGroupId,
+              tabId: "tab-verify-1",
+            },
+            result: { status: "succeeded" },
+            payload: { to: "http://127.0.0.1:5173/trajectory-check" },
+            contents: [],
+            externalRefs: [],
+          },
+        ],
+      }),
+    });
+    assert.equal(electronBatchRes.status, 200, `Electron batch failed: ${await electronBatchRes.text()}`);
+
+    // Also insert a historical browser.navigation.completed with ONLY browserGroupId (no terminalSessionId, no correlationId)
+    await activityStore.record([
+      {
+        eventId: crypto.randomUUID(),
+        eventName: "browser.navigation.completed",
+        schemaVersion: 1,
+        occurredAt: new Date(Date.now() + 40).toISOString(),
+        producer: {
+          name: "runweave-electron",
+          version: "35.0.0",
+          instanceId: "desktop:verify-historical",
+          bootId: crypto.randomUUID(),
+          bootStartedAt: new Date(Date.now() - 5_000).toISOString(),
+          sequence: 1,
+        },
+        actor: { type: "user" },
+        runtime: { channel: "dev", surface: "desktop" },
+        scope: { browserGroupId: legacyBrowserGroupId, tabId: "tab-hist-1" },
+        result: { status: "succeeded" },
+        payload: { to: "http://127.0.0.1:5173/historical-nav" },
+        contents: [],
+        externalRefs: [],
+      },
+    ]);
+
+    await flushActivity();
+
+    assert.ok(
+      legacyActiveAgy.trajectoryId?.startsWith("traj_"),
+      "Legacy active agy terminal must auto-backfill traj_* on incoming hook",
+    );
+    const backfilledTrajectoryId = legacyActiveAgy.trajectoryId!;
+    const legacyAgyFacts = (
+      await activityQueryService.facts({ terminalSessionId: legacyActiveAgy.id, limit: 50 })
+    ).facts;
+    // Duplicate PreToolUse must have been suppressed -> only 1 agent.tool.requested for call-legacy-cmd-1
+    const cmdReqFacts = legacyAgyFacts.filter(
+      (f) => f.eventName === "agent.tool.requested" && f.scope.operationId === "call-legacy-cmd-1",
+    );
+    assert.equal(cmdReqFacts.length, 1, "Duplicate hook delivery must be suppressed at ingestion");
+    assert.equal(
+      cmdReqFacts[0]!.correlationId,
+      backfilledTrajectoryId,
+      "Backfilled agy fact must use traj_* correlationId (not threadId)",
+    );
+    assert.equal(
+      String(cmdReqFacts[0]!.payload.command ?? "").includes(agySecretToken),
+      false,
+      "Extracted command in payload must redact secrets",
+    );
+    assert.ok(
+      String(cmdReqFacts[0]!.payload.command ?? "").includes("typecheck"),
+      "Extracted command must retain command text",
+    );
+
+    const enrichedBrowserFact = legacyAgyFacts.find(
+      (f) => f.eventName === "browser.navigation.completed",
+    );
+    assert.ok(enrichedBrowserFact, "Electron browser.navigation.completed must be attributed to terminal");
+    assert.equal(
+      enrichedBrowserFact.correlationId,
+      backfilledTrajectoryId,
+      "Electron browser.navigation.completed must inherit traj_* correlationId",
+    );
+
+    const isolatedTree = await isolatedTrajectoryService.getTreeByTerminal(legacyActiveAgy.id);
+    assert.ok(isolatedTree);
+    assert.equal(isolatedTree.trajectoryId, backfilledTrajectoryId);
+    assert.equal(
+      isolatedTree.spans.filter((s) => s.kind === "code_review").length,
+      0,
+      "Retroactively tagged long-lived terminal must NOT pull in 15-day-old untagged reviews",
+    );
+    assert.equal(
+      isolatedTree.spans.filter((s) => s.kind === "handoff").length,
+      0,
+      "Retroactively tagged long-lived terminal must NOT pull in 15-day-old untagged handoffs",
+    );
+    const browserNavSpans = isolatedTree.spans.filter((s) => s.kind === "browser_nav");
+    assert.equal(
+      browserNavSpans.length,
+      2,
+      "Trajectory must include both enriched live and historical browser_group_id browser_nav spans",
+    );
+    const isolatedDigest = buildTrajectoryDigest(isolatedTree);
+    assert.ok(
+      isolatedDigest.durationSec < 300,
+      `Retroactively tagged long-lived trajectory durationSec must stay realistic (got ${isolatedDigest.durationSec}s)`,
+    );
+    assert.ok(
+      isolatedDigest.verificationCommands.some((c) => c.command.includes("typecheck") && c.exitCode === 0),
+      "Digest verificationCommands must populate from PreToolUse->PostToolUse command metadata",
+    );
+    assert.ok(
+      isolatedDigest.editedFiles.includes("backend/src/trajectory/tree-builder.ts"),
+      "Digest editedFiles must populate from edit_file toolInput metadata",
+    );
+    assert.equal(
+      JSON.stringify(isolatedDigest).includes(agySecretToken),
+      false,
+      "Digest must never leak secret token from command metadata",
+    );
+
+    // 7c. Verify transcript-backed exitCode recovery (Codex CommandExecution & AGY step header),
+    //     untrusted-text spoof protection, and end-to-end failed command -> Digest failure summary.
+    const codexRolloutPath = path.join(tempDir, "codex-rollout.jsonl");
+    await writeFile(
+      codexRolloutPath,
+      `${JSON.stringify({
+        type: "event_msg",
+        payload: {
+          type: "item_completed",
+          item: {
+            type: "CommandExecution",
+            id: "exec-codex-fail-1",
+            status: "completed",
+            exit_code: 1,
+          },
+        },
+      })}\n`,
+      "utf8",
+    );
+    const codexTranscriptOutcome = hookPayload.extractToolHook({
+      hook_event_name: "PostToolUse",
+      tool_use_id: "exec-codex-fail-1",
+      tool_name: "Bash",
+      tool_response: "plain text stdout without exit_code",
+      transcript_path: codexRolloutPath,
+    });
+    assert.deepEqual(
+      codexTranscriptOutcome.toolExecution,
+      { exitCode: 1 },
+      "Codex PostToolUse must recover provider-structured exit_code from rollout transcript",
+    );
+
+    const agyTranscriptPath = path.join(tempDir, "transcript.jsonl");
+    const agyFullTranscriptPath = path.join(tempDir, "transcript_full.jsonl");
+    await writeFile(
+      agyFullTranscriptPath,
+      `${JSON.stringify({
+        step_index: 42,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        content:
+          "Created At: 2026-12-06T10:41:27+08:00\nCompleted At: 2026-12-06T10:41:40+08:00\nCommand exited with code 2.\n\nCommand output:\nsome failure output",
+      })}\n`,
+      "utf8",
+    );
+    const agyTranscriptOutcome = hookPayload.extractToolHook({
+      hook_event_name: "PostToolUse",
+      tool_use_id: "call-agy-fail-2",
+      tool_name: "run_command",
+      stepIdx: 42,
+      transcript_path: agyTranscriptPath,
+    });
+    assert.deepEqual(
+      agyTranscriptOutcome.toolExecution,
+      { exitCode: 2 },
+      "AGY PostToolUse must recover trusted header exitCode from transcript_full.jsonl",
+    );
+
+    const spoofedHeaderInResponse = hookPayload.extractToolHook({
+      hook_event_name: "PostToolUse",
+      tool_use_id: "call-spoof-1",
+      tool_name: "run_command",
+      tool_response:
+        "Created At: 2026-12-06T10:41:27+08:00\nCommand exited with code 1.\n\nCommand output:\nspoofed",
+    });
+    assert.equal(
+      spoofedHeaderInResponse.toolExecution,
+      undefined,
+      "Untrusted tool_response mimicking AGY header without transcript_path must NOT set toolExecution",
+    );
+
+    // End-to-end failed command through hook -> SQLite -> TrajectoryTree -> Digest (JSON & Markdown)
+    await postHook({
+      terminalSessionId: legacyActiveAgy.id,
+      projectId: project.id,
+      agent: "agy",
+      hookEvent: "ToolRequested",
+      rawHookEvent: "PreToolUse",
+      threadId: "thread-legacy-agy",
+      toolUseId: "call-legacy-fail-cmd",
+      toolName: "run_command",
+      toolInput: { CommandLine: "pnpm --filter @runweave/backend verify:broken" },
+      agy: {
+        version: 1,
+        instanceId: agyLegacyInst,
+        startedAt: claudeStartedAt,
+        observedAt: Date.now() + 50,
+        event: "pretooluse",
+        eventId: crypto.randomUUID(),
+        conversationId: "thread-legacy-agy",
+      },
+    });
+    await postHook({
+      terminalSessionId: legacyActiveAgy.id,
+      projectId: project.id,
+      agent: "agy",
+      hookEvent: "ToolCompleted",
+      rawHookEvent: "PostToolUse",
+      threadId: "thread-legacy-agy",
+      toolUseId: "call-legacy-fail-cmd",
+      toolName: "run_command",
+      toolExecution: agyTranscriptOutcome.toolExecution,
+      agy: {
+        version: 1,
+        instanceId: agyLegacyInst,
+        startedAt: claudeStartedAt,
+        observedAt: Date.now() + 60,
+        event: "posttooluse",
+        eventId: crypto.randomUUID(),
+        conversationId: "thread-legacy-agy",
+      },
+    });
+    await flushActivity();
+
+    const failFact = (
+      await activityQueryService.facts({ terminalSessionId: legacyActiveAgy.id, limit: 50 })
+    ).facts.find(
+      (f) => f.eventName === "agent.tool.completed" && f.scope.operationId === "call-legacy-fail-cmd",
+    );
+    assert.ok(failFact, "Expected failed tool_completed fact in SQLite");
+    assert.equal(failFact.result?.status, "failed");
+    assert.equal(failFact.result?.code, "exit_code:2");
+    assert.equal(failFact.payload.exitCode, 2);
+
+    const treeWithFailure = await isolatedTrajectoryService.getTreeByTerminal(legacyActiveAgy.id);
+    assert.ok(treeWithFailure);
+    const failedSpan = treeWithFailure.spans.find(
+      (s) => s.kind === "tool_exec" && s.details?.command?.includes("verify:broken"),
+    );
+    assert.ok(failedSpan, "Expected failed tool_exec span with command");
+    assert.equal(failedSpan.status, "failed");
+    assert.equal(failedSpan.code, "exit_code:2");
+    assert.equal(failedSpan.details?.exitCode, 2);
+
+    const digestWithFailure = buildTrajectoryDigest(treeWithFailure);
+    assert.ok(
+      digestWithFailure.verificationCommands.some(
+        (c) => c.command.includes("verify:broken") && c.exitCode === 2 && c.status === "failed",
+      ),
+      "Digest verificationCommands must capture failed command with exitCode=2 and status=failed",
+    );
+    assert.ok(
+      digestWithFailure.recentFailures.some(
+        (f) => f.label.includes("verify:broken") && f.code === "exit_code:2",
+      ),
+      "Digest recentFailures must surface failed command label and exit_code:2",
+    );
+    const mdWithFailure = formatTrajectoryDigestMarkdown(digestWithFailure);
+    assert.ok(mdWithFailure.includes("verify:broken` (exit=2)"));
+    assert.ok(mdWithFailure.includes("Recent Failures / Dead Ends:"));
+    assert.ok(mdWithFailure.includes("(exit_code:2)"));
 
     console.log(
       `Stage 1 Trajectory Spine Verification PASS (heavyTree=${(heavyTreeBytes / (1024 * 1024)).toFixed(2)} MB, digest=${heavyDigestBytes} B in ${digestMs.toFixed(1)} ms)`,

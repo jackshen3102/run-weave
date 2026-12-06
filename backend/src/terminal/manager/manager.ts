@@ -282,7 +282,14 @@ export class TerminalSessionManager extends TerminalManagerPanelOperations {
     if (session.trajectoryId?.trim()) {
       return session.trajectoryId.trim();
     }
-    const trajectoryId = `${TRAJECTORY_ID_PREFIX}${uuidv4()}`;
+    const inheritedTrajectoryId =
+      session.source?.type === "terminal"
+        ? this.sessions
+            .get(session.source.terminalSessionId)
+            ?.trajectoryId?.trim()
+        : undefined;
+    const trajectoryId =
+      inheritedTrajectoryId || `${TRAJECTORY_ID_PREFIX}${uuidv4()}`;
     session.trajectoryId = trajectoryId;
     await this.sessionStore
       .updateSessionTrajectory?.(

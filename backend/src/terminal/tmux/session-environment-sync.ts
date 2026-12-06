@@ -41,12 +41,15 @@ export async function syncExistingTmuxSessionEnvironments(
     )
     .sort((a, b) => b.lastActivityAt.getTime() - a.lastActivityAt.getTime());
   for (const session of sessions) {
+    const trajectoryId =
+      session.trajectoryId ??
+      (await terminalSessionManager.ensureSessionTrajectoryId(session.id));
     const target = resolveTmuxTarget(session, tmuxService);
     const socketSessions = sessionsBySocket.get(target.socketPath) ?? [];
     socketSessions.push({
       terminalSessionId: session.id,
       projectId: session.projectId,
-      trajectoryId: session.trajectoryId,
+      trajectoryId,
       parentTrajectorySpanId: session.parentTrajectorySpanId,
       source: session.source,
       target,

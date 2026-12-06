@@ -237,6 +237,7 @@ export interface ActivityFactsQuery {
   runtimeSurface?: ActivityRuntimeSurface;
   projectId?: string;
   terminalSessionId?: string;
+  browserGroupId?: string;
   threadId?: string;
   runId?: string;
   eventName?: ActivityEventName;

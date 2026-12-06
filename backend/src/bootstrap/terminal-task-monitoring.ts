@@ -170,10 +170,11 @@ export async function createTerminalTaskServices(
     taskSupervisionService: supervision,
     experienceService: trajectoryDeps?.experienceService,
   });
-  supervision.setTrajectoryDigestProvider((terminalSessionId) =>
+  supervision.setTrajectoryDigestProvider((terminalSessionId, since) =>
     trajectoryService.getDigestMarkdownByTerminal(terminalSessionId, {
       maxBytes: 1_536,
       onlyCrossTerminal: true,
+      ...(since ? { since } : {}),
     }),
   );
   return {

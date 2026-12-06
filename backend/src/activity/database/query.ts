@@ -168,6 +168,7 @@ function buildQueryParts(query: ActivityFactsQuery, asOf: number): QueryParts {
     ["runtimeSurface", "runtime_surface"],
     ["projectId", "project_id"],
     ["terminalSessionId", "terminal_session_id"],
+    ["browserGroupId", "browser_group_id"],
     ["threadId", "thread_id"],
     ["runId", "run_id"],
     ["eventName", "event_name"],
