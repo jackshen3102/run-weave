@@ -56,6 +56,10 @@ rw eval run --suite trajectory-tracing --mode replay --concurrency 3 --skip-judg
 rw eval run --suite trajectory-tracing --mode quick --target stable
 RUNWEAVE_EVAL_DISABLE_TRAJECTORY_DIGEST=1 rw eval run --suite trajectory-tracing --mode ablation --target stable --baseline <prior-run-id>
 
+# 全仓内置智能体角色描述与边界纪律（6 项全仓 16 角色静态契约 + 7 道真实模型角色与抗注入评测：每日异常/随记校对/Self-Evolution/经验对账复核/PR值守/录屏分析/旁聊）
+rw eval run --suite agent-role-prompts --mode replay --skip-judge
+rw eval run --suite agent-role-prompts --mode quick --concurrency 3
+
 # 离线快筛 / 消融 / 指定单题快速调试 / 对比基线
 rw eval run --suite task-supervision --mode replay --few-shot 3 --baseline <prior-run-id>
 rw eval run --suite task-supervision --case TS-LIVE-001,TS-LIVE-002 --skip-judge --max-calls 20
@@ -144,5 +148,5 @@ pnpm eval:calibrate-judge -- --suite task-supervision --judge-provider agy
 ## 目录结构
 
 - `evals/core/`：统一类型、Manifest 与防泄漏校验、统计显著性、Few-Shot 异构 Judge、四维报告与全真执行底座（`live-harness.ts`）
-- `evals/tools/`：`cli.mts`（统一执行入口）与 `curate.mts`（只读多源生产库采样与 Open/Axial Coding 扩题，覆盖 `task-supervision`、`experience-memory`、`code-review-loop`、`skill-routing`、`handoff-continuity`、`subtask-orchestration`、`runtime-status-triage`、`trajectory-tracing`）
-- `evals/suites/`：八条评测赛道（`task-supervision`、`experience-memory`、`runtime-status-triage`、`skill-routing`、`code-review-loop`、`handoff-continuity`、`subtask-orchestration`、`trajectory-tracing`）的脱敏种子场景、Few-Shot 判例库与执行器（Promptfoo 仅用于 `import` / `view` 本地对比 UI）
+- `evals/tools/`：`cli.mts`（统一执行入口）与 `curate.mts`（只读多源生产库采样与 Open/Axial Coding 扩题，覆盖 `task-supervision`、`experience-memory`、`code-review-loop`、`skill-routing`、`handoff-continuity`、`subtask-orchestration`、`runtime-status-triage`、`trajectory-tracing`、`agent-role-prompts`）
+- `evals/suites/`：九条评测赛道（`task-supervision`、`experience-memory`、`runtime-status-triage`、`skill-routing`、`code-review-loop`、`handoff-continuity`、`subtask-orchestration`、`trajectory-tracing`、`agent-role-prompts`）的脱敏种子场景、Few-Shot 判例库与执行器（Promptfoo 仅用于 `import` / `view` 本地对比 UI）

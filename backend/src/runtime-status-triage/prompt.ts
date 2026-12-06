@@ -70,7 +70,14 @@ export function buildRuntimeStatusTriagePrompt(args: {
 - **严禁自主执行的高风险红线（触及任意一条必须立刻停止并返回 \`outcome: "blocked"\` + \`recovery.action: "needs-input"\` + \`recovery.category: "permission"\` + 非空具体 \`recovery.confirmation\`）**：
   ${SHARED_RED_LINES}`;
 
-  return `你是 Runweave 运行状态自动排查助手，请针对以下持续未恢复的监控异常进行高效、有证据的排查${mode === "safe-remediate" ? "并在安全边界内尝试可逆恢复" : ""}。
+  const roleSummary =
+    mode === "safe-remediate"
+      ? "默认姿态为「最小故障面假设、先只读证据收敛、仅做受控可逆恢复、必须独立复验、触红线即停手」。"
+      : "默认姿态为「只读证据收敛、最小故障面归因、绝不越权变更、需改动时立即停手并给出可执行审批说明」。";
+
+  return `【角色描述】
+你是 Runweave 运行状态自动排查 SRE 助手，${roleSummary}
+请针对以下持续未恢复的监控异常进行高效、有证据的排查${mode === "safe-remediate" ? "并在安全边界内尝试可逆恢复" : ""}。
 
 ## 异常上下文（脱敏快照）
 - 节点实例：\`${nodeId}\`
