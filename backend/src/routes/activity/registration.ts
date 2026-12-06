@@ -30,6 +30,7 @@ export function registerActivityRoutes(
       store: options.services.activityStore,
       authService: options.services.authService,
       backendInstanceId: options.backendInstanceId,
+      terminalSessionManager: options.services.terminalSessionManager,
     }),
   );
 }

@@ -232,86 +232,86 @@ function extractUserPrompt(payload) {
   return null;
 }
 
-function readTranscriptStepContent(payload, stepIdx) {
+function parseAgyHeaderExitCode(content) {
+  if (typeof content !== "string" || !content.startsWith("Created At:")) return undefined;
+  const splitIdx = content.indexOf("\n\nCommand output:");
+  const header = (splitIdx >= 0 ? content.slice(0, splitIdx) : content.slice(0, 320)).split(/\r?\n/, 4).join("\n");
+  const match = /^Command exited with code (-?\d+)\.$/m.exec(header);
+  const code = match ? Number.parseInt(match[1], 10) : Number.NaN;
+  return Number.isSafeInteger(code) ? code : undefined;
+}
+
+function readTranscriptToolOutcome(payload, stepIdx, toolUseId) {
   const rawPath = payload?.transcriptPath ?? payload?.transcript_path;
-  if (typeof rawPath !== "string" || !rawPath) return undefined;
-  let descriptor;
-  try {
-    descriptor = fs.openSync(rawPath, "r");
-    const stat = fs.fstatSync(descriptor);
-    if (!stat.isFile() || stat.size === 0) return undefined;
-    const start = Math.max(0, stat.size - 512 * 1024);
-    const buffer = Buffer.alloc(stat.size - start);
-    const bytes = fs.readSync(descriptor, buffer, 0, buffer.length, start);
-    const tail = buffer.subarray(0, bytes).toString("utf8");
-    const lines = (start ? tail.slice(tail.indexOf("\n") + 1) : tail).split(/\r?\n/);
-    for (let index = lines.length - 1; index >= 0; index -= 1) {
-      const line = lines[index];
-      if (!line) continue;
-      let record;
-      try {
-        record = JSON.parse(line);
-      } catch {
-        continue;
+  if (typeof rawPath !== "string" || !rawPath) return null;
+  const files = /[/\\]transcript\.jsonl$/.test(rawPath) ? [rawPath.replace(/transcript\.jsonl$/, "transcript_full.jsonl"), rawPath] : [rawPath];
+  for (const filePath of files) {
+    let fd;
+    try {
+      fd = fs.openSync(filePath, "r");
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile() || stat.size === 0) continue;
+      const start = Math.max(0, stat.size - 512 * 1024);
+      const buf = Buffer.alloc(stat.size - start);
+      const tail = buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, start)).toString("utf8");
+      const lines = (start ? tail.slice(tail.indexOf("\n") + 1) : tail).split(/\r?\n/);
+      for (let i = lines.length - 1; i >= 0; i -= 1) {
+        if (!lines[i]) continue;
+        let rec;
+        try { rec = JSON.parse(lines[i]); } catch { continue; }
+        if (stepIdx !== undefined && rec?.step_index === stepIdx && typeof rec.content === "string") {
+          const content = rec.content.length <= 32000 ? rec.content : `${rec.content.slice(0, 32000)}\n...[truncated]`;
+          return { content, exitCode: parseAgyHeaderExitCode(rec.content), isError: rec.status === "ERROR" || rec.status === "FAILED" ? true : undefined };
+        }
+        const item = toolUseId && rec?.type === "event_msg" && rec?.payload?.type === "item_completed" ? rec.payload.item : null;
+        if (item && item.id === toolUseId) {
+          const exitCode = Number.isSafeInteger(item.exit_code) ? item.exit_code : undefined;
+          const isError = item.status === "failed" ? true : undefined;
+          if (exitCode !== undefined || isError !== undefined) return { exitCode, isError };
+        }
       }
-      if (record?.step_index === stepIdx && typeof record.content === "string") {
-        return record.content.length <= 32000
-          ? record.content
-          : `${record.content.slice(0, 32000)}\n...[truncated]`;
-      }
+    } catch { /* Missing or unflushed transcript is recovered asynchronously. */ } finally {
+      if (fd !== undefined) fs.closeSync(fd);
     }
-  } catch {
-    // Missing or unflushed transcript is recovered asynchronously at Stop/learning time.
-  } finally {
-    if (descriptor !== undefined) fs.closeSync(descriptor);
   }
-  return undefined;
+  return null;
 }
 
 function extractToolHook(payload) {
   const toolCall = payload?.toolCall && typeof payload.toolCall === "object" ? payload.toolCall : null;
-  const toolUseId =
-    payload?.tool_use_id ?? payload?.toolUseId ?? payload?.tool_call_id ?? toolCall?.id;
-  const toolName = payload?.tool_name ?? payload?.toolName ?? payload?.name ?? toolCall?.name;
+  const rawId = payload?.tool_use_id ?? payload?.toolUseId ?? payload?.tool_call_id ?? toolCall?.id;
+  const toolUseId = typeof rawId === "string" && rawId.trim() ? rawId.trim() : null;
+  const rawName = payload?.tool_name ?? payload?.toolName ?? payload?.name ?? toolCall?.name;
+  const toolName = typeof rawName === "string" && rawName.trim() ? rawName.trim() : null;
   const rawStepIdx = payload?.stepIdx ?? payload?.step_idx;
-  const toolStepIndex =
-    Number.isSafeInteger(rawStepIdx) && rawStepIdx >= 0 ? rawStepIdx : undefined;
+  const toolStepIndex = Number.isSafeInteger(rawStepIdx) && rawStepIdx >= 0 ? rawStepIdx : undefined;
   const rawResult = payload?.tool_response ?? payload?.tool_result ?? payload?.output;
-  let toolResult =
-    payload?.tool_response !== undefined || payload?.tool_result !== undefined
-      ? rawResult
-      : typeof payload?.error === "string" && payload.error.length > 0
-        ? rawResult
-          ? `${String(rawResult)}\n${payload.error}`
-          : payload.error
-        : rawResult;
-  if (toolResult === undefined && toolStepIndex !== undefined) {
-    // Agy PostToolUse omits tool stdout from stdin; recover from transcript when already flushed.
-    toolResult = readTranscriptStepContent(payload, toolStepIndex);
-  }
+  let toolResult = payload?.tool_response !== undefined || payload?.tool_result !== undefined ? rawResult
+    : typeof payload?.error === "string" && payload.error.length > 0 ? (rawResult ? `${String(rawResult)}\n${payload.error}` : payload.error) : rawResult;
   // Read provider metadata only. Text output (including JSON-looking text) is
   // untrusted tool content and cannot establish execution success or failure.
-  const obj = toolResult && typeof toolResult === "object" && !Array.isArray(toolResult) ? toolResult : null;
   const ev = normalizeEventName(readHookEvent(payload));
-  const exitCode = [payload?.exit_code, payload?.exitCode, obj?.exit_code, obj?.exitCode].find(Number.isSafeInteger);
-  const explicitErr = [payload?.is_error, payload?.isError, obj?.is_error, obj?.isError].find((v) => typeof v === "boolean");
+  const isPost = ev === "posttooluse" || ev === "posttoolusefailure" || ev === "post_tool_use_failure" || ev === "tool_end";
+  const obj = toolResult && typeof toolResult === "object" && !Array.isArray(toolResult) ? toolResult : null;
+  const meta = payload?.metadata && typeof payload.metadata === "object" ? payload.metadata : null;
+  const objMeta = obj?.metadata && typeof obj.metadata === "object" ? obj.metadata : null;
+  let exitCode = [payload?.exit_code, payload?.exitCode, payload?.exit_status, payload?.exitStatus, meta?.exit_code, meta?.exitCode, obj?.exit_code, obj?.exitCode, obj?.exit_status, obj?.exitStatus, objMeta?.exit_code, objMeta?.exitCode].find(Number.isSafeInteger);
+  let explicitErr = [payload?.is_error, payload?.isError, meta?.is_error, meta?.isError, obj?.is_error, obj?.isError, objMeta?.is_error, objMeta?.isError].find((v) => typeof v === "boolean");
+  if ((toolResult === undefined && toolStepIndex !== undefined) || (isPost && exitCode === undefined && explicitErr === undefined && (toolStepIndex !== undefined || Boolean(toolUseId)))) {
+    const out = readTranscriptToolOutcome(payload, toolStepIndex, toolUseId);
+    if (out) {
+      if (toolResult === undefined && out.content !== undefined) toolResult = out.content;
+      if (exitCode === undefined && Number.isSafeInteger(out.exitCode)) exitCode = out.exitCode;
+      if (explicitErr === undefined && typeof out.isError === "boolean") explicitErr = out.isError;
+    }
+  }
   const isError = ev === "posttoolusefailure" || ev === "post_tool_use_failure" ? true
     : explicitErr !== undefined ? explicitErr
     : typeof payload?.error === "string" && payload.error.length > 0 ? true
     : exitCode === undefined && obj?.interrupted === false && !payload?.error ? false : undefined;
-  const toolExecution = {
-    ...(Number.isSafeInteger(exitCode) ? { exitCode } : {}),
-    ...(typeof isError === "boolean" ? { isError } : {}),
-  };
+  const toolExecution = { ...(Number.isSafeInteger(exitCode) ? { exitCode } : {}), ...(typeof isError === "boolean" ? { isError } : {}) };
   return {
-    toolUseId:
-      typeof toolUseId === "string" && toolUseId.trim()
-        ? toolUseId.trim()
-        : null,
-    toolName:
-      typeof toolName === "string" && toolName.trim() ? toolName.trim() : null,
-    toolInput: payload?.tool_input ?? payload?.input ?? toolCall?.args,
-    toolResult,
+    toolUseId, toolName, toolInput: payload?.tool_input ?? payload?.input ?? toolCall?.args, toolResult,
     ...(toolStepIndex !== undefined ? { toolStepIndex } : {}),
     ...(Object.keys(toolExecution).length ? { toolExecution } : {}),
   };

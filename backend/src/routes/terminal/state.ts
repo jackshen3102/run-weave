@@ -174,6 +174,25 @@ export function createInternalTerminalAgentHookRouter(options: {
 }): Router {
   const router = Router();
   const hookActivityEvents = new Map<string, ActivityEventInput>();
+  const resolveHookTrajectory = async (
+    hook: AgentHookStateRequest,
+    session?: ReturnType<TerminalSessionManager["getSession"]>,
+  ): Promise<AgentHookStateRequest> => {
+    if (hook.trajectoryId?.trim()) return hook;
+    const existing = session?.trajectoryId?.trim();
+    if (existing) return { ...hook, trajectoryId: existing };
+    if (
+      session &&
+      session.status !== "exited" &&
+      typeof options.terminalSessionManager.ensureSessionTrajectoryId === "function"
+    ) {
+      const assigned = await options.terminalSessionManager
+        .ensureSessionTrajectoryId(session.id)
+        .catch(() => undefined);
+      if (assigned) return { ...hook, trajectoryId: assigned };
+    }
+    return hook;
+  };
   const resolveHookInjection = async (
     hook: AgentHookStateRequest,
     cwd: string | undefined,
@@ -318,15 +337,19 @@ export function createInternalTerminalAgentHookRouter(options: {
         options.terminalSessionManager,
         parsed.data,
       );
+      const hookWithTrajectory = await resolveHookTrajectory(
+        parsed.data,
+        session,
+      );
       recordAgentHookActivity(
         options.activity,
-        parsed.data,
+        hookWithTrajectory,
         hookActivityEvents,
         toolCwd,
         session,
       );
       const experienceInjection = await resolveHookInjection(
-        parsed.data,
+        hookWithTrajectory,
         toolCwd,
       );
       res.status(202).json({
@@ -398,16 +421,23 @@ export function createInternalTerminalAgentHookRouter(options: {
           options.terminalSessionManager,
           parsed.data,
         );
+        const replaySession = options.terminalSessionManager.getSession(
+          result.terminalSessionId,
+        );
+        const replayHook = await resolveHookTrajectory(
+          parsed.data,
+          replaySession,
+        );
         recordAcceptedDiagnostic(result.terminalSessionId, parsed.data.agent);
         recordAgentHookActivity(
           options.activity,
-          parsed.data,
+          replayHook,
           hookActivityEvents,
           replayCwd,
-          options.terminalSessionManager.getSession(result.terminalSessionId),
+          replaySession,
         );
         experienceInjection = await resolveHookInjection(
-          parsed.data,
+          replayHook,
           replayCwd,
         );
       }
@@ -443,17 +473,24 @@ export function createInternalTerminalAgentHookRouter(options: {
       options.terminalSessionManager,
       parsed.data,
     );
+    const recordedSession = options.terminalSessionManager.getSession(
+      result.terminalSessionId,
+    );
+    const hookWithTrajectory = await resolveHookTrajectory(
+      parsed.data,
+      recordedSession,
+    );
     if (!result.agyMidTurnInvocation) {
       recordAgentHookActivity(
         options.activity,
-        parsed.data,
+        hookWithTrajectory,
         hookActivityEvents,
         hookCwd,
-        options.terminalSessionManager.getSession(result.terminalSessionId),
+        recordedSession,
       );
     }
     const experienceInjection = await resolveHookInjection(
-      parsed.data,
+      hookWithTrajectory,
       hookCwd,
     );
     res.status(202).json({

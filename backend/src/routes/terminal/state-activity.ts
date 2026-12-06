@@ -1,10 +1,153 @@
 import crypto from "node:crypto";
+import path from "node:path";
 import type { ActivityActorAgent, ActivityEventInput } from "@runweave/shared/activity";
 import type { AgentHookStateRequest } from "@runweave/shared/terminal/events";
 import type { TerminalSessionManager } from "../../terminal/manager/manager";
 import type { TerminalActivityDependencies } from "../../terminal/runtime/activity-events";
+import { redactTrajectoryText } from "../../trajectory/redaction";
 
 const LAST_INPUT_OPERATION_TTL_MS = 10_000;
+const TOOL_DEDUP_TTL_MS = 60_000;
+const TURN_DEDUP_TTL_MS = 2_000;
+const MAX_SEMANTIC_DEDUP_ENTRIES = 10_000;
+
+const COMMAND_TOOL_NAMES = new Set([
+  "bash",
+  "run_command",
+  "exec_command",
+  "shell",
+  "run_shell_command",
+  "execute_command",
+]);
+
+const FILE_EDIT_TOOL_NAMES = new Set([
+  "edit_file",
+  "write_file",
+  "edit",
+  "write",
+  "multiedit",
+  "replace_file_content",
+  "multi_replace_file_content",
+  "write_to_file",
+  "notebookedit",
+  "apply_patch",
+]);
+
+interface SemanticDedupEntry {
+  recordedAt: number;
+  hasResult: boolean;
+}
+
+const semanticDedupByCache = new WeakMap<
+  Map<string, ActivityEventInput>,
+  Map<string, SemanticDedupEntry>
+>();
+
+function getSemanticDedupMap(
+  hookActivityEvents: Map<string, ActivityEventInput>,
+): Map<string, SemanticDedupEntry> {
+  let map = semanticDedupByCache.get(hookActivityEvents);
+  if (!map) {
+    map = new Map();
+    semanticDedupByCache.set(hookActivityEvents, map);
+  }
+  return map;
+}
+
+function readStructuredString(
+  obj: Record<string, unknown>,
+  keys: readonly string[],
+): string | undefined {
+  for (const key of keys) {
+    const value = obj[key];
+    if (typeof value === "string" && value.trim()) {
+      return value.trim();
+    }
+  }
+  return undefined;
+}
+
+function normalizeEditableFilePath(rawPath: string, cwd?: string): string {
+  const trimmed = rawPath.trim();
+  if (!trimmed) return "";
+  if (cwd && path.isAbsolute(trimmed)) {
+    const relative = path.relative(cwd, trimmed);
+    if (relative && !relative.startsWith("..") && !path.isAbsolute(relative)) {
+      return redactTrajectoryText(relative, 200);
+    }
+  }
+  return redactTrajectoryText(trimmed, 200);
+}
+
+function extractToolInputSummary(
+  toolName: string | undefined,
+  toolInput: unknown,
+  cwd?: string,
+): { command?: string; filePath?: string } {
+  if (!toolName || !toolInput || typeof toolInput !== "object" || Array.isArray(toolInput)) {
+    return {};
+  }
+  const obj = toolInput as Record<string, unknown>;
+  const normalizedName = toolName.trim().toLowerCase();
+  if (COMMAND_TOOL_NAMES.has(normalizedName)) {
+    const rawCommand = readStructuredString(obj, [
+      "command",
+      "CommandLine",
+      "cmd",
+      "command_line",
+    ]);
+    if (rawCommand) {
+      return { command: redactTrajectoryText(rawCommand, 160) };
+    }
+  }
+  if (FILE_EDIT_TOOL_NAMES.has(normalizedName)) {
+    const rawPath = readStructuredString(obj, [
+      "file_path",
+      "filePath",
+      "Path",
+      "path",
+      "TargetFile",
+      "target_file",
+      "notebook_path",
+    ]);
+    if (rawPath) {
+      const filePath = normalizeEditableFilePath(rawPath, cwd);
+      if (filePath) return { filePath };
+    }
+  }
+  return {};
+}
+
+function buildSemanticDedupKey(
+  hook: AgentHookStateRequest,
+  eventName: string,
+  contentText: string | undefined,
+): { key: string; ttlMs: number } | null {
+  if (
+    (eventName === "agent.tool.requested" || eventName === "agent.tool.completed") &&
+    hook.toolUseId
+  ) {
+    return {
+      key: `tool|${hook.terminalSessionId}|${hook.agent}|${eventName}|${hook.threadId ?? ""}|${hook.toolUseId}`,
+      ttlMs: TOOL_DEDUP_TTL_MS,
+    };
+  }
+  if (
+    eventName === "user.query.submit_requested" ||
+    eventName === "agent.response.observed" ||
+    eventName === "agent.thread.started" ||
+    eventName === "agent.thread.resumed"
+  ) {
+    const contentDigest = contentText
+      ? crypto.createHash("sha256").update(contentText).digest("hex").slice(0, 16)
+      : "";
+    return {
+      key: `turn|${hook.terminalSessionId}|${hook.agent}|${eventName}|${hook.threadId ?? ""}|${hook.turnId ?? ""}|${contentDigest}`,
+      ttlMs: TURN_DEDUP_TTL_MS,
+    };
+  }
+  return null;
+}
 
 export function resolveActivityActorAgent(agent: string): ActivityActorAgent {
   const normalized = agent.trim().toLowerCase();
@@ -61,6 +204,12 @@ export function recordAgentHookActivity(
           : hook.hookEvent === "Stop"
             ? hook.response
             : undefined;
+  const contentText =
+    content !== undefined && content !== null
+      ? typeof content === "string"
+        ? content
+        : JSON.stringify(content)
+      : undefined;
   const existingEvent = hook.activityEventId
     ? hookActivityEvents.get(hook.activityEventId)
     : undefined;
@@ -82,12 +231,38 @@ export function recordAgentHookActivity(
             : {}),
         }
       : undefined;
+  const semanticDedup = buildSemanticDedupKey(hook, eventName, contentText);
+  if (semanticDedup) {
+    const dedupMap = getSemanticDedupMap(hookActivityEvents);
+    const now = Date.now();
+    const previous = dedupMap.get(semanticDedup.key);
+    if (
+      previous &&
+      now - previous.recordedAt <= semanticDedup.ttlMs &&
+      (previous.hasResult || !result)
+    ) {
+      return;
+    }
+    dedupMap.delete(semanticDedup.key);
+    dedupMap.set(semanticDedup.key, {
+      recordedAt: now,
+      hasResult: Boolean(result),
+    });
+    if (dedupMap.size > MAX_SEMANTIC_DEDUP_ENTRIES) {
+      const oldestKey = dedupMap.keys().next().value;
+      if (oldestKey) dedupMap.delete(oldestKey);
+    }
+  }
   const scopeOperationId =
     eventName === "user.query.submit_requested"
       ? consumeRecentInputOperationId(session)
       : hook.toolUseId;
   const correlationId = hook.trajectoryId ?? session?.trajectoryId ?? hook.threadId;
   const parentEventId = hook.parentSpanId ?? session?.parentTrajectorySpanId;
+  const toolSummary =
+    hook.hookEvent === "ToolRequested" || hook.hookEvent === "ToolCompleted"
+      ? extractToolInputSummary(hook.toolName, hook.toolInput, cwd)
+      : {};
   const event = activity.eventFactory.create({
     eventName,
     result,
@@ -110,13 +285,15 @@ export function recordAgentHookActivity(
       ...(hook.toolUseId ? { toolUseId: hook.toolUseId } : {}),
       ...(hook.toolName ? { toolName: hook.toolName } : {}),
       ...(hook.toolStepIndex !== undefined ? { stepIdx: hook.toolStepIndex } : {}),
+      ...(execution?.exitCode !== undefined ? { exitCode: execution.exitCode } : {}),
+      ...(toolSummary.command ? { command: toolSummary.command } : {}),
+      ...(toolSummary.filePath ? { filePath: toolSummary.filePath } : {}),
     },
   });
   if (hook.activityEventId) {
     event.eventId = hook.activityEventId;
   }
-  if (content !== undefined && content !== null) {
-    const text = typeof content === "string" ? content : JSON.stringify(content);
+  if (contentText !== undefined) {
     event.contents.push({
       contentId: crypto.randomUUID(),
       role:
@@ -129,7 +306,7 @@ export function recordAgentHookActivity(
               : "response",
       mediaType:
         typeof content === "string" ? "text/plain; charset=utf-8" : "application/json",
-      bytesBase64: Buffer.from(text, "utf8").toString("base64"),
+      bytesBase64: Buffer.from(contentText, "utf8").toString("base64"),
     });
   }
   if (hook.activityEventId) {

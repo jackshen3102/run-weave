@@ -1,5 +1,10 @@
 export { exportTrajectoryAsAtif } from "./atif-exporter";
 export {
+  deriveTerminalBrowserGroupId,
+  resolveTerminalBrowserGroupIds,
+  resolveTerminalSessionForBrowserEvent,
+} from "./browser-attribution";
+export {
   buildTrajectoryDigest,
   formatTrajectoryDigestMarkdown,
   type BuildTrajectoryDigestOptions,

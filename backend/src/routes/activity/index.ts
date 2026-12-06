@@ -17,6 +17,8 @@ import type { ActivityQueryService } from "../../activity/database/service";
 import { listActivitySchemas, parseActivityEvents, type ActivityIngress } from "../../activity/recording/registry";
 import type { ActivityStore } from "../../activity/recording/store";
 import { logger } from "../../logging/index";
+import type { TerminalSessionManager } from "../../terminal/manager/manager";
+import { resolveTerminalSessionForBrowserEvent } from "../../trajectory/browser-attribution";
 
 const factsQuerySchema = z.object({
   from: z.string().datetime({ offset: true }).optional(),
@@ -28,6 +30,7 @@ const factsQuerySchema = z.object({
   runtimeSurface: z.enum(["backend", "desktop", "web", "app", "cli", "hook", "shell"]).optional(),
   projectId: z.string().min(1).max(256).optional(),
   terminalSessionId: z.string().min(1).max(256).optional(),
+  browserGroupId: z.string().min(1).max(256).optional(),
   threadId: z.string().min(1).max(256).optional(),
   runId: z.string().min(1).max(256).optional(),
   eventName: z.enum(ACTIVITY_EVENT_NAMES).optional(),
@@ -109,18 +112,66 @@ function normalizeIngressBody(
   };
 }
 
+async function enrichElectronTrajectoryEvents(
+  events: ActivityEventInput[],
+  terminalSessionManager?: Pick<
+    TerminalSessionManager,
+    "getSession" | "listSessions" | "ensureSessionTrajectoryId"
+  >,
+): Promise<ActivityEventInput[]> {
+  if (!terminalSessionManager) return events;
+  for (const event of events) {
+    const session = resolveTerminalSessionForBrowserEvent(
+      terminalSessionManager,
+      event.scope,
+    );
+    if (!session) continue;
+    if (!event.scope.terminalSessionId) {
+      event.scope.terminalSessionId = session.id;
+    }
+    if (!event.scope.projectId && session.projectId) {
+      event.scope.projectId = session.projectId;
+    }
+    if (!event.correlationId) {
+      const trajectoryId =
+        session.trajectoryId?.trim() ||
+        (session.status !== "exited" &&
+        typeof terminalSessionManager.ensureSessionTrajectoryId === "function"
+          ? await terminalSessionManager
+              .ensureSessionTrajectoryId(session.id)
+              .catch(() => undefined)
+          : undefined);
+      if (trajectoryId) {
+        event.correlationId = trajectoryId;
+      }
+    }
+  }
+  return events;
+}
+
 async function writeIngressBatch(params: {
   body: unknown;
   ingress: ActivityIngress;
   surface: ActivityRuntimeSurface;
   store: ActivityStore | null;
+  terminalSessionManager?: Pick<
+    TerminalSessionManager,
+    "getSession" | "listSessions" | "ensureSessionTrajectoryId"
+  >;
 }): Promise<{ acknowledgements: Awaited<ReturnType<ActivityStore["record"]>> }> {
   if (!params.store) throw new Error("activity_unavailable");
   try {
-    const events = parseActivityEvents(
+    const parsed = parseActivityEvents(
       normalizeIngressBody(params.body, params.ingress, params.surface),
       params.ingress,
     );
+    const events =
+      params.ingress === "electron"
+        ? await enrichElectronTrajectoryEvents(
+            parsed,
+            params.terminalSessionManager,
+          )
+        : parsed;
     return { acknowledgements: await params.store.record(events) };
   } catch (error) {
     const rawFirstEvent =
@@ -186,6 +237,10 @@ export function createActivityRouter(options: {
   store: ActivityStore | null;
   authService: AuthService;
   backendInstanceId: string;
+  terminalSessionManager?: Pick<
+    TerminalSessionManager,
+    "getSession" | "listSessions" | "ensureSessionTrajectoryId"
+  >;
 }): Router {
   const router = Router();
 
@@ -392,6 +447,7 @@ export function createActivityRouter(options: {
             ingress: route.ingress,
             surface: route.surface,
             store: options.store,
+            terminalSessionManager: options.terminalSessionManager,
           }),
         );
       } catch (error) {

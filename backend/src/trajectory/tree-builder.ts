@@ -19,11 +19,13 @@ import type { CodeReviewService } from "../terminal/code-review/service";
 import type { TerminalSessionManager, TerminalSessionRecord } from "../terminal/manager/manager";
 import type { TerminalTaskService } from "../terminal/tasks/service";
 import { exportTrajectoryAsAtif } from "./atif-exporter";
+import { resolveTerminalBrowserGroupIds } from "./browser-attribution";
 import {
   buildTrajectoryDigest,
   formatTrajectoryDigestMarkdown,
   type BuildTrajectoryDigestOptions,
 } from "./digest";
+import { parseIsoMs, resolveTrajectoryGraphScope } from "./graph-scope";
 import { redactTrajectoryText } from "./redaction";
 import {
   buildActivityFactSpans,
@@ -45,6 +47,7 @@ const LEGACY_TRAJECTORY_PREFIX = `${TRAJECTORY_ID_PREFIX}legacy_`;
 export interface TrajectoryQueryOptions {
   maxSpans?: number;
   timeoutMs?: number;
+  since?: string;
 }
 
 export interface TrajectoryServiceDependencies {
@@ -125,7 +128,7 @@ export class TrajectoryService {
 
   async getDigestMarkdownByTerminal(
     terminalSessionId: string,
-    options?: { maxBytes?: number; maxSpans?: number; onlyCrossTerminal?: boolean },
+    options?: { maxBytes?: number; maxSpans?: number; onlyCrossTerminal?: boolean; since?: string },
   ): Promise<string | null> {
     const tree = await this.getTreeByTerminal(terminalSessionId, options);
     if (!tree) return null;
@@ -155,6 +158,7 @@ export class TrajectoryService {
     options?: TrajectoryQueryOptions,
   ): Promise<TrajectoryTree | null> {
     const deadlineMs = Date.now() + Math.max(200, options?.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    const requestedSinceMs = parseIsoMs(options?.since);
     const maxSpansPerTerminal = Math.max(
       1,
       Math.min(MAX_ALLOWED_SPANS_PER_TERMINAL, Math.floor(options?.maxSpans ?? DEFAULT_MAX_SPANS_PER_TERMINAL)),
@@ -204,111 +208,160 @@ export class TrajectoryService {
       }
       for (const r of allReviews) {
         if (r.trajectoryId === trajId) {
-          terminalIds.add(r.sourceTerminalId);
-          if (r.run.reviewerTerminalId) terminalIds.add(r.run.reviewerTerminalId);
+          if (r.sourceTerminalId?.trim()) terminalIds.add(r.sourceTerminalId.trim());
+          if (r.run.reviewerTerminalId?.trim()) terminalIds.add(r.run.reviewerTerminalId.trim());
         }
       }
     }
 
-    let correlationFacts: ActivityFactDto[] = [];
-    if (terminalIds.size === 0 && seed.requestedTrajectoryId && this.deps.activityQueryService) {
-      try {
-        const res = await withTimeout(
-          this.deps.activityQueryService.facts({
-            correlationId: seed.requestedTrajectoryId,
-            limit: Math.min(maxSpansPerTerminal, 200),
-          }),
-          deadlineMs - Date.now(),
-        );
-        if (res.timedOut) sourceStatus.activity = "partial";
-        else if (res.value) {
-          correlationFacts = res.value.facts;
-          for (const f of correlationFacts) if (f.scope.terminalSessionId) terminalIds.add(f.scope.terminalSessionId);
-        }
-      } catch {
-        sourceStatus.activity = "unavailable";
-      }
-    }
-
-    // Expand connected component via trajectoryId + source/task/review links (supports legacy fallback).
-    let truncatedTerminals = false;
-    let expanded = true;
-    while (expanded) {
-      expanded = false;
-      const beforeSize = terminalIds.size;
-      const tryAdd = (id: string | null | undefined) => {
-        if (!id || terminalIds.has(id)) return;
-        if (terminalIds.size >= MAX_RELATED_TERMINALS) { truncatedTerminals = true; return; }
-        terminalIds.add(id);
-        const s = sessionsById.get(id);
-        if (s?.trajectoryId) discoveredTrajectoryIds.add(s.trajectoryId);
-      };
-      for (const tid of [...terminalIds]) {
-        const s = sessionsById.get(tid);
-        if (s?.source?.type === "terminal") tryAdd(s.source.terminalSessionId);
-      }
-      for (const s of allSessions) {
-        if (s.source?.type === "terminal" && terminalIds.has(s.source.terminalSessionId)) tryAdd(s.id);
-        if (s.trajectoryId && discoveredTrajectoryIds.has(s.trajectoryId)) tryAdd(s.id);
-      }
-      for (const t of allTasks) {
-        if (
-          (t.sourceTerminalSessionId && terminalIds.has(t.sourceTerminalSessionId)) ||
-          (t.terminalSessionId && terminalIds.has(t.terminalSessionId))
-        ) {
-          if (t.trajectoryId) discoveredTrajectoryIds.add(t.trajectoryId);
-          tryAdd(t.sourceTerminalSessionId);
-          tryAdd(t.terminalSessionId);
-        }
-      }
-      for (const r of allReviews) {
-        if (terminalIds.has(r.sourceTerminalId) || (r.run.reviewerTerminalId && terminalIds.has(r.run.reviewerTerminalId))) {
-          if (r.trajectoryId) discoveredTrajectoryIds.add(r.trajectoryId);
-          tryAdd(r.sourceTerminalId);
-          tryAdd(r.run.reviewerTerminalId);
-        }
-      }
-      if (terminalIds.size > beforeSize) expanded = true;
-    }
-
-    const relatedTasks = allTasks.filter(
-      (t) =>
-        (t.sourceTerminalSessionId && terminalIds.has(t.sourceTerminalSessionId)) ||
-        (t.terminalSessionId && terminalIds.has(t.terminalSessionId)) ||
-        (t.trajectoryId && discoveredTrajectoryIds.has(t.trajectoryId)),
-    );
-    const relatedReviews = allReviews.filter(
-      (r) =>
-        terminalIds.has(r.sourceTerminalId) ||
-        (r.run.reviewerTerminalId && terminalIds.has(r.run.reviewerTerminalId)) ||
-        (r.trajectoryId && discoveredTrajectoryIds.has(r.trajectoryId)),
-    );
-    const relatedWatches = allWatches.filter((w) => terminalIds.has(w.target.terminalSessionId));
-
-    const activityFacts: ActivityFactDto[] = [...correlationFacts];
-    const seenFactIds = new Set<string>(activityFacts.map((f) => f.eventId));
-    if (this.deps.activityQueryService && terminalIds.size > 0) {
-      for (const tid of terminalIds) {
+    const correlationFacts: ActivityFactDto[] = [];
+    const seenCorrelationFactIds = new Set<string>();
+    if (discoveredTrajectoryIds.size > 0 && this.deps.activityQueryService) {
+      for (const trajId of [...discoveredTrajectoryIds]) {
         if (deadlineMs - Date.now() <= 0) { sourceStatus.activity = "partial"; break; }
         try {
           const res = await withTimeout(
-            this.deps.activityQueryService.facts({ terminalSessionId: tid, limit: maxSpansPerTerminal }),
+            this.deps.activityQueryService.facts({
+              correlationId: trajId,
+              ...(requestedSinceMs !== null ? { from: new Date(requestedSinceMs).toISOString() } : {}),
+              limit: Math.min(maxSpansPerTerminal, 500),
+            }),
             deadlineMs - Date.now(),
           );
           if (res.timedOut) { sourceStatus.activity = "partial"; break; }
           if (res.value) {
             if (res.value.nextCursor) sourceStatus.activity = "partial";
             for (const f of res.value.facts) {
-              if (!seenFactIds.has(f.eventId)) {
-                seenFactIds.add(f.eventId);
-                activityFacts.push(f);
-                if (f.correlationId?.startsWith(TRAJECTORY_ID_PREFIX)) discoveredTrajectoryIds.add(f.correlationId);
+              if (f.correlationId !== trajId) continue;
+              if (seenCorrelationFactIds.has(f.eventId)) continue;
+              seenCorrelationFactIds.add(f.eventId);
+              correlationFacts.push(f);
+              if (f.scope.terminalSessionId && terminalIds.size < MAX_RELATED_TERMINALS) {
+                terminalIds.add(f.scope.terminalSessionId);
               }
             }
           }
         } catch {
           sourceStatus.activity = "unavailable";
           break;
+        }
+      }
+    }
+
+    const {
+      isExplicitTrajectory,
+      effectiveSinceMs,
+      truncatedTerminals,
+      relatedTasks,
+      relatedReviews,
+      relatedWatches,
+    } = resolveTrajectoryGraphScope({
+      seedTerminalId: seed.seedTerminalId,
+      terminalIds,
+      discoveredTrajectoryIds,
+      maxRelatedTerminals: MAX_RELATED_TERMINALS,
+      requestedSinceMs,
+      allSessions,
+      sessionsById,
+      allTasks,
+      allReviews,
+      allWatches,
+      correlationFacts,
+    });
+
+    const activityFacts: ActivityFactDto[] = [...correlationFacts];
+    const seenFactIds = new Set<string>(activityFacts.map((f) => f.eventId));
+    const terminalIdByBrowserGroup = new Map<string, string>();
+    for (const tid of terminalIds) {
+      for (const groupId of resolveTerminalBrowserGroupIds(tid, sessionsById.get(tid))) {
+        if (!terminalIdByBrowserGroup.has(groupId)) {
+          terminalIdByBrowserGroup.set(groupId, tid);
+        }
+      }
+    }
+    const factFromIso =
+      effectiveSinceMs !== null ? new Date(effectiveSinceMs).toISOString() : undefined;
+    const acceptFact = (fact: ActivityFactDto): boolean => {
+      if (seenFactIds.has(fact.eventId)) return false;
+      if (
+        isExplicitTrajectory &&
+        fact.correlationId?.startsWith(TRAJECTORY_ID_PREFIX) &&
+        !discoveredTrajectoryIds.has(fact.correlationId)
+      ) {
+        return false;
+      }
+      if (effectiveSinceMs !== null) {
+        const explicitMatch = Boolean(
+          fact.correlationId && discoveredTrajectoryIds.has(fact.correlationId),
+        );
+        const occurredMs = parseIsoMs(fact.occurredAt);
+        if (occurredMs !== null) {
+          if (requestedSinceMs !== null && occurredMs < requestedSinceMs) return false;
+          if (!explicitMatch && occurredMs < effectiveSinceMs) return false;
+        }
+      }
+      return true;
+    };
+
+    if (this.deps.activityQueryService && terminalIds.size > 0) {
+      for (const tid of terminalIds) {
+        if (!tid.trim()) continue;
+        if (deadlineMs - Date.now() <= 0) { sourceStatus.activity = "partial"; break; }
+        try {
+          const res = await withTimeout(
+            this.deps.activityQueryService.facts({
+              terminalSessionId: tid,
+              ...(factFromIso ? { from: factFromIso } : {}),
+              limit: maxSpansPerTerminal,
+            }),
+            deadlineMs - Date.now(),
+          );
+          if (res.timedOut) { sourceStatus.activity = "partial"; break; }
+          if (res.value) {
+            if (res.value.nextCursor) sourceStatus.activity = "partial";
+            for (const f of res.value.facts) {
+              if (acceptFact(f)) {
+                seenFactIds.add(f.eventId);
+                activityFacts.push(f);
+                if (f.correlationId?.startsWith(TRAJECTORY_ID_PREFIX) && !isExplicitTrajectory) {
+                  discoveredTrajectoryIds.add(f.correlationId);
+                }
+              }
+            }
+          }
+        } catch {
+          sourceStatus.activity = "unavailable";
+          break;
+        }
+      }
+
+      if (sourceStatus.activity !== "unavailable") {
+        for (const [browserGroupId] of terminalIdByBrowserGroup) {
+          if (deadlineMs - Date.now() <= 0) { sourceStatus.activity = "partial"; break; }
+          try {
+            const res = await withTimeout(
+              this.deps.activityQueryService.facts({
+                browserGroupId,
+                ...(factFromIso ? { from: factFromIso } : {}),
+                limit: Math.min(maxSpansPerTerminal, 200),
+              }),
+              deadlineMs - Date.now(),
+            );
+            if (res.timedOut) { sourceStatus.activity = "partial"; break; }
+            if (res.value) {
+              if (res.value.nextCursor) sourceStatus.activity = "partial";
+              for (const f of res.value.facts) {
+                if (f.scope.browserGroupId !== browserGroupId) continue;
+                if (acceptFact(f)) {
+                  seenFactIds.add(f.eventId);
+                  activityFacts.push(f);
+                }
+              }
+            }
+          } catch {
+            // Browser group fallback lookup is best-effort; keep terminal facts intact.
+            break;
+          }
         }
       }
     }
@@ -353,17 +406,28 @@ export class TrajectoryService {
       terminalIds,
       sessionsById,
       activityFacts,
+      effectiveSinceMs,
+      requestedSinceMs,
       deadlineMs,
       sourceStatus,
     });
 
     const terminalParentSpanMap = new Map<string, string>();
+    const candidateStartIso = [
+      ...activityFacts.map((f) => f.occurredAt),
+      ...relatedTasks.map((t) => t.createdAt),
+      ...relatedReviews.map((r) => r.run.createdAt),
+      ...experienceSpans.map((e) => e.startedAt),
+    ].sort()[0];
+    const rootSessionCreatedMs = rootSession?.createdAt.getTime() ?? null;
     const rootStartedAt =
-      rootSession?.createdAt.toISOString() ??
-      activityFacts[0]?.occurredAt ??
-      relatedTasks[0]?.createdAt ??
-      relatedReviews[0]?.run.createdAt ??
-      new Date().toISOString();
+      effectiveSinceMs !== null &&
+      rootSessionCreatedMs !== null &&
+      rootSessionCreatedMs < effectiveSinceMs
+        ? candidateStartIso ?? new Date(effectiveSinceMs).toISOString()
+        : rootSession?.createdAt.toISOString() ??
+          candidateStartIso ??
+          new Date().toISOString();
 
     const spans: TrajectorySpan[] = [
       ...buildTerminalAndHandoffSpans({
@@ -377,14 +441,20 @@ export class TrajectoryService {
       }),
       ...experienceSpans,
       ...buildActivityFactSpans({
-        trajectoryId, rootTerminalSessionId, facts: activityFacts, terminalParentSpanMap,
+        trajectoryId,
+        rootTerminalSessionId,
+        facts: activityFacts,
+        terminalParentSpanMap,
+        terminalIdByBrowserGroup,
       }),
     ].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 
     let createdAt = rootStartedAt;
     let updatedAt = rootStartedAt;
     for (const span of spans) {
-      if (span.startedAt < createdAt) createdAt = span.startedAt;
+      if (span.kind !== "supervision" && span.startedAt < createdAt) {
+        createdAt = span.startedAt;
+      }
       const end = span.endedAt ?? span.startedAt;
       if (end > updatedAt) updatedAt = end;
     }
@@ -414,6 +484,8 @@ export class TrajectoryService {
     terminalIds: ReadonlySet<string>;
     sessionsById: ReadonlyMap<string, TerminalSessionRecord>;
     activityFacts: readonly ActivityFactDto[];
+    effectiveSinceMs: number | null;
+    requestedSinceMs: number | null;
     deadlineMs: number;
     sourceStatus: Record<TrajectorySourceName, TrajectorySourceAvailability>;
   }): Promise<{ experienceSpans: TrajectorySpan[]; repositoryId?: string }> {
@@ -454,6 +526,17 @@ export class TrajectoryService {
             Boolean(lookup.terminalSessionId && params.terminalIds.has(lookup.terminalSessionId)) ||
             Boolean(lookup.threadId && threadIds.has(lookup.threadId));
           if (!matched || !lookup.matches.length) continue;
+          const lookupMs = parseIsoMs(lookup.at);
+          if (lookupMs !== null) {
+            if (params.requestedSinceMs !== null && lookupMs < params.requestedSinceMs) continue;
+            if (
+              lookup.trajectoryId !== params.trajectoryId &&
+              params.effectiveSinceMs !== null &&
+              lookupMs < params.effectiveSinceMs
+            ) {
+              continue;
+            }
+          }
           const ownerTerm = lookup.terminalSessionId ?? params.rootTerminalSessionId;
           experienceSpans.push({
             spanId: `${TRAJECTORY_SPAN_ID_PREFIX}exp_${idx}_${Date.parse(lookup.at) || idx}`,

@@ -10,6 +10,7 @@ const idParamSchema = z.string().trim().min(1).max(256);
 const treeQuerySchema = z
   .object({
     maxSpans: z.coerce.number().int().min(1).max(1000).optional(),
+    since: z.string().datetime({ offset: true }).optional(),
   })
   .strict();
 
@@ -17,6 +18,7 @@ const digestQuerySchema = z
   .object({
     maxBytes: z.coerce.number().int().min(256).max(16_384).optional(),
     maxSpans: z.coerce.number().int().min(1).max(1000).optional(),
+    since: z.string().datetime({ offset: true }).optional(),
     format: z.enum(["json", "markdown"]).default("json"),
   })
   .strict();
@@ -25,6 +27,7 @@ const exportQuerySchema = z
   .object({
     format: z.enum(["atif"]).default("atif"),
     maxSpans: z.coerce.number().int().min(1).max(1000).optional(),
+    since: z.string().datetime({ offset: true }).optional(),
   })
   .strict();
 
@@ -41,6 +44,7 @@ export function createTrajectoryRouter(service: TrajectoryService): Router {
       const query = treeQuerySchema.parse(req.query);
       const tree = await service.getTreeByTerminal(terminalSessionId, {
         maxSpans: query.maxSpans,
+        since: query.since,
       });
       if (!tree) {
         res.status(404).json({ error: "trajectory_not_found" });
@@ -59,6 +63,7 @@ export function createTrajectoryRouter(service: TrajectoryService): Router {
       const digest = await service.getDigestByTerminal(terminalSessionId, {
         maxBytes: query.maxBytes,
         maxSpans: query.maxSpans,
+        since: query.since,
       });
       if (!digest) {
         res.status(404).json({ error: "trajectory_not_found" });
@@ -82,6 +87,7 @@ export function createTrajectoryRouter(service: TrajectoryService): Router {
       const query = exportQuerySchema.parse(req.query);
       const exported = await service.exportAtifByTerminal(terminalSessionId, {
         maxSpans: query.maxSpans,
+        since: query.since,
       });
       if (!exported) {
         res.status(404).json({ error: "trajectory_not_found" });
@@ -99,6 +105,7 @@ export function createTrajectoryRouter(service: TrajectoryService): Router {
       const query = treeQuerySchema.parse(req.query);
       const tree = await service.getTreeById(trajectoryId, {
         maxSpans: query.maxSpans,
+        since: query.since,
       });
       if (!tree) {
         res.status(404).json({ error: "trajectory_not_found" });
@@ -117,6 +124,7 @@ export function createTrajectoryRouter(service: TrajectoryService): Router {
       const digest = await service.getDigestById(trajectoryId, {
         maxBytes: query.maxBytes,
         maxSpans: query.maxSpans,
+        since: query.since,
       });
       if (!digest) {
         res.status(404).json({ error: "trajectory_not_found" });
@@ -140,6 +148,7 @@ export function createTrajectoryRouter(service: TrajectoryService): Router {
       const query = exportQuerySchema.parse(req.query);
       const exported = await service.exportAtifById(trajectoryId, {
         maxSpans: query.maxSpans,
+        since: query.since,
       });
       if (!exported) {
         res.status(404).json({ error: "trajectory_not_found" });

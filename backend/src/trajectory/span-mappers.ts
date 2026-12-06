@@ -336,79 +336,172 @@ export function buildReviewAndSupervisionSpans(params: {
   return spans;
 }
 
+const TURN_FACT_DEDUP_WINDOW_MS = 2_000;
+
+function scoreToolCompletedFact(fact: ActivityFactDto): number {
+  let score = 0;
+  if (fact.result?.status) score += 4;
+  if (fact.result?.code) score += 2;
+  if (readStringPayload(fact.payload, ["command"])) score += 2;
+  if (readStringPayload(fact.payload, ["filePath", "file_path", "path"])) score += 2;
+  if (fact.contentDescriptors.length > 0) score += 1;
+  return score;
+}
+
 export function buildActivityFactSpans(params: {
   trajectoryId: TrajectoryId;
   rootTerminalSessionId: string;
   facts: readonly ActivityFactDto[];
   terminalParentSpanMap: ReadonlyMap<string, string>;
+  terminalIdByBrowserGroup?: ReadonlyMap<string, string>;
 }): TrajectorySpan[] {
-  const { trajectoryId, rootTerminalSessionId, facts, terminalParentSpanMap } = params;
+  const {
+    trajectoryId,
+    rootTerminalSessionId,
+    facts,
+    terminalParentSpanMap,
+    terminalIdByBrowserGroup,
+  } = params;
   const sorted = [...facts].sort(
     (a, b) => a.occurredAt.localeCompare(b.occurredAt) || a.activityOffset - b.activityOffset,
   );
-  const requestedStartByToolUseId = new Map<string, string>();
-  const completedToolUseIds = new Set<string>();
+  const resolveFactTermId = (fact: ActivityFactDto): string =>
+    fact.scope.terminalSessionId ??
+    (fact.scope.browserGroupId
+      ? terminalIdByBrowserGroup?.get(fact.scope.browserGroupId)
+      : undefined) ??
+    rootTerminalSessionId;
+
+  const requestedMetaByToolUseId = new Map<
+    string,
+    { startedAt: string; command?: string; filePath?: string }
+  >();
+  const bestCompletedFactByKey = new Map<string, ActivityFactDto>();
+  const completedToolKeys = new Set<string>();
+  const seenRequestedToolKeys = new Set<string>();
+
   for (const fact of sorted) {
+    const factTermId = resolveFactTermId(fact);
     const toolUseId = fact.scope.operationId ?? readStringPayload(fact.payload, ["toolUseId"]);
-    if (fact.eventName === "agent.tool.requested" && toolUseId) {
-      requestedStartByToolUseId.set(toolUseId, fact.occurredAt);
-    } else if (fact.eventName === "agent.tool.completed" && toolUseId) {
-      completedToolUseIds.add(toolUseId);
+    if (!toolUseId) continue;
+    const toolKey = `${factTermId}|${toolUseId}`;
+    if (fact.eventName === "agent.tool.requested") {
+      const existing = requestedMetaByToolUseId.get(toolKey);
+      const command = readStringPayload(fact.payload, ["command"]) ?? existing?.command;
+      const filePath =
+        readStringPayload(fact.payload, ["filePath", "file_path", "path"]) ??
+        existing?.filePath;
+      requestedMetaByToolUseId.set(toolKey, {
+        startedAt: existing?.startedAt ?? fact.occurredAt,
+        ...(command ? { command } : {}),
+        ...(filePath ? { filePath } : {}),
+      });
+    } else if (fact.eventName === "agent.tool.completed") {
+      completedToolKeys.add(toolKey);
+      const prev = bestCompletedFactByKey.get(toolKey);
+      if (!prev || scoreToolCompletedFact(fact) > scoreToolCompletedFact(prev)) {
+        bestCompletedFactByKey.set(toolKey, fact);
+      }
     }
   }
 
+  const emittedCompletedToolKeys = new Set<string>();
+  const lastTurnMsByKey = new Map<string, number>();
+
   const spans: TrajectorySpan[] = [];
   for (const fact of sorted) {
-    const factTermId = fact.scope.terminalSessionId ?? rootTerminalSessionId;
+    const factTermId = resolveFactTermId(fact);
     const parentSpanId =
       fact.parentEventId ?? terminalParentSpanMap.get(factTermId) ?? terminalSpanId(factTermId);
 
     if (fact.eventName === "agent.tool.completed") {
       const toolUseId = fact.scope.operationId ?? readStringPayload(fact.payload, ["toolUseId"]);
+      const toolKey = toolUseId ? `${factTermId}|${toolUseId}` : undefined;
+      if (toolKey) {
+        const best = bestCompletedFactByKey.get(toolKey);
+        if (best && best.eventId !== fact.eventId) continue;
+        if (emittedCompletedToolKeys.has(toolKey)) continue;
+        emittedCompletedToolKeys.add(toolKey);
+      }
+      const requestedMeta = toolKey ? requestedMetaByToolUseId.get(toolKey) : undefined;
       const toolName = readStringPayload(fact.payload, ["toolName", "name"]) ?? "tool";
-      const startedAt = (toolUseId ? requestedStartByToolUseId.get(toolUseId) : undefined) ?? fact.occurredAt;
+      const startedAt = requestedMeta?.startedAt ?? fact.occurredAt;
       const durationMs =
         Number.isFinite(Date.parse(fact.occurredAt)) && Number.isFinite(Date.parse(startedAt))
           ? Math.max(0, Date.parse(fact.occurredAt) - Date.parse(startedAt))
           : undefined;
-      const command = readStringPayload(fact.payload, ["command"]);
+      const command = readStringPayload(fact.payload, ["command"]) ?? requestedMeta?.command;
+      const filePath =
+        readStringPayload(fact.payload, ["filePath", "file_path", "path"]) ??
+        requestedMeta?.filePath;
       const exitCode =
         readNumberPayload(fact.payload, ["exitCode", "exit_code"]) ??
         parseExitCodeFromCode(fact.result?.code);
+      const rawStatus = mapResultStatus(fact.result?.status);
+      const status: TrajectorySpanStatus =
+        rawStatus !== "unknown"
+          ? rawStatus
+          : exitCode !== null
+            ? exitCode === 0
+              ? "succeeded"
+              : "failed"
+            : "unknown";
+      const resultCode =
+        fact.result?.code ?? (exitCode !== null ? `exit_code:${exitCode}` : undefined);
+      const editedFiles =
+        filePath && status !== "failed" && status !== "cancelled"
+          ? [redactTrajectoryText(filePath, 200)]
+          : undefined;
+      const labelTarget = command ?? filePath;
+      const hasDetails = Boolean(command || exitCode !== null || editedFiles?.length);
       spans.push({
         spanId: `${TRAJECTORY_SPAN_ID_PREFIX}act_${fact.eventId}`,
         parentSpanId,
         trajectoryId,
         kind: "tool_exec",
-        label: redactTrajectoryText(command ? `${toolName}: ${command}` : toolName, 120),
+        label: redactTrajectoryText(labelTarget ? `${toolName}: ${labelTarget}` : toolName, 120),
         ...(fact.actor.agent ? { agent: fact.actor.agent } : {}),
         terminalSessionId: factTermId,
         ...(fact.scope.threadId ? { threadId: fact.scope.threadId } : {}),
         startedAt,
         endedAt: fact.occurredAt,
         ...(durationMs !== undefined ? { durationMs } : {}),
-        status: mapResultStatus(fact.result?.status),
-        ...(fact.result?.code ? { code: redactTrajectoryText(fact.result.code, 80) } : {}),
-        ...(command || exitCode !== null
-          ? { details: { ...(command ? { command: redactTrajectoryText(command, 140) } : {}), ...(exitCode !== null ? { exitCode } : {}) } }
+        status,
+        ...(resultCode ? { code: redactTrajectoryText(resultCode, 80) } : {}),
+        ...(hasDetails
+          ? {
+              details: {
+                ...(command ? { command: redactTrajectoryText(command, 140) } : {}),
+                ...(exitCode !== null ? { exitCode } : {}),
+                ...(editedFiles?.length ? { editedFiles } : {}),
+              },
+            }
           : {}),
         pointer: { authority: "activity", locator: `activity://event/${fact.eventId}` },
       });
     } else if (fact.eventName === "agent.tool.requested") {
       const toolUseId = fact.scope.operationId ?? readStringPayload(fact.payload, ["toolUseId"]);
-      if (toolUseId && completedToolUseIds.has(toolUseId)) continue;
+      const toolKey = toolUseId ? `${factTermId}|${toolUseId}` : undefined;
+      if (toolKey) {
+        if (completedToolKeys.has(toolKey) || seenRequestedToolKeys.has(toolKey)) continue;
+        seenRequestedToolKeys.add(toolKey);
+      }
       const toolName = readStringPayload(fact.payload, ["toolName", "name"]) ?? "tool";
+      const command = readStringPayload(fact.payload, ["command"]);
+      const filePath = readStringPayload(fact.payload, ["filePath", "file_path", "path"]);
+      const labelTarget = command ?? filePath;
       spans.push({
         spanId: `${TRAJECTORY_SPAN_ID_PREFIX}act_${fact.eventId}`,
         parentSpanId,
         trajectoryId,
         kind: "tool_exec",
-        label: redactTrajectoryText(toolName, 120),
+        label: redactTrajectoryText(labelTarget ? `${toolName}: ${labelTarget}` : toolName, 120),
         ...(fact.actor.agent ? { agent: fact.actor.agent } : {}),
         terminalSessionId: factTermId,
         ...(fact.scope.threadId ? { threadId: fact.scope.threadId } : {}),
         startedAt: fact.occurredAt,
         status: "running",
+        ...(command ? { details: { command: redactTrajectoryText(command, 140) } } : {}),
         pointer: { authority: "activity", locator: `activity://event/${fact.eventId}` },
       });
     } else if (fact.eventName === "terminal.command.completed") {
@@ -437,6 +530,19 @@ export function buildActivityFactSpans(params: {
       fact.eventName === "agent.thread.started" ||
       fact.eventName === "agent.thread.resumed"
     ) {
+      const turnKey = `${fact.eventName}|${factTermId}|${fact.scope.threadId ?? ""}|${fact.scope.turnId ?? ""}`;
+      const occurredMs = Date.parse(fact.occurredAt);
+      const prevMs = lastTurnMsByKey.get(turnKey);
+      if (
+        prevMs !== undefined &&
+        Number.isFinite(occurredMs) &&
+        occurredMs - prevMs <= TURN_FACT_DEDUP_WINDOW_MS
+      ) {
+        continue;
+      }
+      if (Number.isFinite(occurredMs)) {
+        lastTurnMsByKey.set(turnKey, occurredMs);
+      }
       spans.push({
         spanId: `${TRAJECTORY_SPAN_ID_PREFIX}act_${fact.eventId}`,
         parentSpanId,

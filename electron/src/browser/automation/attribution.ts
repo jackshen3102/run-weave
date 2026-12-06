@@ -19,9 +19,23 @@ interface TerminalBinding {
   browserGroupIds: Set<string>;
 }
 
+const MAX_BROWSER_GROUP_BINDINGS = 512;
 const tokens = new Map<string, AttributionTokenRecord>();
 const terminalBindings = new Map<string, TerminalBinding>();
 const browserGroupToTerminal = new Map<string, string>();
+
+function rememberBrowserGroupTerminal(
+  browserGroupId: string,
+  terminalSessionId: string,
+): void {
+  if (!browserGroupId || !terminalSessionId) return;
+  browserGroupToTerminal.delete(browserGroupId);
+  browserGroupToTerminal.set(browserGroupId, terminalSessionId);
+  if (browserGroupToTerminal.size > MAX_BROWSER_GROUP_BINDINGS) {
+    const oldest = browserGroupToTerminal.keys().next().value;
+    if (oldest) browserGroupToTerminal.delete(oldest);
+  }
+}
 
 export function resolveAttributedTerminalSessionId(
   browserGroupId: string,
@@ -89,6 +103,7 @@ export function mintAutomationAttributionToken(input: {
   pruneExpiredTokens();
   const token = randomUUID();
   tokens.set(token, { ...input, expiresAt: Date.now() + TOKEN_TTL_MS });
+  rememberBrowserGroupTerminal(input.browserGroupId, input.terminalSessionId);
   return token;
 }
 
@@ -120,7 +135,7 @@ export function acceptAutomationAttribution(input: {
     connectionCount: (binding?.connectionCount ?? 0) + 1,
     browserGroupIds,
   });
-  browserGroupToTerminal.set(record.browserGroupId, record.terminalSessionId);
+  rememberBrowserGroupTerminal(record.browserGroupId, record.terminalSessionId);
   return { kind: "terminal", terminalSessionId: record.terminalSessionId };
 }
 
@@ -134,7 +149,10 @@ export function releaseAutomationAttribution(
   if (!binding || binding.connectionCount <= 1) {
     if (binding) {
       for (const browserGroupId of binding.browserGroupIds) {
-        if (browserGroupToTerminal.get(browserGroupId) === actor.terminalSessionId) {
+        if (
+          !browserGroupId.startsWith("browser-group-terminal-") &&
+          browserGroupToTerminal.get(browserGroupId) === actor.terminalSessionId
+        ) {
           browserGroupToTerminal.delete(browserGroupId);
         }
       }
