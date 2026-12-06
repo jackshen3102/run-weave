@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { readCodexProcessArguments } from "../../terminal/attachments/codex-execution";
 import { readCodexContext } from "../../terminal/runtime/codex-context";
 import type { TerminalPanelRecord } from "../../terminal/manager/manager";
-import { codexAppServerClient } from "../../voice/codex-app-server-client";
+import { getCodexSingletonRpcClient } from "../../agent-providers/providers/codex/control-rpc";
 import { ScheduledTaskError } from "../errors";
 import { codexScheduledArgs } from "./codex-options";
 
@@ -22,7 +22,7 @@ export async function checkpointCodexResume(
   cwd: string,
 ): Promise<ResumeCheckpoint> {
   try {
-    const result = (await codexAppServerClient.sendRequest("thread/read", {
+    const result = (await getCodexSingletonRpcClient().sendRequest("thread/read", {
       threadId,
       includeTurns: false,
     })) as { thread?: { id?: string; path?: string; cwd?: string } };

@@ -13,6 +13,6 @@ export const CONFIGURATION_DOMAIN_LABELS: Readonly<Record<string, string>> = {
   logging: "日志", scheduledTasks: "后台任务", storage: "数据存储", terminal: "终端",
   "terminal.defaultShell": "默认 Shell",
   "terminal.task": "终端子任务",
-  updates: "更新", voice: "语音", appServer: "App Server",
+  updates: "更新", appServer: "App Server",
   runtimeStatusTriage: "运行异常 AI 自动排查",
 };

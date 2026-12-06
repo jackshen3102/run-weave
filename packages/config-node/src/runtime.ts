@@ -1,7 +1,7 @@
 import { CONFIGURATION_FIELDS, readConfigurationPath, type ConfigurationValue, type ConfigurationStatus, type ConfigurationFieldStatus, type EnvironmentContext } from "@runweave/shared/configuration";
 import { ConfigurationStore, type ConfigurationSnapshot } from "./store";
 import { resolveConfigurationContext } from "./context";
-import { domainForPath, redactConfiguration } from "./validation";
+import { domainForPath, isRetiredConfigurationDomain, redactConfiguration } from "./validation";
 import { ConfigurationError } from "./errors";
 import path from "node:path";
 import { assertOwnedPath } from "./context";
@@ -106,7 +106,7 @@ export class ConfigurationRuntime {
       digest: saved.digest,
       values: redactConfiguration(saved.value),
       fieldStates: this.fieldStates(saved),
-      consumers: Object.fromEntries([...new Set([...CONFIGURATION_FIELDS.map((field) => field.domain), ...Object.keys(saved.value.domainVersions), ...this.applied.keys()])].map((domain) => {
+      consumers: Object.fromEntries([...new Set([...CONFIGURATION_FIELDS.map((field) => field.domain), ...Object.keys(saved.value.domainVersions).filter((domain) => !isRetiredConfigurationDomain(domain)), ...this.applied.keys()])].map((domain) => {
         const issues = saved.issues[domainForPath(domain)] ?? (this.applyErrors.has(domain) ? [{ path: domain, code: "CONFIG_APPLY_FAILED" }] : []);
         const appliedRevision = this.applied.get(domain) ?? null;
         const value = readConfigurationPath(saved.value, domain);

@@ -34,8 +34,8 @@ export function getTraexSingletonRpcClient(): JsonRpcStdioTransport {
       label: "traex-app-server",
       resolveLaunch: () => resolveTraexSingletonLaunch(process.env),
       clientInfo: {
-        name: "runweave_voice_probe",
-        title: "Runweave Voice Probe",
+        name: "runweave",
+        title: "Runweave",
         version: "0.1.0",
       },
     });

@@ -51,7 +51,6 @@ import { createTerminalRouter } from "./routes/terminal/index";
 import { createTestRouter } from "./routes/test";
 import { createPrototypePreviewRouter } from "./routes/prototype/preview";
 import { createHtmlPreviewRouter } from "./routes/prototype/html-preview";
-import { createVoiceRouter } from "./routes/voice";
 import { createWorkHistoryRouter } from "./routes/work-history";
 import { createTrajectoryRouter } from "./routes/trajectory";
 import { createAttentionRouter } from "./routes/attention";
@@ -87,7 +86,6 @@ import { resolveStoragePaths } from "./utils/path";
 import { registerRemoteBrowserRoutes } from "./remote/routes";
 import { attachTerminalEventsWebSocketServer } from "./ws/terminal-events-server";
 import { attachTerminalWebSocketServer } from "./ws/terminal-server";
-import { codexAppServerClient, traexAppServerClient } from "./voice/codex-app-server-client";
 import {
   createRuntimeServices,
   type RuntimeServices,
@@ -379,7 +377,6 @@ function createHttpApp(
       },
     }),
   );
-  app.use("/api/voice", requireAuth, createVoiceRouter());
 
   const frontendDistDir = resolveFrontendDistDir();
   if (existsSync(frontendDistDir)) {
@@ -482,7 +479,6 @@ async function startRuntime(): Promise<void> {
       runtimeReleaseId: process.env.RUNWEAVE_RUNTIME_RELEASE_ID,
     });
     resources.defer("profile-lock", () => profileLock.release());
-    resources.defer("agent-clients", () => { codexAppServerClient.shutdown(); traexAppServerClient.shutdown(); });
     stage = "tunnel-auth-config";
     const tunnelAuthConfig = loadTunnelAuthConfig();
     stage = "runtime-services";
@@ -494,7 +490,6 @@ async function startRuntime(): Promise<void> {
     for (const domain of ["scheduledTasks", "knowledge", "appServer"]) {
       try { config.requireDomain(domain); config.markApplied(domain); } catch { config.reportError(domain); }
     }
-    resources.defer("voice-configuration", config.register("voice", () => {}));
     stage = "http-app";
     const app = createHttpApp(
       services,

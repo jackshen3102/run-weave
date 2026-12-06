@@ -66,19 +66,6 @@ cases:
       - 取消一次新的图片选择；确认不上传、不发送，也不清空已有草稿。
 
   - id: IOSFEATURE-006
-    name: 录音转写保持用户确认边界
-    required: true
-    description: >
-      原生录音满足 24 kHz WAV 合同，拒绝、取消或转写失败不破坏草稿，成功也不自动发送。
-    preconditions:
-      - 真机原生 App 已打开专用终端且草稿非空；麦克风权限可在本例设备设置中控制。
-      - 测试 Backend 提供转写服务并可对本例注入转写失败，能够检查脱敏音频格式元数据。
-    steps:
-      - 录制并结束一段测试语音；确认提交 audio/wav、24000 Hz 和正确 duration，转写成功只追加文字到草稿。
-      - 分别在本例重新开始录音时取消、拒绝权限或注入转写失败；确认录音资源释放，已有草稿保留且无 terminal input。
-      - 显式点击发送才出现终端输入请求；记录权限和录音状态，不把转写服务不可用标记为通过。
-
-  - id: IOSFEATURE-007
     name: 文件浏览搜索保持项目作用域
     required: true
     description: >
@@ -90,7 +77,7 @@ cases:
       - 切到项目 B 执行相同搜索；确认显示 B 内容，旧请求和缓存不污染结果。
       - 确认无写文件 API；对本例相对越界路径与越界符号链接发起请求，确认被后端拒绝且 UI 不展示内容。
 
-  - id: IOSFEATURE-008
+  - id: IOSFEATURE-007
     name: 文件内容与预览错误有明确边界
     required: true
     description: >
@@ -103,7 +90,7 @@ cases:
       - 在同一预览入口打开缺失、过大和二进制资源；分别确认资源不存在、过大、不支持提示，不误注销。
       - 打开允许的外部链接；确认未携带 Backend token，也未在具备终端权限的内容容器运行。
 
-  - id: IOSFEATURE-009
+  - id: IOSFEATURE-008
     name: Changes 与 Diff 保留只读审阅语义
     required: true
     description: >
@@ -116,7 +103,7 @@ cases:
       - 打开大 Diff；确认总行数超过 800 或乘积超过 180000 时使用明确降级，页面可返回且主线程未长时间卡死。
       - 确认整个审阅没有 stage、commit 或文件写请求，保存原生展示与 Git diff 的核对记录。
 
-  - id: IOSFEATURE-010
+  - id: IOSFEATURE-009
     name: 图片预览可缩放关闭并释放资源
     required: true
     description: >
@@ -127,7 +114,7 @@ cases:
       - 打开全屏图片，双指缩放和平移后关闭；确认交互可用并返回原文件或 Changes 位置。
       - 重复打开关闭十次；确认没有残留遮罩或无限增加的图片请求与解码资源，记录内存和任务释放情况。
 
-  - id: IOSFEATURE-011
+  - id: IOSFEATURE-010
     name: 诊断记录可关联排障且不泄漏凭据
     required: true
     description: >
@@ -140,7 +127,7 @@ cases:
       - 核对 client、版本、renderer、connection、session、generation、请求与事件时间字段，能够沿 MAP ID 定位模块。
       - 搜索导出文件与上传内容；确认没有 token、ticket、默认终端正文或命令全文，未开启诊断时不自动上传。
 
-  - id: IOSFEATURE-012
+  - id: IOSFEATURE-011
     name: 主题选择在原生界面与终端一致持久化
     required: true
     description: >
@@ -151,21 +138,7 @@ cases:
       - 在“设置 → 本机设置 → 外观”中连续切换明暗主题；确认当前弹窗立即更新，再关闭弹窗查看 Home、Composer、终端和预览，确认主题一致且可读。
       - 关闭并重新启动原生 App，确认选择持久化，重新打开设置时选项与页面主题一致。
 
-  - id: IOSFEATURE-013
-    name: 转写成功重试清除上一次业务错误
-    required: true
-    description: >
-      同一终端中的转写失败由媒体区域展示，成功重试后局部与页面顶部均不残留旧错误，
-      失败与成功转写都不会自动发送草稿。
-    preconditions:
-      - 原生 App 已登录本例独立测试 Backend、打开专用终端且草稿非空，麦克风权限已允许。
-      - 本例 Backend 可仅对转写接口先返回 HTTP 503 再返回固定文本，并记录终端输入请求。
-    steps:
-      - 录音并结束转写，使接口返回 HTTP 503；确认显示服务错误，录音结束且草稿保留，终端无输入请求。
-      - 在同一页面恢复转写服务，再录音并结束转写；确认固定文本只追加一次，旧服务错误在媒体区域与页面顶部均消失。
-      - 保持页面二十秒不操作，确认草稿与输入请求计数不变；显式点击发送后才出现一次输入请求，草稿清空。
-
-  - id: IOSFEATURE-014
+  - id: IOSFEATURE-012
     name: Files 导航预览分类与可见页面一致
     required: true
     description: >
@@ -178,7 +151,7 @@ cases:
       - 打开本例文本文件并读取内容，确认实际预览画面与 file_preview 分类一致，标记深度高于根页面。
       - 返回文件列表，确认分类恢复 terminal_files；在同一终端重复打开返回三次，确认无残留 file_preview 或稳定停留预览时的 home 分类。
 
-  - id: IOSFEATURE-015
+  - id: IOSFEATURE-013
     name: 终端文件链接弹层保持原有预览分类
     required: true
     description: >
@@ -191,7 +164,7 @@ cases:
       - 关闭弹层，确认实际返回聊天页且分类恢复 terminal_chat。
       - 在同一终端重复打开关闭三次，确认每次只有一层预览标记，关闭后无残留且未发送任何终端输入。
 
-  - id: IOSFEATURE-016
+  - id: IOSFEATURE-014
     name: 不支持结构化接入时回复辅助展示历史上下文并返回终端
     required: true
     description: >
@@ -204,7 +177,7 @@ cases:
       - 重复点击打开入口，确认只出现一层辅助页；点击回原终端核对后仍在同一个终端，不自动打开输入面板、不粘贴正文、不按 Enter。
       - 摘要不可用时确认显示暂无摘要提示，可以关闭并查看原终端，不猜测问题内容。
 
-  - id: IOSFEATURE-017
+  - id: IOSFEATURE-015
     name: 辅助核对往返保留已有草稿且答案由用户手动发送
     required: true
     description: >
@@ -216,7 +189,7 @@ cases:
       - 关闭输入面板、打开回复辅助、回原终端核对，再回首页并进入同一终端；重新打开输入面板确认草稿逐字一致，后台尚未接收该标记。
       - 核对当前问题后手动发送普通中文回复，确认实际 Codex 接收一次并回复，不能仅以 inputAccepted 宣称模型已处理。
 
-  - id: IOSFEATURE-018
+  - id: IOSFEATURE-016
     name: 回复辅助拒绝沿用已变化的目标上下文
     required: true
     description: >
@@ -229,7 +202,7 @@ cases:
       - 关闭并重新打开当前终端辅助页，确认重新绑定当前上下文，原草稿不被自动发送或迁移。
       - 从测试连接退出或切换到另一个自有测试连接，确认旧辅助页被关闭，不携带摘要到新连接。
 
-  - id: IOSFEATURE-019
+  - id: IOSFEATURE-017
     name: 问题上下文与 Codex 队列共存时辅助页不操作队列
     required: true
     description: >

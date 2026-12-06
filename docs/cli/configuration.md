@@ -51,14 +51,14 @@ Dev Session 终端里的绑定 `rw` 会先校验会话身份，再代入本实�
 与显式目标不一致时拒绝。
 
 ```bash
-rw config set voice.transcription.language --value-file /private/path/value.json --instance stable
+rw config set terminal.defaultShell.command --value-file /private/path/value.json --instance stable
 rw config import --file /private/path/settings.yaml --instance stable --dry-run
 rw config import --file /private/path/settings.yaml --instance stable
 rw config import-env --instance stable --dry-run
 rw config reload --instance stable --profile local --json
 ```
 
-`set` 的值文件是单个 JSON 值，例如字符串 `"zh-CN"`；`--value-file -` 从 stdin 读取。
+`set` 的值文件是单个 JSON 值，例如字符串 `"/bin/zsh"`；`--value-file -` 从 stdin 读取。
 完整配置文件使用 YAML。不要把凭据直接写进命令行或共享文件。
 并发编辑者可同时传 `--expected-revision` 和 `--expected-digest`；任一不匹配都会拒绝写入。
 即使手工编辑只改变注释、没有改变 revision，摘要冲突也会阻止覆盖。

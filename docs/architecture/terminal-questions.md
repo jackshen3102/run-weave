@@ -68,7 +68,7 @@ iOS 通过 `questions=1` 协商 `terminal-question` 订阅。点击通知先选�
 - [终端 HTTP 装配](../../backend/src/routes/terminal/questions.ts)
 - [现有回复辅助](../../packages/app-ios/Sources/RunweaveIOS/Features/Terminal/CodexReplyAssistant.swift)
 - [问答验收合同](../testing/app/ios-terminal-questions.testplan.yaml)；历史降级对应
-  [IOSFEATURE-016 至 019](../testing/app/ios-native-features.testplan.yaml)。
+  [IOSFEATURE-014 至 017](../testing/app/ios-native-features.testplan.yaml)。
 
 完整矩阵还包括双 Backend、切换 panel、电脑手机竞争、断线，以及原草稿/附件/队列共存。
 协议闭环、安装和 UI 操作分别取证；构建或 HTTP 接收成功不等于这些用例全部通过。

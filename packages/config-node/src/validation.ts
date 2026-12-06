@@ -73,6 +73,10 @@ export function flattenConfiguration(value: ConfigurationValue, prefix = ""): [s
   return [[prefix, value]];
 }
 
+export function isRetiredConfigurationDomain(domain: string): boolean {
+  return domain === "agents.team" || domain === "voice";
+}
+
 export function validateDomains(value: ConfigurationFile, context: EnvironmentContext): Record<string, ConfigurationIssue[]> {
   const result: Record<string, ConfigurationIssue[]> = {};
   const issue = (key: string, code: string) => { (result[domainForPath(key)] ??= []).push({ path: key, code }); };
@@ -80,7 +84,7 @@ export function validateDomains(value: ConfigurationFile, context: EnvironmentCo
     if (["schemaVersion", "revision", "kind", "instanceId", "domainVersions", "migrations"].includes(key.split(".")[0]!)) continue;
     const domain = domainForPath(key);
     // Retired settings may remain in existing files but have no runtime consumer.
-    if (domain === "agents.team") continue;
+    if (isRetiredConfigurationDomain(domain)) continue;
     if (value.domainVersions[domain] !== undefined && value.domainVersions[domain] !== CONFIGURATION_DOMAIN_VERSIONS[domain]) { issue(key, "CONFIG_DOMAIN_VERSION_UNSUPPORTED"); continue; }
     const field = fieldForPath(key);
     if (!field) {
@@ -203,7 +207,7 @@ export function validateDomains(value: ConfigurationFile, context: EnvironmentCo
     }
   }
   for (const [domain, version] of Object.entries(value.domainVersions)) {
-    if (domain === "agents.team") continue;
+    if (isRetiredConfigurationDomain(domain)) continue;
     if (version !== CONFIGURATION_DOMAIN_VERSIONS[domain] && !result[domain]) result[domain] = [{ path: domain, code: "CONFIG_DOMAIN_VERSION_UNSUPPORTED" }];
   }
   return result;
@@ -215,7 +219,11 @@ export function redactConfiguration(value: ConfigurationObject): ConfigurationOb
     if (fieldForPath(key)?.sensitive) return { configured: typeof entry === "string" && entry.length > 0 };
     if (fieldForPath(key)?.type === "array<string>" && Array.isArray(entry) && entry.every((item) => typeof item === "string") || fieldForPath(key)?.type === "array<number>" && Array.isArray(entry) && entry.every((item) => typeof item === "number")) return entry;
     if (Array.isArray(entry)) return entry.map((item, i) => visit(item, `${key}.${i}`));
-    if (isConfigurationObject(entry)) return Object.fromEntries(Object.entries(entry).map(([name, item]) => [name, visit(item, key ? `${key}.${configurationPathSegment(name)}` : configurationPathSegment(name))]));
+    if (isConfigurationObject(entry)) return Object.fromEntries(Object.entries(entry).flatMap(([name, item]) => {
+      const itemKey = key ? `${key}.${configurationPathSegment(name)}` : configurationPathSegment(name);
+      if (isRetiredConfigurationDomain(key === "domainVersions" ? name : itemKey)) return [];
+      return [[name, visit(item, itemKey)]];
+    }));
     // Unknown future domains must not become a secret export channel.
     if (key && !fieldForPath(key) && !["schemaVersion", "revision", "kind", "instanceId"].includes(key) && !key.startsWith("domainVersions.")) return { configured: entry !== null };
     return entry;
