@@ -8,23 +8,26 @@ import type {
 import type {
   AgentHookExperienceInjection,
   AgentHookStateRequest,
+  TerminalEventEnvelope,
 } from "@runweave/shared/terminal/events";
 import { classifyExperienceTier, detectMemoryPoisoning } from "./anchors";
 import {
   AUTO_ATTRIBUTION_WINDOW_MS,
   isCompatibleToolResolution,
   normalizeSymptomKey,
+  runTurnCompletionAttribution,
   type ActivePostToolInjection,
+  type ActiveTurnInjection,
+  type TurnActionsReader,
 } from "./auto-attribution";
 import {
   escapeXmlChars,
   extractConciseToolCommand,
   extractSearchablePromptQuery,
-  formatInjectionEntry,
+  formatProactiveInjectionBlock,
   isNoisyProactivePrompt,
   NON_EXECUTION_POST_TOOL_NAMES,
   stringifyBounded,
-  truncateUtf8,
 } from "./proactive-format";
 import type { ExperienceService } from "./service";
 
@@ -52,6 +55,7 @@ interface SessionInjectionState {
     symptomKey: string;
   } | null;
   activePostToolInjections: ActivePostToolInjection[];
+  activeTurnInjections: ActiveTurnInjection[];
   attributedLookups: string[];
   updatedAt: number;
 }
@@ -76,11 +80,17 @@ export class ExperienceProactiveInjector {
   }
 
   private scheduleAutoAttribution(
+    state: SessionInjectionState,
     entry: ActivePostToolInjection,
     result: "succeeded" | "failed",
     toolName: string,
   ): void {
     entry.attributed = true;
+    for (const turnEntry of state.activeTurnInjections) {
+      if (turnEntry.items.some((i) => i.lookupId === entry.lookupId)) {
+        turnEntry.attributed = true;
+      }
+    }
     if (typeof this.service.recordAutoTrajectoryFeedback !== "function") return;
     const reason =
       result === "succeeded"
@@ -107,6 +117,52 @@ export class ExperienceProactiveInjector {
     this.pendingAttribution = this.pendingAttribution
       .catch(() => undefined)
       .then(() => work);
+  }
+
+  private trackTurnInjection(
+    state: SessionInjectionState,
+    cwd: string,
+    surface: "UserPromptSubmit" | "PostToolUse",
+    items: Array<{ id: string; revision: string; lookupId: string }>,
+  ): void {
+    if (items.length === 0) return;
+    state.activeTurnInjections.push({ cwd, surface, items, injectedAt: Date.now(), attributed: false });
+    if (state.activeTurnInjections.length > 4) state.activeTurnInjections.shift();
+  }
+
+  onTurnCompleted(event: TerminalEventEnvelope, turnActionsReader: TurnActionsReader): void {
+    if (event.kind !== "completion") return;
+    const p = event.payload;
+    if (
+      p.completionReason !== "hook_stop" ||
+      p.rawHookEvent?.toLowerCase() !== "stop" ||
+      !p.threadId ||
+      (p.source !== "codex" && p.source !== "agy" && p.source !== "claude")
+    ) {
+      return;
+    }
+    const nowMs = Date.now();
+    const pending: ActiveTurnInjection[] = [];
+    for (const key of [`${event.terminalSessionId}::${p.threadId.trim()}`, `${event.terminalSessionId}::default`]) {
+      const state = this.sessions.get(key);
+      if (!state) continue;
+      for (const entry of state.activeTurnInjections) {
+        if (!entry.attributed && nowMs - entry.injectedAt <= AUTO_ATTRIBUTION_WINDOW_MS) {
+          entry.attributed = true;
+          pending.push(entry);
+        }
+      }
+      state.activeTurnInjections = [];
+    }
+    if (pending.length === 0 || typeof this.service.recordAutoTrajectoryFeedback !== "function") return;
+    const work = runTurnCompletionAttribution({
+      threadId: p.threadId,
+      provider: p.source,
+      pending,
+      turnActionsReader,
+      recordFeedback: (cwd, payload) => this.service.recordAutoTrajectoryFeedback(cwd, payload),
+    });
+    this.pendingAttribution = this.pendingAttribution.catch(() => undefined).then(() => work);
   }
 
   private trackPostToolInjection(
@@ -157,6 +213,7 @@ export class ExperienceProactiveInjector {
         lastQueryText: null,
         pendingToolFailure: null,
         activePostToolInjections: [],
+        activeTurnInjections: [],
         attributedLookups: [],
         updatedAt: Date.now(),
       };
@@ -206,7 +263,7 @@ export class ExperienceProactiveInjector {
         if (explicitlySucceeded) {
           for (const entry of state.activePostToolInjections) {
             if (!entry.attributed && isCompatibleToolResolution(entry.toolName, toolName)) {
-              this.scheduleAutoAttribution(entry, "succeeded", toolName);
+              this.scheduleAutoAttribution(state, entry, "succeeded", toolName);
             }
           }
         }
@@ -231,7 +288,7 @@ export class ExperienceProactiveInjector {
         if (!entry.attributed && entry.symptomKey === symptomKey) {
           entry.repeatFailures += 1;
           if (entry.repeatFailures >= 2) {
-            this.scheduleAutoAttribution(entry, "failed", toolName);
+            this.scheduleAutoAttribution(state, entry, "failed", toolName);
           }
         }
       }
@@ -272,6 +329,12 @@ export class ExperienceProactiveInjector {
       );
       if (committed) {
         this.trackPostToolInjection(state, cwd, committed.lookupId, committed.items, toolName, symptomKey);
+        this.trackTurnInjection(
+          state,
+          cwd,
+          "PostToolUse",
+          committed.items.map((item) => ({ ...item, lookupId: committed.lookupId })),
+        );
       }
       return committed;
     }
@@ -315,28 +378,53 @@ export class ExperienceProactiveInjector {
         state.pendingToolFailure = null;
       }
 
-      const mergedById = new Map<string, ExperienceSearchResult["matches"][number]>();
-      for (const item of [...(staged?.matches ?? []), ...promptMatches]) {
+      const mergedById = new Map<
+        string,
+        { match: ExperienceSearchResult["matches"][number]; lookupId: string }
+      >();
+      const taggedCandidates = [
+        ...(staged?.matches ?? []).map((match) => ({ match, lookupId: staged!.lookupId })),
+        ...promptMatches.map((match) => ({ match, lookupId: promptLookupId ?? randomUUID() })),
+      ];
+      for (const candidate of taggedCandidates) {
+        const item = candidate.match;
         const versionKey = `${item.record.id}@${item.record.revision}`;
         if (state.deliveredKeys.has(versionKey)) continue;
         if (detectMemoryPoisoning(item.record)) continue;
         if (!mergedById.has(item.record.id)) {
-          mergedById.set(item.record.id, item);
+          mergedById.set(item.record.id, candidate);
         }
       }
 
-      const selected = [...mergedById.values()].slice(0, 2);
-      if (selected.length === 0) return undefined;
+      const selectedTagged = [...mergedById.values()].slice(0, 2);
+      if (selectedTagged.length === 0) return undefined;
 
       const lookupId = staged?.lookupId ?? promptLookupId ?? randomUUID();
       const committed = this.commitAndFormatInjection(
         state,
         "UserPromptSubmit",
         lookupId,
-        selected,
+        selectedTagged.map((entry) => entry.match),
       );
-      if (committed && staged) {
-        this.trackPostToolInjection(state, cwd, committed.lookupId, committed.items, staged.toolName, staged.symptomKey);
+      if (committed) {
+        const lookupByKey = new Map(
+          selectedTagged.map((entry) => [
+            `${entry.match.record.id}@${entry.match.record.revision}`,
+            entry.lookupId,
+          ]),
+        );
+        if (staged) {
+          this.trackPostToolInjection(state, cwd, committed.lookupId, committed.items, staged.toolName, staged.symptomKey);
+        }
+        this.trackTurnInjection(
+          state,
+          cwd,
+          staged ? "PostToolUse" : "UserPromptSubmit",
+          committed.items.map((item) => ({
+            ...item,
+            lookupId: lookupByKey.get(`${item.id}@${item.revision}`) ?? committed.lookupId,
+          })),
+        );
       }
       return committed;
     }
@@ -487,57 +575,22 @@ export class ExperienceProactiveInjector {
     lookupId: string,
     matches: ExperienceSearchResult["matches"],
   ): AgentHookExperienceInjection | undefined {
-    const openTag = `<project-experience-reference advisory="true" non-authoritative="true">\n${ADVISORY_HEADER}\n`;
-    const closeTag = "\n</project-experience-reference>";
-    const blocks: string[] = [];
-    const deliveredItems: Array<{ id: string; revision: string }> = [];
-    let currentBytes =
-      Buffer.byteLength(openTag, "utf8") + Buffer.byteLength(closeTag, "utf8");
-
-    for (const match of matches.slice(0, 2)) {
-      const r = match.record;
-      const remainingBytes = INJECTION_BLOCK_BYTE_LIMIT - currentBytes;
-      let entry = formatInjectionEntry(r, {
-        title: 100,
-        applicability: 160,
-        check: 140,
-        avoidItem: 120,
-        actionItem: 120,
-        maxItems: 2,
-      });
-      let entryBytes = Buffer.byteLength(`${entry}\n`, "utf8");
-      if (entryBytes > remainingBytes) {
-        if (blocks.length > 0) break;
-        // Never silently drop the #1 ranked match solely because dense UTF-8 text exceeds budget.
-        for (const compact of [
-          { title: 72, applicability: 100, check: 100, avoidItem: 75, actionItem: 75, maxItems: 2 },
-          { title: 64, applicability: 80, check: 80, avoidItem: 72, actionItem: 72, maxItems: 1 },
-        ]) {
-          entry = formatInjectionEntry(r, compact);
-          entryBytes = Buffer.byteLength(`${entry}\n`, "utf8");
-          if (entryBytes <= remainingBytes) break;
-        }
-        if (entryBytes > remainingBytes) {
-          entry = truncateUtf8(entry, Math.max(0, remainingBytes - 1));
-          entryBytes = Buffer.byteLength(`${entry}\n`, "utf8");
-        }
-        if (!entry || entryBytes > remainingBytes) break;
-      }
-      blocks.push(entry);
-      deliveredItems.push({ id: r.id, revision: r.revision });
-      state.deliveredKeys.add(`${r.id}@${r.revision}`);
-      currentBytes += entryBytes;
+    const formatted = formatProactiveInjectionBlock(
+      matches.map((match) => match.record),
+      ADVISORY_HEADER,
+      INJECTION_BLOCK_BYTE_LIMIT,
+    );
+    if (!formatted) return undefined;
+    for (const item of formatted.items) {
+      state.deliveredKeys.add(`${item.id}@${item.revision}`);
     }
-
-    if (deliveredItems.length === 0) return undefined;
     state.attributedLookups.push(lookupId);
     if (state.attributedLookups.length > 16) state.attributedLookups.shift();
-
     return {
       surface,
       lookupId,
-      items: deliveredItems,
-      formattedBlock: `${openTag}${blocks.join("\n")}${closeTag}`,
+      items: formatted.items,
+      formattedBlock: formatted.formattedBlock,
     };
   }
 }

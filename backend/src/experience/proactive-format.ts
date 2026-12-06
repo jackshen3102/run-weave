@@ -161,3 +161,58 @@ export function formatInjectionEntry(
     `\n  建议动作: ${r.actions.slice(0, limits.maxItems).map((x) => escapeXmlChars(x).slice(0, limits.actionItem)).join("；")}`
   );
 }
+
+export function formatProactiveInjectionBlock(
+  records: ExperienceRecord[],
+  header: string,
+  byteLimit: number,
+): {
+  items: Array<{ id: string; revision: string }>;
+  formattedBlock: string;
+} | null {
+  const openTag = `<project-experience-reference advisory="true" non-authoritative="true">\n${header}\n`;
+  const closeTag = "\n</project-experience-reference>";
+  const blocks: string[] = [];
+  const items: Array<{ id: string; revision: string }> = [];
+  let currentBytes =
+    Buffer.byteLength(openTag, "utf8") + Buffer.byteLength(closeTag, "utf8");
+
+  for (const r of records.slice(0, 2)) {
+    const remainingBytes = byteLimit - currentBytes;
+    let entry = formatInjectionEntry(r, {
+      title: 100,
+      applicability: 160,
+      check: 140,
+      avoidItem: 120,
+      actionItem: 120,
+      maxItems: 2,
+    });
+    let entryBytes = Buffer.byteLength(`${entry}\n`, "utf8");
+    if (entryBytes > remainingBytes) {
+      if (blocks.length > 0) break;
+      // Never silently drop the #1 ranked match solely because dense UTF-8 text exceeds budget.
+      for (const compact of [
+        { title: 72, applicability: 100, check: 100, avoidItem: 75, actionItem: 75, maxItems: 2 },
+        { title: 64, applicability: 80, check: 80, avoidItem: 72, actionItem: 72, maxItems: 1 },
+      ]) {
+        entry = formatInjectionEntry(r, compact);
+        entryBytes = Buffer.byteLength(`${entry}\n`, "utf8");
+        if (entryBytes <= remainingBytes) break;
+      }
+      if (entryBytes > remainingBytes) {
+        entry = truncateUtf8(entry, Math.max(0, remainingBytes - 1));
+        entryBytes = Buffer.byteLength(`${entry}\n`, "utf8");
+      }
+      if (!entry || entryBytes > remainingBytes) break;
+    }
+    blocks.push(entry);
+    items.push({ id: r.id, revision: r.revision });
+    currentBytes += entryBytes;
+  }
+
+  if (items.length === 0) return null;
+  return {
+    items,
+    formattedBlock: `${openTag}${blocks.join("\n")}${closeTag}`,
+  };
+}

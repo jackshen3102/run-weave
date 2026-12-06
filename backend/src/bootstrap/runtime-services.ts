@@ -200,9 +200,8 @@ async function assembleRuntimeServices(
     storagePaths.browserProfileDir, terminalSessionManager, resources,
   );
   const terminalCompletionEventService = createTerminalCompletionEvents(
-    terminalEventService,
-    terminalSessionManager,
-    experienceLearning,
+    terminalEventService, terminalSessionManager, experienceLearning,
+    { injector: experienceProactiveInjector, history: appServerHistoryGateway },
   );
   const terminalRuntimeRegistry = new TerminalRuntimeRegistry();
   const tmuxLifecycleCoordinator = new TmuxLifecycleCoordinator();
