@@ -1,11 +1,6 @@
 import Foundation
 
 struct UploadedAttachment: Decodable { let filePath: String }
-struct TranscribedVoice: Decodable { let text: String }
-struct VoiceClip {
-  let data: Data
-  let durationMilliseconds: Int
-}
 
 extension APIClient {
   func uploadFile(terminalID: String, data: Data, fileName: String) async throws -> String {
@@ -28,15 +23,5 @@ extension APIClient {
       throw APIError.invalidResponse
     }
     return value.filePath
-  }
-
-  func transcribe(_ clip: VoiceClip) async throws -> String {
-    let value: TranscribedVoice = try await authorized(
-      "/api/voice/transcribe", method: "POST",
-      body: [
-        "mimeType": "audio/wav", "audioBase64": clip.data.base64EncodedString(),
-        "sampleRateHz": 24000, "durationMs": clip.durationMilliseconds,
-      ], retryUnauthorized: false)
-    return value.text
   }
 }

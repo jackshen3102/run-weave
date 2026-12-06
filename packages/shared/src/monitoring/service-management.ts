@@ -11,7 +11,7 @@ import {
 
 const domains: Readonly<Record<RuntimeStatusCapabilityId, readonly string[]>> = {
   node: ["backend.server", "backend.auth", "backend.tunnelAuth", "storage", "logging"],
-  terminal: ["terminal", "agents.codex", "agents.traex", "services.snapshotPublisher", "voice"],
+  terminal: ["terminal", "agents.codex", "agents.traex", "services.snapshotPublisher"],
   feishu: ["services.feishu"],
   "app-server": ["appServer"],
   "workspace-services": [],

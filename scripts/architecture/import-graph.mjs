@@ -345,7 +345,7 @@ function isForbiddenEdge(edge) {
     return true;
   }
   return (
-    /^(?:backend\/src\/(?:app-server|auth|terminal|voice))\//.test(
+    /^(?:backend\/src\/(?:app-server|auth|terminal))\//.test(
       edge.source,
     ) && /^(?:backend\/src\/(?:routes|ws))\//.test(edge.target)
   );

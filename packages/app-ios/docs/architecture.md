@@ -28,7 +28,7 @@ ios/RunweaveNative → RootView → AppSession
 | `Features/Terminal/SessionController.swift`                 | 终端连接、输入确认、事件与资源释放                             |
 | `Features/Terminal/LocalHistoryScrollController.swift`      | tmux 本地只读彩色历史缓冲、分片预热、pane 隔离与手势接力       |
 | `Features/Terminal/EventStream.swift`、`Rendering`、`Input` | 传输、解析显示和用户输入分别归属                               |
-| `Features/Preview`、`Features/Media`                        | 文件审阅与单文件操作、上传与转写，业务错误由所属区域展示       |
+| `Features/Preview`、`Features/Media`                        | 文件审阅与单文件操作、附件上传，业务错误由所属区域展示         |
 | `State/DiagnosticStore.swift`、`ios/Diagnostics`            | 日常脱敏日志与内部验证入口，二者分开                           |
 
 源码路径相对于 `Sources/RunweaveIOS`，host 及内部验证目录除外。
@@ -106,7 +106,6 @@ Swift 不直接导入 TypeScript。修改接口时同时核对 Swift `Contracts/
 | 首页与事件 | `/api/app/home/overview`、`/ws/terminal-events`                                        |
 | 终端       | ticket、session metadata、scrollback/ansi、terminal WS、input、interrupt、clipboard-\* |
 | 文件与变更 | `/api/terminal/project/:id/preview/*`，项目作用域与后端权限共同约束                    |
-| 语音       | `/api/voice/transcribe`，24 kHz WAV                                                    |
 | 诊断       | Backend diagnostic logs 的 start/stop/upload 合同                                      |
 
 tmux 终端收到首屏 `snapshot` 后，由 `LocalHistoryScrollController` 通过
@@ -270,7 +269,7 @@ iOS 收到完成和状态变化事件后刷新 overview，并丢弃刷新期间�
 发送等待确认时允许关闭面板并切换目标，界面明确提示关闭不会撤回已发送内容或自动重发；
 切换目标取消旧请求等待，迟到结果不能清理新目标草稿。留在原面板时，发送确认成功后关闭面板，
 失败则保留面板、错误和草稿。Agent 执行期间终端右下角独立显示停止按钮，
-不要求先打开输入面板。录音、麦克风权限请求或转写进行中时禁止交互关闭，避免视图销毁取消媒体操作。
+不要求先打开输入面板。导入文件时禁止交互关闭，避免视图销毁取消导入。
 
 Codex / Trae / Traex / TraeCLI、Pi 与 AGY 的输入面板还提供“排队”：Codex / Trae 系列复用 Tab，Pi 复用 Alt+Enter，
 AGY 发送 `M-m` 排队意图并由 Backend 对照实例引用的 `settings.json` `queuedMessages`（默认 `queue` 或 `send-immediately`）将普通发送固定映射为立即插入、将“排队”固定映射为加入原生队列；均通过 `prompt_replace`、`submit=true` 和 `submitKey` 一次提交完整草稿。队列展示与消费归 Agent CLI，

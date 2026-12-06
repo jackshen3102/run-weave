@@ -17,16 +17,6 @@ extension AppSession {
     // The authoritative terminal-state event decides whether the Agent stopped.
   }
 
-  func appendDraft(_ text: String, terminalID: String) {
-    guard !text.isEmpty else { return }
-    let previous = terminalDrafts[terminalID] ?? ""
-    setDraft(
-      previous
-        + (previous.isEmpty || previous.hasSuffix(" ") || previous.hasSuffix("\n") ? "" : " ")
-        + text,
-      terminalID: terminalID)
-  }
-
   /// Sends a fixed reply without consuming or changing the composer's text and attachments.
   func sendInstantReply(_ text: String, terminalID: String, controller: SessionController, mode: String = "line") async throws {
     guard canWrite, terminal?.id == terminalID, terminalController === controller else {

@@ -1733,52 +1733,6 @@ tmux 可执行文件
 | 约束              | 按字段类型校验                    |
 | 显式迁移来源      | new-field:no-legacy-source        |
 
-## 语音
-
-配置域：`voice`。
-
-### voice.transcription.language
-
-转写语言
-
-| 属性              | 合同                                  |
-| ----------------- | ------------------------------------- |
-| 类型              | string；允许 null 恢复默认            |
-| 默认              | "zh"                                  |
-| 所属模块          | backend/voice                         |
-| 生效              | 所属消费者重载                        |
-| 敏感 / 远端可修改 | 否 / 是                               |
-| 约束              | 按字段类型校验                        |
-| 显式迁移来源      | RUNWEAVE_VOICE_TRANSCRIPTION_LANGUAGE |
-
-### voice.transcription.acceptLanguage
-
-转写请求 Accept-Language
-
-| 属性              | 合同                                         |
-| ----------------- | -------------------------------------------- |
-| 类型              | string；允许 null 恢复默认                   |
-| 默认              | "zh-CN,zh;q=0.9,en;q=0.8"                    |
-| 所属模块          | backend/voice                                |
-| 生效              | 所属消费者重载                               |
-| 敏感 / 远端可修改 | 否 / 是                                      |
-| 约束              | 按字段类型校验                               |
-| 显式迁移来源      | RUNWEAVE_VOICE_TRANSCRIPTION_ACCEPT_LANGUAGE |
-
-### voice.transcription.prompt
-
-转写提示词
-
-| 属性              | 合同                                |
-| ----------------- | ----------------------------------- |
-| 类型              | string；允许 null 恢复默认          |
-| 默认              | "请使用简体中文输出转写文本。"      |
-| 所属模块          | backend/voice                       |
-| 生效              | 所属消费者重载                      |
-| 敏感 / 远端可修改 | 否 / 是                             |
-| 约束              | 按字段类型校验                      |
-| 显式迁移来源      | RUNWEAVE_VOICE_TRANSCRIPTION_PROMPT |
-
 ## 知识库
 
 配置域：`knowledge`。

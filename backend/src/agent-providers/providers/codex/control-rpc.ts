@@ -38,8 +38,8 @@ export function getCodexSingletonRpcClient(): JsonRpcStdioTransport {
       label: "codex-app-server",
       resolveLaunch: () => resolveCodexSingletonLaunch(process.env),
       clientInfo: {
-        name: "runweave_voice_probe",
-        title: "Runweave Voice Probe",
+        name: "runweave",
+        title: "Runweave",
         version: "0.1.0",
       },
     });

@@ -73,7 +73,7 @@ cases:
     preconditions:
       - 已准备本轮专用 Pi、普通 shell、Codex 和 TraeX 终端，并可模拟任一 provider app-server 不可用。
     steps:
-      - 打开 Pi 与普通 shell 输入面板；确认模型设置入口不显示，原有附件、快捷回复、快捷键、语音和发送入口可用。
+      - 打开 Pi 与普通 shell 输入面板；确认模型设置入口不显示，原有附件、快捷回复、快捷键和发送入口可用。
       - 打开缺少 threadId 的 Codex 或 TraeX 启动阶段终端；确认不显示伪造默认值，threadId 可用后能刷新为真实设置。
       - 分别模拟 Codex 与 TraeX app-server/catalog 不可用；确认只影响对应 provider，命令仍可正常发送且不会修改全局配置。
   - id: IOSAGENTSETTINGS-007

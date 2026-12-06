@@ -223,7 +223,7 @@ struct ComposerView: View {
       session: session, terminalID: terminalID, canWrite: state.snapshot.canWrite,
       visible: active,
       preventsDismissal: $preventsDismissal
-    ) { attachment, _ in
+    ) { attachment in
       VStack(spacing: 8) {
         if modelSettings.page == .input {
           editor

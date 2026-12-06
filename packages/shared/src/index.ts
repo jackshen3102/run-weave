@@ -15,5 +15,4 @@ export * from "./browser/minimum-width";
 export * from "./browser/proxy";
 export * from "./browser/tool-menu";
 export * from "./browser/workspace";
-export * from "./voice";
 export * from "./app-server/events";

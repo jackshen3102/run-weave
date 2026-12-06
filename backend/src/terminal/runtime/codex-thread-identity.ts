@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import WebSocket from "ws";
-import { codexAppServerClient } from "../../voice/codex-app-server-client";
+import { getCodexSingletonRpcClient } from "../../agent-providers/providers/codex/control-rpc";
 import type { TerminalPanelRecord, TerminalSessionRecord } from "../manager/records";
 import { findQuestionExecutor } from "../questions/executor";
 
@@ -65,7 +65,7 @@ async function readIdentity(threadId: string): Promise<boolean | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const response = await Promise.race([
-      codexAppServerClient.sendRequest("thread/read", { threadId, includeTurns: false }),
+      getCodexSingletonRpcClient().sendRequest("thread/read", { threadId, includeTurns: false }),
       new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 1500); }),
     ]) as { thread?: ThreadMetadata } | null;
     return evaluateThread(response?.thread, threadId);

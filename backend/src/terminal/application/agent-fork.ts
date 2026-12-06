@@ -1,4 +1,5 @@
-import { CodexAppServerClient, resolveCodexLaunchPlan } from "../../voice/codex-app-server-client";
+import { resolveCodexBinarySync } from "../../agent-providers/providers/codex/cli-runtime";
+import { getCodexSingletonRpcClient } from "../../agent-providers/providers/codex/control-rpc";
 import { logger } from "../../logging/index";
 import { settingText } from "@runweave/config-node";
 import type { ForkTerminalAgentRequest, ForkTerminalAgentResponse, TerminalAgentForkTarget } from "@runweave/shared/terminal/agent-fork";
@@ -121,7 +122,7 @@ export class TerminalAgentForkService {
   }
 
   private async forkNative(target: TerminalAgentForkTarget): Promise<string> {
-    const native = new CodexAppServerClient();
+    const native = getCodexSingletonRpcClient();
     try {
       const result = await native.sendRequest("thread/fork", {
         threadId: target.threadId, cwd: target.cwd, persistExtendedHistory: true,
@@ -198,7 +199,8 @@ export class TerminalAgentForkService {
     source: TerminalSessionSource,
     trajectoryContext?: { trajectoryId?: string; parentTrajectorySpanId?: string },
   ): Promise<ForkTerminalAgentResponse> {
-    const { command } = resolveCodexLaunchPlan(process.env, "codex");
+    const { binary, resolvedPath } = resolveCodexBinarySync(process.env);
+    const command = resolvedPath ?? binary;
     let forkedThreadId: string | undefined;
     let createdId: string | undefined;
     try {

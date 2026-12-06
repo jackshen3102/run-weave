@@ -1,4 +1,4 @@
-import { codexAppServerClient } from "../../voice/codex-app-server-client";
+import { getCodexSingletonRpcClient } from "../../agent-providers/providers/codex/control-rpc";
 
 export type CodexThreadStatusType =
   | "notLoaded"
@@ -32,7 +32,7 @@ const CODEX_THREAD_STATUS_TYPES = new Set<CodexThreadStatusType>([
 export async function readCodexThreadSnapshot(
   threadId: string,
 ): Promise<CodexThreadSnapshot> {
-  const response = (await codexAppServerClient.sendRequest("thread/read", {
+  const response = (await getCodexSingletonRpcClient().sendRequest("thread/read", {
     threadId,
     includeTurns: false,
   })) as CodexThreadReadResponse | null;
