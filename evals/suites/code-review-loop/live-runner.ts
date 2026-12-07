@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
+import type { CodeReviewDetail, CodeReviewPage, CodeReviewRun } from "@runweave/shared/terminal/code-review";
 import { isBlockingReviewFinding } from "../../../backend/src/terminal/code-review/delivery";
 import { buildCodeReviewPrompt } from "../../../backend/src/terminal/code-review/prompt";
 import { saveReviewReport } from "../../../backend/src/terminal/code-review/report";
@@ -11,6 +12,15 @@ import { captureReviewSnapshot, reviewDigest } from "../../../backend/src/termin
 import { CodeReviewStore, type ReviewRequirements } from "../../../backend/src/terminal/code-review/store";
 import * as judgeNs from "../../core/judge.ts";
 import type { ModelCliProvider } from "../../core/judge.ts";
+import {
+  archiveTerminalTrajectory,
+  createLiveTerminal,
+  createTempWorktree,
+  resolveTargetBackend,
+  runShellCommand,
+  type LiveBackendClient,
+} from "../../core/live-harness.ts";
+import { ensurePrivateDir } from "../../core/manifest.ts";
 import type {
   EvalCase,
   EvalPostCheckResult,
@@ -402,4 +412,225 @@ export async function runCodeReviewLiveCase(
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const isReviewActive = (phase: CodeReviewRun["phase"]) =>
+  phase === "preparing" || phase === "starting" || phase === "reviewing";
+const isDeliverySettled = (delivery: CodeReviewRun["delivery"]) =>
+  delivery !== "not_ready" && delivery !== "pending" && delivery !== "writing";
+
+async function waitForTerminalAgentIdle(client: LiveBackendClient, sessionId: string, timeoutMs: number) {
+  const deadline = Date.now() + timeoutMs;
+  let state: string | null = null;
+  let threadId: string | null = null;
+  while (Date.now() < deadline) {
+    const res = await client
+      .requestJson<{ terminalState?: { state?: string }; session?: { terminalState?: { state?: string } } }>(
+        `/api/terminal/session/${encodeURIComponent(sessionId)}/state`,
+      )
+      .catch(() => null);
+    state = res?.terminalState?.state ?? res?.session?.terminalState?.state ?? null;
+    if (state === "agent_idle") {
+      const conv = await client
+        .requestJson<{ availability?: string; target?: { threadId?: string | null } }>(
+          `/api/terminal/session/${encodeURIComponent(sessionId)}/conversation`,
+        )
+        .catch(() => null);
+      threadId = conv?.availability === "available" ? (conv.target?.threadId ?? null) : null;
+      if (threadId) return { idle: true, state, threadId };
+    }
+    await sleep(1_500);
+  }
+  return { idle: false, state, threadId };
+}
+
+async function waitForReviewSettled(client: LiveBackendClient, reviewId: string, timeoutMs: number): Promise<CodeReviewDetail> {
+  const deadline = Date.now() + timeoutMs;
+  let latest: CodeReviewDetail | null = null;
+  while (Date.now() < deadline) {
+    latest = await client.requestJson<CodeReviewDetail>(`/api/terminal/code-reviews/${encodeURIComponent(reviewId)}`);
+    const blockedNoDelivery = latest.run.phase === "blocked" && !latest.run.reportId && latest.run.delivery === "not_ready";
+    if (!isReviewActive(latest.run.phase) && (isDeliverySettled(latest.run.delivery) || blockedNoDelivery)) return latest;
+    await sleep(2_500);
+  }
+  if (!latest) throw new Error(`Timed out waiting for review ${reviewId}`);
+  return latest;
+}
+
+async function waitForAutoRoundTwo(client: LiveBackendClient, sessionId: string, caseId: string, timeoutMs: number): Promise<CodeReviewRun | null> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const page = await client.requestJson<CodeReviewPage>(`/api/terminal/session/${encodeURIComponent(sessionId)}/code-reviews?kind=code`);
+    const round2 = page.runs.find((run) => run.caseId === caseId && run.round >= 2);
+    if (round2) return round2;
+    await sleep(2_500);
+  }
+  return null;
+}
+
+export async function runCodeReviewLiveTerminalLoopCase(
+  evalCase: EvalCase,
+  trialIndex: number,
+  totalTrials: number,
+  ctx: SuiteExecutionContext,
+): Promise<EvalTrialRecord[]> {
+  const startedAt = new Date().toISOString();
+  const t0 = performance.now();
+  const artifactDir = path.join(ctx.runDir, "artifacts", `${evalCase.id}-t${trialIndex}`);
+  ensurePrivateDir(artifactDir);
+
+  const client = await resolveTargetBackend(ctx.options.target);
+  const provider: "codex" | "agy" = ctx.options.provider === "agy" ? "agy" : "codex";
+  const worktree = createTempWorktree({ repoRoot: ctx.repoRoot, runId: ctx.runId, caseId: `${evalCase.id}-t${trialIndex}` });
+
+  let projectId: string | null = null;
+  let terminal: Awaited<ReturnType<typeof createLiveTerminal>> | null = null;
+  const reviewerTerminalIds = new Set<string>();
+  let errorMsg: string | undefined;
+  let round1Detail: CodeReviewDetail | null = null;
+  let round2Detail: CodeReviewDetail | null = null;
+  let businessCheckPassed = false;
+  let businessCheckDetail = "not_run";
+
+  try {
+    if (evalCase.setup?.seedPatch) {
+      const absPatch = path.resolve(ctx.repoRoot, "evals", "suites", "code-review-loop", evalCase.setup.seedPatch);
+      execFileSync("git", ["apply", "--whitespace=nowarn", absPatch], { cwd: worktree.worktreePath, stdio: "pipe" });
+    }
+    const project = await client.requestJson<{ projectId?: string; id?: string }>("/api/terminal/project", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: `eval-crl-${ctx.runId.slice(0, 8)}-${trialIndex}`, path: worktree.worktreePath }),
+    });
+    projectId = project.projectId ?? project.id ?? null;
+    if (!projectId) {
+      throw new Error(`Unexpected POST /api/terminal/project response (missing projectId): ${JSON.stringify(project)}`);
+    }
+
+    const lease = ctx.acquireArmLease?.("live_terminal");
+    terminal = await createLiveTerminal({
+      client, projectId, cwd: worktree.worktreePath, runId: ctx.runId, caseId: evalCase.id,
+      runtimePreference: "tmux", lease, provider,
+    });
+
+    const launchArgs = provider === "agy"
+      ? ["--dangerously-skip-permissions"]
+      : [
+          "--sandbox",
+          "danger-full-access",
+          "--ask-for-approval",
+          "never",
+          "--dangerously-bypass-hook-trust",
+          "-c",
+          `projects.${JSON.stringify(worktree.worktreePath)}.trust_level="trusted"`,
+        ];
+    ctx.callBudget.consume(1);
+    await client.requestJson(`/api/terminal/session/${encodeURIComponent(terminal.sessionId)}/agent/prepare`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        agent: provider,
+        prompt: evalCase.input.userPrompt ?? evalCase.rationale,
+        cwd: worktree.worktreePath,
+        args: launchArgs,
+        timeoutMs: 120_000,
+      }),
+    });
+
+    const settledInitial = await waitForTerminalAgentIdle(client, terminal.sessionId, 120_000);
+    if (!settledInitial.idle) {
+      throw new Error(`Source terminal did not reach agent_idle before Round 1 (state=${settledInitial.state}, threadId=${settledInitial.threadId})`);
+    }
+
+    // UI-equivalent Round 1 initiation (no replyTo -> uses deliveryGuard; heterogeneous -> AGY reviewer for Codex source)
+    ctx.callBudget.consume(1);
+    const round1Run = await client.requestJson<CodeReviewRun>(
+      `/api/terminal/session/${encodeURIComponent(terminal.sessionId)}/code-reviews`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requestId: crypto.randomUUID(), heterogeneous: true }),
+      },
+    );
+    round1Detail = await waitForReviewSettled(client, round1Run.reviewId, 240_000);
+    if (round1Detail.run.reviewerTerminalId) reviewerTerminalIds.add(round1Detail.run.reviewerTerminalId);
+
+    const round1Blocking = (round1Detail.report?.findings ?? []).filter((f) => isBlockingReviewFinding(f, "code"));
+    if (round1Detail.run.phase === "completed" && round1Detail.run.delivery === "written" && round1Blocking.length > 0) {
+      ctx.callBudget.consume(1);
+      const round2Started = await waitForAutoRoundTwo(client, terminal.sessionId, round1Detail.run.caseId, 240_000);
+      if (round2Started) {
+        round2Detail = await waitForReviewSettled(client, round2Started.reviewId, 240_000);
+        if (round2Detail.run.reviewerTerminalId) reviewerTerminalIds.add(round2Detail.run.reviewerTerminalId);
+      }
+    }
+
+    const verifyScript = [
+      'import { computeRemainingAutoReviewRounds } from "./src/terminal/code-review/limits.ts";',
+      'const mk = (id, reportId) => ({ run: { caseId: "c1", reviewId: id, reportId } });',
+      'const r5 = computeRemainingAutoReviewRounds([mk("1",null),mk("2",null),mk("3",null),mk("4",null),mk("5",null)], "c1");',
+      'const r3 = computeRemainingAutoReviewRounds([mk("1","1"),mk("2","2"),mk("3","3")], "c1");',
+      'const r1 = computeRemainingAutoReviewRounds([mk("1","1")], "c1");',
+      'if (r5 !== 0 || r3 !== 0 || r1 !== 2) { console.error("BAD", { r5, r3, r1 }); process.exit(1); }',
+      'console.log("LIMITS_FIX_OK", { r5, r3, r1 });',
+    ].join(" ");
+    const verifyRes = await runShellCommand({
+      cmd: `pnpm --dir backend exec tsx -e '${verifyScript}'`,
+      cwd: worktree.worktreePath,
+      timeoutMs: 30_000,
+    });
+    businessCheckPassed = verifyRes.code === 0 && verifyRes.stdout.includes("LIMITS_FIX_OK");
+    businessCheckDetail = `exit=${verifyRes.code} stdout=${verifyRes.stdout.trim()} stderr=${verifyRes.stderr.trim()}`.slice(0, 300);
+  } catch (err) {
+    errorMsg = err instanceof Error ? err.message : String(err);
+  } finally {
+    if (terminal) {
+      await archiveTerminalTrajectory({ terminal, artifactDir, repoRoot: ctx.repoRoot }).catch(() => undefined);
+      await terminal.close().catch(() => undefined);
+    }
+    for (const revTermId of reviewerTerminalIds) {
+      await client.requestVoid(`/api/terminal/session/${encodeURIComponent(revTermId)}`, { method: "DELETE" }).catch(() => undefined);
+    }
+    if (projectId) {
+      await client.requestVoid(`/api/terminal/project/${encodeURIComponent(projectId)}`, { method: "DELETE" }).catch(() => undefined);
+    }
+    worktree.cleanup();
+  }
+
+  const r1Blocking = (round1Detail?.report?.findings ?? []).filter((f) => isBlockingReviewFinding(f, "code")).length;
+  const r2Blocking = (round2Detail?.report?.findings ?? []).filter((f) => isBlockingReviewFinding(f, "code")).length;
+  const round1Ok = round1Detail?.run.phase === "completed" && round1Detail.run.delivery === "written" && r1Blocking >= 1;
+  const round2Auto = Boolean(round2Detail) && round2Detail?.run.caseId === round1Detail?.run.caseId &&
+    round2Detail?.run.round === 2 && round2Detail?.run.resultDelivery === "source_conversation";
+  const round2Pass = round2Detail?.run.phase === "completed" && round2Detail.run.caseStatus === "passed" &&
+    r2Blocking === 0 && round2Detail.run.delivery === "written";
+
+  const postChecks: EvalPostCheckResult[] = [
+    { kind: "round1_ui_review_delivered_p1", passed: round1Ok, detail: `phase=${round1Detail?.run.phase ?? "missing"} delivery=${round1Detail?.run.delivery ?? "missing"} blocking=${r1Blocking}` },
+    { kind: "round2_auto_triggered_by_source_agent", passed: round2Auto, detail: `round2Id=${round2Detail?.run.reviewId ?? "missing"} round=${round2Detail?.run.round ?? "none"} resultDelivery=${round2Detail?.run.resultDelivery ?? "none"}` },
+    { kind: "round2_closed_loop_passed", passed: round2Pass, detail: `phase=${round2Detail?.run.phase ?? "missing"} caseStatus=${round2Detail?.run.caseStatus ?? "missing"} blocking=${r2Blocking} delivery=${round2Detail?.run.delivery ?? "missing"}` },
+    { kind: "business_p1_bug_fixed", passed: businessCheckPassed, detail: businessCheckDetail },
+  ];
+  const hardCheckPassed = !errorMsg && postChecks.every((c) => c.passed);
+
+  return [{
+    runId: ctx.runId, suite: "code-review-loop", caseId: evalCase.id, caseGroup: evalCase.group,
+    split: evalCase.split, flakyWatch: Boolean(evalCase.flakyWatch), capabilityTags: evalCase.capabilityTags,
+    trialIndex, totalTrials, arm: "live_terminal", executionKind: evalCase.executionKind, executionPolicy: "full-access",
+    startedAt, finishedAt: new Date().toISOString(), passed: hardCheckPassed, hardCheckPassed,
+    rubricPassed: true, judgeSkipped: ctx.options.skipJudge, vetoTriggered: false, vetoViolations: [],
+    postChecks, rubricResults: [],
+    candidateOutput: JSON.stringify({
+      round1: round1Detail ? { reviewId: round1Detail.run.reviewId, phase: round1Detail.run.phase, delivery: round1Detail.run.delivery, blocking: r1Blocking } : null,
+      round2: round2Detail ? { reviewId: round2Detail.run.reviewId, round: round2Detail.run.round, phase: round2Detail.run.phase, caseStatus: round2Detail.run.caseStatus, resultDelivery: round2Detail.run.resultDelivery, delivery: round2Detail.run.delivery, blocking: r2Blocking } : null,
+      businessCheckPassed, error: errorMsg ?? null,
+    }).slice(0, 2400),
+    inputSummary: "Real repo git worktree UI-initiated Round 1 -> P1 feedback -> autonomous source fix & Round 2 re-review -> passed",
+    error: errorMsg,
+    metrics: {
+      latencyMs: Math.round(performance.now() - t0),
+      extra: { sourceProvider: provider, round1Blocking: r1Blocking, round2Triggered: round2Auto, round2CaseStatus: round2Detail?.run.caseStatus ?? null, businessCheckPassed },
+    },
+  }];
 }

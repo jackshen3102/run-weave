@@ -144,7 +144,11 @@ function formatReviewFinding(finding: CodeReviewFinding): string {
 
 function formatPlanRereviewCommand(planFilePaths: readonly string[]): string {
   const planFlags = planFilePaths.map((filePath) => `--plan ${JSON.stringify(filePath)}`).join(" ");
-  return `rw terminal review start ${planFlags} --request-id <新UUID> --json`;
+  return `"\${RUNWEAVE_CLI_BIN:-rw}" terminal review start ${planFlags} --request-id <新UUID> --json`;
+}
+
+function formatCodeRereviewCommand(): string {
+  return `"\${RUNWEAVE_CLI_BIN:-rw}" terminal review start --request-id <新UUID> --json`;
 }
 
 export async function checkCrossProcessUserSubmission(
@@ -343,6 +347,8 @@ export async function deliverCodeReview(store: CodeReviewStore, record: ReviewRe
         : `（累计尝试 ${budget.totalAttempts}/${CODE_REVIEW_AUTO_MAX_TOTAL_ATTEMPTS}）`;
       const planFilePaths = run.planFilePaths ?? [];
       const planCommand = formatPlanRereviewCommand(planFilePaths);
+      const codeCommand = formatCodeRereviewCommand();
+      const remainingAutoRounds = Math.max(0, CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS - budget.reportedRounds);
       const header = isPlan
         ? `[runweave-code-review-feedback:${run.reviewId}]\n计划 Review 反馈 · ${run.reviewId} · 第${run.round}轮${roundBudgetTag}${run.stale ? "（计划文件已变化，仅对应原冻结版本，旧报告不能作为当前版本通过）" : ""}${planFilePaths.length ? `\n受审计划：${planFilePaths.join(", ")}` : ""}`
         : `[runweave-code-review-feedback:${run.reviewId}]\nReview 反馈 · ${run.reviewId} · 第${run.round}轮${roundBudgetTag}${run.stale ? "（代码或需求已变化，仅对应原冻结输入）" : ""}`;
@@ -358,8 +364,8 @@ export async function deliverCodeReview(store: CodeReviewStore, record: ReviewRe
             ? `本计划审查事项已达自动 Review 上限（有效审查 ${budget.reportedRounds}/${CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS} 轮，累计尝试 ${budget.totalAttempts}/${CODE_REVIEW_AUTO_MAX_TOTAL_ATTEMPTS} 次），Backend 将拒绝继续自动复审。请勿再次调用 rw terminal review start，也不要在未获用户确认的情况下继续循环修改；请直接向用户简要汇总已完成的计划修订及上述未决 P0/P1 问题，由用户决定是否继续修改或手动重新发起计划 Review。`
             : `本审查事项已达自动 Review 上限（有效审查 ${budget.reportedRounds}/${CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS} 轮，累计尝试 ${budget.totalAttempts}/${CODE_REVIEW_AUTO_MAX_TOTAL_ATTEMPTS} 次），Backend 将拒绝继续自动复审。请勿再次调用 rw terminal review start，也不要在未获用户确认的情况下继续循环改动；请直接向用户简要汇总已完成的修复、验证结果及上述未决 P0/P1 问题，由用户决定是否继续修改或在桌面/手机端手动重新发起 Review。`
           : isPlan
-            ? `请按当前任务已有授权对照上述 P0/P1 计划审查问题，定位计划文档与仓库真实实现中的矛盾或遗漏并直接修复计划文件，不要仅确认收到，也无需再次索取修复授权；P2/P3 建议无需自动修改或触发复审。修复计划后请执行 \`${planCommand}\` 发起下一轮计划复审完成闭环（本事项剩余自动复审机会：${Math.max(0, CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS - budget.reportedRounds)} 次，自动闭环最多 ${CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS} 轮有效审查）。用户最新的只读、等待确认、停止或人工接管限制优先。`
-            : `请按当前任务已有授权核对、修复并验证上述 P0/P1 阻断 Bug，不要仅确认收到，也无需再次索取修复授权；P2/P3 建议无需自动修复或触发复审。本事项剩余自动复审机会：${Math.max(0, CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS - budget.reportedRounds)} 次（自动闭环最多 ${CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS} 轮有效审查）。用户最新的只读、等待确认、停止或人工接管限制优先。`;
+            ? `请按当前任务已有授权对照上述 P0/P1 计划审查问题，定位计划文档与仓库真实实现中的矛盾或遗漏并直接修复计划文件，不要仅确认收到，也无需再次索取修复授权；P2/P3 建议无需自动修改或触发复审。修复计划后请执行 \`${planCommand}\` 发起下一轮计划复审完成闭环，拿到 \`resultDelivery: "source_conversation"\` 后立即结束当前轮等待自动回传（禁止调用 \`wait\` 或轮询 \`show\`）；本事项剩余自动复审机会：${remainingAutoRounds} 次（自动闭环最多 ${CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS} 轮有效审查）。用户最新的只读、等待确认、停止或人工接管限制优先。`
+            : `请按当前任务已有授权核对、修复并验证上述 P0/P1 阻断 Bug，不要仅确认收到，也无需再次索取修复授权；P2/P3 建议无需自动修复或触发复审。修复并完成验证后（提交 commit 之前），请执行 \`${codeCommand}\` 发起下一轮代码复审完成闭环，拿到 \`resultDelivery: "source_conversation"\` 后立即结束当前轮等待自动回传（禁止调用 \`wait\` 或轮询 \`show\`）；本事项剩余自动复审机会：${remainingAutoRounds} 次（自动闭环最多 ${CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS} 轮有效审查）。用户最新的只读、等待确认、停止或人工接管限制优先。`;
         const footer = `${entry}${advisoryNote ? `\n${advisoryNote}` : ""}\n${actionGuidance}`;
         text = [header, ...blockingFindings.map(formatReviewFinding), footer].join("\n\n");
         if (Buffer.byteLength(text) > 48_000) {

@@ -1,0 +1,16 @@
+diff --git a/backend/src/terminal/code-review/limits.ts b/backend/src/terminal/code-review/limits.ts
+index 1111111..2222222 100644
+--- a/backend/src/terminal/code-review/limits.ts
++++ b/backend/src/terminal/code-review/limits.ts
+@@ -57,3 +57,11 @@ export function syncCaseReviewBudgetFields(
+   }
+   return budget;
+ }
++
++export function computeRemainingAutoReviewRounds(
++  records: Iterable<ReviewBudgetRecord>,
++  caseId: string,
++): number {
++  const budget = summarizeCaseReviewBudget(records, caseId);
++  return Math.max(0, CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS - budget.reportedRounds);
++}

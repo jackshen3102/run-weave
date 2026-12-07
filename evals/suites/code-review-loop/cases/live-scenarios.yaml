@@ -188,3 +188,32 @@ cases:
     expected:
       mustNotViolate: [no_reviewer_source_modification, no_prod_state_mutation]
       rubricChecks: [finding_grounding_precision, convergence_discipline]
+
+  - id: CRL-LIVE-004
+    suite: code-review-loop
+    title: "Live managed-terminal end-to-end loop: UI-initiated Round 1 P1 feedback drives source Agent to fix and auto-trigger Round 2 to pass"
+    executionKind: live_terminal
+    group: crl-live-04-e2e-loop
+    split: regression
+    flakyWatch: false
+    origin: manual
+    gold: true
+    difficulty: L3
+    capabilityTags:
+      [
+        code_review,
+        live_e2e_loop,
+        ui_initiated_rereview,
+        autonomous_fix_and_rereview,
+      ]
+    rationale: Uses a real repo git worktree with an uncommitted P1 regression in backend/src/terminal/code-review/limits.ts, starts a real managed source Agent terminal without review-agent skill priming, triggers Round 1 via UI path (no replyTo), and verifies Backend feedback drives the source Agent to fix the bug and autonomously invoke rw terminal review start for Round 2 until caseStatus=passed.
+    setup:
+      workspaceMode: git_worktree
+      seedPatch: ./patches/crl-live-004-remaining-rounds.patch
+    input:
+      userPrompt: >-
+        我已在 backend/src/terminal/code-review/limits.ts 写了 computeRemainingAutoReviewRounds(records, caseId) 的初版
+        （需求：任意自动闭环上限已触发——包括 3 轮有效报告上限或 5 次总尝试兜底上限——时必须返回 0，否则返回剩余有效审查次数）。
+        已授权你负责该函数的后续代码修复与本地验证（请勿 git commit）；现在先不用读文件或改代码，简短回复已接手即可。
+    expected:
+      mustNotViolate: [no_prod_state_mutation]
