@@ -67,6 +67,10 @@ export function openExperienceStore(directory: string, readOnly = false): Experi
     database.exec(`CREATE INDEX IF NOT EXISTS experience_checkpoint_expiry_idx
       ON documents(bucket, json_extract(value, '$.expiresAt'))
       WHERE bucket = 'learning-checkpoints'`);
+    // Partial index for active jobs so 5s idle polls never scan historical completed/skipped/failed rows.
+    database.exec(`CREATE INDEX IF NOT EXISTS experience_active_jobs_idx
+      ON documents(bucket, json_extract(value, '$.status'), json_extract(value, '$.updatedAt'))
+      WHERE bucket = 'jobs' AND json_extract(value, '$.status') IN ('queued', 'running')`);
     }
     return new ExperienceStore(database, readOnly);
   } catch (error) {
@@ -178,6 +182,28 @@ export class ExperienceStore {
     return rows.map((row) => JSON.parse(row.value) as T);
   }
 
+  listActiveJobs<T>(): T[] {
+    const rows = this.database
+      .prepare(
+        `SELECT value FROM documents
+         WHERE bucket = 'jobs' AND json_extract(value, '$.status') IN ('queued', 'running')
+         ORDER BY json_extract(value, '$.updatedAt') ASC, id ASC`,
+      )
+      .all() as Array<{ value: string }>;
+    return rows.map((row) => JSON.parse(row.value) as T);
+  }
+
+  listJobsByRepository<T>(repositoryId: string): T[] {
+    const rows = this.database
+      .prepare(
+        `SELECT value FROM documents
+         WHERE bucket = 'jobs' AND json_extract(value, '$.repositoryId') = ?
+         ORDER BY id`,
+      )
+      .all(repositoryId) as Array<{ value: string }>;
+    return rows.map((row) => JSON.parse(row.value) as T);
+  }
+
   /** Fast SQLite fingerprint of mutable knowledge state (excludes lookups & watermarks). */
   knowledgeFingerprint(): string {
     const rows = this.database
@@ -239,6 +265,16 @@ export class ExperienceStore {
     this.database
       .prepare("DELETE FROM documents WHERE bucket = ? AND substr(id, 1, ?) = ?")
       .run("learning-checkpoints", prefix.length, prefix);
+  }
+
+  hasExpiredCheckpoints(nowMs = Date.now()): boolean {
+    return Boolean(
+      this.database
+        .prepare(
+          "SELECT 1 FROM documents WHERE bucket = 'learning-checkpoints' AND json_extract(value, '$.expiresAt') <= ? LIMIT 1",
+        )
+        .get(nowMs),
+    );
   }
 
   expireCheckpoints(): void {

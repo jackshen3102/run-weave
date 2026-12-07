@@ -143,6 +143,8 @@ export function useTerminalConnection(params: {
 
     const connect = async (): Promise<void> => {
       const diagnostics = beginDiagnosticAction("connection_recover", undefined, { apiBase, terminalSessionId });
+      let recoverSettled = false;
+      const settleRecover = (emit: () => void) => { if (!recoverSettled) { recoverSettled = true; emit(); } };
       const stageTracker = createConnectionRecoverStagesTracker({ apiBase, terminalSessionId, operationId: diagnostics.id, includeSnapshot });
       if (cancelled) { stageTracker.abort(); return; }
 
@@ -228,7 +230,7 @@ export function useTerminalConnection(params: {
         socket.addEventListener("close", (event) => {
           const isCancelled = cancelled || socketRef.current !== socket;
           stageTracker.abort();
-          diagnostics.stage(isCancelled ? "cancelled" : "failed", isCancelled ? undefined : getTerminalCloseDiagnostic(event.code));
+          settleRecover(() => diagnostics.stage(isCancelled ? "cancelled" : "failed", isCancelled ? undefined : getTerminalCloseDiagnostic(event.code)));
           if (socketRef.current !== socket) {
             return;
           }
@@ -313,8 +315,7 @@ export function useTerminalConnection(params: {
             if (parsed.type === "connected") {
               scroll.enabled.current = parsed.scrollInput === "normalized-v1";
               orderedResizeRef.current = parsed.resizeMode === "ordered";
-              diagnostics.stage("confirmed");
-              diagnostics.stage("state_updated");
+              settleRecover(() => { diagnostics.stage("confirmed"); diagnostics.stage("state_updated"); });
               stageTracker.markConnected(parsed.recovery?.mode);
               singleRowScrollRef.current = parsed.runtimeKind === "tmux" && parsed.tmuxScrollMode === "single-row";
               if (parsed.recovery?.mode !== "resume")
@@ -448,7 +449,7 @@ export function useTerminalConnection(params: {
         });
       } catch (error) {
         stageTracker.abort();
-        diagnostics.stage("failed", getTerminalConnectErrorDiagnostic(error));
+        settleRecover(() => diagnostics.stage("failed", getTerminalConnectErrorDiagnostic(error)));
         if (cancelled) {
           return;
         }

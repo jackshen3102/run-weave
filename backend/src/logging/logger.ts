@@ -1,4 +1,5 @@
 import { settingText } from "@runweave/config-node";
+import { runtimeBuildInfo } from "@runweave/shared/runtime-version";
 import DailyRotateFile from "winston-daily-rotate-file";
 import winston from "winston";
 import { resolveStoragePaths } from "../utils/path";
@@ -141,6 +142,26 @@ function makeResilientTransport<T extends winston.transport>(
   return transport;
 }
 
+function resolveBackendLogBuildMetadata(): {
+  appVersion: string;
+  buildId: string;
+  sourceRevision: string;
+  sourceState: "clean" | "modified" | "unknown";
+} {
+  const info = runtimeBuildInfo();
+  const appVersion =
+    info.version && info.version !== "development" ? info.version : "unknown";
+  const buildId = info.buildId?.trim() || "unknown";
+  const sourceRevision = info.sourceRevision?.trim() || "unknown";
+  const sourceState =
+    info.sourceDirty === undefined
+      ? "unknown"
+      : info.sourceDirty
+        ? "modified"
+        : "clean";
+  return { appVersion, buildId, sourceRevision, sourceState };
+}
+
 class WinstonBackendLogger implements BackendLogger {
   constructor(
     private readonly winstonLogger: winston.Logger,
@@ -172,7 +193,12 @@ class WinstonBackendLogger implements BackendLogger {
 
   private write(level: LogLevel, event: string, fields: LogFields): void {
     const { error, legacyConsole, message, ...restFields } = fields;
+    const buildMetadata =
+      level === "warn" || level === "error"
+        ? resolveBackendLogBuildMetadata()
+        : undefined;
     const record = {
+      ...(buildMetadata ?? {}),
       ...getRequestLogContext(),
       ...this.defaults,
       ...restFields,
