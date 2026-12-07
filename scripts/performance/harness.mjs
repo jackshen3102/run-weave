@@ -178,6 +178,7 @@ export async function startIsolatedBackend(options = {}) {
     RUNWEAVE_RUNTIME_KIND: "dev",
     RUNWEAVE_RUNTIME_INSTANCE_ID: "perf-bench",
     RUNWEAVE_RUNTIME_CONFIG_ROOT: tempRoot,
+    RUNWEAVE_NODE_PTY_DIR: path.dirname(backendRequire.resolve("node-pty/package.json")),
     RUNWEAVE_PERF_EVENT_LOOP_FILE: eventLoopFile,
     RUNWEAVE_ACTIVITY_TEST_MODE: "true",
     RUNWEAVE_EVOLUTION_TEST_MODE: "true",
