@@ -123,6 +123,7 @@ async function waitForBackend(baseUrl, child, getLogs, timeoutMs = 25_000) {
 }
 
 export async function startIsolatedBackend(options = {}) {
+  const shell = execFileSync("which", ["zsh"], { encoding: "utf8" }).trim();
   const port = await getFreePort();
   const instanceId = `perf-${process.pid}-${port}`;
   const devSessionsRoot = path.join(os.homedir(), ".runweave", "dev-sessions");
@@ -152,6 +153,7 @@ export async function startIsolatedBackend(options = {}) {
     "logging.backendDirectory": path.join(profileDir, "logs"),
     "logging.toFile": false,
     "appServer.discovery": "disabled",
+    "terminal.defaultShell.command": shell,
     "terminal.tmux.shutdownPolicy": "cleanup",
     "terminal.tmux.scanOrphansOnStart": false,
     "terminal.tmux.cleanupOrphans": false,

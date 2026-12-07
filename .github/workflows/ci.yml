@@ -84,15 +84,15 @@ jobs:
             console.log(`perf_scope: changed=${files.length} backend=${backend} frontend=${frontend}`);
           '
 
-      - name: Build CLI for performance benchmarks
+      - name: Prepare isolated performance benchmarks
         if: steps.perf_scope.outputs.backend == 'true' || steps.perf_scope.outputs.frontend == 'true'
-        run: pnpm cli:build
+        run: |
+          sudo apt-get update && sudo apt-get install -y tmux zsh
+          pnpm cli:build
 
       - name: Core Backend Performance Budget Gate
         if: steps.perf_scope.outputs.backend == 'true'
-        run: |
-          sudo apt-get update && sudo apt-get install -y tmux
-          pnpm perf:check -- --suite=backend --profile=ci --enforce-budget
+        run: pnpm perf:check -- --suite=backend --profile=ci --enforce-budget
 
       - name: Cache Playwright Chromium
         if: steps.perf_scope.outputs.frontend == 'true'

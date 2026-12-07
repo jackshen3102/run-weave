@@ -181,7 +181,7 @@ pnpm perf:terminal -- --candidate=snapshot-race-guard --iterations=5 --artifact-
 1. **真实使用分布锚点（`pnpm perf:usage-profile`）**：只读聚合 `rw terminal`、`rw activity`、`rw quality latency`、`rw quick-input`、`rw scheduled-task`，输出带时间窗、分母与覆盖缺口的使用分布报告，作为调整基准负载的输入依据。
 2. **Layer 1 · 静态双层棘轮门禁（`pnpm perf:guard`）**：基于 TypeScript AST 扫描 4 条核心 P0/P1 反模式（`no-sync-subprocess`、`no-background-polling-without-optout`、`no-per-frame-text-encoder`、`no-eager-perf-chunk-summary`），同时校验「工作区债务与 `scripts/performance/guard-baseline.json` 严格一致」及「工作基线相对基准分支单向收紧」。前端 `logTerminalPerf` 已支持懒求值 thunk 并缓存开关状态。
 3. **Layer 2 · 隔离离线核心评测与合入前预算门禁（`pnpm perf:check`）**：
-   - 在干净检出中先运行 `pnpm cli:build`，为基准使用的隔离 Backend 构建绑定 CLI。CI 自动执行此步骤；
+   - 基准使用 zsh 和 tmux。在干净检出中先运行 `pnpm cli:build`，为隔离 Backend 构建绑定 CLI。CI 自动安装依赖并构建；
    - `scripts/performance/backend-bench.mjs` 在独立临时目录与独立 tmux socket 上启动隔离 Backend，对 6 个独立终端会话/screen 执行短输入（32B）、长输入（10KB）、稳态 tmux spawn、6 路跨 screen 并发重连与 Event Loop Lag 评测；
    - `scripts/performance/frontend-bench.mjs` 驱动隔离 Backend 托管的真实 `frontend/dist`，在正常 `delivery` 协议路径上验证全部 20 次 `BV_` marker 的四阶段回显探针（`captured / received / rendered / painted`）、长任务观察器、隐藏 surface DOM 变更与 JS 堆占用；
    - `scripts/performance/budgets.json` 区分 `local` 与 `ci` 两套阈值；变更命中核心后端路径（含 `backend/src/routes/terminal/**`）或核心前端终端路径时，`scripts/quality/gate.mjs` 与 `.github/workflows/ci.yml` 自动强制执行 `perf-backend-budget` / `perf-frontend-budget`。
