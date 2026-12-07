@@ -24,6 +24,8 @@ export interface ScheduledDailyBaselineRun {
   status: ScheduledRunStatus;
   outcome: ScheduledTaskOutcome | null;
   summaryExcerpt: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
 }
 
 export interface ScheduledDailyOverviewRunsResult {

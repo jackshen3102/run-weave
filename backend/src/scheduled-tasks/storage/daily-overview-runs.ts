@@ -166,6 +166,10 @@ export function queryDailyOverviewRuns(
       summaryExcerpt: run.summary
         ? run.summary.slice(0, SUMMARY_EXCERPT_MAX_CHARS)
         : null,
+      errorCode: run.error?.code ?? null,
+      errorMessage: run.error?.message
+        ? run.error.message.slice(0, SUMMARY_EXCERPT_MAX_CHARS)
+        : null,
     });
   }
 
