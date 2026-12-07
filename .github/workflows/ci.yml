@@ -84,6 +84,10 @@ jobs:
             console.log(`perf_scope: changed=${files.length} backend=${backend} frontend=${frontend}`);
           '
 
+      - name: Build CLI for performance benchmarks
+        if: steps.perf_scope.outputs.backend == 'true' || steps.perf_scope.outputs.frontend == 'true'
+        run: pnpm cli:build
+
       - name: Core Backend Performance Budget Gate
         if: steps.perf_scope.outputs.backend == 'true'
         run: |
