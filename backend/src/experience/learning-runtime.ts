@@ -196,6 +196,10 @@ export class ExperienceLearningRuntime {
       const cached = this.queue.checkpoint(job, "source-v1") as
         | LearningFact[]
         | undefined;
+      if (cached) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        this.abort.signal.throwIfAborted();
+      }
       const facts =
         cached ?? (await readLearningFacts(this.activity, job.source));
       this.abort.signal.throwIfAborted();

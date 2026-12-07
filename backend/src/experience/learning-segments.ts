@@ -29,9 +29,11 @@ export function splitLearningFacts(facts: LearningFact[]): LearningFact[] {
         source: { eventId: fact.id, sha256, start, end },
       });
     // Iterate code points once: preserve multibyte characters without repeatedly
-    // re-encoding a shrinking substring for every boundary.
+    // re-encoding a shrinking substring or invoking Buffer.byteLength per character.
     for (const character of fact.text) {
-      const size = Buffer.byteLength(character);
+      const code = character.codePointAt(0)!;
+      const size =
+        code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
       if (bytes + size > 6_000) {
         append();
         start = end;

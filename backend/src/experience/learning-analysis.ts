@@ -99,6 +99,9 @@ supported 只能引用候选已经归档的本轮 evidenceIds 和所列历史证
 本轮事实=${JSON.stringify(params.reviewFacts)}\n候选保留的历史证据=${JSON.stringify(params.historyFacts)}`;
 }
 
+const yieldToEventLoop = (): Promise<void> =>
+  new Promise((resolve) => setImmediate(resolve));
+
 export class ExperienceLearningAnalysis {
   constructor(
     private readonly service: ExperienceService,
@@ -123,16 +126,17 @@ export class ExperienceLearningAnalysis {
           Buffer.byteLength(f.text) > 40_000 ||
           Buffer.byteLength(JSON.stringify(f)) > 60_000,
       ) || Buffer.byteLength(JSON.stringify(facts)) > 100_000;
-    if (segmented) facts = splitLearningFacts(facts);
+    if (segmented) {
+      await yieldToEventLoop();
+      signal.throwIfAborted();
+      facts = splitLearningFacts(facts);
+    }
     if (
-      this.queue
-        .list(job.repositoryId)
-        .some(
-          (j) =>
-            j.jobId !== job.jobId &&
-            j.sourceDigest === fingerprint &&
-            (j.status === "completed" || j.status === "skipped"),
-        )
+      this.queue.hasDuplicateSourceDigest(
+        job.repositoryId,
+        fingerprint,
+        job.jobId,
+      )
     )
       return { candidateId: null, reason: "duplicate_turn", status: "skipped" };
     this.queue.update(job, { sourceDigest: fingerprint });
@@ -147,9 +151,9 @@ export class ExperienceLearningAnalysis {
         reason: "no_observed_tool_result",
         status: "skipped",
       };
-    const previousCandidate = (await this.service.candidates(job.cwd)).find(
-      (c) => c.sourceJobId === job.jobId,
-    );
+    const storedCandidate = await this.service.findCandidate(job.cwd, job.jobId);
+    const previousCandidate =
+      storedCandidate?.sourceJobId === job.jobId ? storedCandidate : undefined;
     if (!previousCandidate && !hasWorthwhileLearningSignal(facts, segmented))
       return {
         candidateId: null,
@@ -163,11 +167,16 @@ export class ExperienceLearningAnalysis {
       .filter((fact) => !fact.omittedImageContent)
       .map((fact) => fact.id) as [string, ...string[]];
     const factIdSet = new Set<string>(factIds);
-    const scope = await this.service.scope(job.cwd);
+    await yieldToEventLoop();
+    signal.throwIfAborted();
+    const {
+      scope,
+      records: existing,
+      feedback: allFeedback,
+    } = await this.service.learningSnapshot(job.cwd);
     if (scope.repositoryId !== job.repositoryId)
       throw new Error("experience_repository_moved");
-    const existing = await this.service.listRecords(job.cwd);
-    const failures = (await this.service.history(job.cwd))
+    const failures = allFeedback
       .filter(
         (feedback) =>
           feedback.decision === "used" && feedback.result === "failed",
@@ -194,6 +203,8 @@ export class ExperienceLearningAnalysis {
           outcome,
         }),
       );
+    await yieldToEventLoop();
+    signal.throwIfAborted();
     const baseline = selectLearningBaseline(existing, facts)
       .slice(0, 8)
       .map(

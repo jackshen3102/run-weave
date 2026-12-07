@@ -307,6 +307,7 @@ export async function createTerminalWsTicket(
     {
       method: "POST",
       headers: { Authorization: `Bearer ${token}` },
+      priority: "high",
     },
   );
 }
@@ -321,6 +322,7 @@ export async function createTerminalEventsWsTicket(
     {
       method: "POST",
       headers: { Authorization: `Bearer ${token}` },
+      priority: "high",
     },
   );
 }

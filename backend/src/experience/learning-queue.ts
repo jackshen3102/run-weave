@@ -71,6 +71,15 @@ export class ExperienceLearningQueue {
         : store.list<LearningJob>("jobs"),
     );
   }
+  hasDuplicateSourceDigest(
+    repositoryId: string,
+    sourceDigest: string,
+    excludeJobId: string,
+  ): boolean {
+    return this.withStore((store) =>
+      store.hasDuplicateSourceDigest(repositoryId, sourceDigest, excludeJobId),
+    );
+  }
   claim(): LearningJob | null {
     return this.withStore((store) => {
       const now = Date.now();

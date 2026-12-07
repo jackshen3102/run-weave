@@ -1,9 +1,35 @@
-import type { Router } from "express";
+import type { Response, Router } from "express";
+import { performance } from "node:perf_hooks";
 import type { CreateTerminalEventsWsTicketResponse, CreateTerminalWsTicketResponse } from "@runweave/shared/terminal/session";
 import type { AuthService } from "../../../auth/service";
 import { readBearerToken } from "../../../auth/middleware";
+import { logger } from "../../../logging/index";
 import type { TerminalSessionManager } from "../../../terminal/manager/manager";
 import type { TerminalEventService } from "../../../terminal/state/terminal-event-service";
+
+const SLOW_WS_TICKET_THRESHOLD_MS = 50;
+const ticketLogger = logger.child({ component: "terminal-ws-ticket" });
+
+function sendTicketResponse(
+  res: Response,
+  route: string,
+  startedAt: number,
+  status: number,
+  payload: unknown,
+  terminalSessionId?: string,
+): void {
+  const durationMs = Math.max(0, Math.round(performance.now() - startedAt));
+  res.setHeader("Server-Timing", `ws-ticket;dur=${durationMs}`);
+  if (durationMs >= SLOW_WS_TICKET_THRESHOLD_MS) {
+    ticketLogger.warn("terminal.ws_ticket.slow", {
+      route,
+      status,
+      durationMs,
+      ...(terminalSessionId ? { terminalSessionId } : {}),
+    });
+  }
+  res.status(status).json(payload);
+}
 
 type TerminalTicketRouteOptions = {
   authService?: AuthService;
@@ -62,22 +88,25 @@ export function registerTerminalTicketRoutes(
   };
 
   router.post("/events/ws-ticket", (req, res) => {
+    const startedAt = performance.now();
     const result = handleTerminalEventsWsTicket(req.headers.authorization);
-    res.status(result.status).json(result.payload);
+    sendTicketResponse(res, "/events/ws-ticket", startedAt, result.status, result.payload);
   });
   router.post("/completion-events/ws-ticket", (req, res) => {
+    const startedAt = performance.now();
     const result = handleTerminalEventsWsTicket(req.headers.authorization);
-    res.status(result.status).json(result.payload);
+    sendTicketResponse(res, "/completion-events/ws-ticket", startedAt, result.status, result.payload);
   });
 
   router.post("/session/:id/ws-ticket", (req, res) => {
+    const startedAt = performance.now();
     const session = terminalSessionManager.getSession(req.params.id);
     if (!session) {
-      res.status(404).json({ message: "Terminal session not found" });
+      sendTicketResponse(res, "/session/:id/ws-ticket", startedAt, 404, { message: "Terminal session not found" }, req.params.id);
       return;
     }
     if (!options?.authService) {
-      res.status(503).json({ message: "Terminal ticket service unavailable" });
+      sendTicketResponse(res, "/session/:id/ws-ticket", startedAt, 503, { message: "Terminal ticket service unavailable" }, session.id);
       return;
     }
     const authSessionId = resolveAuthenticatedSessionId(
@@ -85,7 +114,7 @@ export function registerTerminalTicketRoutes(
       req.headers.authorization,
     );
     if (!authSessionId) {
-      res.status(401).json({ message: "Unauthorized" });
+      sendTicketResponse(res, "/session/:id/ws-ticket", startedAt, 401, { message: "Unauthorized" }, session.id);
       return;
     }
 
@@ -99,6 +128,6 @@ export function registerTerminalTicketRoutes(
       ticket: issued.token,
       expiresIn: issued.expiresIn,
     };
-    res.status(200).json(payload);
+    sendTicketResponse(res, "/session/:id/ws-ticket", startedAt, 200, payload, session.id);
   });
 }

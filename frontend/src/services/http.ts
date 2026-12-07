@@ -57,10 +57,14 @@ export async function requestText(
   return response.text();
 }
 
+export type HttpRequestInit = RequestInit & {
+  priority?: "high" | "low" | "auto";
+};
+
 export async function requestJson<T>(
   apiBase: string,
   path: string,
-  init?: RequestInit,
+  init?: HttpRequestInit,
 ): Promise<T> {
   const response = await fetch(buildUrl(apiBase, path), init);
 
