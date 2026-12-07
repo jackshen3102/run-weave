@@ -39,6 +39,7 @@ import {
 } from "./presentation";
 import { RunProgress } from "./run-progress";
 import { RunSummary } from "./run-summary";
+import { useScheduledLinkClick } from "./open-link";
 import {
   canArchiveQuickInputRun,
   isQuickInputRunActive,
@@ -207,6 +208,7 @@ export function QuickInputRunDetail({
   const current = useRun(initial.id);
   const run = current.data ?? initial;
   const open = useOpenRun();
+  const link = useScheduledLinkClick(onOpened);
   const { api } = useScheduledApi();
   const { apiBase, token, scope } = useTerminalRuntime();
   const client = useQueryClient();
@@ -302,13 +304,15 @@ export function QuickInputRunDetail({
         {quickInputRunLabel(run)}
       </p>
       <RequestError error={current.error} />
-      {run.summary ? <RunSummary text={run.summary} /> : null}
+      {run.summary ? (
+        <RunSummary text={run.summary} onLinkOpened={onOpened} />
+      ) : null}
       {run.error ? (
         <p className="break-words text-sm text-orange-400">
           {run.error.message}
         </p>
       ) : null}
-      <RunContinuation run={run} />
+      <RunContinuation run={run} onLinkOpened={onOpened} />
       {(active && !waitingContinuation) || ownerUnresolved ? (
         <p className="text-xs text-muted-foreground">
           {ownerUnresolved
@@ -349,7 +353,12 @@ export function QuickInputRunDetail({
         </div>
       )}
       <RequestError error={open.error ?? create.error} />
-      <div className="space-y-2">
+      {link.notice}
+      <div
+        className="space-y-2"
+        onClick={link.onClick}
+        onAuxClick={link.onAuxClick}
+      >
         {run.artifacts.map((artifact, index) => {
           const url = safeArtifactUrl(artifact.url);
           return url ? (

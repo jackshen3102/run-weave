@@ -11,7 +11,13 @@ import { useRefreshTasks, useRun, useScheduledApi } from "./queries";
 import { displayTime, RequestError } from "./presentation";
 import { RunSummary } from "./run-summary";
 
-export function RunContinuation({ run }: { run: ScheduledRun }) {
+export function RunContinuation({
+  run,
+  onLinkOpened,
+}: {
+  run: ScheduledRun;
+  onLinkOpened?: () => void;
+}) {
   const { api } = useScheduledApi();
   const refresh = useRefreshTasks();
   const [history, setHistory] = useState(false);
@@ -178,7 +184,9 @@ export function RunContinuation({ run }: { run: ScheduledRun }) {
                   你的回复：{attempt.userReply}
                 </p>
               ) : null}
-              {attempt.summary ? <RunSummary text={attempt.summary} /> : null}
+              {attempt.summary ? (
+                <RunSummary text={attempt.summary} onLinkOpened={onLinkOpened} />
+              ) : null}
               {attempt.error ? (
                 <p className="break-words text-orange-400">
                   {attempt.error.message}
