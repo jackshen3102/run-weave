@@ -29,6 +29,7 @@ const ExitContext = createContext<{
   preparedLabel: string | null;
   prepare: (action: () => void, label: string) => void;
   exit: (fallback: () => void) => void;
+  exitTo: (action: () => void) => void;
 } | null>(null);
 export function useManagementExit() {
   return useContext(ExitContext);
@@ -45,6 +46,15 @@ export function SettingsEditProvider({ children }: { children: ReactNode }) {
   const exit = useMemoizedFn((fallback: () => void) => {
     authorizedExit.current = true;
     (preparedExit?.action ?? fallback)();
+  });
+  const exitTo = useMemoizedFn((action: () => void) => {
+    authorizedExit.current = true;
+    try {
+      action();
+    } catch (error) {
+      authorizedExit.current = false;
+      throw error;
+    }
   });
   useEffect(() => {
     authorizedExit.current = false;
@@ -84,7 +94,7 @@ export function SettingsEditProvider({ children }: { children: ReactNode }) {
   return (
     <Context.Provider value={register}>
       <CanLeaveContext.Provider value={!dirty && !busy}>
-        <ExitContext.Provider value={{ active: isManagementPath(location.pathname), preparedLabel: preparedExit?.label ?? null, prepare, exit }}>
+        <ExitContext.Provider value={{ active: isManagementPath(location.pathname), preparedLabel: preparedExit?.label ?? null, prepare, exit, exitTo }}>
         {children}
         </ExitContext.Provider>
       </CanLeaveContext.Provider>

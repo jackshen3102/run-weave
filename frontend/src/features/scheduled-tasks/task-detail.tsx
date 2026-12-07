@@ -25,6 +25,7 @@ import {
 import { RunProgress } from "./run-progress";
 import { useOpenRun } from "./open-run";
 import { RunSummary } from "./run-summary";
+import { useScheduledLinkClick } from "./open-link";
 
 export function RunRecord({
   run,
@@ -36,6 +37,7 @@ export function RunRecord({
   const [expanded, setExpanded] = useState(highlighted);
   const ref = useRef<HTMLElement>(null);
   const open = useOpenRun();
+  const link = useScheduledLinkClick();
   const running = ["queued", "running", "stopping"].includes(run.status);
   const canOpen = !running && run.recoverable && Boolean(run.threadRef);
   const openRecord = useMemoizedFn(() => {
@@ -157,7 +159,12 @@ export function RunRecord({
         </p>
       ) : null}
       <RequestError error={open.error} />
-      <div className="mt-3 flex flex-wrap gap-3">
+      {link.notice}
+      <div
+        className="mt-3 flex flex-wrap gap-3"
+        onClick={link.onClick}
+        onAuxClick={link.onAuxClick}
+      >
         {run.artifacts.map((artifact, index) => {
           const url = safeArtifactUrl(artifact.url);
           return url ? (
