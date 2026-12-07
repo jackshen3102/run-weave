@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { QUALITY_ACTIONS, QUALITY_STAGES, QUALITY_LIMITS } from "@runweave/shared/quality-workflow";
+import { QUALITY_ACTIONS, QUALITY_STAGES, QUALITY_LIMITS, QUALITY_PERF_LIMITS } from "@runweave/shared/quality-workflow";
 const integer = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const time = z.string().datetime({ offset: true });
@@ -47,4 +47,50 @@ export const issueHandoffSchema = z.object({
   prompt: z.string().max(32_768).optional(),
   submitPrompt: z.boolean().optional(),
   allowHypothesis: z.boolean().optional(),
+}).strict();
+
+const perfRecordBase = {
+  seq: integer.positive(),
+  at: time,
+  operationId: id,
+  launchId: id,
+  terminalSessionId: id.optional(),
+  appVersion: metadata,
+  buildId: metadata,
+  sourceRevision: metadata,
+  sourceState: z.enum(["clean", "modified", "unknown"]),
+};
+
+export const perfRecordSchema = z.discriminatedUnion("kind", [
+  z.object({
+    ...perfRecordBase,
+    kind: z.literal("terminal_output_paint"),
+    writeMs: integer.max(120_000),
+    paintMs: integer.max(120_000),
+  }).strict(),
+  z.object({
+    ...perfRecordBase,
+    kind: z.literal("terminal_render_jank"),
+    maxLongTaskMs: integer.min(QUALITY_PERF_LIMITS.minJankDurationMs).max(120_000),
+    countInWindow: integer.min(1).max(10_000),
+  }).strict(),
+  z.object({
+    ...perfRecordBase,
+    kind: z.literal("connection_recover_stages"),
+    recoveryMode: z.enum(["snapshot", "resume", "live_only"]),
+    ticketMs: integer.max(120_000).optional(),
+    wsHandshakeMs: integer.max(120_000).optional(),
+    recoveryMs: integer.max(120_000).optional(),
+  }).strict(),
+]);
+
+export const perfBatchSchema = z.object({
+  schemaVersion: z.literal(1),
+  backendId: id,
+  sourceId: id,
+  streamId: id,
+  client: z.enum(["desktop", "web", "ios"]),
+  uploadedAt: time,
+  records: z.array(perfRecordSchema).max(QUALITY_PERF_LIMITS.batchRecords),
+  droppedRanges: z.array(rangeSchema).max(128),
 }).strict();

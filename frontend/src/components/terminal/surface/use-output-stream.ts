@@ -1,6 +1,7 @@
 import { useMemoizedFn } from "ahooks";
-import { useRef, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import type { TerminalOutputDelivery } from "../../../features/terminal/connection/output-recovery";
+import { recordPerfTelemetry } from "../../../features/diagnostic-logs/quality-uploader";
 import type { Terminal } from "@xterm/xterm";
 import { isTerminalAtBottom } from "@runweave/common/terminal";
 import type { TerminalModeState } from "@runweave/shared/terminal/websocket";
@@ -11,6 +12,7 @@ import {
 import { filterBrowserHandledTerminalOutput } from "../../../features/terminal/output/filter";
 import {
   DEFERRED_OUTPUT_BACKGROUND_FLUSH_CHARS,
+  isTerminalPerfProbeEnabled,
   recordTerminalPerfProbeEvent,
 } from "./surface-utils";
 
@@ -22,6 +24,9 @@ const SYNCHRONIZED_OUTPUT_START = "\u001b[?2026h";
 const SYNCHRONIZED_OUTPUT_END = "\u001b[?2026l";
 const BRACKETED_PASTE_MODE_ENABLE = "\u001b[?2004h";
 const BRACKETED_PASTE_MODE_DISABLE = "\u001b[?2004l";
+const OUTPUT_PAINT_SAMPLE_INTERVAL_MS = 60_000;
+const OUTPUT_PAINT_MAX_WAIT_MS = 5_000;
+let lastOutputPaintSampleAt = 0;
 
 interface DeferredTerminalSnapshot {
   data: string;
@@ -85,6 +90,7 @@ function releaseTerminalFrameAfterPaint(release: () => void): void {
 }
 
 interface UseTerminalOutputStreamOptions {
+  apiBase?: string;
   onLocalReset: () => void;
   activeRef: MutableRef<boolean>;
   deferredOutputRef: MutableRef<string>;
@@ -105,6 +111,7 @@ interface UseTerminalOutputStreamOptions {
 }
 
 export function useTerminalOutputStream({
+  apiBase,
   onLocalReset,
   activeRef,
   deferredOutputRef,
@@ -124,6 +131,61 @@ export function useTerminalOutputStream({
   websocketContentVersionRef,
 }: UseTerminalOutputStreamOptions) {
   const networkWrites = useRef(Promise.resolve());
+  const unmountedRef = useRef(false);
+  const paintSamplePendingRef = useRef(false);
+  const paintSampleGenerationRef = useRef(0);
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      paintSamplePendingRef.current = false;
+      paintSampleGenerationRef.current += 1;
+    };
+  }, []);
+  const maybeSampleOutputPaint = useMemoizedFn(
+    (renderStartedAt: number, renderedAt: number) => {
+      if (
+        !apiBase ||
+        unmountedRef.current ||
+        paintSamplePendingRef.current ||
+        !activeRef.current ||
+        document.visibilityState !== "visible"
+      ) {
+        return;
+      }
+      const now = Date.now();
+      if (now - lastOutputPaintSampleAt < OUTPUT_PAINT_SAMPLE_INTERVAL_MS) {
+        return;
+      }
+      lastOutputPaintSampleAt = now;
+      paintSamplePendingRef.current = true;
+      const generation = ++paintSampleGenerationRef.current;
+      const writeMs = Math.max(0, Math.round(renderedAt - renderStartedAt));
+      const cancelIfInvalid = () =>
+        unmountedRef.current ||
+        paintSampleGenerationRef.current !== generation ||
+        !activeRef.current ||
+        document.visibilityState !== "visible";
+      requestAnimationFrame(() => {
+        if (cancelIfInvalid()) {
+          paintSamplePendingRef.current = false;
+          return;
+        }
+        requestAnimationFrame(() => {
+          paintSamplePendingRef.current = false;
+          if (cancelIfInvalid()) return;
+          const totalMs = Math.round(performance.now() - renderStartedAt);
+          if (totalMs < 0 || totalMs > OUTPUT_PAINT_MAX_WAIT_MS) return;
+          recordPerfTelemetry(apiBase, {
+            kind: "terminal_output_paint",
+            terminalSessionId,
+            writeMs,
+            paintMs: Math.max(writeMs, totalMs),
+          });
+        });
+      });
+    },
+  );
   const enqueueNetworkWrite = useMemoizedFn((work: () => Promise<void>) => {
     networkWrites.current = networkWrites.current.then(work, work);
   });
@@ -350,11 +412,77 @@ export function useTerminalOutputStream({
     },
   );
 
+  const recordOutputReceivedProbe = useMemoizedFn(
+    (nextChunk: string, outputSequence: number, receivedAtEpochMs: number) => {
+      if (!isTerminalPerfProbeEnabled()) {
+        return;
+      }
+      recordTerminalPerfProbeEvent("terminal.output.received", nextChunk, {
+        terminalSessionId,
+        seq: outputSequence,
+        sinceLastInputMs:
+          lastInputSentAtRef.current === null
+            ? null
+            : receivedAtEpochMs - lastInputSentAtRef.current,
+        ...summarizeTerminalChunk(nextChunk),
+      });
+    },
+  );
+
+  const recordOutputRenderedAndPaintedProbe = useMemoizedFn(
+    (
+      nextChunk: string,
+      outputSequence: number,
+      renderStartedAt: number,
+      renderedAt: number,
+      sinceLastInputMs: number | null,
+    ) => {
+      if (!isTerminalPerfProbeEnabled()) {
+        return;
+      }
+      const chunkSummary = summarizeTerminalChunk(nextChunk);
+      recordTerminalPerfProbeEvent("terminal.output.rendered", nextChunk, {
+        terminalSessionId,
+        seq: outputSequence,
+        sinceLastInputMs,
+        renderDurationMs: Number((renderedAt - renderStartedAt).toFixed(2)),
+        ...chunkSummary,
+      });
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          const paintDelayMs = Number(
+            (performance.now() - renderedAt).toFixed(2),
+          );
+          const paintedSinceLastInputMs =
+            lastInputSentAtRef.current === null
+              ? null
+              : Date.now() - lastInputSentAtRef.current;
+          recordTerminalPerfProbeEvent("terminal.output.painted", nextChunk, {
+            terminalSessionId,
+            seq: outputSequence,
+            sinceLastInputMs: paintedSinceLastInputMs,
+            paintDelayMs,
+            ...chunkSummary,
+          });
+        });
+      });
+    },
+  );
+
   const onOutput = useMemoizedFn(
     (data: string, delivery?: TerminalOutputDelivery) => {
       const nextChunk = filterBrowserHandledTerminalOutput(data);
       if (delivery) {
         websocketContentVersionRef.current += 1;
+        const isOrderedResize =
+          delivery.resizeMode === "ordered" &&
+          Boolean(delivery.cols && delivery.rows);
+        let outputSequence = outputSequenceRef.current;
+        if (!isOrderedResize && nextChunk) {
+          outputSequenceRef.current += 1;
+          outputSequence = outputSequenceRef.current;
+          recordOutputReceivedProbe(nextChunk, outputSequence, Date.now());
+        }
         enqueueNetworkWrite(
           () =>
             new Promise<void>((resolve) => {
@@ -371,9 +499,25 @@ export function useTerminalOutputStream({
                 return;
               }
               if (!isTerminalAtBottom(terminal)) setHasNewOutputBelow(true);
+              const renderStartedAt = performance.now();
               terminal.write(nextChunk, () => {
                 delivery.commit();
                 resolve();
+                if (nextChunk) {
+                  const renderedAt = performance.now();
+                  const sinceLastInputMs =
+                    lastInputSentAtRef.current === null
+                      ? null
+                      : Date.now() - lastInputSentAtRef.current;
+                  recordOutputRenderedAndPaintedProbe(
+                    nextChunk,
+                    outputSequence,
+                    renderStartedAt,
+                    renderedAt,
+                    sinceLastInputMs,
+                  );
+                  maybeSampleOutputPaint(renderStartedAt, renderedAt);
+                }
               });
             }),
         );
@@ -396,15 +540,7 @@ export function useTerminalOutputStream({
             : now - lastInputSentAtRef.current,
         ...summarizeTerminalChunk(nextChunk),
       });
-      recordTerminalPerfProbeEvent("terminal.output.received", nextChunk, {
-        terminalSessionId,
-        seq: outputSequence,
-        sinceLastInputMs:
-          lastInputSentAtRef.current === null
-            ? null
-            : now - lastInputSentAtRef.current,
-        ...summarizeTerminalChunk(nextChunk),
-      });
+      recordOutputReceivedProbe(nextChunk, outputSequence, now);
 
       if (!activeRef.current) {
         markDeferredOutput(nextChunk);
@@ -434,31 +570,14 @@ export function useTerminalOutputStream({
           renderDurationMs: Number((renderedAt - renderStartedAt).toFixed(2)),
           ...summarizeTerminalChunk(nextChunk),
         });
-        recordTerminalPerfProbeEvent("terminal.output.rendered", nextChunk, {
-          terminalSessionId,
-          seq: outputSequence,
+        recordOutputRenderedAndPaintedProbe(
+          nextChunk,
+          outputSequence,
+          renderStartedAt,
+          renderedAt,
           sinceLastInputMs,
-          renderDurationMs: Number((renderedAt - renderStartedAt).toFixed(2)),
-          ...summarizeTerminalChunk(nextChunk),
-        });
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            const paintDelayMs = Number(
-              (performance.now() - renderedAt).toFixed(2),
-            );
-            const paintedSinceLastInputMs =
-              lastInputSentAtRef.current === null
-                ? null
-                : Date.now() - lastInputSentAtRef.current;
-            recordTerminalPerfProbeEvent("terminal.output.painted", nextChunk, {
-              terminalSessionId,
-              seq: outputSequence,
-              sinceLastInputMs: paintedSinceLastInputMs,
-              paintDelayMs,
-              ...summarizeTerminalChunk(nextChunk),
-            });
-          });
-        });
+        );
+        maybeSampleOutputPaint(renderStartedAt, renderedAt);
       });
     },
   );

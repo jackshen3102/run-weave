@@ -111,6 +111,10 @@ export type TerminalServerMessage =
       rows?: number;
     }
   | {
+      type: "recovery_ready";
+      mode: "snapshot" | "resume";
+    }
+  | {
       type: "resize";
       cols: number;
       rows: number;

@@ -2,8 +2,9 @@ import { Worker } from "node:worker_threads";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { finishWorkerShutdown } from "../utils/worker-shutdown";
-import type { QualityBatch, QualityContextRequest, QualityContextPage, QualityCoverage, QualityEvidence, QualityLatencyBaselinesResponse, QualityLedger, QualityLedgerCommit, QualityPage, QualityReceipt } from "@runweave/shared/quality-workflow";
+import type { QualityBatch, QualityContextRequest, QualityContextPage, QualityCoverage, QualityEvidence, QualityLatencyBaselinesResponse, QualityLedger, QualityLedgerCommit, QualityPage, QualityPerfBatch, QualityReceipt } from "@runweave/shared/quality-workflow";
 import type { LogCheckpoint } from "./database";
+import type { PerfDatabaseLimits } from "./perf-database";
 export class QualityStoreError extends Error {
   constructor(readonly status: number, readonly code: string, readonly details?: unknown) { super(code); }
 }
@@ -15,12 +16,13 @@ export interface QualityLatencyWindowSlice {
 }
 export interface QualityLatencyWindowComparisonItem {
   client: "desktop" | "web" | "ios";
-  action: "terminal_send" | "connection_recover";
+  action: "terminal_send" | "connection_recover" | "terminal_output_paint";
   recent24h: QualityLatencyWindowSlice | null;
   priorBaseline: QualityLatencyWindowSlice | null;
 }
 export type QualityCommand =
   | { op: "ingest"; batch: QualityBatch; projects: Record<string, string | null>; checkpoint?: LogCheckpoint }
+  | { op: "ingestPerf"; batch: QualityPerfBatch }
   | { op: "events"; cursor?: string; limit: number } | { op: "coverage" } | { op: "ledger"; issueId?: string }
   | { op: "latencyBaselines" } | { op: "latencyWindowComparison"; recentSinceIso: string; baselineSinceIso: string }
   | { op: "eventsByIds"; ids: number[] }
@@ -42,7 +44,7 @@ export class QualityStore {
     worker.on("error", error => this.fail(error));
     worker.on("exit", () => this.fail(new QualityStoreError(503, "quality_store_unavailable")));
   }
-  static async create(file: string, backendId: string, limits?: { maxBytes?: number; retentionDays?: number }) {
+  static async create(file: string, backendId: string, limits?: { maxBytes?: number; retentionDays?: number; perfLimits?: PerfDatabaseLimits }) {
     const current = fileURLToPath(import.meta.url);
     const entry = new URL(current.endsWith(".cjs") ? "./quality-workflow-sqlite-worker.cjs" : current.endsWith(".ts") ? "./sqlite-worker.ts" : "./sqlite-worker.js", import.meta.url);
     const workerData = { file, backendId, ...limits };
@@ -61,6 +63,7 @@ export class QualityStore {
     });
   }
   ingest(batch: QualityBatch, projects: Record<string, string | null>, checkpoint?: LogCheckpoint) { return this.request<QualityReceipt>({ op: "ingest", batch, projects, checkpoint }); }
+  ingestPerf(batch: QualityPerfBatch) { return this.request<QualityReceipt>({ op: "ingestPerf", batch }); }
   events(cursor?: string, limit = 200) { return this.request<QualityPage>({ op: "events", cursor, limit }); }
   context(request: QualityContextRequest) { return this.request<QualityContextPage>({ op: "context", request }); }
   coverage() { return this.request<QualityCoverage>({ op: "coverage" }); }

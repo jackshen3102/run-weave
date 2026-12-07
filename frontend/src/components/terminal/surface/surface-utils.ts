@@ -23,6 +23,13 @@ export interface TerminalSearchOptions {
 
 export type SearchDirection = "next" | "previous";
 
+export function isTerminalPerfProbeEnabled(): boolean {
+  const target = window as unknown as {
+    __terminalPerfProbeEvents?: unknown[];
+  };
+  return Array.isArray(target.__terminalPerfProbeEvents);
+}
+
 export function recordTerminalPerfProbeEvent(
   event: string,
   data: string,
@@ -39,19 +46,27 @@ export function recordTerminalPerfProbeEvent(
     return;
   }
 
-  const probeText = data.match(/BV_[^\s\r\n]+/)?.[0];
-  if (!probeText) {
+  const matches = data.match(/BV_[A-Za-z0-9_-]+/g);
+  if (!matches) {
     return;
   }
 
-  target.__terminalPerfProbeEvents.push({
-    event,
-    at: performance.now(),
-    details: {
-      ...details,
-      probeText,
-    },
-  });
+  const seen = new Set<string>();
+  const at = performance.now();
+  for (const probeText of matches) {
+    if (seen.has(probeText)) {
+      continue;
+    }
+    seen.add(probeText);
+    target.__terminalPerfProbeEvents.push({
+      event,
+      at,
+      details: {
+        ...details,
+        probeText,
+      },
+    });
+  }
 }
 
 export function resolveMobileBeforeInputData(

@@ -1,9 +1,18 @@
 #!/usr/bin/env node
-import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+/**
+ * Multi-iteration terminal frontend paint-probe benchmark runner (`pnpm perf:terminal`).
+ *
+ * Uses the standalone isolated Chromium runner (`frontend-bench.mjs`) so it does not
+ * depend on tracked Playwright `*.spec.ts` files or fixed ports.
+ */
+import { execFileSync } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import process from "node:process";
+import { runFrontendBench } from "./frontend-bench.mjs";
+import { percentile } from "./harness.mjs";
 
-const DEFAULT_ITERATIONS = 5;
+const DEFAULT_ITERATIONS = 3;
 
 function readOption(name, fallback) {
   const flag = `--${name}=`;
@@ -16,17 +25,6 @@ function readPositiveIntOption(name, fallback) {
   return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
-function percentile(values, percentileValue) {
-  if (values.length === 0) {
-    return 0;
-  }
-
-  const sorted = [...values].sort((left, right) => left - right);
-  return sorted[
-    Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * percentileValue))
-  ];
-}
-
 function summarize(values) {
   return {
     p50: Number(percentile(values, 0.5).toFixed(2)),
@@ -35,124 +33,68 @@ function summarize(values) {
   };
 }
 
-function countOccurrences(text, pattern) {
-  return (text.match(pattern) ?? []).length;
-}
-
-function runIteration({ candidate, commit, rootDir, iteration }) {
-  const iterationDir = path.join(rootDir, candidate, `iteration-${iteration}`);
-  mkdirSync(iterationDir, { recursive: true });
-
-  const env = {
-    ...process.env,
-    TERMINAL_PERF: "1",
-    TERMINAL_PERF_CANDIDATE: candidate,
-    TERMINAL_PERF_COMMIT: commit,
-    TERMINAL_PERF_ARTIFACT_DIR: iterationDir,
-  };
-  const result = spawnSync(
-    "pnpm",
-    ["--filter", "./frontend", "e2e", "--", "tests/terminal-performance.spec.ts"],
-    {
-      cwd: process.cwd(),
-      env,
-      encoding: "utf8",
-      maxBuffer: 128 * 1024 * 1024,
-    },
+async function main() {
+  const candidate = readOption(
+    "candidate",
+    process.env.TERMINAL_PERF_CANDIDATE ?? "baseline",
   );
-  const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
-  writeFileSync(path.join(iterationDir, "playwright-output.log"), output, "utf8");
-
-  const artifactPath = path.join(iterationDir, `${candidate}.json`);
-  const payload = JSON.parse(readFileSync(artifactPath, "utf8"));
-  const enriched = {
-    ...payload,
-    runnerFrontendPerfLogCount: countOccurrences(output, /\[terminal-perf-fe\]/g),
-    exitCode: result.status,
-  };
-  writeFileSync(artifactPath, `${JSON.stringify(enriched, null, 2)}\n`, "utf8");
-
-  if (result.status !== 0) {
-    throw new Error(
-      `terminal performance iteration ${iteration} failed with exit ${result.status}; see ${iterationDir}`,
-    );
-  }
-
-  return enriched;
-}
-
-function main() {
-  const candidate = readOption("candidate", process.env.TERMINAL_PERF_CANDIDATE ?? "baseline");
   const iterations = readPositiveIntOption("iterations", DEFAULT_ITERATIONS);
   const rootDir = path.resolve(
     readOption(
       "artifact-dir",
-      path.join("artifacts", "terminal-perf", new Date().toISOString().replaceAll(":", "-")),
+      path.join(
+        "artifacts",
+        "terminal-perf",
+        new Date().toISOString().replaceAll(":", "-"),
+      ),
     ),
   );
   const commit =
     readOption("commit", process.env.TERMINAL_PERF_COMMIT ?? "") ||
-    spawnSync("git", ["rev-parse", "HEAD"], {
+    execFileSync("git", ["rev-parse", "HEAD"], {
       cwd: process.cwd(),
       encoding: "utf8",
-    }).stdout.trim();
+    }).trim();
 
-  mkdirSync(path.join(rootDir, candidate), { recursive: true });
-  const results = [];
-  for (let iteration = 1; iteration <= iterations; iteration += 1) {
-    console.info(`[terminal-perf-ralph] ${candidate} iteration ${iteration}/${iterations}`);
-    results.push(runIteration({ candidate, commit, rootDir, iteration }));
+  const candidateDir = path.join(rootDir, candidate);
+  await mkdir(candidateDir, { recursive: true });
+
+  const runs = [];
+  for (let i = 1; i <= iterations; i += 1) {
+    console.info(`[perf:terminal] ${candidate} iteration ${i}/${iterations}`);
+    const result = await runFrontendBench();
+    runs.push(result);
+    await writeFile(
+      path.join(candidateDir, `iteration-${i}.json`),
+      `${JSON.stringify(result, null, 2)}\n`,
+      "utf8",
+    );
   }
 
   const summary = {
     candidate,
     commit,
     iterations,
-    artifactDir: path.join(rootDir, candidate),
-    echoLatencyP50AcrossRuns: summarize(
-      results.map((result) => result.echoLatencyMs.p50),
-    ),
-    echoLatencyP95AcrossRuns: summarize(
-      results.map((result) => result.echoLatencyMs.p95),
-    ),
-    outputReceivedSinceLastInputP50AcrossRuns: summarize(
-      results.map((result) => result.outputReceivedSinceLastInputMs.p50),
-    ),
-    outputReceivedSinceLastInputP95AcrossRuns: summarize(
-      results.map((result) => result.outputReceivedSinceLastInputMs.p95),
-    ),
-    outputRenderedSinceLastInputP50AcrossRuns: summarize(
-      results.map((result) => result.outputRenderedSinceLastInputMs.p50),
-    ),
-    outputRenderedSinceLastInputP95AcrossRuns: summarize(
-      results.map((result) => result.outputRenderedSinceLastInputMs.p95),
-    ),
+    artifactDir: candidateDir,
+    echoPaintP50AcrossRuns: summarize(runs.map((r) => r.metrics.echoPaintP50Ms)),
+    echoPaintP95AcrossRuns: summarize(runs.map((r) => r.metrics.echoPaintP95Ms)),
     outputRenderDurationP95AcrossRuns: summarize(
-      results.map((result) => result.outputRenderDurationMs.p95),
+      runs.map((r) => r.metrics.outputRenderDurationP95Ms),
     ),
-    outputPaintedSinceLastInputP50AcrossRuns: summarize(
-      results.map((result) => result.outputPaintedSinceLastInputMs.p50),
+    terminalOpenMsAcrossRuns: summarize(
+      runs.map((r) => r.metrics.terminalOpenMs),
     ),
-    outputPaintedSinceLastInputP95AcrossRuns: summarize(
-      results.map((result) => result.outputPaintedSinceLastInputMs.p95),
+    longTaskCountAcrossRuns: summarize(runs.map((r) => r.metrics.longTaskCount)),
+    hiddenSurfaceDomMutationsAcrossRuns: summarize(
+      runs.map((r) => r.metrics.hiddenSurfaceDomMutations),
     ),
-    outputPaintDelayP95AcrossRuns: summarize(
-      results.map((result) => result.outputPaintDelayMs.p95),
-    ),
-    openDurationMsAcrossRuns: summarize(
-      results.map((result) => result.openDurationMs),
-    ),
-    longTaskCountAcrossRuns: summarize(
-      results.map((result) => result.longTasks.count),
-    ),
-    frontendPerfLogCountAcrossRuns: summarize(
-      results.map((result) => result.frontendPerfLogCount),
-    ),
+    jsHeapUsedMbAcrossRuns: summarize(runs.map((r) => r.metrics.jsHeapUsedMb)),
   };
-  const summaryPath = path.join(rootDir, candidate, "summary.json");
-  writeFileSync(summaryPath, `${JSON.stringify(summary, null, 2)}\n`, "utf8");
-  console.info("[terminal-perf-ralph] summary", summaryPath);
+
+  const summaryPath = path.join(candidateDir, "summary.json");
+  await writeFile(summaryPath, `${JSON.stringify(summary, null, 2)}\n`, "utf8");
+  console.info("[perf:terminal] summary", summaryPath);
   console.info(JSON.stringify(summary, null, 2));
 }
 
-main();
+await main();

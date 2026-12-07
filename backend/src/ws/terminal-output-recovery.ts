@@ -7,10 +7,14 @@ import type {
 import type { TerminalRuntimeRegistry } from "../terminal/runtime/registry";
 import type { TerminalOutputBatcher } from "../terminal/runtime/output-batcher";
 import type { TerminalOutputFrame } from "../terminal/runtime/output-recovery";
+import { logger } from "../logging/index";
 import {
   closeSlowTerminalSocket,
   sendEvent,
 } from "./terminal-server-connection-helpers";
+
+const RECOVERY_WARN_THROTTLE_MS = 30_000;
+const recoveryWarnLastAt = new Map<string, number>();
 
 export function createTerminalOutputRecovery(options: {
   request: IncomingMessage;
@@ -158,8 +162,38 @@ export function createTerminalOutputRecovery(options: {
           if (!sendEvent(socket, { type: "output", data: frame.data, range: frame.range })) return;
         }
         pendingBytes = 0;
+        if (includeSnapshot) {
+          if (
+            !sendEvent(socket, {
+              type: "recovery_ready",
+              mode: resume ? "resume" : "snapshot",
+            })
+          ) {
+            return;
+          }
+        }
         ready = true;
-      } catch {
+      } catch (error) {
+        const isCapacityRejected =
+          error instanceof Error &&
+          error.message.includes("snapshot capacity reached");
+        const eventName = isCapacityRejected
+          ? "terminal.snapshot.capacity_rejected"
+          : "terminal.recovery.failed";
+        const throttleKey = `${eventName}:${terminalSessionId}`;
+        const now = Date.now();
+        const lastAt = recoveryWarnLastAt.get(throttleKey) ?? 0;
+        if (now - lastAt >= RECOVERY_WARN_THROTTLE_MS) {
+          if (recoveryWarnLastAt.size >= 500) {
+            recoveryWarnLastAt.clear();
+          }
+          recoveryWarnLastAt.set(throttleKey, now);
+          logger.warn(eventName, {
+            terminalSessionId,
+            runtimeId,
+            reason: error instanceof Error ? error.message : String(error),
+          });
+        }
         closeSlowTerminalSocket(
           socket,
           "Terminal recovery unavailable; reconnect",

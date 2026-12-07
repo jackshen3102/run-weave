@@ -3,6 +3,7 @@ import type { QualityService } from "../../quality-workflow/service";
 import { QualityStoreError } from "../../quality-workflow/store";
 export function installQualityWorkflowBodyParsers(app: Express, ...authorize: RequestHandler[]) {
   app.post("/api/quality-workflow/batches", ...authorize, json({ limit: "256kb" }));
+  app.post("/api/quality-workflow/perf-batches", ...authorize, json({ limit: "128kb" }));
   app.post("/api/quality-workflow/events/context", ...authorize, json({ limit: "1mb" }));
   app.post("/api/quality-workflow/issues/:issueId/handoff", ...authorize, json({ limit: "64kb" }));
 }
@@ -18,12 +19,20 @@ export function createQualityWorkflowRouter(service: QualityService): Router {
   };
   // One bounded batch per second per authenticated installation stream; no raw payload logging.
   const arrivals = new Map<string, number>();
+  const perfArrivals = new Map<string, number>();
   router.post("/batches", handle(req => {
     const key = typeof req.body?.sourceId === "string" ? req.body.sourceId.slice(0, 128) : "invalid";
     const now = Date.now();
     for (const [id, at] of arrivals) if (now - at > 1000) arrivals.delete(id);
     if (arrivals.has(key) || arrivals.size >= 1024) throw new QualityStoreError(429, "upload_rate_limited");
     arrivals.set(key, now); return service.ingest(req.body);
+  }));
+  router.post("/perf-batches", handle(req => {
+    const key = typeof req.body?.sourceId === "string" ? req.body.sourceId.slice(0, 128) : "invalid";
+    const now = Date.now();
+    for (const [id, at] of perfArrivals) if (now - at > 1000) perfArrivals.delete(id);
+    if (perfArrivals.has(key) || perfArrivals.size >= 1024) throw new QualityStoreError(429, "upload_rate_limited");
+    perfArrivals.set(key, now); return service.ingestPerf(req.body);
   }));
   router.get("/events", handle(req => {
     const cursor = req.query.cursor; const raw = req.query.limit ?? "200";

@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 2,
+  "description": "Core P0/P1 performance guardrail budgets split by local and CI profiles. Tighten values as bottlenecks are eliminated so regressions cannot re-enter.",
+  "profiles": {
+    "local": {
+      "backend": {
+        "httpInputShortP95Ms": {
+          "max": 500,
+          "target": 120,
+          "requirePositive": true
+        },
+        "tmuxSpawnsPerShortInput": {
+          "max": 8,
+          "target": 3,
+          "requirePositiveWhenTmux": true
+        },
+        "httpInput10kbP95Ms": {
+          "max": 1200,
+          "target": 200,
+          "requirePositive": true
+        },
+        "tmuxSpawnsPer10kbInput": {
+          "max": 28,
+          "target": 4,
+          "requirePositiveWhenTmux": true
+        },
+        "steadyTmuxSpawnsPerSecPerViewer": {
+          "max": 2.0,
+          "target": 0.25,
+          "allowZero": true
+        },
+        "concurrentReconnect6SuccessRatePct": { "min": 100, "target": 100 },
+        "concurrentReconnect6P95Ms": {
+          "max": 1500,
+          "target": 400,
+          "requirePositive": true
+        },
+        "eventLoopLagP95Ms": { "max": 50, "target": 20, "allowZero": true },
+        "eventLoopLagMaxMs": { "max": 350, "target": 80, "allowZero": true }
+      },
+      "frontend": {
+        "terminalOpenMs": {
+          "max": 3000,
+          "target": 1200,
+          "requirePositive": true
+        },
+        "echoPaintP95Ms": { "max": 300, "target": 40, "requirePositive": true },
+        "outputRenderDurationP95Ms": {
+          "max": 20,
+          "target": 5,
+          "allowZero": true
+        },
+        "longTaskCount": { "max": 5, "target": 0, "allowZero": true },
+        "longTaskMaxMs": { "max": 250, "target": 80, "allowZero": true },
+        "hiddenSurfaceDomMutations": {
+          "max": 20000,
+          "target": 0,
+          "allowZero": true
+        },
+        "jsHeapUsedMb": { "max": 250, "target": 120, "requirePositive": true }
+      }
+    },
+    "ci": {
+      "backend": {
+        "httpInputShortP95Ms": {
+          "max": 900,
+          "target": 120,
+          "requirePositive": true
+        },
+        "tmuxSpawnsPerShortInput": {
+          "max": 8,
+          "target": 3,
+          "requirePositiveWhenTmux": true
+        },
+        "httpInput10kbP95Ms": {
+          "max": 2200,
+          "target": 200,
+          "requirePositive": true
+        },
+        "tmuxSpawnsPer10kbInput": {
+          "max": 28,
+          "target": 4,
+          "requirePositiveWhenTmux": true
+        },
+        "steadyTmuxSpawnsPerSecPerViewer": {
+          "max": 2.0,
+          "target": 0.25,
+          "allowZero": true
+        },
+        "concurrentReconnect6SuccessRatePct": { "min": 100, "target": 100 },
+        "concurrentReconnect6P95Ms": {
+          "max": 2800,
+          "target": 400,
+          "requirePositive": true
+        },
+        "eventLoopLagP95Ms": { "max": 120, "target": 20, "allowZero": true },
+        "eventLoopLagMaxMs": { "max": 600, "target": 80, "allowZero": true }
+      },
+      "frontend": {
+        "terminalOpenMs": {
+          "max": 6000,
+          "target": 1200,
+          "requirePositive": true
+        },
+        "echoPaintP95Ms": { "max": 450, "target": 40, "requirePositive": true },
+        "outputRenderDurationP95Ms": {
+          "max": 50,
+          "target": 5,
+          "allowZero": true
+        },
+        "longTaskCount": { "max": 12, "target": 0, "allowZero": true },
+        "longTaskMaxMs": { "max": 450, "target": 80, "allowZero": true },
+        "hiddenSurfaceDomMutations": {
+          "max": 20000,
+          "target": 0,
+          "allowZero": true
+        },
+        "jsHeapUsedMb": { "max": 300, "target": 120, "requirePositive": true }
+      }
+    }
+  }
+}

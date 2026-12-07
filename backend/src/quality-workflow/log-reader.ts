@@ -123,7 +123,7 @@ export class QualityLogReader {
 }
 function fromLog(raw: Record<string, unknown>, seq: number, position: string, kind: "backend" | "desktop", retentionCutoffMs: number): QualityEvent | null {
   if (!raw || typeof raw !== "object" || typeof raw.event !== "string" || !/^[a-zA-Z0-9._-]{1,64}$/.test(raw.event)) return null;
-  if (kind === "desktop" && !["main.stalled", "renderer.unresponsive", "renderer.probeFailed", "renderer.gone", "observer.gap"].includes(raw.event)) return null;
+  if (kind === "desktop" && !["main.stalled", "renderer.unresponsive", "renderer.probeFailed", "renderer.probeTimeout", "renderer.slowProbe", "renderer.gone", "observer.gap"].includes(raw.event)) return null;
   const correlated = kind === "backend" && raw.event.startsWith("terminal.input.") && typeof raw.operationId === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(raw.operationId);
   if (kind === "backend" && !correlated && raw.level !== "error" && raw.level !== "warn") return null;
   if (raw.event.startsWith("quality.")) return null;
@@ -132,13 +132,23 @@ function fromLog(raw: Record<string, unknown>, seq: number, position: string, ki
   if (Number.isFinite(parsedMs) && parsedMs < retentionCutoffMs) return null;
   const identifier = (v: unknown) => typeof v === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(v) ? v : undefined;
   const terminalSessionId = identifier(raw.terminalSessionId);
+  const rawDetails = raw.details && typeof raw.details === "object" ? raw.details as Record<string, unknown> : undefined;
+  const rawDuration = raw.durationMs ?? rawDetails?.durationMs ?? rawDetails?.probeDurationMs;
+  const elapsedMs = typeof rawDuration === "number" && Number.isFinite(rawDuration) && rawDuration >= 0 ? Math.min(Number.MAX_SAFE_INTEGER, Math.round(rawDuration)) : 0;
+  let failureCode = raw.event.toUpperCase().replace(/[.-]/g, "_");
+  if (kind === "desktop" && raw.event === "renderer.slowProbe") {
+    const maxLongTaskMs = typeof rawDetails?.maxLongTaskMs === "number" && Number.isFinite(rawDetails.maxLongTaskMs) ? rawDetails.maxLongTaskMs : 0;
+    if (maxLongTaskMs >= 500) failureCode = "RENDERER_SLOW_PROBE_LONGTASK_500MS";
+    else if (maxLongTaskMs >= 150) failureCode = "RENDERER_SLOW_PROBE_LONGTASK_150MS";
+    else failureCode = "RENDERER_SLOW_PROBE";
+  }
   return { seq, at: Number.isFinite(parsedMs) ? new Date(parsedMs).toISOString() : new Date().toISOString(),
     action: correlated ? "terminal_send" : kind === "backend" ? "backend_incident" : "desktop_incident", stage: raw.event === "terminal.input.accepted" ? "confirmed" : raw.event === "terminal.input.requested" ? "request_started" : "failed",
     operationId: correlated ? raw.operationId as string : createHash("sha256").update(position).digest("hex"),
-    launchId: identifier(raw.launchId) ?? "log-source", elapsedMs: typeof raw.durationMs === "number" && Number.isSafeInteger(raw.durationMs) && raw.durationMs >= 0 ? raw.durationMs : 0,
+    launchId: identifier(raw.launchId) ?? "log-source", elapsedMs,
     // Rolling files can contain older builds. Never label historical lines with the reader's build.
     appVersion: "unknown", buildId: "unknown", sourceRevision: "unknown", sourceState: "unknown",
     ...(terminalSessionId ? { terminalSessionId } : {}), ...(identifier(raw.attemptId) ? { attemptId: identifier(raw.attemptId) } : {}),
-    failureCode: raw.event.toUpperCase().replace(/[.-]/g, "_"),
+    failureCode,
   };
 }

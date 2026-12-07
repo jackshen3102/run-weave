@@ -55,7 +55,27 @@ export function classify(input, backendId) {
   }
   // Successful server boundary records are corroboration, not incomplete client failures.
   for (const events of serverByOperation.values()) healthyIds.push(...events.map(e=>e.receiveId));
-  return { outcomes, groups: [...groups.values()].sort((a,b) => Number(b.classification === 'system_incident') - Number(a.classification === 'system_incident') || a.evidence[0].receiveId - b.evidence[0].receiveId), healthyIds };
+  return { outcomes, groups: [...groups.values()].sort((a,b) => Number(b.classification === 'system_incident') - Number(a.classification === 'system_incident') || (a.evidence[0]?.receiveId ?? Number.MAX_SAFE_INTEGER) - (b.evidence[0]?.receiveId ?? Number.MAX_SAFE_INTEGER)), healthyIds };
+}
+
+export function extractPerfRecordIdsFromSupporting(supporting = []) {
+  const ids = new Set();
+  for (const line of supporting ?? []) {
+    if (typeof line !== 'string') continue;
+    const listMatches = line.matchAll(/perfRecordIds:([0-9,]+)/g);
+    for (const m of listMatches) {
+      for (const raw of m[1].split(',')) {
+        const num = Number(raw);
+        if (Number.isSafeInteger(num) && num > 0) ids.add(num);
+      }
+    }
+    const singleMatches = line.matchAll(/perfRecord:([0-9]+)/g);
+    for (const m of singleMatches) {
+      const num = Number(m[1]);
+      if (Number.isSafeInteger(num) && num > 0) ids.add(num);
+    }
+  }
+  return ids;
 }
 
 export function matchesGroupKey(issueGroupKey, candidateGroupKey) {
@@ -107,7 +127,12 @@ export function detectLatencyRegressions(buckets, existingIssues = [], backendId
   for (const bucket of buckets ?? []) {
     if (!['desktop', 'web', 'ios'].includes(bucket.client)) continue;
     if (bucket.sourceState !== 'clean' || Number(bucket.count) < 20) continue;
-    if (!Array.isArray(bucket.sampleEvidenceIds) || !bucket.sampleEvidenceIds.length) continue;
+    const isPerfPaint = bucket.action === 'terminal_output_paint';
+    if (isPerfPaint) {
+      if (!Array.isArray(bucket.samplePerfRecordIds) || !bucket.samplePerfRecordIds.length) continue;
+    } else if (!Array.isArray(bucket.sampleEvidenceIds) || !bucket.sampleEvidenceIds.length) {
+      continue;
+    }
     const key = `${bucket.client}|${bucket.action}`;
     if (!byStream.has(key)) byStream.set(key, []);
     byStream.get(key).push(bucket);
@@ -118,10 +143,17 @@ export function detectLatencyRegressions(buckets, existingIssues = [], backendId
     const curr = list.at(-1);
     const prev = [...list.slice(0, -1)].reverse().find(item => item.buildId !== curr.buildId);
     if (!prev) continue;
-    if (curr.p90Ms < Math.ceil(prev.p90Ms * 1.5) || curr.p90Ms - prev.p90Ms < 300) continue;
+    const isPerfPaint = curr.action === 'terminal_output_paint';
+    const minDeltaMs = isPerfPaint ? 50 : 300;
+    if (curr.p90Ms < Math.ceil(prev.p90Ms * 1.5) || curr.p90Ms - prev.p90Ms < minDeltaMs) continue;
     const groupKey = [backendId, 'unassigned', curr.action, 'latency_regression', 'P90_REGRESSION', curr.sourceRevision, curr.buildId].join('|');
     const existing = existingIssues.find(issue => issue.groupKey === groupKey || issue.groupKey.startsWith(groupKey + '|'));
-    if (existing && curr.sampleEvidenceIds.every(id => existing.evidenceIds?.includes(id))) continue;
+    if (isPerfPaint) {
+      const seenPerfIds = extractPerfRecordIdsFromSupporting(existing?.supporting);
+      if (existing && curr.samplePerfRecordIds.every(id => seenPerfIds.has(id))) continue;
+    } else if (existing && curr.sampleEvidenceIds.every(id => existing.evidenceIds?.includes(id))) {
+      continue;
+    }
     const issueId = 'qwf-' + createHash('sha256').update(groupKey).digest('hex').slice(0, 24);
     regressions.push({
       issueId,
@@ -137,18 +169,83 @@ export function detectLatencyRegressions(buckets, existingIssues = [], backendId
         deltaP90Ms: curr.p90Ms - prev.p90Ms,
         ratioP90: Number((curr.p90Ms / Math.max(1, prev.p90Ms)).toFixed(2)),
       },
-      evidence: curr.sampleEvidenceIds.map(receiveId => ({
-        receiveId,
-        client: curr.client,
-        action: curr.action,
-        stage: 'confirmed',
-        elapsedMs: curr.p90Ms,
-        appVersion: curr.appVersion,
-        buildId: curr.buildId,
-        sourceRevision: curr.sourceRevision,
-        sourceState: curr.sourceState,
-        at: curr.lastAt,
-      })),
+      ...(isPerfPaint ? {
+        evidence: [],
+        perfEvidence: {
+          kind: 'terminal_output_paint',
+          client: curr.client,
+          appVersion: curr.appVersion,
+          buildId: curr.buildId,
+          sourceRevision: curr.sourceRevision,
+          sourceState: curr.sourceState,
+          firstAt: curr.firstAt,
+          lastAt: curr.lastAt,
+          count: curr.count,
+          p50Ms: curr.p50Ms,
+          p90Ms: curr.p90Ms,
+          maxMs: curr.maxMs,
+          samplePerfRecordIds: curr.samplePerfRecordIds,
+          stages: curr.stages ?? null,
+        },
+        supportingMarker: `perfRecordIds:${curr.samplePerfRecordIds.join(',')}`,
+      } : {
+        evidence: curr.sampleEvidenceIds.map(receiveId => ({
+          receiveId,
+          client: curr.client,
+          action: curr.action,
+          stage: 'confirmed',
+          elapsedMs: curr.p90Ms,
+          appVersion: curr.appVersion,
+          buildId: curr.buildId,
+          sourceRevision: curr.sourceRevision,
+          sourceState: curr.sourceState,
+          at: curr.lastAt,
+        })),
+      }),
+      operations: [],
+    });
+  }
+  return regressions;
+}
+
+export function detectRenderJankRegressions(jankSummaries, existingIssues = [], backendId = 'unknown') {
+  const regressions = [];
+  for (const item of jankSummaries ?? []) {
+    if (!['desktop', 'web', 'ios'].includes(item.client)) continue;
+    if (item.sourceState !== 'clean') continue;
+    const count24h = Number(item.count24h ?? 0);
+    const severe500Count24h = Number(item.severe500Count24h ?? 0);
+    if (severe500Count24h < 1 && count24h < 3) continue;
+    if (!Array.isArray(item.samplePerfRecordIds) || !item.samplePerfRecordIds.length) continue;
+    const groupKey = [backendId, 'unassigned', 'terminal_render_jank', 'render_jank', item.client, item.sourceRevision, item.buildId].join('|');
+    const existing = existingIssues.find(issue => issue.groupKey === groupKey || issue.groupKey.startsWith(groupKey + '|'));
+    if (existing) {
+      const seenPerfIds = extractPerfRecordIdsFromSupporting(existing.supporting);
+      if (item.samplePerfRecordIds.every(id => seenPerfIds.has(id))) continue;
+    }
+    const issueId = 'qwf-' + createHash('sha256').update(groupKey).digest('hex').slice(0, 24);
+    regressions.push({
+      issueId,
+      groupKey,
+      classification: 'render_jank',
+      incomplete: false,
+      sourceLimit: false,
+      evidence: [],
+      perfEvidence: {
+        kind: 'terminal_render_jank',
+        client: item.client,
+        appVersion: item.appVersion,
+        buildId: item.buildId,
+        sourceRevision: item.sourceRevision,
+        sourceState: item.sourceState,
+        count24h,
+        severe500Count24h,
+        maxMs24h: Number(item.maxMs24h ?? 0),
+        firstAt: item.firstAt,
+        lastAt: item.lastAt,
+        samplePerfRecordIds: item.samplePerfRecordIds,
+      },
+      supportingMarker: `perfRecordIds:${item.samplePerfRecordIds.join(',')}`,
       operations: [],
     });
   }

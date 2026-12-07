@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "description": "Ratchet baseline for core P0/P1 static performance guardrails. Counts may only decrease as bottlenecks are fixed.",
+  "rules": {
+    "no-sync-subprocess": {
+      "backend/src/activity/security/crypto.ts": 3,
+      "backend/src/dev-resources/service.ts": 1,
+      "backend/src/evolution/storage/repository-migration-files.ts": 1,
+      "backend/src/experience/anchors.ts": 1,
+      "backend/src/scheduled-tasks/migration.ts": 1,
+      "backend/src/scheduled-tasks/windows-database-offline.ts": 1,
+      "backend/src/server/profile-lock.ts": 1,
+      "backend/src/server/windows-profile-owner.ts": 1,
+      "backend/src/terminal/runtime/pty-program-status.ts": 2,
+      "backend/src/terminal/runtime/shell-integration.ts": 1
+    },
+    "no-background-polling-without-optout": {
+      "frontend/src/components/terminal/pr-watch.tsx": 2,
+      "frontend/src/components/terminal/workspace/sidebar-status-view.tsx": 1,
+      "frontend/src/features/terminal/queries/branch-status.ts": 1,
+      "frontend/src/features/terminal/queries/code-review.ts": 1,
+      "frontend/src/features/terminal/queries/workspace.ts": 2
+    },
+    "no-per-frame-text-encoder": {
+      "frontend/src/features/terminal/connection/output-recovery.ts": 2
+    },
+    "no-eager-perf-chunk-summary": {
+      "frontend/src/components/terminal/surface/surface.tsx": 1,
+      "frontend/src/components/terminal/surface/use-output-stream.ts": 6,
+      "frontend/src/features/terminal/connection/use-connection.ts": 3
+    }
+  }
+}

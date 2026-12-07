@@ -42,7 +42,18 @@ analysis 提交拒绝 closed；代码修复发布后可通过无需持有每日�
 并拒绝占用中的其他写入者。每日 Agent 禁止提交此阶段，不能用自拟说明冒充用户确认。
 人工复核未复现的开放假设也可按用户指示逐条关闭。在 `confirm_close` 中仅指定该条 ID，并填写 `notReproduced: { version, result }` 记录实际复验版本、操作和观察结果。此路径仅接受尚未登记修复版本的 `open`、`hypothesis` 条目，保留原始证据和复验历史。
 已确认 `attribution=located` 的问题可通过 `POST /api/quality-workflow/issues/:issueId/handoff`（`rw quality handoff`）将最多 48 KiB 不可信证据时间线写入 `0600` 受管文本附件并拉起指定项目/Worktree 的新终端（默认 `submitPrompt=false` 停在输入框待确认；`hypothesis` 默认返回 409 拦截，同一 `operationId` 1 小时幂等）。
-`GET /api/quality-workflow/latency-baselines`（`rw quality latency`）基于客户端（`desktop | web | ios`，排除服务端零耗时投影）完整 `confirmed` 操作滚动统计版本分位数；当 `clean` 构建样本数 ≥ 20 且较上一 `clean` 基线 `p90` 退化 ≥ 50% 同时 ≥ 300ms 时，`daily.mjs prepare` 自动生成 `latency_regression` 候选组且不阻塞健康水位推进。
+`GET /api/quality-workflow/latency-baselines`（`rw quality latency`）基于客户端（`desktop | web | ios`，排除服务端零耗时投影）完整 `confirmed` 操作滚动统计版本分位数，并合并独立旁路库 `perf-telemetry.sqlite` 的性能遥测：
+
+- `buckets[]`：包含 `terminal_send`、`connection_recover` 与 `terminal_output_paint`，并按构建维度附加可选 `stages`（`connection_recover`：`ticketMs`、`wsHandshakeMs`、`snapshotRecoveryMs`、`resumeRecoveryMs`；`terminal_output_paint`：`writeMs`、`paintDelayMs`；`terminal_send`：`requestMs`、`uiMs`）。无对应 `perf_records` 的旧版本/旧连接不计入 `stage.count`（绝不记为 0ms）。
+- `jankSummaries[]`：按滚动 24 小时窗口聚合 `terminal_render_jank`（严格要求 `maxLongTaskMs >= 150` 且 `countInWindow >= 1` 的合格样本）。
+- `daily.mjs prepare` 退化检出：`terminal_send` / `connection_recover` 维持 `clean` 构建样本数 ≥ 20 且 `p90` 退化 ≥ 50% 同时 ≥ 300ms；`terminal_output_paint` 使用 ≥ 50% 同时 ≥ 50ms；`render_jank` 在 `clean` 构建满足 `severe500Count24h >= 1 || count24h >= 3` 时生成候选组。纯来自 `perf-telemetry.sqlite` 的候选组保持 `evidenceIds: []` 并在 `supporting` 写入 `perfRecordIds:...` 标记，避免与 `evidence.sqlite` 引用校验冲突。
+
+### 独立性能遥测旁路库（`perf-telemetry.sqlite`）与双向回滚合同
+
+- 物理隔离：新增客户端性能遥测（`terminal_output_paint`、`terminal_render_jank`、`connection_recover_stages`）全部通过独立通道 `POST /api/quality-workflow/perf-batches` 写入独立 `quality-workflow/perf-telemetry.sqlite`（由同一 SQLite Worker 管理），绝不向 `evidence.sqlite` 的 `events` 表写入任何新 action 或新 stage，确保旧 Backend 回滚后读取 `evidence.sqlite` 零 `400 invalid_commit`、零水位污染。
+- 独立容量预算与幂等重试：`perf-telemetry.sqlite` 逻辑硬上限 `16 MiB`（`perf_records` 独立 `12 MiB` FIFO 环形淘汰 + `perf_fingerprints` 独立 `4 MiB` / 72 小时保留）；重复批次即使满额仍优先返回 `200` 幂等 `duplicateCount`；新序号在淘汰过期指纹与旧记录后仍无法预留空间时回滚并返回可重试 `503 perf_storage_busy`。
+- 前端独立队列与降级：前端使用独立 `QualityPerfQueue`（`runweave.quality.perf.v1.<backendId>`，本地上限 `512 KiB`，滚动 24 小时单源软上限 `256 KiB` 降级 `terminal_output_paint`、硬上限 `320 KiB`）；长开页遇旧 Backend（`/perf-batches` 返回 `404` 或 `400`）时重查 `/capabilities`，若 `perfTelemetry?.enabled !== true` 则仅暂停 `QualityPerfQueue`，核心 V1 队列继续上传获确认。
+- Backend 侧补强：Event Loop 看门狗在主线程停顿 ≥ 250ms 时输出 `backend.event_loop.stalled`；快照容量拒绝输出 `terminal.snapshot.capacity_rejected`（保持原重连关闭语义不变），均由 `QualityLogReader` 投影为 V1 `backend_incident`。
 
 Backend 在自身 profile 的 `quality-workflow/evidence.sqlite` 持有独立 worker；证据、丢弃区间和
 连续 ack 同事务持久化后才回应。客户端相同序号不同内容返回409；未知字段400、未登录401、

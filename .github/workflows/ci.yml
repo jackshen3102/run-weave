@@ -48,6 +48,11 @@ jobs:
           pnpm docs:check
           pnpm skills:check
           pnpm quality:no-unit-tests
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            pnpm perf:guard -- --base-ref=HEAD^1
+          else
+            pnpm perf:guard
+          fi
           pnpm testplan:validate:all
 
       - name: Lint
@@ -58,6 +63,46 @@ jobs:
 
       - name: Terminal state replay gate
         run: pnpm terminal:verify-state -- --require-zero-expected-fail
+
+      - name: Detect perf guardrail scope
+        id: perf_scope
+        run: |
+          node --input-type=module -e '
+            import { execFileSync } from "node:child_process";
+            import { appendFileSync } from "node:fs";
+            import { isPerfBackendFile, isPerfFrontendFile } from "./scripts/quality/gate-matchers.mjs";
+            let files = [];
+            try {
+              const out = execFileSync("git", ["diff", "--name-only", "HEAD^1", "HEAD"], { encoding: "utf8" });
+              files = out.split("\n").map((v) => v.trim()).filter(Boolean);
+            } catch {
+              files = [];
+            }
+            const backend = files.length === 0 || files.some(isPerfBackendFile);
+            const frontend = files.length === 0 || files.some(isPerfFrontendFile);
+            appendFileSync(process.env.GITHUB_OUTPUT, `backend=${backend}\nfrontend=${frontend}\n`);
+            console.log(`perf_scope: changed=${files.length} backend=${backend} frontend=${frontend}`);
+          '
+
+      - name: Core Backend Performance Budget Gate
+        if: steps.perf_scope.outputs.backend == 'true'
+        run: |
+          sudo apt-get update && sudo apt-get install -y tmux
+          pnpm perf:check -- --suite=backend --profile=ci --enforce-budget
+
+      - name: Cache Playwright Chromium
+        if: steps.perf_scope.outputs.frontend == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Core Frontend Performance Budget Gate
+        if: steps.perf_scope.outputs.frontend == 'true'
+        run: |
+          pnpm --filter @runweave/frontend build
+          pnpm exec playwright install chromium --with-deps
+          pnpm perf:check -- --suite=frontend --profile=ci --enforce-budget
 
       - name: Build website preview
         run: pnpm --filter @runweave/website build
