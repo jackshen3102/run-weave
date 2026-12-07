@@ -184,5 +184,6 @@ pnpm perf:terminal -- --candidate=snapshot-race-guard --iterations=5 --artifact-
    - 基准使用 zsh 和 tmux。在干净检出中先运行 `pnpm cli:build`，为隔离 Backend 构建绑定 CLI。CI 自动安装依赖并构建；
    - `scripts/performance/backend-bench.mjs` 在独立临时目录与独立 tmux socket 上启动隔离 Backend，对 6 个独立终端会话/screen 执行短输入（32B）、长输入（10KB）、稳态 tmux spawn、6 路跨 screen 并发重连与 Event Loop Lag 评测；
    - `scripts/performance/frontend-bench.mjs` 驱动隔离 Backend 托管的真实 `frontend/dist`，在正常 `delivery` 协议路径上验证全部 20 次 `BV_` marker 的四阶段回显探针（`captured / received / rendered / painted`）、长任务观察器、隐藏 surface DOM 变更与 JS 堆占用；
+   - WS ticket 接口通过 `Server-Timing: ws-ticket;dur=<ms>` 报告服务端处理耗时，达到 50 ms 时记录 `terminal.ws_ticket.slow`，便于与客户端重连耗时对照。
    - `scripts/performance/budgets.json` 区分 `local` 与 `ci` 两套阈值；变更命中核心后端路径（含 `backend/src/routes/terminal/**`）或核心前端终端路径时，`scripts/quality/gate.mjs` 与 `.github/workflows/ci.yml` 自动强制执行 `perf-backend-budget` / `perf-frontend-budget`。
 4. **Layer 3 · 生产运行时监控与退化闭环**：详见 [质量证据与每日归因](../cli/quality-workflow.md)（独立 `perf-telemetry.sqlite` 旁路存储与回滚合同）及 [桌面无响应取证与崩溃恢复](./desktop-responsiveness.md)（Electron 慢探针与长任务投影）。
