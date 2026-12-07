@@ -60,6 +60,27 @@ export function isTerminalStateFile(filePath) {
   );
 }
 
+export function isPerfBackendFile(filePath) {
+  return (
+    filePath.startsWith("backend/src/terminal/") ||
+    filePath.startsWith("backend/src/ws/") ||
+    filePath.startsWith("backend/src/routes/terminal/") ||
+    filePath.startsWith("packages/pty-host/") ||
+    filePath.startsWith("scripts/performance/")
+  );
+}
+
+export function isPerfFrontendFile(filePath) {
+  return (
+    filePath.startsWith("frontend/src/components/terminal/") ||
+    filePath.startsWith("frontend/src/features/terminal/") ||
+    filePath === "scripts/performance/frontend-bench.mjs" ||
+    filePath === "scripts/performance/harness.mjs" ||
+    filePath === "scripts/performance/budgets.json" ||
+    filePath === "scripts/performance/check.mjs"
+  );
+}
+
 export function isDocumentationContentFile(filePath) {
   return (
     filePath === "AGENTS.md" ||

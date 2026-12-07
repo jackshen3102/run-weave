@@ -1,7 +1,9 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useMemoizedFn } from "ahooks";
+import { QUALITY_PERF_LIMITS } from "@runweave/shared/quality-workflow";
 import type { TerminalProjectListItem } from "@runweave/shared/terminal/project";
 import type { TerminalSessionListItem } from "@runweave/shared/terminal/session";
+import { recordPerfTelemetry } from "../../../features/diagnostic-logs/quality-uploader";
 import type { ConnectionConfig } from "../../../features/connection/types";
 import { useShallow } from "zustand/react/shallow";
 import { useTerminalWorkspaceStore } from "../../../features/terminal/state/workspace-store";
@@ -329,6 +331,55 @@ export function TerminalWorkspaceShell({
     setPanelWorkspaceBySessionId,
     token,
   ]);
+  const activeJankSessionRef = useRef<string | undefined>(activeSession?.terminalSessionId);
+  activeJankSessionRef.current = activeSession?.terminalSessionId;
+  useEffect(() => {
+    if (typeof PerformanceObserver === "undefined") return;
+    let countInWindow = 0;
+    let maxLongTaskMs = 0;
+    const flushJankWindow = () => {
+      if (countInWindow < 1 || maxLongTaskMs < QUALITY_PERF_LIMITS.minJankDurationMs) {
+        countInWindow = 0;
+        maxLongTaskMs = 0;
+        return;
+      }
+      const maxMs = Math.round(maxLongTaskMs);
+      const count = countInWindow;
+      countInWindow = 0;
+      maxLongTaskMs = 0;
+      recordPerfTelemetry(apiBase, {
+        kind: "terminal_render_jank",
+        terminalSessionId: activeJankSessionRef.current,
+        maxLongTaskMs: maxMs,
+        countInWindow: count,
+      });
+    };
+    let observer: PerformanceObserver | null = null;
+    try {
+      observer = new PerformanceObserver((list) => {
+        if (document.visibilityState !== "visible") return;
+        for (const entry of list.getEntries()) {
+          if (entry.duration >= QUALITY_PERF_LIMITS.minJankDurationMs) {
+            countInWindow += 1;
+            if (entry.duration > maxLongTaskMs) maxLongTaskMs = entry.duration;
+          }
+        }
+      });
+      observer.observe({ type: "longtask" });
+    } catch {
+      return;
+    }
+    const timer = window.setInterval(flushJankWindow, 60_000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") flushJankWindow();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      observer?.disconnect();
+    };
+  }, [apiBase]);
 
   return (
     <section

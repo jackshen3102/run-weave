@@ -219,7 +219,7 @@ export function buildDailyOverviewAnalysisPrompt(
     "",
     "你的职责是识别『静默数据异常 / 软异常』与『跨源关联根因』，严格遵循只报异常原则：",
     "1. 正常平稳运行的任务、正常波动范围内的采集数量或延迟指标严禁列入 anomalies。",
-    "2. 重点检查：(a) 某定时任务状态虽为 completed/succeeded，但其摘要中报告的今日采集/新增条数较前几日基线骤降（如归零或下降超过 60%）；(b) 客户端 terminal_send 或 connection_recover 最近 24h 的 P90 延迟较此前基线显著恶化（如上升超过 80% 且样本数 >= 3）；(c) 某定时任务执行耗时较近 7 日常态翻倍以上；(d) 随记每日工作事实或浏览采集出现缺报/错误，或多条异常指向同一根因（如登录态过期、网络抖动）。",
+    "2. 重点检查：(a) 某定时任务状态虽为 completed/succeeded，但其摘要中报告的今日采集/新增条数较前几日基线骤降（如归零或下降超过 60%）；(b) 客户端 terminal_send 或 connection_recover 最近 24h 的 P90 延迟较此前基线显著恶化（如上升超过 80% 且样本数 >= 3），或 terminal_output_paint 最近 24h 的 P90 较 7 日基线上升超过 80% 且绝对增幅 >= 50ms 且样本数 >= 5；(c) 某定时任务执行耗时较近 7 日常态翻倍以上；(d) openQualityIssues 中已建账的 render_jank（渲染卡顿）等未关闭核心性能问题；(e) 随记每日工作事实或浏览采集出现缺报/错误，或多条异常指向同一根因（如登录态过期、网络抖动）。",
     "3. 若未发现任何软异常，verdict 设为 healthy，anomalies 返回空数组 []，headline 用一句话总结基线平稳。",
     "4. 若发现软异常，verdict 设为 anomalies_detected，headline 用 1-2 句话精炼点明主要异常与关联结论，每条 anomaly 必须在 baselineEvidence 中给出具体数字对比（例如『此前基线 P90 210ms → 近 24h 508ms』或『近 7 日日均 11 条 → 今日 2 条』）。",
     "",

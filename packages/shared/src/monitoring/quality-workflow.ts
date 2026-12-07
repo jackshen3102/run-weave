@@ -1,5 +1,19 @@
 /** Versioned evidence contract. No free-form business payloads belong in events. */
 export const QUALITY_LIMITS = { batchEvents: 64, batchBytes: 256 * 1024, queueEvents: 10_000, queueBytes: 2 * 1024 * 1024, retentionDays: 30, storageBytes: 100 * 1024 * 1024 } as const;
+export const QUALITY_PERF_LIMITS = {
+  batchRecords: 64,
+  batchBytes: 128 * 1024,
+  queueBytes: 512 * 1024,
+  dailySourceSoftBytes: 256 * 1024,
+  dailySourceHardBytes: 320 * 1024,
+  minJankDurationMs: 150,
+  storageBytes: 16 * 1024 * 1024,
+  recordsBudgetBytes: 12 * 1024 * 1024,
+  fingerprintsBudgetBytes: 4 * 1024 * 1024,
+  fingerprintRetentionHours: 72,
+  retentionDays: 30,
+} as const;
+export const QUALITY_PERF_KINDS = ["terminal_output_paint", "terminal_render_jank", "connection_recover_stages"] as const;
 export const QUALITY_ACTIONS = ["terminal_send", "connection_recover", "backend_incident", "desktop_incident"] as const;
 export const QUALITY_STAGES = ["started", "request_started", "response_received", "confirmed", "state_updated", "ui_updated", "rejected", "failed", "unknown", "cancelled"] as const;
 export interface QualityEvent {
@@ -15,8 +29,64 @@ export interface QualityBatch {
   client: "desktop" | "web" | "ios" | "backend"; uploadedAt: string;
   events: QualityEvent[]; droppedRanges: QualityRange[];
 }
+export interface QualityPerfRecordBase {
+  seq: number;
+  at: string;
+  operationId: string;
+  launchId: string;
+  terminalSessionId?: string;
+  appVersion: string;
+  buildId: string;
+  sourceRevision: string;
+  sourceState: "clean" | "modified" | "unknown";
+}
+export interface QualityTerminalOutputPaintRecord extends QualityPerfRecordBase {
+  kind: "terminal_output_paint";
+  writeMs: number;
+  paintMs: number;
+}
+export interface QualityTerminalRenderJankRecord extends QualityPerfRecordBase {
+  kind: "terminal_render_jank";
+  maxLongTaskMs: number;
+  countInWindow: number;
+}
+export interface QualityConnectionRecoverStagesRecord extends QualityPerfRecordBase {
+  kind: "connection_recover_stages";
+  recoveryMode: "snapshot" | "resume" | "live_only";
+  ticketMs?: number;
+  wsHandshakeMs?: number;
+  recoveryMs?: number;
+}
+export type QualityPerfRecord =
+  | QualityTerminalOutputPaintRecord
+  | QualityTerminalRenderJankRecord
+  | QualityConnectionRecoverStagesRecord;
+export type QualityPerfRecordInput =
+  | Omit<QualityTerminalOutputPaintRecord, "seq">
+  | Omit<QualityTerminalRenderJankRecord, "seq">
+  | Omit<QualityConnectionRecoverStagesRecord, "seq">;
+export interface QualityPerfBatch {
+  schemaVersion: 1;
+  backendId: string;
+  sourceId: string;
+  streamId: string;
+  client: "desktop" | "web" | "ios";
+  uploadedAt: string;
+  records: QualityPerfRecord[];
+  droppedRanges: QualityRange[];
+}
 export interface QualityReceipt { ackThrough: number; acceptedCount: number; duplicateCount: number; receivedAt: string }
-export interface QualityCapabilities { enabled: boolean; schemaVersion: 1; backendId: string | null; limits: typeof QUALITY_LIMITS }
+export interface QualityCapabilities {
+  enabled: boolean;
+  schemaVersion: 1;
+  backendId: string | null;
+  limits: typeof QUALITY_LIMITS;
+  perfTelemetry?: {
+    enabled: boolean;
+    schemaVersion: 1;
+    limits: typeof QUALITY_PERF_LIMITS;
+  };
+}
 export interface QualityEvidence extends QualityEvent {
   receiveId: number; receivedAt: string; backendId: string; sourceId: string; streamId: string;
   client: QualityBatch["client"]; projectId: string | null;
@@ -52,9 +122,28 @@ export interface QualityLedger {
   readCursor: string | null; analysisCursor: string | null; pending: QualityEvidence[];
   lease: { runKey: string; expiresAt: string } | null; reports: { runKey: string; at: string; summary: string }[];
 }
+export interface QualityLatencyStageStats {
+  count: number;
+  p50Ms: number;
+  p90Ms: number;
+  maxMs: number;
+}
+export interface QualityRenderJankSummary {
+  client: "desktop" | "web" | "ios";
+  appVersion: string;
+  buildId: string;
+  sourceRevision: string;
+  sourceState: "clean" | "modified" | "unknown";
+  count24h: number;
+  severe500Count24h: number;
+  maxMs24h: number;
+  firstAt: string;
+  lastAt: string;
+  samplePerfRecordIds: number[];
+}
 export interface QualityLatencyBucket {
   client: "desktop" | "web" | "ios";
-  action: "terminal_send" | "connection_recover";
+  action: "terminal_send" | "connection_recover" | "terminal_output_paint";
   appVersion: string;
   buildId: string;
   sourceRevision: string;
@@ -66,11 +155,14 @@ export interface QualityLatencyBucket {
   p90Ms: number;
   maxMs: number;
   sampleEvidenceIds: number[];
+  samplePerfRecordIds?: number[];
+  stages?: Record<string, QualityLatencyStageStats>;
 }
 export interface QualityLatencyBaselinesResponse {
   schemaVersion: 1;
   backendId: string;
   buckets: QualityLatencyBucket[];
+  jankSummaries?: QualityRenderJankSummary[];
 }
 /** Checkpoint pages before analysis; one expiring writer lease protects daily runs. */
 export interface QualityLedgerCommit {

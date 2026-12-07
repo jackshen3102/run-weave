@@ -66,6 +66,7 @@ export function watchDesktopWindow(win: BrowserWindow): void {
   let latest: unknown = null;
   let previous = "";
   let lastRecorded = 0;
+  let lastSlowProbeAt = 0;
   let lastProbe = -Infinity;
   let inputTimer: NodeJS.Timeout | null = null;
   const scheduleInputProbe = () => {
@@ -141,7 +142,11 @@ export function watchDesktopWindow(win: BrowserWindow): void {
     const timeout = setTimeout(() => {
       if (current !== generation || win.isDestroyed()) return;
       timedOut = true;
-      sampleRenderer("renderer.probeTimeout");
+      record(
+        "renderer.probeTimeout",
+        { ...snapshot(), durationMs: 5_000 },
+        contents.getOSProcessId(),
+      );
     }, 5_000);
     // A single in-flight probe prevents a hung renderer from accumulating requests.
     void contents
@@ -149,18 +154,48 @@ export function watchDesktopWindow(win: BrowserWindow): void {
       .then((value: unknown) => {
         if (current !== generation || win.isDestroyed()) return;
         latest = value;
+        const probeDurationMs = Math.round(performance.now() - started);
+        const probeData =
+          value && typeof value === "object"
+            ? (value as Record<string, unknown>)
+            : undefined;
+        const now = Date.now();
+        if (probeDurationMs >= 500 && now - lastSlowProbeAt >= 60_000) {
+          lastSlowProbeAt = now;
+          record(
+            "renderer.slowProbe",
+            {
+              ...snapshot(),
+              durationMs: probeDurationMs,
+              probeDurationMs,
+              maxLongTaskMs:
+                typeof probeData?.maxLongTaskMs === "number"
+                  ? probeData.maxLongTaskMs
+                  : 0,
+              longTaskCount:
+                typeof probeData?.longTaskCount === "number"
+                  ? probeData.longTaskCount
+                  : 0,
+              terminalSurfaceCount:
+                typeof probeData?.terminalSurfaceCount === "number"
+                  ? probeData.terminalSurfaceCount
+                  : 0,
+            },
+            contents.getOSProcessId(),
+          );
+        }
         const serialized = JSON.stringify(value);
         if (
           timedOut ||
           serialized !== previous ||
-          Date.now() - lastRecorded >= 30_000
+          now - lastRecorded >= 30_000
         ) {
           record(timedOut ? "renderer.probeRecovered" : "window.state", {
             ...snapshot(),
-            probeDurationMs: Math.round(performance.now() - started),
+            probeDurationMs,
           });
           previous = serialized;
-          lastRecorded = Date.now();
+          lastRecorded = now;
         }
       })
       .catch(() => {

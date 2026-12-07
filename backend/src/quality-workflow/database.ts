@@ -2,7 +2,7 @@ import Database from "better-sqlite3";
 import { mkdirSync, chmodSync } from "node:fs";
 import path from "node:path";
 import { randomUUID, createHash } from "node:crypto";
-import { QUALITY_LIMITS, qualityCanonical, type QualityBatch, type QualityContextRequest, type QualityEvidence, type QualityLatencyBaselinesResponse, type QualityLatencyBucket, type QualityLedger, type QualityLedgerCommit, type QualityRange } from "@runweave/shared/quality-workflow";
+import { QUALITY_LIMITS, qualityCanonical, type QualityBatch, type QualityContextRequest, type QualityEvidence, type QualityLatencyBaselinesResponse, type QualityLatencyBucket, type QualityLatencyStageStats, type QualityLedger, type QualityLedgerCommit, type QualityRange } from "@runweave/shared/quality-workflow";
 
 export class QualityError extends Error {
   constructor(readonly status: number, readonly code: string, readonly details?: unknown) { super(code); }
@@ -318,6 +318,58 @@ export class QualityDatabase {
         };
       }).sort((a, b) => b.lastAt.localeCompare(a.lastAt) || b.firstAt.localeCompare(a.firstAt)).slice(0, 200);
       return { schemaVersion: 1 as const, backendId: this.backendId, buckets };
+    })();
+  }
+  terminalSendStageStats(): Map<string, Record<string, QualityLatencyStageStats>> {
+    return this.db.transaction(() => {
+      const rows = this.db.prepare(
+        `SELECT body FROM events WHERE json_extract(body,'$.action')='terminal_send' AND json_extract(body,'$.client') IN ('desktop','web','ios') ORDER BY receiveId ASC`,
+      ).all() as { body: string }[];
+      const ops = new Map<string, { bucketKey: string; requestStarted?: number; responseReceived?: number; confirmed?: number; uiUpdated?: number; failed?: boolean }>();
+      for (const row of rows) {
+        let ev: QualityEvidence;
+        try { ev = JSON.parse(row.body) as QualityEvidence; } catch { continue; }
+        const opKey = `${ev.sourceId}|${ev.launchId}|${ev.operationId}`;
+        let op = ops.get(opKey);
+        if (!op) {
+          op = { bucketKey: [ev.client, ev.appVersion, ev.buildId, ev.sourceRevision, ev.sourceState].join("|") };
+          ops.set(opKey, op);
+        }
+        if (ev.stage === "failed" || ev.stage === "rejected" || ev.stage === "unknown") op.failed = true;
+        else if (ev.stage === "request_started" && op.requestStarted === undefined) op.requestStarted = ev.elapsedMs;
+        else if (ev.stage === "response_received" && op.responseReceived === undefined) op.responseReceived = ev.elapsedMs;
+        else if (ev.stage === "confirmed" && op.confirmed === undefined) op.confirmed = ev.elapsedMs;
+        else if (ev.stage === "ui_updated" && op.uiUpdated === undefined) op.uiUpdated = ev.elapsedMs;
+      }
+      const grouped = new Map<string, { requestMs: number[]; uiMs: number[] }>();
+      for (const op of ops.values()) {
+        if (op.failed || op.confirmed === undefined) continue;
+        let acc = grouped.get(op.bucketKey);
+        if (!acc) { acc = { requestMs: [], uiMs: [] }; grouped.set(op.bucketKey, acc); }
+        const reqEnd = op.responseReceived ?? op.confirmed;
+        if (op.requestStarted !== undefined && reqEnd >= op.requestStarted && reqEnd - op.requestStarted <= 120_000) {
+          acc.requestMs.push(reqEnd - op.requestStarted);
+        }
+        if (op.uiUpdated !== undefined && op.uiUpdated >= op.confirmed && op.uiUpdated - op.confirmed <= 120_000) {
+          acc.uiMs.push(op.uiUpdated - op.confirmed);
+        }
+      }
+      const summarize = (values: number[]): QualityLatencyStageStats | null => {
+        if (!values.length) return null;
+        const sorted = [...values].sort((a, b) => a - b);
+        const n = sorted.length;
+        return { count: n, p50Ms: sorted[Math.floor((n - 1) * 0.5)]!, p90Ms: sorted[Math.floor((n - 1) * 0.9)]!, maxMs: sorted[n - 1]! };
+      };
+      const result = new Map<string, Record<string, QualityLatencyStageStats>>();
+      for (const [key, acc] of grouped) {
+        const stages: Record<string, QualityLatencyStageStats> = {};
+        const req = summarize(acc.requestMs);
+        const ui = summarize(acc.uiMs);
+        if (req) stages.requestMs = req;
+        if (ui) stages.uiMs = ui;
+        if (Object.keys(stages).length) result.set(key, stages);
+      }
+      return result;
     })();
   }
   latencyWindowComparison(recentSinceIso: string, baselineSinceIso: string) {

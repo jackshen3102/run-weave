@@ -9,6 +9,8 @@ import {
   isCriticalJourneyFile,
   isDocumentationFile,
   isE2eFile,
+  isPerfBackendFile,
+  isPerfFrontendFile,
   isQualityGateFile,
   isStaticFile,
   isTerminalStateFile,
@@ -21,7 +23,7 @@ const REPORT_PATH = path.join(ARTIFACT_DIR, "quality-report.json");
 const LAYER_ORDER = ["docs", "architecture", "static", "e2e"];
 const LAYER_STEP_IDS = {
   docs: ["docs", "skills", "testplans"],
-  architecture: ["architecture", "no-unit-tests"],
+  architecture: ["architecture", "no-unit-tests", "perf-guard"],
   static: ["typecheck", "lint"],
   e2e: ["e2e"],
 };
@@ -64,6 +66,12 @@ const ALL_STEPS = [
     critical: true,
   },
   {
+    id: "perf-guard",
+    command: ["pnpm", "perf:guard"],
+    layers: ["architecture"],
+    critical: true,
+  },
+  {
     id: "typecheck",
     command: ["pnpm", "typecheck"],
     layers: ["static"],
@@ -97,6 +105,32 @@ const ALL_STEPS = [
         },
       ]
     : []),
+  {
+    id: "perf-backend-budget",
+    command: [
+      "pnpm",
+      "perf:check",
+      "--",
+      "--suite=backend",
+      "--profile=ci",
+      "--enforce-budget",
+    ],
+    layers: ["static"],
+    critical: true,
+  },
+  {
+    id: "perf-frontend-budget",
+    command: [
+      "pnpm",
+      "perf:check",
+      "--",
+      "--suite=frontend",
+      "--profile=ci",
+      "--enforce-budget",
+    ],
+    layers: ["static"],
+    critical: true,
+  },
   {
     id: "e2e",
     command: ["pnpm", "test:e2e"],
@@ -218,6 +252,14 @@ export function selectStepsForChangedFiles(changedFiles) {
     changedFiles.length === 0 ||
     changedFiles.some(isTerminalStateFile) ||
     touchesQualityGate;
+  const touchesPerfBackend =
+    changedFiles.length === 0 ||
+    changedFiles.some(isPerfBackendFile) ||
+    touchesQualityGate;
+  const touchesPerfFrontend =
+    changedFiles.length === 0 ||
+    changedFiles.some(isPerfFrontendFile) ||
+    touchesQualityGate;
 
   const selectedSteps = expandStepsForLayers(selectedLayers);
   if (touchesContextBudget) {
@@ -232,6 +274,24 @@ export function selectStepsForChangedFiles(changedFiles) {
       : "lint";
     insertStepAfter(selectedSteps, "terminal-state", anchor);
     insertStepAfter(selectedSteps, "terminal-state-ios", "terminal-state");
+  }
+  if (touchesPerfBackend) {
+    const anchor = selectedSteps.some((step) => step.id === "terminal-state-ios")
+      ? "terminal-state-ios"
+      : selectedSteps.some((step) => step.id === "terminal-state")
+        ? "terminal-state"
+        : "lint";
+    insertStepAfter(selectedSteps, "perf-backend-budget", anchor);
+  }
+  if (touchesPerfFrontend) {
+    const anchor = selectedSteps.some((step) => step.id === "perf-backend-budget")
+      ? "perf-backend-budget"
+      : selectedSteps.some((step) => step.id === "terminal-state-ios")
+        ? "terminal-state-ios"
+        : selectedSteps.some((step) => step.id === "terminal-state")
+          ? "terminal-state"
+          : "lint";
+    insertStepAfter(selectedSteps, "perf-frontend-budget", anchor);
   }
 
   if (changedFiles.length === 0) {

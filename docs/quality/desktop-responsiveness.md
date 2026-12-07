@@ -31,17 +31,18 @@ Electron 壳自动启动独立的诊断 Worker；不依赖 Web 页面里的“�
 
 ## 如何区分原因
 
-| 证据                                               | 可以支持的判断                                                                                         |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `main.stalled` / `main.recovered`                  | Worker 正常调度期间，主线程心跳连续至少 3 秒没有推进；结合 `sample-*.txt` 判断同步 I/O、计算或原生等待 |
-| `renderer.unresponsive` / `renderer.probeTimeout`  | Electron 无响应事件或页面探针 5 秒未返回；必须对照主线程记录，探针超时本身不证明 renderer 是根因       |
-| `window.state`、`window.focus` / `window.blur`     | 原生窗口焦点、enabled/focusable、子模态窗口、页面焦点、pointer-events、inert 和待显示遮挡层            |
-| 原生输入计数和页面输入计数                         | 帮助区分输入是否到达窗口和页面；计数口径不同，不能要求数值相等，内嵌浏览器还有独立输入路径             |
-| `observer.gap`、`system.suspend` / `system.resume` | 观察线程也停止调度或系统休眠；不会直接归因为应用主线程阻塞                                             |
+| 证据                                               | 可以支持的判断                                                                                                                                                                                                                                                      |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `main.stalled` / `main.recovered`                  | Worker 正常调度期间，主线程心跳连续至少 3 秒没有推进；结合 `sample-*.txt` 判断同步 I/O、计算或原生等待                                                                                                                                                              |
+| `renderer.unresponsive` / `renderer.probeTimeout`  | Electron 无响应事件或页面探针 5 秒未返回（写入 `details.durationMs=5000`）；必须对照主线程记录，探针超时本身不证明 renderer 是根因                                                                                                                                  |
+| `renderer.slowProbe`                               | 页面探针返回耗时 ≥ 500ms（60 秒限频），记录 `probeDurationMs`、`longTaskCount`、`maxLongTaskMs` 与 `terminalSurfaceCount`；由 `QualityLogReader` 保留真实 `elapsedMs` 并按长任务严重度映射为 `RENDERER_SLOW_PROBE_LONGTASK_500MS` / `150MS` / `RENDERER_SLOW_PROBE` |
+| `window.state`、`window.focus` / `window.blur`     | 原生窗口焦点、enabled/focusable、子模态窗口、页面焦点、pointer-events、inert 和待显示遮挡层                                                                                                                                                                         |
+| 原生输入计数和页面输入计数                         | 帮助区分输入是否到达窗口和页面；计数口径不同，不能要求数值相等，内嵌浏览器还有独立输入路径                                                                                                                                                                          |
+| `observer.gap`、`system.suspend` / `system.resume` | 观察线程也停止调度或系统休眠；不会直接归因为应用主线程阻塞                                                                                                                                                                                                          |
 
 可见窗口空闲时每 10 秒探查页面，状态不变时每 30 秒落一条状态记录；
 输入后合并探查，最多每 2 秒一次，隐藏或最小化窗口停止页面探查。页面探针最多一个在途。
-页面探针还记录 JS 堆已用、已分配及上限字节数（不可用时为 `null`），以及 `.xterm` 元素数量；
+页面探针在隔离 world (`1002`) 内通过 `PerformanceObserver({ type: "longtask" })` 累计周期内 `longTaskCount` / `maxLongTaskMs`（读取后清零），并记录 JS 堆已用、已分配及上限字节数（不可用时为 `null`）以及 `.xterm` 元素数量；
 这些值用于观察趋势，不代表进程总内存或真实活跃终端数。
 不记录输入内容、网页文本、地址、token 或 cookie。
 原生采样包含进程及模块路径，不包含页面截图。日志仅保存在本机，不自动上传。

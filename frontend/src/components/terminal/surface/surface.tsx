@@ -181,6 +181,7 @@ export function TerminalSurface({
 
   const { enqueueResize, onOutput, onSnapshot, renderTerminalSnapshot, replayDeferredOutput } =
     useTerminalOutputStream({
+      apiBase,
       onLocalReset: () => invalidateOutputRecoveryRef.current(),
       activeRef: outputVisibleRef,
       deferredOutputRef,

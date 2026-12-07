@@ -12,11 +12,10 @@ import { createTerminalWsTicket } from "../../../services/terminal/index";
 import { getTerminalCloseDiagnostic, getTerminalConnectErrorDiagnostic, getTerminalReconnectDelay, MAX_TERMINAL_RECONNECT_ATTEMPTS, MIN_TERMINAL_RECONNECT_LIFETIME_MS, shouldAutoReconnectTerminalClose } from "./reconnect-policy";
 import { logTerminalPerf, summarizeTerminalChunk } from "../output/performance";
 import { buildTerminalWsUrl, sendMessage } from "./socket-transport";
+import { createConnectionRecoverStagesTracker } from "./recover-stages-tracker";
 import {
-  TerminalClientOutputRecovery,
-  TerminalOutputBackpressureError,
-  hasTerminalDimensions,
-  type TerminalOutputDelivery,
+  TerminalClientOutputRecovery, TerminalOutputBackpressureError,
+  hasTerminalDimensions, type TerminalOutputDelivery,
 } from "./output-recovery";
 
 type ConnectionStatus = "connecting" | "connected" | "closed";
@@ -144,9 +143,8 @@ export function useTerminalConnection(params: {
 
     const connect = async (): Promise<void> => {
       const diagnostics = beginDiagnosticAction("connection_recover", undefined, { apiBase, terminalSessionId });
-      if (cancelled) {
-        return;
-      }
+      const stageTracker = createConnectionRecoverStagesTracker({ apiBase, terminalSessionId, operationId: diagnostics.id, includeSnapshot });
+      if (cancelled) { stageTracker.abort(); return; }
 
       clearReconnectTimer();
       singleRowScrollRef.current = false; scroll.reset();
@@ -160,16 +158,12 @@ export function useTerminalConnection(params: {
       try {
         await previousRecovery?.reconnectCursor();
         const cursor = await outputRecovery.reconnectCursor();
-        if (cancelled) return;
+        if (cancelled) { stageTracker.abort(); return; }
         diagnostics.stage("request_started");
-        const ticketPayload = await createTerminalWsTicket(
-          apiBase,
-          tokenRef.current,
-          terminalSessionId,
-        );
-        if (cancelled) {
-          return;
-        }
+        stageTracker.markRequestStarted();
+        const ticketPayload = await createTerminalWsTicket(apiBase, tokenRef.current, terminalSessionId);
+        if (cancelled) { stageTracker.abort(); return; }
+        stageTracker.markTicketReceived();
 
         const wsUrl = new URL(
           buildTerminalWsUrl(
@@ -202,11 +196,9 @@ export function useTerminalConnection(params: {
         socketRef.current = socket;
 
         socket.addEventListener("open", () => {
-          if (socketRef.current !== socket) {
-            return;
-          }
-
+          if (socketRef.current !== socket) return;
           diagnostics.stage("response_received");
+          stageTracker.markWsOpen();
           connectedAtRef.current = Date.now();
           closeReasonRef.current = null;
           setFailureSince(null);
@@ -235,6 +227,7 @@ export function useTerminalConnection(params: {
         });
         socket.addEventListener("close", (event) => {
           const isCancelled = cancelled || socketRef.current !== socket;
+          stageTracker.abort();
           diagnostics.stage(isCancelled ? "cancelled" : "failed", isCancelled ? undefined : getTerminalCloseDiagnostic(event.code));
           if (socketRef.current !== socket) {
             return;
@@ -322,6 +315,7 @@ export function useTerminalConnection(params: {
               orderedResizeRef.current = parsed.resizeMode === "ordered";
               diagnostics.stage("confirmed");
               diagnostics.stage("state_updated");
+              stageTracker.markConnected(parsed.recovery?.mode);
               singleRowScrollRef.current = parsed.runtimeKind === "tmux" && parsed.tmuxScrollMode === "single-row";
               if (parsed.recovery?.mode !== "resume")
                 outputRecovery.invalidate();
@@ -330,6 +324,10 @@ export function useTerminalConnection(params: {
                   "断线较久或输出已超出恢复窗口，已同步当前屏幕；未回放旧输出。",
                 );
               setRuntimeKind(parsed.runtimeKind ?? null);
+              return;
+            }
+            if (parsed.type === "recovery_ready") {
+              stageTracker.markRecoveryReady(parsed.mode);
               return;
             }
             if (parsed.type === "scroll-state") { scroll.receive(parsed); return; }
@@ -366,11 +364,10 @@ export function useTerminalConnection(params: {
               delivery.resizeMode = orderedResizeRef.current ? "ordered" : undefined;
               if (onSnapshotRef.current) {
                 if (!parsed.cursor) delivery.commit(false);
-                onSnapshotRef.current(
-                  parsed.data,
-                  parsed.modes,
-                  parsed.cursor ? delivery : undefined,
-                );
+                const trackedDelivery: TerminalOutputDelivery | undefined = parsed.cursor
+                  ? { ...delivery, commit: (accepted) => { delivery.commit(accepted); if (accepted !== false) stageTracker.markSnapshotCommitted(); } }
+                  : undefined;
+                onSnapshotRef.current(parsed.data, parsed.modes, trackedDelivery);
               } else delivery.commit(false);
               return;
             }
@@ -450,6 +447,7 @@ export function useTerminalConnection(params: {
           }
         });
       } catch (error) {
+        stageTracker.abort();
         diagnostics.stage("failed", getTerminalConnectErrorDiagnostic(error));
         if (cancelled) {
           return;

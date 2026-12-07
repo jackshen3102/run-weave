@@ -59,10 +59,7 @@ import { TerminalStateTraceRecorder } from "../terminal/state/terminal-state-tra
 import { LowDbTerminalSessionStore } from "../terminal/store/lowdb-store";
 import { logOrphanedTmuxSessions } from "../terminal/tmux/orphan-scan";
 import { syncExistingTmuxSessionEnvironments } from "../terminal/tmux/session-environment-sync";
-import {
-  resolveEvolutionStoragePaths,
-  resolveStoragePaths,
-} from "../utils/path";
+import { resolveEvolutionStoragePaths, resolveStoragePaths } from "../utils/path";
 import { WorkHistoryService } from "../work-history/work-history-service";
 import { AttentionService } from "../attention/attention-service";
 import { EvolutionAnalysisOrchestrator } from "../evolution/analysis/orchestrator";
@@ -75,9 +72,8 @@ import { RaceService } from "../race/race-service";
 import { BackendRuntimeStatusService } from "../runtime-status/service";
 import { createRuntimeStatusTriageRuntime } from "../runtime-status-triage/bootstrap";
 import { createScheduledTasks } from "./scheduled-tasks";
-import {
-  resolveDefaultTmuxSocketPath,
-} from "./tmux-paths";
+import { BackendEventLoopWatchdog } from "../terminal/runtime/perf-watchdog";
+import { resolveDefaultTmuxSocketPath } from "./tmux-paths";
 function resolveTerminalHookToken(
   env: NodeJS.ProcessEnv,
   tokenFilePath: string,
@@ -508,6 +504,8 @@ async function assembleRuntimeServices(
     qualityRuntime.service,
   );
   resources.defer("daily-overview", () => dailyOverviewService.dispose());
+  const perfWatchdog = new BackendEventLoopWatchdog();
+  resources.defer("backend-perf-watchdog", () => perfWatchdog.dispose());
   let disposed = false;
   const services: RuntimeServices = {
     sessionSearch, qualityWorkflow: qualityRuntime.service, screenRecording,
@@ -520,7 +518,7 @@ async function assembleRuntimeServices(
       if (disposed) return;
       feishuConnector?.start();
       textAttachmentFiles?.start();
-      activity.start(); qualityRuntime.start();
+      activity.start(); qualityRuntime.start(); perfWatchdog.start();
       evolutionRuntime.start(controlPlaneBaseUrl);
       for (const owner of [experienceLearning, terminalTaskServices.codeReviewService, terminalTaskServices.terminalTaskSourceDeliveryService]) owner.start();
       terminalTaskServices.prWatchService.start(terminalEventService);
