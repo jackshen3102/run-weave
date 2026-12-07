@@ -333,9 +333,16 @@ rw trajectory export --terminal "$TERMINAL_ID" --format atif --out ./trajectory.
 
 Backend 按需聚合已有终端、Activity、子任务、Review、监控和经验记录。新会话通过
 `trajectoryId` 和父节点关联，旧会话按可用的来源终端、子任务和 Review 关系回溯。
-App Server 事件优先用 `payload.threadId` 识别原生会话。旧事件只有在 `correlationId`
-并非轨迹 ID 时才用它回退识别会话。浏览器导航归属优先使用事件中的终端 ID，
-缺少时可用终端或定时任务运行的浏览器分组关联。
+Codex 生命周期 Activity 事实用 `scope.threadId` 标识原生会话，有轨迹时用 `correlationId` 记录 `traj_*`。
+读取历史 App Server 事件时优先使用 `payload.threadId`，其缺失时可从旧的非轨迹 `correlationId` 回溯。AGY 的工具结果以 transcript 为准，
+尚未落盘时可显示 `unknown`，后续 Hook 可补记结果。同面板同线程的重复 `PreInvocation`
+按用户输入步去重，新输入和无法确认的输入仍记录。
+
+浏览器导航优先按可查询的终端 ID 归属，其次以事件发生时间匹配终端的浏览器分组绑定区间。
+刚关闭的终端可在短暂窗口内接收迟到导航，后续重新绑定会截断该窗口。
+无终端的后台定时任务与全局浏览器分组默认未归属。
+跨窗口子 span 的展示起点最早为根终端起点，裁剪时保留 `details.originStartedAt`。
+摘要预算至少为 1 KiB 且存在注入经验时，摘要为最新经验预留空间。
 摘要与导出使用脱敏文本及原文定位，完整记录由各来源保管。长任务监控和上下文交接可选用
 有界的跨终端摘要。开发验证用 `pnpm trajectory:verify-stage1`，评测入口见
 [评测 CLI](./eval-cli.md#跨终端轨迹评测)。

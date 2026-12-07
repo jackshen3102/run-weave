@@ -45,6 +45,7 @@ analysis 提交拒绝 closed；代码修复发布后可通过无需持有每日�
 `GET /api/quality-workflow/latency-baselines`（`rw quality latency`）基于客户端（`desktop | web | ios`，排除服务端零耗时投影）完整 `confirmed` 操作滚动统计版本分位数，并合并独立旁路库 `perf-telemetry.sqlite` 的性能遥测：
 
 - `buckets[]`：包含 `terminal_send`、`connection_recover` 与 `terminal_output_paint`，并按构建维度附加可选 `stages`（`connection_recover`：`ticketMs`、`wsHandshakeMs`、`snapshotRecoveryMs`、`resumeRecoveryMs`；`terminal_output_paint`：`writeMs`、`paintDelayMs`；`terminal_send`：`requestMs`、`uiMs`）。无对应 `perf_records` 的旧版本/旧连接不计入 `stage.count`（绝不记为 0ms）。
+- Web 与桌面的每次连接恢复仅记录一个结束结果。已确认的恢复在稍后断开时保留原结果。
 - `jankSummaries[]`：按滚动 24 小时窗口聚合 `terminal_render_jank`（严格要求 `maxLongTaskMs >= 150` 且 `countInWindow >= 1` 的合格样本）。
 - `daily.mjs prepare` 退化检出：`terminal_send` / `connection_recover` 维持 `clean` 构建样本数 ≥ 20 且 `p90` 退化 ≥ 50% 同时 ≥ 300ms；`terminal_output_paint` 使用 ≥ 50% 同时 ≥ 50ms；`render_jank` 在 `clean` 构建满足 `severe500Count24h >= 1 || count24h >= 3` 时生成候选组。纯来自 `perf-telemetry.sqlite` 的候选组保持 `evidenceIds: []` 并在 `supporting` 写入 `perfRecordIds:...` 标记，避免与 `evidence.sqlite` 引用校验冲突。
 

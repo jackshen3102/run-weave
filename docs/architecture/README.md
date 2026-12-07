@@ -114,6 +114,9 @@ HTML 与资源整版原子发布和回退，不使用 SPA 首页 fallback。
 | 每日异常大盘与 AI 基线分析              | [Web/Backend 验收](../testing/platform/daily-overview.testplan.yaml)、[iOS 验收](../testing/app/ios-daily-overview.testplan.yaml) |
 
 每日大盘（Web/Electron `/daily-overview`、原生 iOS `DailyOverviewView`）遵循全模块仅报异常原则：Backend `/api/daily-overview` 只返回失败/受阻/跳过的普通定时任务、未闭环（`open` / `awaiting_confirmation`）质量问题与存储满告警，正常项仅计入 `filteredNormalCounts`，且不包含服务能力域或额度面板。`DailyAiAnalysisService` 每日北京时间 `04:00` 后及手动单飞触发（`POST /api/daily-overview/analyze`）通过只读 `CodexEvolutionProvider` 对比近 7 日运行摘要、耗时与操作延迟基线并持久化 `daily-overview/ai-analysis.json`；Web 端另通过前端 `SuijiConnectionProvider` 只读合并随记 `partial` 缺报日期与异常采集连接，Backend 不保存随记凭据。
+AI 延迟分析只纳入近 24 小时有样本的客户端。失败运行的基线包含 `errorCode` 和截断后的
+`errorMessage`，用于区分服务中断和执行失败。Web 将只读观察、内容不可用或采集预算限制视为
+覆盖状态，仍检查连接错误和超过 36 小时未成功的连接。
 
 ### Terminal
 

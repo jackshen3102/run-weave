@@ -23,6 +23,9 @@ Case 与 Exemplar 管理支持以下赛道（`--suite`）：
 
 `trajectory-tracing` 的回放覆盖轨迹关联、来源缺失、脱敏与摘要预算。真模型评测检查监控
 与交接能否利用跨终端证据，消融可关闭摘要注入并与已有运行基线对比。
+`quick` 还在托管终端运行 AGY 和 Codex 探针，核对真实工具结果、用户提问与生命周期归属。
+采集回放使用脱敏快照与独立清单，`pnpm eval:curate -- --suite trajectory-tracing --verify-snapshots`
+核对摘要。提供 `--activity-db <path>` 可用源库复核活动事实与轨迹。
 
 ```bash
 rw eval run --suite trajectory-tracing --mode replay --concurrency 3 --skip-judge
@@ -161,6 +164,9 @@ rw eval audit-reality [--target stable|<url>] [--activity-db <path>] \
   [--require-providers <agy,codex>] [--json]
 ```
 
+巡检通过 `/health` 绑定目标实例，显式指定 `--activity-db` 时交叉核对同一实例的活动事实。
+空窗口返回 `NO_DATA_IN_WINDOW`。工具未决率以每次工具调用的权威结果计算，原始未决行的比例单列为 `captureLagRatio`。
+
 `rw eval runs list` 按时间从新到旧列出评测运行，包含 `terminal-state`。
 可用 `--suite terminal-state` 筛选，再用 `rw eval runs show <runId>` 查看详情。
 
@@ -171,6 +177,9 @@ rw eval audit-reality [--target stable|<url>] [--activity-db <path>] \
 
 ## 全真评测的写入与取证边界
 
+- `live_terminal` 试次由评测运行器核对预期试次、分配的终端会话及 Backend 采集的 Hook 事实。
+  缺失试次、跨试次复用会话或缺少 Hook 事实会在报告落盘前判为完整性失败。
+  `pnpm eval:integrity` 是评测证据的静态门禁。
 - 长任务监控与主动经验记忆使用隔离的临时 Git worktree。报告可查看 `changed-files.json` 和 `worktree-full.patch`，核对已提交、已暂存、未暂存和未跟踪的改动。
 - 主动经验记忆的 A/B 评测默认使用生产经验库副本。`--live-experience-store` 会直接使用实际经验库，选择前先确认目标。
 - 运行状态排查会使用宿主机共享的受控故障源，因此同一批次串行执行。执行档位和报告产物见 [Harness 评测说明](../../evals/README.md)。

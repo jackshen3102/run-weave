@@ -31,6 +31,7 @@ Runweave 后端默认写入持续滚动的 JSON Lines 日志，用于 AI 和工�
 常见字段：
 
 - `timestamp`：ISO 时间。
+- `appVersion`、`buildId`、`sourceRevision`、`sourceState` 记录写入该行的 Backend 构建。质量归因按行读取，历史行缺少对应字段时记为 `unknown`。
 - `level`：`debug`、`info`、`warn`、`error`。
 - `event`：稳定点分事件名。
 - `component`：`backend`、`session`、`browser`、`viewer-ws`、`terminal`、`terminal-ws`、`devtools`、`tunnel-auth` 等。
