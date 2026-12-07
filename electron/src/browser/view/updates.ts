@@ -102,7 +102,8 @@ export function commitTerminalBrowserTabUpdate(
   if (win.isDestroyed() || win.webContents.isDestroyed()) {
     return;
   }
-  if (entry.view.webContents.isDestroyed()) {
+  const webContents = entry.view.webContents;
+  if (!webContents || webContents.isDestroyed()) {
     return;
   }
   entry.lastSentUpdateKey = updateKey;
@@ -170,12 +171,14 @@ export function sendTerminalBrowserTabUpdate(
   win: BrowserWindow,
   tabId: string,
   entry: TerminalBrowserEntry,
-  loading = entry.view.webContents.isLoading(),
+  loading?: boolean,
 ): void {
   if (win.isDestroyed() || win.webContents.isDestroyed()) {
     return;
   }
-  if (entry.view.webContents.isDestroyed()) {
+  // CDP detach can run after Electron clears the view's WebContents.
+  const webContents = entry.view.webContents;
+  if (!webContents || webContents.isDestroyed()) {
     return;
   }
   const snapshot = getTerminalBrowserSnapshot(entry.view, entry.lastKnownUrl);
@@ -187,7 +190,7 @@ export function sendTerminalBrowserTabUpdate(
     tabId,
     browserGroupId: entry.browserGroupId,
     ...snapshot,
-    loading,
+    loading: loading ?? webContents.isLoading(),
     suspended: false,
     cdpProxyAttached: entry.cdpProxyAttached,
     mcpActivityUntil: entry.mcpActivityUntil,
