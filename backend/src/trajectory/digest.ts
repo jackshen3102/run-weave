@@ -45,6 +45,50 @@ function finalizeByteLength(digest: TrajectoryDigest, maxBytes: number): Traject
   return digest;
 }
 
+const SCRATCH_OR_TEMP_PATH_PATTERN =
+  /(?:^|\/)(?:\.gemini\/antigravity-cli\/brain\/[^/]+\/scratch|scratch|tmp|private\/tmp|var\/folders)\/|\.(?:tmp|draft)$/i;
+
+const REPO_ANCHOR_SEGMENTS = [
+  "/packages/",
+  "/backend/",
+  "/frontend/",
+  "/electron/",
+  "/app-server/",
+  "/evals/",
+  "/scripts/",
+  "/plugins/",
+  "/docs/",
+] as const;
+
+function normalizeDigestFilePath(rawPath: string): string | null {
+  const redacted = redactTrajectoryText(rawPath, 240).replace(/\\/g, "/").trim();
+  if (!redacted) return null;
+  if (SCRATCH_OR_TEMP_PATH_PATTERN.test(redacted)) return null;
+
+  let simplified = redacted;
+  const worktreeMatch = /\/\.worktree\/[^/]+\/(.+)$/.exec(simplified);
+  if (worktreeMatch?.[1]) {
+    simplified = worktreeMatch[1];
+  } else if (simplified.startsWith("/")) {
+    let anchored = false;
+    for (const anchor of REPO_ANCHOR_SEGMENTS) {
+      const idx = simplified.lastIndexOf(anchor);
+      if (idx >= 0) {
+        simplified = simplified.slice(idx + 1);
+        anchored = true;
+        break;
+      }
+    }
+    if (!anchored && simplified.length > 72) {
+      const parts = simplified.split("/").filter(Boolean);
+      if (parts.length > 4) {
+        simplified = `.../${parts.slice(-4).join("/")}`;
+      }
+    }
+  }
+  return redactTrajectoryText(simplified, 140) || null;
+}
+
 function extractEditedFiles(spans: readonly TrajectorySpan[]): string[] {
   const seen = new Set<string>();
   const files: string[] = [];
@@ -52,7 +96,7 @@ function extractEditedFiles(spans: readonly TrajectorySpan[]): string[] {
     const edited = span.details?.editedFiles;
     if (!edited?.length) continue;
     for (const file of edited) {
-      const cleaned = redactTrajectoryText(file, 160);
+      const cleaned = normalizeDigestFilePath(file);
       if (!cleaned || seen.has(cleaned)) continue;
       seen.add(cleaned);
       files.push(cleaned);
@@ -195,16 +239,25 @@ function extractSupervisionSummary(
 }
 
 function extractInjectedExperiences(spans: readonly TrajectorySpan[]): string[] {
-  const ids = new Set<string>();
-  for (const span of spans) {
+  // Scan newest -> oldest so large trees retain the latest MAX_EXPERIENCES entries,
+  // then reverse back to chronological order (latest at the tail).
+  const latestFirst: string[] = [];
+  const seen = new Set<string>();
+  for (let i = spans.length - 1; i >= 0; i -= 1) {
+    const span = spans[i]!;
     if (span.kind !== "experience_inject") continue;
-    for (const id of span.details?.experienceIds ?? []) {
-      const cleaned = redactTrajectoryText(id, 80);
-      if (cleaned) ids.add(cleaned);
-      if (ids.size >= MAX_EXPERIENCES) return [...ids];
+    const expIds = span.details?.experienceIds ?? [];
+    for (let j = expIds.length - 1; j >= 0; j -= 1) {
+      const cleaned = redactTrajectoryText(expIds[j]!, 80);
+      if (!cleaned || seen.has(cleaned)) continue;
+      seen.add(cleaned);
+      latestFirst.push(cleaned);
+      if (latestFirst.length >= MAX_EXPERIENCES) {
+        return latestFirst.reverse();
+      }
     }
   }
-  return [...ids];
+  return latestFirst.reverse();
 }
 
 export function buildTrajectoryDigest(
@@ -257,10 +310,14 @@ export function buildTrajectoryDigest(
 
   if (!fits()) {
     digest.truncated = true;
-    // Trim lowest-priority sections first:
-    // 7: injectedExperiences -> supervisionSummary -> 6: recentFailures -> 5: verificationCommands -> 4: editedFiles -> 3: reviews -> 2: subtasks
-    while (!fits() && digest.injectedExperiences.length > 0) {
-      digest.injectedExperiences.pop();
+    // When maxBytes >= 1024 and experiences exist, reserve space for at least
+    // 1 latest experience ID (trimming older ones from the front first, then
+    // trimming other lower/medium-priority sections before touching the last one).
+    const minReservedExperiences =
+      maxBytes >= 1024 && digest.injectedExperiences.length > 0 ? 1 : 0;
+
+    while (!fits() && digest.injectedExperiences.length > minReservedExperiences) {
+      digest.injectedExperiences.shift();
     }
     if (!fits() && digest.supervisionSummary) {
       digest.supervisionSummary = truncateUtf8(digest.supervisionSummary, 100);
@@ -304,6 +361,10 @@ export function buildTrajectoryDigest(
     }
     while (!fits() && digest.subtasks.length > 0) {
       digest.subtasks.pop();
+    }
+    // Last-resort fallback: only if the reserved experience itself overflows tiny budgets.
+    while (!fits() && digest.injectedExperiences.length > 0) {
+      digest.injectedExperiences.shift();
     }
   }
 

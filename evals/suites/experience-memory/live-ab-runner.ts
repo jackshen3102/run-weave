@@ -107,6 +107,7 @@ async function executeSingleArm(params: {
   }
 
   ctx.callBudget.consume(1);
+  const lease = ctx.acquireArmLease?.(arm);
   const agentRes = await runAgentInLiveTerminal({
     client,
     worktreePath: worktree.worktreePath,
@@ -120,6 +121,7 @@ async function executeSingleArm(params: {
     promptText: fullPrompt,
     repoRoot: ctx.repoRoot,
     liveExperienceStore: ctx.options.liveExperienceStore,
+    lease,
   });
 
   const archivedGit = archiveWorktreeChanges({

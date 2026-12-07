@@ -340,8 +340,11 @@ const TURN_FACT_DEDUP_WINDOW_MS = 2_000;
 
 function scoreToolCompletedFact(fact: ActivityFactDto): number {
   let score = 0;
-  if (fact.result?.status) score += 4;
-  if (fact.result?.code) score += 2;
+  const resolved = mapResultStatus(fact.result?.status);
+  // Authoritative non-unknown completion status always outranks an earlier unknown/NULL row.
+  if (resolved !== "unknown") score += 100;
+  if (fact.result?.code) score += 20;
+  if (readNumberPayload(fact.payload, ["exitCode", "exit_code"]) !== undefined) score += 10;
   if (readStringPayload(fact.payload, ["command"])) score += 2;
   if (readStringPayload(fact.payload, ["filePath", "file_path", "path"])) score += 2;
   if (fact.contentDescriptors.length > 0) score += 1;
@@ -398,6 +401,18 @@ export function buildActivityFactSpans(params: {
       });
     } else if (fact.eventName === "agent.tool.completed") {
       completedToolKeys.add(toolKey);
+      const existingReq = requestedMetaByToolUseId.get(toolKey);
+      const completedCmd = readStringPayload(fact.payload, ["command"]) ?? existingReq?.command;
+      const completedFile =
+        readStringPayload(fact.payload, ["filePath", "file_path", "path"]) ??
+        existingReq?.filePath;
+      if (completedCmd || completedFile) {
+        requestedMetaByToolUseId.set(toolKey, {
+          startedAt: existingReq?.startedAt ?? fact.occurredAt,
+          ...(completedCmd ? { command: completedCmd } : {}),
+          ...(completedFile ? { filePath: completedFile } : {}),
+        });
+      }
       const prev = bestCompletedFactByKey.get(toolKey);
       if (!prev || scoreToolCompletedFact(fact) > scoreToolCompletedFact(prev)) {
         bestCompletedFactByKey.set(toolKey, fact);
@@ -453,7 +468,6 @@ export function buildActivityFactSpans(params: {
           ? [redactTrajectoryText(filePath, 200)]
           : undefined;
       const labelTarget = command ?? filePath;
-      const hasDetails = Boolean(command || exitCode !== null || editedFiles?.length);
       spans.push({
         spanId: `${TRAJECTORY_SPAN_ID_PREFIX}act_${fact.eventId}`,
         parentSpanId,
@@ -468,15 +482,12 @@ export function buildActivityFactSpans(params: {
         ...(durationMs !== undefined ? { durationMs } : {}),
         status,
         ...(resultCode ? { code: redactTrajectoryText(resultCode, 80) } : {}),
-        ...(hasDetails
-          ? {
-              details: {
-                ...(command ? { command: redactTrajectoryText(command, 140) } : {}),
-                ...(exitCode !== null ? { exitCode } : {}),
-                ...(editedFiles?.length ? { editedFiles } : {}),
-              },
-            }
-          : {}),
+        details: {
+          toolName: redactTrajectoryText(toolName, 80),
+          ...(command ? { command: redactTrajectoryText(command, 140) } : {}),
+          ...(exitCode !== null ? { exitCode } : {}),
+          ...(editedFiles?.length ? { editedFiles } : {}),
+        },
         pointer: { authority: "activity", locator: `activity://event/${fact.eventId}` },
       });
     } else if (fact.eventName === "agent.tool.requested") {

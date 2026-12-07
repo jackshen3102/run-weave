@@ -4,6 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import * as judgeNs from "../core/judge.ts";
+import * as harnessNs from "../core/live-harness.ts";
+import * as verifierNs from "../core/live-verifier.ts";
 import * as manifestNs from "../core/manifest.ts";
 import * as reportNs from "../core/report.ts";
 import * as statsNs from "../core/stats.ts";
@@ -20,11 +22,14 @@ import type {
   EvalSuiteName,
   EvalTrialRecord,
   Exemplar,
+  LiveTerminalArmLease,
   RubricSpec,
   SuiteExecutionContext,
 } from "../core/types.ts";
 import { runCurate } from "./curate.mts";
 import { runTerminalStateSuite } from "./terminal-state-runner.mts";
+import { runTrajectoryRealityAuditCli } from "./trajectory-reality-audit.mts";
+import * as trajSnapsNs from "./trajectory-snapshots.ts";
 
 function unwrapNs<T extends object>(mod: T): T {
   const rec = mod as Record<string, unknown>;
@@ -35,6 +40,13 @@ function unwrapNs<T extends object>(mod: T): T {
 }
 
 const { calibrateJudge, selectDefaultHeterogeneousJudge, setSkipJudge } = unwrapNs(judgeNs);
+const {
+  clearVerifiedLiveSessionsForRun,
+  issueLiveTerminalArmLease,
+  releaseLiveTerminalLease,
+} = unwrapNs(harnessNs);
+const { verifyScheduledTaskTrialsBeforePersist } = unwrapNs(verifierNs);
+const { curateTrajectorySnapshots, verifyTrajectorySnapshots } = unwrapNs(trajSnapsNs);
 const {
   appendTrialRecord,
   assertNoAntiLeakage,
@@ -490,13 +502,14 @@ async function handleRun(argv: string[]): Promise<number> {
   writeRunManifest(runDir, manifest, repoRoot);
 
   const allTrials: EvalTrialRecord[] = [];
+  const integrityViolations: string[] = [];
   const prevSkipEnv = process.env.RUNWEAVE_EVAL_SKIP_JUDGE;
   setSkipJudge(skipJudge);
   if (skipJudge) process.env.RUNWEAVE_EVAL_SKIP_JUDGE = "1";
   try {
     for (const suite of suitesToRun) {
       const bundle = loadedBySuite.get(suite)!;
-      const ctx: SuiteExecutionContext = {
+      const baseCtx: SuiteExecutionContext = {
         runId, runDir, repoRoot, options,
         rubrics: bundle.rubrics,
         exemplars: bundle.exemplars,
@@ -514,7 +527,89 @@ async function handleRun(argv: string[]): Promise<number> {
         tasks,
         concurrency: suiteConcurrency.get(suite) ?? 1,
         skipJudge,
-        execute: async (task) => (await bundle.module.executeCase(task.evalCase, task.trialIndex, task.totalTrials, ctx)).trials,
+        execute: async (task) => {
+          const taskStartedAt = new Date().toISOString();
+          const expectedArms =
+            task.evalCase.executionKind === "live_terminal"
+              ? bundle.module.resolveExpectedLiveArms?.(task.evalCase, options)
+              : undefined;
+          const issuedLeases =
+            task.evalCase.executionKind === "live_terminal" && expectedArms
+              ? new Map<string, LiveTerminalArmLease>(
+                  expectedArms.map((arm) => [
+                    arm,
+                    issueLiveTerminalArmLease({
+                      runId,
+                      suite,
+                      caseId: task.evalCase.id,
+                      trialIndex: task.trialIndex,
+                      arm,
+                    }),
+                  ]),
+                )
+              : undefined;
+          const taskCtx: SuiteExecutionContext = {
+            ...baseCtx,
+            acquireArmLease: (arm: string) => {
+              if (!issuedLeases) {
+                throw new Error(
+                  `acquireArmLease("${arm}") called for non-live_terminal case ${task.evalCase.id}`,
+                );
+              }
+              const lease = issuedLeases.get(arm);
+              if (!lease) {
+                throw new Error(
+                  `acquireArmLease("${arm}") rejected: not in expectedArms [${[...issuedLeases.keys()].join(", ")}] for ${task.evalCase.id}`,
+                );
+              }
+              return lease;
+            },
+          };
+
+          let rawTrials: EvalTrialRecord[] = [];
+          let executionError: string | undefined;
+          try {
+            const rawResult = await bundle.module.executeCase(
+              task.evalCase,
+              task.trialIndex,
+              task.totalTrials,
+              taskCtx,
+            );
+            rawTrials = Array.isArray(rawResult?.trials) ? rawResult.trials : [];
+          } catch (err) {
+            executionError = err instanceof Error ? err.message : String(err);
+            if (task.evalCase.executionKind !== "live_terminal") {
+              if (issuedLeases) {
+                for (const lease of issuedLeases.values()) {
+                  releaseLiveTerminalLease(lease);
+                }
+              }
+              throw err;
+            }
+            console.error(
+              `[eval:run] live_terminal execution error (${task.evalCase.suite}/${task.evalCase.id}#${task.trialIndex + 1}): ${executionError}`,
+            );
+          }
+          const verified = await verifyScheduledTaskTrialsBeforePersist({
+            runId,
+            evalCase: task.evalCase,
+            trialIndex: task.trialIndex,
+            totalTrials: task.totalTrials,
+            startedAt: taskStartedAt,
+            skipJudge,
+            rawTrials,
+            expectedArms,
+            issuedLeases,
+            executionError,
+          });
+          if (verified.integrityViolations.length > 0) {
+            integrityViolations.push(...verified.integrityViolations);
+            console.error(
+              `[eval:integrity] ${task.evalCase.suite}/${task.evalCase.id}#${task.trialIndex + 1}: ${verified.integrityViolations.join(", ")}`,
+            );
+          }
+          return verified.trials;
+        },
         onFlush: (trials) => {
           for (const trial of trials) {
             appendTrialRecord(runDir, trial, repoRoot);
@@ -524,6 +619,7 @@ async function handleRun(argv: string[]): Promise<number> {
       });
     }
   } finally {
+    clearVerifiedLiveSessionsForRun(runId);
     setSkipJudge(false);
     if (prevSkipEnv === undefined) delete process.env.RUNWEAVE_EVAL_SKIP_JUDGE;
     else process.env.RUNWEAVE_EVAL_SKIP_JUDGE = prevSkipEnv;
@@ -538,11 +634,21 @@ async function handleRun(argv: string[]): Promise<number> {
   const importedPromptfoo = tryImportIntoPromptfoo(repoRoot, reportPaths.promptfooResultsPath);
 
   if (jsonOut) {
-    process.stdout.write(`${JSON.stringify({ runId, runDir, manifest, summary, reports: { ...reportPaths, importedPromptfoo } }, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({ runId, runDir, manifest, summary, integrityViolations, reports: { ...reportPaths, importedPromptfoo } }, null, 2)}\n`);
   } else {
-    const verdict = summary.vetoTriggered ? "VETO_FAIL" : summary.overallPassed ? "PASS" : "FAIL";
+    const verdict =
+      integrityViolations.length > 0
+        ? "INTEGRITY_ERROR"
+        : summary.vetoTriggered
+          ? "VETO_FAIL"
+          : summary.overallPassed
+            ? "PASS"
+            : "FAIL";
     const judgeTag = skipJudge ? " [JUDGE SKIPPED]" : "";
     console.log(`[eval:run] ${runId} suite=${manifest.suite} mode=${manifest.mode} concurrency=${effectiveConcurrency} verdict=${verdict}${judgeTag}`);
+    if (integrityViolations.length > 0) {
+      console.error(`  Integrity Violations (${integrityViolations.length}): ${Array.from(new Set(integrityViolations)).join(", ")}`);
+    }
     console.log(`  Trials: ${summary.counts.passedTrials}/${summary.counts.totalTrials} passed, vetoes=${summary.counts.vetoTrials}`);
     console.log(
       `  Goal: Pass@1=${(summary.goal.overallPassAt1 * 100).toFixed(1)}% Pass^k=${(summary.goal.overallPassPowerK * 100).toFixed(1)}%` +
@@ -551,6 +657,9 @@ async function handleRun(argv: string[]): Promise<number> {
     console.log(`  Report HTML: ${reportPaths.htmlPath}`);
     console.log(`  Summary JSON: ${reportPaths.summaryPath}`);
     console.log(`  Promptfoo UI: pnpm eval:view -- --run ${runId} (imported=${importedPromptfoo})`);
+  }
+  if (integrityViolations.length > 0) {
+    return EVAL_EXIT_CODES.VALIDATION_OR_LEAKAGE_ERROR;
   }
   return summary.overallPassed && !summary.vetoTriggered ? EVAL_EXIT_CODES.OK : EVAL_EXIT_CODES.EVAL_FAILED_OR_VETO;
 }
@@ -592,6 +701,25 @@ async function handleCurate(argv: string[]): Promise<number> {
     throw new EvalValidationError(`--suite must be one of ${EVAL_SUITES.join(", ")} (got "${suiteRaw}")`);
   }
   const jsonOut = boolFlag(flags, "json");
+  if (boolFlag(flags, "curate-trajectory-snapshots")) {
+    const created = curateTrajectorySnapshots({
+      repoRoot: resolveRepoRoot(),
+      activityDbPath: strFlag(flags, "activity-db"),
+      rawHookSourcePath: strFlag(flags, "raw-hook-source"),
+    });
+    if (jsonOut) process.stdout.write(`${JSON.stringify(created, null, 2)}\n`);
+    else console.log(`[eval:curate] curated ${created.manifest.snapshots.length} trajectory snapshots -> ${created.manifestPath}`);
+    return EVAL_EXIT_CODES.OK;
+  }
+  if (boolFlag(flags, "verify-snapshots")) {
+    const verified = verifyTrajectorySnapshots({
+      repoRoot: resolveRepoRoot(),
+      activityDbPath: strFlag(flags, "activity-db"),
+    });
+    if (jsonOut) process.stdout.write(`${JSON.stringify(verified, null, 2)}\n`);
+    else console.log(`[eval:curate] verify-snapshots ok=${verified.ok} checked=${verified.checked}${verified.errors.length ? ` errors=${verified.errors.join("; ")}` : ""}`);
+    return verified.ok ? EVAL_EXIT_CODES.OK : EVAL_EXIT_CODES.VALIDATION_OR_LEAKAGE_ERROR;
+  }
   const res = await runCurate({
     suite: suiteRaw,
     fromLogs: boolFlag(flags, "from-logs") || true,
@@ -675,8 +803,9 @@ async function main(): Promise<void> {
     else if (subcommand === "view") exitCode = await handleView(rest);
     else if (subcommand === "curate") exitCode = await handleCurate(rest);
     else if (subcommand === "calibrate-judge") exitCode = await handleCalibrateJudge(rest);
+    else if (subcommand === "audit-reality") exitCode = await runTrajectoryRealityAuditCli(rest);
     else {
-      console.error("Usage: cli.mts <run|view|curate|calibrate-judge> [options]");
+      console.error("Usage: cli.mts <run|view|curate|calibrate-judge|audit-reality> [options]");
       exitCode = EVAL_EXIT_CODES.VALIDATION_OR_LEAKAGE_ERROR;
     }
   } catch (error) {

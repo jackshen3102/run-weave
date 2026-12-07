@@ -390,23 +390,12 @@ export async function verifyPreToolHook(params) {
   assert.equal(params.appServerRequests.length, 10);
   assert.equal(params.requests[11].url, "/internal/terminal/agent-hook");
   assert.match(params.requests[11].body.activityEventId, /^[0-9a-f-]{36}$/i);
-  assert.deepEqual(
-    { ...params.requests[11].body, activityEventId: undefined },
-    {
-      activityEventId: undefined,
-      terminalSessionId: "terminal-5",
-      projectId: "project-5",
-      tmuxPaneId: "%13",
-      threadId: "thread-5",
-      commandName: null,
-      rawHookEvent: "PreToolUse",
-      toolUseId: "tool-call-5",
-      toolName: "shell",
-      toolInput: { command: "pwd" },
-      agent: "codex",
-      hookEvent: "ToolRequested",
-    },
-  );
+  assert.match(String(params.requests[11].body.hookBundleSha256 ?? ""), /^[0-9a-f]{64}$/);
+  assert.deepEqual({ ...params.requests[11].body, activityEventId: undefined, hookBundleSha256: undefined }, {
+    activityEventId: undefined, hookBundleSha256: undefined, terminalSessionId: "terminal-5", projectId: "project-5",
+    tmuxPaneId: "%13", threadId: "thread-5", commandName: null, rawHookEvent: "PreToolUse",
+    toolUseId: "tool-call-5", toolName: "shell", toolInput: { command: "pwd" }, agent: "codex", hookEvent: "ToolRequested",
+  });
 }
 
 // traex emits a Notification hook when it needs the user to choose/confirm

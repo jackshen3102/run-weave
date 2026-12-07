@@ -9,7 +9,15 @@ export function isCriticalJourneyFile(filePath) {
 export function isQualityGateFile(filePath) {
   return (
     filePath === "scripts/quality/gate.mjs" ||
-    filePath === "scripts/quality/gate-matchers.mjs"
+    filePath === "scripts/quality/gate-matchers.mjs" ||
+    filePath === "scripts/quality/eval-integrity.mjs"
+  );
+}
+
+export function isEvalIntegrityFile(filePath) {
+  return (
+    filePath.startsWith("evals/") ||
+    filePath === "scripts/quality/eval-integrity.mjs"
   );
 }
 
@@ -116,7 +124,7 @@ export function isArchitectureFile(filePath) {
   return (
     isRootQualityInfraFile(filePath) ||
     filePath === ".husky/pre-push" ||
-    /^(?:app-server|backend|electron|frontend|packages|plugins|scripts)\//.test(
+    /^(?:app-server|backend|electron|evals|frontend|packages|plugins|scripts)\//.test(
       filePath,
     )
   );

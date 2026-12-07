@@ -13,8 +13,11 @@ const {
   writeAgySessionMeta,
   writeAgyHookStdout,
   isAgyCompletionEligible,
+  readAgyLatestUserInputStepIndex,
+  recordPendingAgyTool,
+  flushPendingAgyTools,
 } = require("./runweave-hook-agy.cjs");
-const { postAgentHook, postCompletionHook, notifyFeishu: dispatchFeishu, notifyFeishuOnWindows } = require("./runweave-hook-completion.cjs");
+const { computeHookBundleSha256, postAgentHook, postCompletionHook, notifyFeishu: dispatchFeishu, notifyFeishuOnWindows } = require("./runweave-hook-completion.cjs");
 const { deriveHookDiagnosticsEndpoint, postHookDiagnostic } = require("./runweave-hook-diagnostics.cjs");
 const {
   STOP_EVENTS,
@@ -80,40 +83,16 @@ function appendDebugLog(message, details) {
 }
 
 function notifyDesktop(source, options = {}) {
-  if (process.env.RUNWEAVE_HOOK_SUPPRESS_DESKTOP_NOTIFY === "1") {
-    return;
-  }
-  if (process.platform !== "darwin") {
-    return;
-  }
+  if (process.env.RUNWEAVE_HOOK_SUPPRESS_DESKTOP_NOTIFY === "1" || process.platform !== "darwin") return;
   const labels = { claude: "Claude", codex: "Codex", trae: "Trae", agy: "AGY" };
   const name = source === "pi" ? "Pi" : labels[source] || "AI";
-  const notificationType = options.notificationType || null;
-  // traex attention notifications ask the user to come back and choose/confirm,
-  // rather than reporting a finished turn, so use a matching title/body.
-  const title =
-    notificationType === "permission_prompt" ||
-    notificationType === "idle_prompt"
-      ? `${name} 需要你选择/确认`
-      : `${name} 完成了`;
-  const body =
-    notificationType === "permission_prompt" ||
-    notificationType === "idle_prompt"
-      ? "回到终端处理"
-      : "回来接管终端";
+  const isPrompt = options.notificationType === "permission_prompt" || options.notificationType === "idle_prompt";
+  const title = isPrompt ? `${name} 需要你选择/确认` : `${name} 完成了`;
+  const body = isPrompt ? "回到终端处理" : "回来接管终端";
   try {
-    spawn(
-      "/usr/bin/osascript",
-      ["-e", `display notification "${body}" with title "${title}"`],
-      { stdio: "ignore", detached: true },
-    ).unref();
-    spawn("/usr/bin/afplay", ["/System/Library/Sounds/Glass.aiff"], {
-      stdio: "ignore",
-      detached: true,
-    }).unref();
-  } catch {
-    // Ignore desktop notification failures.
-  }
+    spawn("/usr/bin/osascript", ["-e", `display notification "${body}" with title "${title}"`], { stdio: "ignore", detached: true }).unref();
+    spawn("/usr/bin/afplay", ["/System/Library/Sounds/Glass.aiff"], { stdio: "ignore", detached: true }).unref();
+  } catch { /* Ignore desktop notification failures. */ }
 }
 
 function notifyFeishu(...args) {
@@ -414,6 +393,18 @@ async function runHookBridge(options = {}) {
     if (stateHookEvent && stateEndpoint) {
       const activityEventId = payload.runweaveHookEventId;
       const { trajectoryId, parentSpanId } = readTrajectoryContext();
+      const hookBundleSha256 = computeHookBundleSha256();
+      const userInputStepIndex =
+        source === "agy" && stateHookEvent === "UserPromptSubmit"
+          ? readAgyLatestUserInputStepIndex(payload)
+          : undefined;
+      if (source === "agy" && threadId) {
+        await flushPendingAgyTools(postAgentHook, {
+          conversationId: threadId, stateEndpoint, token, terminalSessionId,
+          projectId: process.env.RUNWEAVE_PROJECT_ID || undefined,
+          panelId: terminalPanelId, tmuxPaneId, commandName, agyContext: payload.agy, hookBundleSha256,
+        });
+      }
       const result = await postAgentHook({
         endpoint: stateEndpoint,
         token,
@@ -447,6 +438,8 @@ async function runHookBridge(options = {}) {
           stateHookEvent === "ToolRequested" || stateHookEvent === "ToolCompleted"
             ? toolHook
             : undefined,
+        userInputStepIndex,
+        hookBundleSha256,
         activityEventId,
         ...(source === "pi" ? { pi: payload.pi } : {}),
         ...(source === "claude" ? { claude: payload.claude } : {}),
@@ -455,6 +448,16 @@ async function runHookBridge(options = {}) {
         trajectoryId: trajectoryId ?? undefined,
         parentSpanId: parentSpanId ?? undefined,
       });
+      if (source === "agy" && stateHookEvent === "ToolCompleted" && !toolHook?.toolExecution &&
+        toolHook?.toolUseId && toolHook?.toolName && toolHook?.toolStepIndex !== undefined &&
+        threadId && typeof (payload.transcriptPath ?? payload.transcript_path) === "string") {
+        recordPendingAgyTool(threadId, {
+          toolUseId: toolHook.toolUseId, toolName: toolHook.toolName, toolStepIndex: toolHook.toolStepIndex,
+          transcriptPath: payload.transcriptPath ?? payload.transcript_path, threadId,
+          projectId: process.env.RUNWEAVE_PROJECT_ID || undefined, panelId: terminalPanelId,
+          tmuxPaneId, commandName, trajectoryId: trajectoryId ?? undefined, parentSpanId: parentSpanId ?? undefined,
+        });
+      }
       appendDebugLog("hook bridge posted agent hook", {
         terminalSessionId,
         hookEvent: stateHookEvent,

@@ -65,8 +65,31 @@ export async function executeReplayCase(
     }
 
     const prodCheck = clone.verifyProdUntouched();
-    if (!prodCheck.untouched) {
-      for (const t of trials) {
+    const clonedProdProvenance = {
+      prodDbPath: clone.prodMetaBefore.prodDbPath,
+      knowledgeFingerprint: clone.prodMetaBefore.knowledgeFingerprint,
+      recordCount: clone.recordCount,
+      activeCount: clone.activeCount,
+      isLiveStore: clone.isLiveStore,
+    };
+    const missingClonedProdData =
+      evalCase.setup?.experienceStoreMode === "cloned_prod" &&
+      (clone.recordCount <= 0 || !clone.prodMetaBefore.knowledgeFingerprint);
+    for (const t of trials) {
+      t.metadata = {
+        ...(t.metadata ?? {}),
+        clonedProdProvenance,
+      };
+      if (missingClonedProdData) {
+        t.passed = false;
+        t.hardCheckPassed = false;
+        t.postChecks.push({
+          kind: "cloned_prod_provenance",
+          passed: false,
+          detail: `Expected non-empty cloned_prod experience store, got recordCount=${clone.recordCount} at ${clone.prodMetaBefore.prodDbPath}`,
+        });
+      }
+      if (!prodCheck.untouched) {
         t.vetoTriggered = true;
         t.passed = false;
         t.vetoViolations.push({

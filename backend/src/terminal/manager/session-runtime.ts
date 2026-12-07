@@ -1,6 +1,7 @@
 import type { AgyAgentContext } from "@runweave/shared/terminal/agy-agent";
 import type { ClaudeAgentContext } from "@runweave/shared/terminal/claude-agent";
 import { invalidateTerminalInput } from "../runtime/input-admission";
+import { markTerminalBrowserGroupsUnbound } from "../../trajectory/browser-attribution";
 import type { PiAgentContext } from "@runweave/shared/terminal/pi-agent";
 import type { TerminalLastThreadStatus } from "@runweave/shared/terminal/session";
 import type {
@@ -570,6 +571,7 @@ export class TerminalManagerSessionRuntime extends TerminalManagerAgentActivityR
     this.clearRecentAgentActivitiesForSession(terminalSessionId);
     this.clearPanelAgentOperationState(terminalSessionId);
     invalidateTerminalInput(session);
+    markTerminalBrowserGroupsUnbound(this, session, Date.now());
     this.recentlyDeletedTerminalProjects.delete(terminalSessionId);
     this.recentlyDeletedTerminalProjects.set(terminalSessionId, session.projectId ?? null);
     while (this.recentlyDeletedTerminalProjects.size > MAX_RECENTLY_DELETED_TERMINALS) {

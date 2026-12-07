@@ -319,6 +319,29 @@ export interface EvalTrialArtifacts {
   promptfooExportPath?: string;
 }
 
+export interface EvalLiveEvidence {
+  harnessOrigin: "core-live-harness";
+  backendBaseUrl: string;
+  terminalSessionId: string;
+  trajectoryId?: string;
+  provider?: string;
+  arm?: string;
+  hookBundleSha256?: string;
+  observedFactCount: number;
+  observedHookFactCount: number;
+  observedProducerInstances: string[];
+  startedAt: string;
+  verifiedAt: string;
+}
+
+export interface LiveTerminalArmLease {
+  readonly suite: EvalSuiteName;
+  readonly caseId: string;
+  readonly trialIndex: number;
+  readonly arm: string;
+  readonly leaseToken: symbol;
+}
+
 export interface EvalTrialRecord {
   runId: string;
   suite: EvalSuiteName;
@@ -347,6 +370,7 @@ export interface EvalTrialRecord {
   changedFiles?: GitChangedFiles;
   metrics: EvalTrialMetrics;
   artifacts?: EvalTrialArtifacts;
+  liveEvidence?: EvalLiveEvidence;
   error?: string;
   metadata?: Record<string, unknown>;
 }
@@ -532,6 +556,8 @@ export interface SuiteExecutionContext {
   rubrics: RubricSpec[];
   exemplars: Exemplar[];
   callBudget: EvalCallBudget;
+  /** Acquire a runner-issued, process-internal lease for a scheduled live_terminal arm. */
+  acquireArmLease?: (arm: string) => LiveTerminalArmLease;
 }
 
 export interface SuiteCaseExecutionResult {
@@ -540,6 +566,11 @@ export interface SuiteCaseExecutionResult {
 
 export interface EvalSuiteModule {
   suite: EvalSuiteName;
+  /** Required for suites with `live_terminal` cases: declares the exact expected arm names per case. */
+  resolveExpectedLiveArms?: (
+    evalCase: EvalCase,
+    options: EvalRunOptions,
+  ) => readonly string[];
   executeCase(
     evalCase: EvalCase,
     trialIndex: number,
@@ -603,6 +634,6 @@ export interface AntiLeakageViolation {
 export interface CliCommandContract {
   entrypoint: "evals/tools/cli.mts";
   runner: "pnpm --dir backend exec tsx ../evals/tools/cli.mts";
-  subcommands: readonly ["run", "view", "curate", "calibrate-judge"];
+  subcommands: readonly ["run", "view", "curate", "calibrate-judge", "audit-reality"];
   exitCodes: typeof EVAL_EXIT_CODES;
 }

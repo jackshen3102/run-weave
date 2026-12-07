@@ -2948,11 +2948,35 @@
   },
   {
     "file": "electron/resources/hooks/pi/bridge/runweave-hook-agy.cjs",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_TERMINAL_AGENT_OPERATION_ID",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "构建 AGY 延迟补发工具结果 payload 时读取当前终端注入的操作 ID，不作为持久配置。"
+  },
+  {
+    "file": "electron/resources/hooks/pi/bridge/runweave-hook-agy.cjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(filePath)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取临时目录中的 AGY 未决工具恢复状态文件，用于后续 Hook 补发真实工具结果。"
+  },
+  {
+    "file": "electron/resources/hooks/pi/bridge/runweave-hook-agy.cjs",
     "kind": "file-io",
     "expression": "fs.readFileSync(msgPath)",
     "count": 1,
     "category": "external-protocol",
     "reason": "只读 AGY 原生消息文件以过滤子 Agent Hook，不把该文件作为 Runweave 配置。"
+  },
+  {
+    "file": "electron/resources/hooks/pi/bridge/runweave-hook-agy.cjs",
+    "kind": "file-io",
+    "expression": "fs.writeFileSync(tmp)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "原子写入临时目录中的 AGY 未决工具恢复状态文件，不替代 settings.yaml。"
   },
   {
     "file": "electron/resources/hooks/pi/bridge/runweave-hook-agy.cjs",
@@ -3031,7 +3055,7 @@
     "file": "electron/resources/hooks/pi/bridge/runweave-hook-bridge.cjs",
     "kind": "environment",
     "expression": "process.env.RUNWEAVE_PROJECT_ID",
-    "count": 2,
+    "count": 4,
     "category": "runtime-context",
     "reason": "RUNWEAVE_PROJECT_ID：绑定实例的启动/进程上下文；不作为持久配置默认值；作用仅限此调用点。"
   },
@@ -3162,6 +3186,14 @@
     "count": 1,
     "category": "runtime-state",
     "reason": "Append a failure code to the owning instance notification runtime log; no credentials are recorded."
+  },
+  {
+    "file": "electron/resources/hooks/pi/bridge/runweave-hook-completion.cjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(full)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取当前 Hook 脚本集合源码以计算 hookBundleSha256 溯源摘要，不作为配置读取。"
   },
   {
     "file": "electron/resources/hooks/pi/bridge/runweave-hook-guard.cjs",
@@ -3369,11 +3401,35 @@
   },
   {
     "file": "electron/resources/hooks/runweave-hook-agy.cjs",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_TERMINAL_AGENT_OPERATION_ID",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "构建 AGY 延迟补发工具结果 payload 时读取当前终端注入的操作 ID，不作为持久配置。"
+  },
+  {
+    "file": "electron/resources/hooks/runweave-hook-agy.cjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(filePath)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取临时目录中的 AGY 未决工具恢复状态文件，用于后续 Hook 补发真实工具结果。"
+  },
+  {
+    "file": "electron/resources/hooks/runweave-hook-agy.cjs",
     "kind": "file-io",
     "expression": "fs.readFileSync(msgPath)",
     "count": 1,
     "category": "external-protocol",
     "reason": "只读 AGY 原生消息文件以过滤子 Agent Hook，不把该文件作为 Runweave 配置。"
+  },
+  {
+    "file": "electron/resources/hooks/runweave-hook-agy.cjs",
+    "kind": "file-io",
+    "expression": "fs.writeFileSync(tmp)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "原子写入临时目录中的 AGY 未决工具恢复状态文件，不替代 settings.yaml。"
   },
   {
     "file": "electron/resources/hooks/runweave-hook-agy.cjs",
@@ -3452,7 +3508,7 @@
     "file": "electron/resources/hooks/runweave-hook-bridge.cjs",
     "kind": "environment",
     "expression": "process.env.RUNWEAVE_PROJECT_ID",
-    "count": 2,
+    "count": 4,
     "category": "runtime-context",
     "reason": "RUNWEAVE_PROJECT_ID：绑定实例的启动/进程上下文；不作为持久配置默认值；作用仅限此调用点。"
   },
@@ -3583,6 +3639,14 @@
     "count": 1,
     "category": "runtime-state",
     "reason": "Append a failure code to the owning instance notification runtime log; no credentials are recorded."
+  },
+  {
+    "file": "electron/resources/hooks/runweave-hook-completion.cjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(full)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取当前 Hook 脚本集合源码以计算 hookBundleSha256 溯源摘要，不作为配置读取。"
   },
   {
     "file": "electron/resources/hooks/runweave-hook-dispatch.cjs",
@@ -5521,11 +5585,35 @@
   },
   {
     "file": "packages/agent-bridge/hooks/runweave-hook-agy.cjs",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_TERMINAL_AGENT_OPERATION_ID",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "构建 AGY 延迟补发工具结果 payload 时读取当前终端注入的操作 ID，不作为持久配置。"
+  },
+  {
+    "file": "packages/agent-bridge/hooks/runweave-hook-agy.cjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(filePath)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取临时目录中的 AGY 未决工具恢复状态文件，用于后续 Hook 补发真实工具结果。"
+  },
+  {
+    "file": "packages/agent-bridge/hooks/runweave-hook-agy.cjs",
     "kind": "file-io",
     "expression": "fs.readFileSync(msgPath)",
     "count": 1,
     "category": "external-protocol",
     "reason": "只读 AGY 原生消息文件以过滤子 Agent Hook，不把该文件作为 Runweave 配置。"
+  },
+  {
+    "file": "packages/agent-bridge/hooks/runweave-hook-agy.cjs",
+    "kind": "file-io",
+    "expression": "fs.writeFileSync(tmp)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "原子写入临时目录中的 AGY 未决工具恢复状态文件，不替代 settings.yaml。"
   },
   {
     "file": "packages/agent-bridge/hooks/runweave-hook-agy.cjs",
@@ -5604,7 +5692,7 @@
     "file": "packages/agent-bridge/hooks/runweave-hook-bridge.cjs",
     "kind": "environment",
     "expression": "process.env.RUNWEAVE_PROJECT_ID",
-    "count": 2,
+    "count": 4,
     "category": "runtime-context",
     "reason": "RUNWEAVE_PROJECT_ID：绑定实例的启动/进程上下文；不作为持久配置默认值；作用仅限此调用点。"
   },
@@ -5735,6 +5823,14 @@
     "count": 1,
     "category": "runtime-state",
     "reason": "Append a failure code to the owning instance notification runtime log; no credentials are recorded."
+  },
+  {
+    "file": "packages/agent-bridge/hooks/runweave-hook-completion.cjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(full)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取当前 Hook 脚本集合源码以计算 hookBundleSha256 溯源摘要，不作为配置读取。"
   },
   {
     "file": "packages/agent-bridge/hooks/runweave-hook-guard.cjs",
@@ -8726,11 +8822,35 @@
   },
   {
     "file": "plugins/toolkit/hooks/runweave-hook-agy.cjs",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_TERMINAL_AGENT_OPERATION_ID",
+    "count": 1,
+    "category": "runtime-context",
+    "reason": "构建 AGY 延迟补发工具结果 payload 时读取当前终端注入的操作 ID，不作为持久配置。"
+  },
+  {
+    "file": "plugins/toolkit/hooks/runweave-hook-agy.cjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(filePath)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取临时目录中的 AGY 未决工具恢复状态文件，用于后续 Hook 补发真实工具结果。"
+  },
+  {
+    "file": "plugins/toolkit/hooks/runweave-hook-agy.cjs",
     "kind": "file-io",
     "expression": "fs.readFileSync(msgPath)",
     "count": 1,
     "category": "external-protocol",
     "reason": "只读 AGY 原生消息文件以过滤子 Agent Hook，不把该文件作为 Runweave 配置。"
+  },
+  {
+    "file": "plugins/toolkit/hooks/runweave-hook-agy.cjs",
+    "kind": "file-io",
+    "expression": "fs.writeFileSync(tmp)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "原子写入临时目录中的 AGY 未决工具恢复状态文件，不替代 settings.yaml。"
   },
   {
     "file": "plugins/toolkit/hooks/runweave-hook-agy.cjs",
@@ -8809,7 +8929,7 @@
     "file": "plugins/toolkit/hooks/runweave-hook-bridge.cjs",
     "kind": "environment",
     "expression": "process.env.RUNWEAVE_PROJECT_ID",
-    "count": 2,
+    "count": 4,
     "category": "runtime-context",
     "reason": "RUNWEAVE_PROJECT_ID：绑定实例的启动/进程上下文；不作为持久配置默认值；作用仅限此调用点。"
   },
@@ -8940,6 +9060,14 @@
     "count": 1,
     "category": "runtime-state",
     "reason": "Append a failure code to the owning instance notification runtime log; no credentials are recorded."
+  },
+  {
+    "file": "plugins/toolkit/hooks/runweave-hook-completion.cjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(full)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取当前 Hook 脚本集合源码以计算 hookBundleSha256 溯源摘要，不作为配置读取。"
   },
   {
     "file": "plugins/toolkit/hooks/runweave-hook-dispatch.cjs",
@@ -12124,6 +12252,46 @@
     "count": 1,
     "category": "runtime-state",
     "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；readFile(path.join(REPO_ROOT, filePath))"
+  },
+  {
+    "file": "scripts/quality/eval-integrity.mjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(absRaw)",
+    "count": 1,
+    "category": "tooling",
+    "reason": "CI 评测真实性静态门禁读取套件源码、YAML 用例与快照清单元数据进行校验。"
+  },
+  {
+    "file": "scripts/quality/eval-integrity.mjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(absSnapshot)",
+    "count": 1,
+    "category": "tooling",
+    "reason": "CI 评测真实性静态门禁读取套件源码、YAML 用例与快照清单元数据进行校验。"
+  },
+  {
+    "file": "scripts/quality/eval-integrity.mjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(filePath)",
+    "count": 1,
+    "category": "tooling",
+    "reason": "CI 评测真实性静态门禁读取套件源码、YAML 用例与快照清单元数据进行校验。"
+  },
+  {
+    "file": "scripts/quality/eval-integrity.mjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(fullPath)",
+    "count": 1,
+    "category": "tooling",
+    "reason": "CI 评测真实性静态门禁读取套件源码、YAML 用例与快照清单元数据进行校验。"
+  },
+  {
+    "file": "scripts/quality/eval-integrity.mjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(manifestPath)",
+    "count": 1,
+    "category": "tooling",
+    "reason": "CI 评测真实性静态门禁读取套件源码、YAML 用例与快照清单元数据进行校验。"
   },
   {
     "file": "scripts/quality/gate.mjs",

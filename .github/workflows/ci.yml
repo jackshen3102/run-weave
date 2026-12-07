@@ -48,6 +48,7 @@ jobs:
           pnpm docs:check
           pnpm skills:check
           pnpm quality:no-unit-tests
+          pnpm eval:integrity
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             pnpm perf:guard -- --base-ref=HEAD^1
           else

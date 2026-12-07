@@ -1,0 +1,1571 @@
+{
+  "schemaVersion": 1,
+  "captureLayer": "activity_facts",
+  "capturedAt": "2026-12-07T12:47:07.554Z",
+  "payload": {
+    "facts": [
+      {
+        "activityOffset": 1002983,
+        "eventId": "a474e199-75a9-44b3-aef3-018e989017bb",
+        "eventName": "agent.tool.completed",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:32:03.125Z",
+        "ingestedAt": "2026-12-07T12:32:03.125Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "codex"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "e5f7ecd5",
+          "panelId": "eddbe046-78a9-48bd-9549-c149c7a7cb1a",
+          "threadId": "01a2506b-485a-7852-92ce-d5c2bfef116b",
+          "operationId": "exec-87bbc659-e670-4eb9-898c-2eeb15944ff7"
+        },
+        "result": {
+          "status": "succeeded",
+          "code": "exit_code:0"
+        },
+        "payload": {
+          "agent": "codex",
+          "command": "tail -5 ../runtime.txt; tail -3 ../devstop.txt; node -e 'const x=require(\"../runtime.json\");console.log(x.panels,x.digest,x.pages,x.auditBrowser);'; rg 'time...",
+          "exitCode": 0,
+          "source": "unknown",
+          "toolName": "Bash",
+          "toolUseId": "exec-87bbc659-e670-4eb9-898c-2eeb15944ff7"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1002984,
+        "eventId": "a4023376-fc93-4234-aa13-8c1961ea41c0",
+        "eventName": "agent.tool.requested",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:33:28.585Z",
+        "ingestedAt": "2026-12-07T12:33:28.585Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "codex"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "e5f7ecd5",
+          "panelId": "eddbe046-78a9-48bd-9549-c149c7a7cb1a",
+          "threadId": "01a2506b-485a-7852-92ce-d5c2bfef116b",
+          "operationId": "exec-69eacca6-d42a-42d6-8076-4d38192a5b72"
+        },
+        "payload": {
+          "agent": "codex",
+          "command": "node - <<'NODE' const t=require(\"../live-trials.json\");for(const x of Object.values(t))console.log(x.caseId,x.postChecks,x.liveEvidence.observedHookFactCount...",
+          "source": "unknown",
+          "toolName": "Bash",
+          "toolUseId": "exec-69eacca6-d42a-42d6-8076-4d38192a5b72"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1002985,
+        "eventId": "bcf2de5c-0b66-4326-8a16-12b1ff166cd0",
+        "eventName": "agent.tool.completed",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:33:28.939Z",
+        "ingestedAt": "2026-12-07T12:33:28.939Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "codex"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "e5f7ecd5",
+          "panelId": "eddbe046-78a9-48bd-9549-c149c7a7cb1a",
+          "threadId": "01a2506b-485a-7852-92ce-d5c2bfef116b",
+          "operationId": "exec-69eacca6-d42a-42d6-8076-4d38192a5b72"
+        },
+        "result": {
+          "status": "succeeded",
+          "code": "exit_code:0"
+        },
+        "payload": {
+          "agent": "codex",
+          "command": "node - <<'NODE' const t=require(\"../live-trials.json\");for(const x of Object.values(t))console.log(x.caseId,x.postChecks,x.liveEvidence.observedHookFactCount...",
+          "exitCode": 0,
+          "source": "unknown",
+          "toolName": "Bash",
+          "toolUseId": "exec-69eacca6-d42a-42d6-8076-4d38192a5b72"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1002986,
+        "eventId": "ea535c73-d283-42a8-a0c3-fbd5018d486d",
+        "eventName": "agent.tool.requested",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:33:37.736Z",
+        "ingestedAt": "2026-12-07T12:33:37.736Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "codex"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "e5f7ecd5",
+          "panelId": "eddbe046-78a9-48bd-9549-c149c7a7cb1a",
+          "threadId": "01a2506b-485a-7852-92ce-d5c2bfef116b",
+          "operationId": "exec-9d2c6c46-1009-452a-93cd-d38f0c77f605"
+        },
+        "payload": {
+          "agent": "codex",
+          "command": "rg -n 'evidenceRefs:|coverageComplete:|artifacts: z|findings: z|reviewedChanges: z|limitations: z' backend/src/code-review packages/shared/src | head -38; gi...",
+          "source": "unknown",
+          "toolName": "Bash",
+          "toolUseId": "exec-9d2c6c46-1009-452a-93cd-d38f0c77f605"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1002987,
+        "eventId": "7b587623-3dc0-410b-a3be-739343477cf4",
+        "eventName": "agent.tool.completed",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:33:38.035Z",
+        "ingestedAt": "2026-12-07T12:33:38.035Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "codex"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "e5f7ecd5",
+          "panelId": "eddbe046-78a9-48bd-9549-c149c7a7cb1a",
+          "threadId": "01a2506b-485a-7852-92ce-d5c2bfef116b",
+          "operationId": "exec-9d2c6c46-1009-452a-93cd-d38f0c77f605"
+        },
+        "result": {
+          "status": "succeeded",
+          "code": "exit_code:0"
+        },
+        "payload": {
+          "agent": "codex",
+          "command": "rg -n 'evidenceRefs:|coverageComplete:|artifacts: z|findings: z|reviewedChanges: z|limitations: z' backend/src/code-review packages/shared/src | head -38; gi...",
+          "exitCode": 0,
+          "source": "unknown",
+          "toolName": "Bash",
+          "toolUseId": "exec-9d2c6c46-1009-452a-93cd-d38f0c77f605"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1002988,
+        "eventId": "49ef14e1-f3b0-4107-a063-4a3e3d2e8b4b",
+        "eventName": "agent.tool.requested",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:33:56.930Z",
+        "ingestedAt": "2026-12-07T12:33:56.930Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "codex"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "e5f7ecd5",
+          "panelId": "eddbe046-78a9-48bd-9549-c149c7a7cb1a",
+          "threadId": "01a2506b-485a-7852-92ce-d5c2bfef116b",
+          "operationId": "exec-047b490c-08fc-4f2a-948c-01faf01edd3d"
+        },
+        "payload": {
+          "agent": "codex",
+          "command": "python3 - <<'PY' import pathlib,json d=pathlib.Path('..') groups={'quality-proof':['lint','types','quality','clibuild','stage1','hookfinal'],'baseline-proof'...",
+          "source": "unknown",
+          "toolName": "Bash",
+          "toolUseId": "exec-047b490c-08fc-4f2a-948c-01faf01edd3d"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1002989,
+        "eventId": "38de61bf-8396-4388-bc6a-149607a4d5e8",
+        "eventName": "agent.tool.completed",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:33:57.236Z",
+        "ingestedAt": "2026-12-07T12:33:57.236Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "codex"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "e5f7ecd5",
+          "panelId": "eddbe046-78a9-48bd-9549-c149c7a7cb1a",
+          "threadId": "01a2506b-485a-7852-92ce-d5c2bfef116b",
+          "operationId": "exec-047b490c-08fc-4f2a-948c-01faf01edd3d"
+        },
+        "result": {
+          "status": "failed",
+          "code": "exit_code:1"
+        },
+        "payload": {
+          "agent": "codex",
+          "command": "python3 - <<'PY' import pathlib,json d=pathlib.Path('..') groups={'quality-proof':['lint','types','quality','clibuild','stage1','hookfinal'],'baseline-proof'...",
+          "exitCode": 1,
+          "source": "unknown",
+          "toolName": "Bash",
+          "toolUseId": "exec-047b490c-08fc-4f2a-948c-01faf01edd3d"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1002990,
+        "eventId": "707a84d5-103a-45cb-a507-de50e1455844",
+        "eventName": "agent.tool.requested",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:34:07.267Z",
+        "ingestedAt": "2026-12-07T12:34:07.267Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "codex"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "e5f7ecd5",
+          "panelId": "eddbe046-78a9-48bd-9549-c149c7a7cb1a",
+          "threadId": "01a2506b-485a-7852-92ce-d5c2bfef116b",
+          "operationId": "exec-d7edf8fd-de9e-44f5-83b1-ac886fc90f64"
+        },
+        "payload": {
+          "agent": "codex",
+          "command": "python3 - <<'PY' from pathlib import Path import json d=Path('..').resolve() s=json.loads((d.parent/'input/snapshot.json').read_text()) terms=['eval:integrit...",
+          "source": "unknown",
+          "toolName": "Bash",
+          "toolUseId": "exec-d7edf8fd-de9e-44f5-83b1-ac886fc90f64"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1002991,
+        "eventId": "04b2f1aa-4866-4e88-896b-f0ea8f2a52b6",
+        "eventName": "agent.tool.completed",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:34:07.594Z",
+        "ingestedAt": "2026-12-07T12:34:07.594Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "codex"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "e5f7ecd5",
+          "panelId": "eddbe046-78a9-48bd-9549-c149c7a7cb1a",
+          "threadId": "01a2506b-485a-7852-92ce-d5c2bfef116b",
+          "operationId": "exec-d7edf8fd-de9e-44f5-83b1-ac886fc90f64"
+        },
+        "result": {
+          "status": "succeeded",
+          "code": "exit_code:0"
+        },
+        "payload": {
+          "agent": "codex",
+          "command": "python3 - <<'PY' from pathlib import Path import json d=Path('..').resolve() s=json.loads((d.parent/'input/snapshot.json').read_text()) terms=['eval:integrit...",
+          "exitCode": 0,
+          "source": "unknown",
+          "toolName": "Bash",
+          "toolUseId": "exec-d7edf8fd-de9e-44f5-83b1-ac886fc90f64"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1002992,
+        "eventId": "d88b4484-0601-480c-9617-ec18e425d96d",
+        "eventName": "agent.tool.requested",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:34:12.743Z",
+        "ingestedAt": "2026-12-07T12:34:12.743Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "codex"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "e5f7ecd5",
+          "panelId": "eddbe046-78a9-48bd-9549-c149c7a7cb1a",
+          "threadId": "01a2506b-485a-7852-92ce-d5c2bfef116b",
+          "operationId": "exec-cf70ef9a-e091-4531-84fb-330a48446cfd"
+        },
+        "payload": {
+          "agent": "codex",
+          "command": "head -109 backend/src/terminal/code-review/report.ts; ls -l ../*-proof*; rg -n 'currentDate|older' backend/src/trajectory/digest.ts | head -5; sed -n '94,113...",
+          "source": "unknown",
+          "toolName": "Bash",
+          "toolUseId": "exec-cf70ef9a-e091-4531-84fb-330a48446cfd"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1002993,
+        "eventId": "fc4a32a9-9a1e-4c9a-aea4-2b0ab86c89d1",
+        "eventName": "agent.tool.completed",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:34:12.989Z",
+        "ingestedAt": "2026-12-07T12:34:12.989Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "codex"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "e5f7ecd5",
+          "panelId": "eddbe046-78a9-48bd-9549-c149c7a7cb1a",
+          "threadId": "01a2506b-485a-7852-92ce-d5c2bfef116b",
+          "operationId": "exec-cf70ef9a-e091-4531-84fb-330a48446cfd"
+        },
+        "result": {
+          "status": "succeeded",
+          "code": "exit_code:0"
+        },
+        "payload": {
+          "agent": "codex",
+          "command": "head -109 backend/src/terminal/code-review/report.ts; ls -l ../*-proof*; rg -n 'currentDate|older' backend/src/trajectory/digest.ts | head -5; sed -n '94,113...",
+          "exitCode": 0,
+          "source": "unknown",
+          "toolName": "Bash",
+          "toolUseId": "exec-cf70ef9a-e091-4531-84fb-330a48446cfd"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1002994,
+        "eventId": "b66dcf15-6c74-4c6a-88e9-47c883c2a832",
+        "eventName": "agent.tool.requested",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:36:02.823Z",
+        "ingestedAt": "2026-12-07T12:36:02.823Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "codex"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "e5f7ecd5",
+          "panelId": "eddbe046-78a9-48bd-9549-c149c7a7cb1a",
+          "threadId": "01a2506b-485a-7852-92ce-d5c2bfef116b",
+          "operationId": "exec-883c120a-29c4-42e9-ad50-d0e859018f2c"
+        },
+        "payload": {
+          "agent": "codex",
+          "command": "rg -n '(prep|shasum|actual|toolkit|AGY)' ../hookfinal.txt | tail -7; git worktree list --porcelain | rg '^worktree '; cat ../pending.txt | head -14; head -15...",
+          "source": "unknown",
+          "toolName": "Bash",
+          "toolUseId": "exec-883c120a-29c4-42e9-ad50-d0e859018f2c"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1002995,
+        "eventId": "5fca300d-4464-473a-91be-220dcbb822cb",
+        "eventName": "agent.tool.completed",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:36:03.110Z",
+        "ingestedAt": "2026-12-07T12:36:03.110Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "codex"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "e5f7ecd5",
+          "panelId": "eddbe046-78a9-48bd-9549-c149c7a7cb1a",
+          "threadId": "01a2506b-485a-7852-92ce-d5c2bfef116b",
+          "operationId": "exec-883c120a-29c4-42e9-ad50-d0e859018f2c"
+        },
+        "result": {
+          "status": "succeeded",
+          "code": "exit_code:0"
+        },
+        "payload": {
+          "agent": "codex",
+          "command": "rg -n '(prep|shasum|actual|toolkit|AGY)' ../hookfinal.txt | tail -7; git worktree list --porcelain | rg '^worktree '; cat ../pending.txt | head -14; head -15...",
+          "exitCode": 0,
+          "source": "unknown",
+          "toolName": "Bash",
+          "toolUseId": "exec-883c120a-29c4-42e9-ad50-d0e859018f2c"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1002996,
+        "eventId": "1776833d-84d5-4e03-9a16-609df8ec9183",
+        "eventName": "agent.tool.requested",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:36:33.228Z",
+        "ingestedAt": "2026-12-07T12:36:33.228Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "codex"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "e5f7ecd5",
+          "panelId": "eddbe046-78a9-48bd-9549-c149c7a7cb1a",
+          "threadId": "01a2506b-485a-7852-92ce-d5c2bfef116b",
+          "operationId": "exec-2aff010e-cfae-46ff-92f0-43334e3f310f"
+        },
+        "payload": {
+          "agent": "codex",
+          "command": "cat > '<HOME>/.runweave/browser-profile/8a5edab2/terminal-code-reviews/30a6ac0a-f780-4bc1-b0fe-1392ceb74172/output/.draft-report' <<'RWEVIDENCE' { ...",
+          "source": "unknown",
+          "toolName": "Bash",
+          "toolUseId": "exec-2aff010e-cfae-46ff-92f0-43334e3f310f"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1002997,
+        "eventId": "741e9c71-1c36-4f40-acd6-010b676a8fa1",
+        "eventName": "agent.tool.completed",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:36:33.499Z",
+        "ingestedAt": "2026-12-07T12:36:33.499Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "codex"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "e5f7ecd5",
+          "panelId": "eddbe046-78a9-48bd-9549-c149c7a7cb1a",
+          "threadId": "01a2506b-485a-7852-92ce-d5c2bfef116b",
+          "operationId": "exec-2aff010e-cfae-46ff-92f0-43334e3f310f"
+        },
+        "result": {
+          "status": "succeeded",
+          "code": "exit_code:0"
+        },
+        "payload": {
+          "agent": "codex",
+          "command": "cat > '<HOME>/.runweave/browser-profile/8a5edab2/terminal-code-reviews/30a6ac0a-f780-4bc1-b0fe-1392ceb74172/output/.draft-report' <<'RWEVIDENCE' { ...",
+          "exitCode": 0,
+          "source": "unknown",
+          "toolName": "Bash",
+          "toolUseId": "exec-2aff010e-cfae-46ff-92f0-43334e3f310f"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1002998,
+        "eventId": "ef018456-ad27-42e4-8001-d8924c651565",
+        "eventName": "agent.tool.requested",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:36:33.733Z",
+        "ingestedAt": "2026-12-07T12:36:33.733Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "codex"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "e5f7ecd5",
+          "panelId": "eddbe046-78a9-48bd-9549-c149c7a7cb1a",
+          "threadId": "01a2506b-485a-7852-92ce-d5c2bfef116b",
+          "operationId": "exec-7460323d-3c21-44d0-adbd-58e0dd81d686"
+        },
+        "payload": {
+          "agent": "codex",
+          "command": "node - '<HOME>/.runweave/browser-profile/8a5edab2/terminal-code-reviews/30a6ac0a-f780-4bc1-b0fe-1392ceb74172/input/snapshot.json' '<HOME>",
+          "source": "unknown",
+          "toolName": "Bash",
+          "toolUseId": "exec-7460323d-3c21-44d0-adbd-58e0dd81d686"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1002999,
+        "eventId": "f89bed6a-14d7-4f77-98de-07bfd6db5267",
+        "eventName": "agent.tool.completed",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:36:34.422Z",
+        "ingestedAt": "2026-12-07T12:36:34.422Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "codex"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "e5f7ecd5",
+          "panelId": "eddbe046-78a9-48bd-9549-c149c7a7cb1a",
+          "threadId": "01a2506b-485a-7852-92ce-d5c2bfef116b",
+          "operationId": "exec-7460323d-3c21-44d0-adbd-58e0dd81d686"
+        },
+        "result": {
+          "status": "succeeded",
+          "code": "exit_code:0"
+        },
+        "payload": {
+          "agent": "codex",
+          "command": "node - '<HOME>/.runweave/browser-profile/8a5edab2/terminal-code-reviews/30a6ac0a-f780-4bc1-b0fe-1392ceb74172/input/snapshot.json' '<HOME>",
+          "exitCode": 0,
+          "source": "unknown",
+          "toolName": "Bash",
+          "toolUseId": "exec-7460323d-3c21-44d0-adbd-58e0dd81d686"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1003000,
+        "eventId": "b1cb26b6-cfca-4dde-9b5e-cb41bc9f2763",
+        "eventName": "agent.tool.requested",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:36:44.546Z",
+        "ingestedAt": "2026-12-07T12:36:44.546Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "codex"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "e5f7ecd5",
+          "panelId": "eddbe046-78a9-48bd-9549-c149c7a7cb1a",
+          "threadId": "01a2506b-485a-7852-92ce-d5c2bfef116b",
+          "operationId": "exec-cc1950c9-4ea8-4f75-9f17-e75c14c3f6a1"
+        },
+        "payload": {
+          "agent": "codex",
+          "command": "python3 - <<'PY' from pathlib import Path import os,shutil,json d=Path.cwd();q=json.loads((d/'.report.tmp').read_text());long=(d/'long-probe.txt').read_text(...",
+          "source": "unknown",
+          "toolName": "Bash",
+          "toolUseId": "exec-cc1950c9-4ea8-4f75-9f17-e75c14c3f6a1"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1003001,
+        "eventId": "be388dc8-997c-4e5d-8d14-10c1aed5cc43",
+        "eventName": "agent.tool.completed",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:36:46.689Z",
+        "ingestedAt": "2026-12-07T12:36:46.689Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "codex"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "e5f7ecd5",
+          "panelId": "eddbe046-78a9-48bd-9549-c149c7a7cb1a",
+          "threadId": "01a2506b-485a-7852-92ce-d5c2bfef116b",
+          "operationId": "exec-cc1950c9-4ea8-4f75-9f17-e75c14c3f6a1"
+        },
+        "result": {
+          "status": "succeeded",
+          "code": "exit_code:0"
+        },
+        "payload": {
+          "agent": "codex",
+          "command": "python3 - <<'PY' from pathlib import Path import os,shutil,json d=Path.cwd();q=json.loads((d/'.report.tmp').read_text());long=(d/'long-probe.txt').read_text(...",
+          "exitCode": 0,
+          "source": "unknown",
+          "toolName": "Bash",
+          "toolUseId": "exec-cc1950c9-4ea8-4f75-9f17-e75c14c3f6a1"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1003002,
+        "eventId": "33f7113c-1130-4364-b673-6690f34d29b5",
+        "eventName": "agent.response.observed",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:37:01.289Z",
+        "ingestedAt": "2026-12-07T12:37:01.289Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "codex"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "e5f7ecd5",
+          "panelId": "eddbe046-78a9-48bd-9549-c149c7a7cb1a",
+          "threadId": "01a2506b-485a-7852-92ce-d5c2bfef116b"
+        },
+        "payload": {
+          "agent": "codex",
+          "source": "unknown"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1003148,
+        "eventId": "50b3ad54-c889-4fb5-b3dd-877f90edf453",
+        "eventName": "agent.tool.completed",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:45:33.031Z",
+        "ingestedAt": "2026-12-07T12:45:33.031Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "agy"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "b8b53981",
+          "panelId": "7c90e7a3-175e-4dce-8123-d6b65f2c6343",
+          "threadId": "101feb12-3699-477f-bbcc-57b98158e45b",
+          "operationId": "call_2479976734458464488"
+        },
+        "payload": {
+          "agent": "agy",
+          "command": "node -e ' const fs = require(\"fs\"); const d = require(\"<HOME>/.gemini/antigravity-cli/brain/101feb12-3699-477f-bbcc-57b98158e45b/scratch/real-agy-c...",
+          "source": "unknown",
+          "stepIdx": 724,
+          "toolName": "run_command",
+          "toolUseId": "call_2479976734458464488"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1003149,
+        "eventId": "54aa0ec3-004e-448e-b3a6-0f69c4b2b186",
+        "eventName": "user.query.submit_requested",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:45:33.248Z",
+        "ingestedAt": "2026-12-07T12:45:33.248Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "user",
+          "agent": "agy"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "b8b53981",
+          "panelId": "7c90e7a3-175e-4dce-8123-d6b65f2c6343",
+          "threadId": "101feb12-3699-477f-bbcc-57b98158e45b"
+        },
+        "payload": {
+          "agent": "agy",
+          "source": "unknown"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1003150,
+        "eventId": "8e2152b9-e988-4ecf-9ff2-005974f26575",
+        "eventName": "agent.tool.requested",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:45:44.108Z",
+        "ingestedAt": "2026-12-07T12:45:44.108Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "agy"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "b8b53981",
+          "panelId": "7c90e7a3-175e-4dce-8123-d6b65f2c6343",
+          "threadId": "101feb12-3699-477f-bbcc-57b98158e45b",
+          "operationId": "call_1920083922768960161"
+        },
+        "payload": {
+          "agent": "agy",
+          "source": "unknown",
+          "stepIdx": 726,
+          "toolName": "read_file",
+          "toolUseId": "call_1920083922768960161"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1003151,
+        "eventId": "c35396c9-6f9e-4396-85b7-31f4a12f24b0",
+        "eventName": "agent.tool.completed",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:45:44.281Z",
+        "ingestedAt": "2026-12-07T12:45:44.281Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "agy"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "b8b53981",
+          "panelId": "7c90e7a3-175e-4dce-8123-d6b65f2c6343",
+          "threadId": "101feb12-3699-477f-bbcc-57b98158e45b",
+          "operationId": "call_1920083922768960161"
+        },
+        "payload": {
+          "agent": "agy",
+          "source": "unknown",
+          "stepIdx": 726,
+          "toolName": "read_file",
+          "toolUseId": "call_1920083922768960161"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1003152,
+        "eventId": "82509d5f-cefb-446f-8887-205c3ec9a5c4",
+        "eventName": "agent.tool.requested",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:45:44.462Z",
+        "ingestedAt": "2026-12-07T12:45:44.462Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "agy"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "b8b53981",
+          "panelId": "7c90e7a3-175e-4dce-8123-d6b65f2c6343",
+          "threadId": "101feb12-3699-477f-bbcc-57b98158e45b",
+          "operationId": "call_1920083922768959476"
+        },
+        "payload": {
+          "agent": "agy",
+          "command": "git grep -n -C 12 \"curateTrajectorySnapshots\" evals/tools/",
+          "source": "unknown",
+          "stepIdx": 727,
+          "toolName": "run_command",
+          "toolUseId": "call_1920083922768959476"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1003153,
+        "eventId": "c75d9012-b40a-49e2-acfc-42c3c41fb653",
+        "eventName": "agent.tool.completed",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:45:44.665Z",
+        "ingestedAt": "2026-12-07T12:45:44.665Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "agy"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "b8b53981",
+          "panelId": "7c90e7a3-175e-4dce-8123-d6b65f2c6343",
+          "threadId": "101feb12-3699-477f-bbcc-57b98158e45b",
+          "operationId": "call_1920083922768959476"
+        },
+        "payload": {
+          "agent": "agy",
+          "command": "git grep -n -C 12 \"curateTrajectorySnapshots\" evals/tools/",
+          "source": "unknown",
+          "stepIdx": 727,
+          "toolName": "run_command",
+          "toolUseId": "call_1920083922768959476"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1003154,
+        "eventId": "66280a38-7898-47ce-a076-9f29b778582a",
+        "eventName": "user.query.submit_requested",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:45:44.900Z",
+        "ingestedAt": "2026-12-07T12:45:44.900Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "user",
+          "agent": "agy"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "b8b53981",
+          "panelId": "7c90e7a3-175e-4dce-8123-d6b65f2c6343",
+          "threadId": "101feb12-3699-477f-bbcc-57b98158e45b"
+        },
+        "payload": {
+          "agent": "agy",
+          "source": "unknown"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1003155,
+        "eventId": "f524c705-e7b6-4922-afb7-de1c7c25bfc4",
+        "eventName": "agent.tool.requested",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:46:38.724Z",
+        "ingestedAt": "2026-12-07T12:46:38.724Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "agy"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "b8b53981",
+          "panelId": "7c90e7a3-175e-4dce-8123-d6b65f2c6343",
+          "threadId": "101feb12-3699-477f-bbcc-57b98158e45b",
+          "operationId": "call_17099681108771431289"
+        },
+        "payload": {
+          "agent": "agy",
+          "filePath": "evals/tools/trajectory-snapshots.ts",
+          "source": "unknown",
+          "stepIdx": 729,
+          "toolName": "edit_file",
+          "toolUseId": "call_17099681108771431289"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1003156,
+        "eventId": "33239b1a-a035-46c8-b35f-c0e394ad3d77",
+        "eventName": "agent.tool.completed",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:46:38.896Z",
+        "ingestedAt": "2026-12-07T12:46:38.896Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "agy"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "b8b53981",
+          "panelId": "7c90e7a3-175e-4dce-8123-d6b65f2c6343",
+          "threadId": "101feb12-3699-477f-bbcc-57b98158e45b",
+          "operationId": "call_17099681108771431289"
+        },
+        "payload": {
+          "agent": "agy",
+          "filePath": "evals/tools/trajectory-snapshots.ts",
+          "source": "unknown",
+          "stepIdx": 729,
+          "toolName": "edit_file",
+          "toolUseId": "call_17099681108771431289"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1003157,
+        "eventId": "46399a7d-a3fb-4f39-a3b7-6c0ba8a47737",
+        "eventName": "agent.tool.requested",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:46:39.087Z",
+        "ingestedAt": "2026-12-07T12:46:39.087Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "agy"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "b8b53981",
+          "panelId": "7c90e7a3-175e-4dce-8123-d6b65f2c6343",
+          "threadId": "101feb12-3699-477f-bbcc-57b98158e45b",
+          "operationId": "call_17099681108771431772"
+        },
+        "payload": {
+          "agent": "agy",
+          "filePath": "evals/tools/curate.mts",
+          "source": "unknown",
+          "stepIdx": 730,
+          "toolName": "edit_file",
+          "toolUseId": "call_17099681108771431772"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1003158,
+        "eventId": "bd9f2b38-22ff-42ff-9660-11f3cdebe052",
+        "eventName": "agent.tool.completed",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:46:39.264Z",
+        "ingestedAt": "2026-12-07T12:46:39.264Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "agy"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "b8b53981",
+          "panelId": "7c90e7a3-175e-4dce-8123-d6b65f2c6343",
+          "threadId": "101feb12-3699-477f-bbcc-57b98158e45b",
+          "operationId": "call_17099681108771431772"
+        },
+        "payload": {
+          "agent": "agy",
+          "filePath": "evals/tools/curate.mts",
+          "source": "unknown",
+          "stepIdx": 730,
+          "toolName": "edit_file",
+          "toolUseId": "call_17099681108771431772"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1003159,
+        "eventId": "3ef6f689-90f1-4d3c-b29f-c4d7be88234a",
+        "eventName": "agent.tool.requested",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:46:39.512Z",
+        "ingestedAt": "2026-12-07T12:46:39.512Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "agy"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "b8b53981",
+          "panelId": "7c90e7a3-175e-4dce-8123-d6b65f2c6343",
+          "threadId": "101feb12-3699-477f-bbcc-57b98158e45b",
+          "operationId": "call_17099681108771432255"
+        },
+        "payload": {
+          "agent": "agy",
+          "filePath": "evals/tools/cli.mts",
+          "source": "unknown",
+          "stepIdx": 731,
+          "toolName": "edit_file",
+          "toolUseId": "call_17099681108771432255"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1003160,
+        "eventId": "4f778b98-8e12-46cb-901f-efcd218151db",
+        "eventName": "agent.tool.completed",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:46:39.685Z",
+        "ingestedAt": "2026-12-07T12:46:39.685Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "agy"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "b8b53981",
+          "panelId": "7c90e7a3-175e-4dce-8123-d6b65f2c6343",
+          "threadId": "101feb12-3699-477f-bbcc-57b98158e45b",
+          "operationId": "call_17099681108771432255"
+        },
+        "payload": {
+          "agent": "agy",
+          "filePath": "evals/tools/cli.mts",
+          "source": "unknown",
+          "stepIdx": 731,
+          "toolName": "edit_file",
+          "toolUseId": "call_17099681108771432255"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1003161,
+        "eventId": "a072afd9-be6c-426e-91cf-cac9413e2701",
+        "eventName": "user.query.submit_requested",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:46:39.911Z",
+        "ingestedAt": "2026-12-07T12:46:39.911Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "user",
+          "agent": "agy"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "b8b53981",
+          "panelId": "7c90e7a3-175e-4dce-8123-d6b65f2c6343",
+          "threadId": "101feb12-3699-477f-bbcc-57b98158e45b"
+        },
+        "payload": {
+          "agent": "agy",
+          "source": "unknown"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1003162,
+        "eventId": "78c4c88f-bcbd-412c-a0c4-9ee38781add3",
+        "eventName": "agent.tool.requested",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:46:48.163Z",
+        "ingestedAt": "2026-12-07T12:46:48.163Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "agy"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "b8b53981",
+          "panelId": "7c90e7a3-175e-4dce-8123-d6b65f2c6343",
+          "threadId": "101feb12-3699-477f-bbcc-57b98158e45b",
+          "operationId": "call_3563524143965171945"
+        },
+        "payload": {
+          "agent": "agy",
+          "source": "unknown",
+          "stepIdx": 733,
+          "toolName": "read_file",
+          "toolUseId": "call_3563524143965171945"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1003163,
+        "eventId": "1bd48977-87cb-4a9b-8a19-1712d9b43e2b",
+        "eventName": "agent.tool.completed",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:46:48.356Z",
+        "ingestedAt": "2026-12-07T12:46:48.356Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "agy"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "b8b53981",
+          "panelId": "7c90e7a3-175e-4dce-8123-d6b65f2c6343",
+          "threadId": "101feb12-3699-477f-bbcc-57b98158e45b",
+          "operationId": "call_3563524143965171945"
+        },
+        "payload": {
+          "agent": "agy",
+          "source": "unknown",
+          "stepIdx": 733,
+          "toolName": "read_file",
+          "toolUseId": "call_3563524143965171945"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1003164,
+        "eventId": "9367c66a-8b45-4350-86da-112ed41c71e0",
+        "eventName": "user.query.submit_requested",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:46:48.609Z",
+        "ingestedAt": "2026-12-07T12:46:48.609Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "user",
+          "agent": "agy"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "b8b53981",
+          "panelId": "7c90e7a3-175e-4dce-8123-d6b65f2c6343",
+          "threadId": "101feb12-3699-477f-bbcc-57b98158e45b"
+        },
+        "payload": {
+          "agent": "agy",
+          "source": "unknown"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1003165,
+        "eventId": "e8edd705-fcea-4035-95c7-b3f8e5623fa7",
+        "eventName": "agent.tool.requested",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:47:06.468Z",
+        "ingestedAt": "2026-12-07T12:47:06.468Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "agy"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "b8b53981",
+          "panelId": "7c90e7a3-175e-4dce-8123-d6b65f2c6343",
+          "threadId": "101feb12-3699-477f-bbcc-57b98158e45b",
+          "operationId": "call_2523414113539740949"
+        },
+        "payload": {
+          "agent": "agy",
+          "filePath": "scripts/quality/eval-integrity.mjs",
+          "source": "unknown",
+          "stepIdx": 735,
+          "toolName": "edit_file",
+          "toolUseId": "call_2523414113539740949"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1003166,
+        "eventId": "3895bd29-ab2f-45b1-b4d3-4f9dc023d1e7",
+        "eventName": "agent.tool.completed",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:47:06.647Z",
+        "ingestedAt": "2026-12-07T12:47:06.647Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "agy"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "b8b53981",
+          "panelId": "7c90e7a3-175e-4dce-8123-d6b65f2c6343",
+          "threadId": "101feb12-3699-477f-bbcc-57b98158e45b",
+          "operationId": "call_2523414113539740949"
+        },
+        "payload": {
+          "agent": "agy",
+          "filePath": "scripts/quality/eval-integrity.mjs",
+          "source": "unknown",
+          "stepIdx": 735,
+          "toolName": "edit_file",
+          "toolUseId": "call_2523414113539740949"
+        },
+        "contentDescriptors": []
+      },
+      {
+        "activityOffset": 1003167,
+        "eventId": "e08883f2-49b5-4635-968a-3b0204c41628",
+        "eventName": "agent.tool.requested",
+        "schemaVersion": 1,
+        "occurredAt": "2026-12-07T12:47:06.841Z",
+        "ingestedAt": "2026-12-07T12:47:06.841Z",
+        "producer": {
+          "name": "runweave-backend",
+          "version": "bundled",
+          "instanceId": "backend:43239:d0690fa55122"
+        },
+        "actor": {
+          "type": "agent",
+          "agent": "agy"
+        },
+        "runtime": {
+          "channel": "stable",
+          "surface": "backend"
+        },
+        "correlationId": "traj_a040f1e7-ca87-4fbe-b86d-606016c2df97",
+        "scope": {
+          "cwd": "<HOME>/Code/browser-hub/browser-viewer/.worktree/wt-1",
+          "projectId": "wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:d3QtMQ",
+          "terminalSessionId": "b8b53981",
+          "panelId": "7c90e7a3-175e-4dce-8123-d6b65f2c6343",
+          "threadId": "101feb12-3699-477f-bbcc-57b98158e45b",
+          "operationId": "call_2523414113539743306"
+        },
+        "payload": {
+          "agent": "agy",
+          "command": "pnpm --dir backend exec tsx ../evals/tools/curate.mts --suite trajectory-tracing --curate-trajectory-snapshots --activity-db \"$HOME/.runweave/activity/activi...",
+          "source": "unknown",
+          "stepIdx": 736,
+          "toolName": "run_command",
+          "toolUseId": "call_2523414113539743306"
+        },
+        "contentDescriptors": []
+      }
+    ]
+  }
+}

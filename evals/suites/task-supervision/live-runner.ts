@@ -220,12 +220,15 @@ export async function executeLiveTerminalCase(
   let lastWatchRevision = 1;
 
   try {
+    const lease = ctx.acquireArmLease?.("live_terminal");
     terminal = await createLiveTerminal({
       client,
       cwd: worktree.worktreePath,
       runId: ctx.runId,
       caseId: evalCase.id,
       runtimePreference: "tmux",
+      lease,
+      provider: "codex",
     });
     const promptText = evalCase.input.userPrompt ?? evalCase.rationale;
     ctx.callBudget.consume(1);

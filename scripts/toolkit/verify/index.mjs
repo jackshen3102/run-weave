@@ -217,18 +217,11 @@ try {
     assert.equal(appServerRequests[1].payload.summary, "done");
     assert.equal(requests[0].url, "/internal/terminal/agent-hook");
     assert.equal(requests[0].token, "token-1");
-    assert.deepEqual(requests[0].body, {
-      activityEventId: requests[0].body.activityEventId,
-      terminalSessionId: "terminal-1",
-      projectId: "project-1",
-      tmuxPaneId: "%13",
-      threadId: "thread-1",
-      operationId: "operation-1",
-      rawHookEvent: "Stop",
-      response: "done",
-      agent: "codex",
-      hookEvent: "Stop",
-      commandName: null,
+    assert.match(String(requests[0].body.hookBundleSha256 ?? ""), /^[0-9a-f]{64}$/);
+    assert.deepEqual({ ...requests[0].body, hookBundleSha256: undefined }, {
+      activityEventId: requests[0].body.activityEventId, hookBundleSha256: undefined,
+      terminalSessionId: "terminal-1", projectId: "project-1", tmuxPaneId: "%13", threadId: "thread-1",
+      operationId: "operation-1", rawHookEvent: "Stop", response: "done", agent: "codex", hookEvent: "Stop", commandName: null,
     });
     assert.equal(requests[1].url, "/internal/terminal-completion");
     assert.equal(requests[1].token, "token-1");
@@ -263,17 +256,11 @@ try {
     assert.equal(appServerRequests[3].payload.source, "codex");
     assert.equal(requests[2].url, "/internal/terminal/agent-hook");
     assert.equal(requests[2].token, "token-2");
-    assert.deepEqual(requests[2].body, {
-      activityEventId: requests[2].body.activityEventId,
-      terminalSessionId: "terminal-2",
-      projectId: "project-2",
-      tmuxPaneId: "%13",
-      threadId: "thread-1",
-      rawHookEvent: "Stop",
-      response: "done",
-      agent: "codex",
-      hookEvent: "Stop",
-      commandName: null,
+    assert.match(String(requests[2].body.hookBundleSha256 ?? ""), /^[0-9a-f]{64}$/);
+    assert.deepEqual({ ...requests[2].body, hookBundleSha256: undefined }, {
+      activityEventId: requests[2].body.activityEventId, hookBundleSha256: undefined,
+      terminalSessionId: "terminal-2", projectId: "project-2", tmuxPaneId: "%13", threadId: "thread-1",
+      rawHookEvent: "Stop", response: "done", agent: "codex", hookEvent: "Stop", commandName: null,
     });
     assert.equal(requests[3].url, "/internal/terminal-completion");
     assert.equal(requests[3].token, "token-2");
@@ -316,8 +303,10 @@ try {
     assert.equal(appServerRequests[4].correlationId, "thread-2b");
     assert.equal(requests[4].url, "/internal/terminal/agent-hook");
     assert.equal(requests[4].token, "token-2b");
+    assert.match(String(requests[4].body.hookBundleSha256 ?? ""), /^[0-9a-f]{64}$/);
     assert.deepEqual(requests[4].body, {
       activityEventId: requests[4].body.activityEventId,
+      hookBundleSha256: requests[4].body.hookBundleSha256,
       terminalSessionId: "terminal-2b",
       projectId: "project-2b",
       tmuxPaneId: "%13",
@@ -401,8 +390,10 @@ try {
     assert.equal(appServerRequests[8].payload.source, "trae");
     assert.equal(requests[7].url, "/internal/terminal/agent-hook");
     assert.equal(requests[7].token, "token-3");
+    assert.match(String(requests[7].body.hookBundleSha256 ?? ""), /^[0-9a-f]{64}$/);
     assert.deepEqual(requests[7].body, {
       activityEventId: requests[7].body.activityEventId,
+      hookBundleSha256: requests[7].body.hookBundleSha256,
       terminalSessionId: "terminal-3",
       projectId: "project-3",
       panelId: "panel-pane-3",

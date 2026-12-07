@@ -1,6 +1,7 @@
 import type { ActivityFactDto } from "@runweave/shared/activity";
 import type { TaskWatch } from "@runweave/shared/task-supervision";
 import type { TerminalTask } from "@runweave/shared/terminal/task";
+import type { TrajectorySpan } from "@runweave/shared/trajectory";
 import type { TerminalSessionRecord } from "../terminal/manager/manager";
 import type { TrajectoryReviewSnapshotItem } from "./span-mappers";
 
@@ -235,4 +236,44 @@ export function resolveTrajectoryGraphScope(params: {
     relatedReviews,
     relatedWatches,
   };
+}
+
+export function clampTrajectorySpansToWindow(
+  rawSpans: readonly TrajectorySpan[],
+  rootStartedAt: string,
+): TrajectorySpan[] {
+  const rootStartedAtMs = parseIsoMs(rootStartedAt);
+  return rawSpans
+    .map((span): TrajectorySpan => {
+      const next: TrajectorySpan = { ...span };
+      const spanStartMs = parseIsoMs(next.startedAt);
+      if (
+        next.kind !== "root_terminal" &&
+        rootStartedAtMs !== null &&
+        spanStartMs !== null &&
+        spanStartMs < rootStartedAtMs
+      ) {
+        next.details = {
+          ...(next.details ?? {}),
+          originStartedAt: next.details?.originStartedAt ?? next.startedAt,
+        };
+        next.startedAt = rootStartedAt;
+      }
+      const effectiveStartMs = parseIsoMs(next.startedAt);
+      if (next.endedAt) {
+        const endMs = parseIsoMs(next.endedAt);
+        if (effectiveStartMs !== null && endMs !== null && endMs < effectiveStartMs) {
+          next.endedAt = next.startedAt;
+          if (next.durationMs !== undefined) next.durationMs = 0;
+        } else if (effectiveStartMs !== null && endMs !== null && next.durationMs !== undefined) {
+          next.durationMs = Math.max(0, endMs - effectiveStartMs);
+        }
+      }
+      return next;
+    })
+    .sort((a, b) => {
+      if (a.kind === "root_terminal" && b.kind !== "root_terminal") return -1;
+      if (b.kind === "root_terminal" && a.kind !== "root_terminal") return 1;
+      return a.startedAt.localeCompare(b.startedAt);
+    });
 }

@@ -92,3 +92,14 @@ cases:
     steps:
       - 在每种故障下执行 Terminal 输入、查看 Thread/Run 并访问 Activity 页面。
       - 确认主业务不阻塞、不伪造数据；Activity 失败状态可见且恢复后重新读取权威数据。
+
+  - id: ADF-009
+    name: Trajectory 轨迹归属、工具权威结果、提问去重与摘要时间序不变量
+    required: true
+    description: >
+      验证真实 AGY/Codex 托管终端事件入库后满足工具未决率 < 5%、PreInvocation 不膨胀提问、Codex 生命周期归属 traj_*、4 KiB 摘要保底最新经验、跨窗口子 span 起点不早于根终端以及浏览器绑定区间精准归属。
+    preconditions:
+      - 已启动目标实例 Backend 并可执行真实 AGY/Codex 托管终端评测或历史窗口巡检。
+    steps:
+      - 运行 `pnpm eval:run -- --suite trajectory-tracing --mode quick --target <target>` 与 `rw eval audit-reality --target <target> --session-ids <ids> --require-providers agy,codex --json`。
+      - 确认同实例校验通过且 7 项轨迹真实数据不变量全部满足，未出现 actor_agent='other' 或跨实例误读。

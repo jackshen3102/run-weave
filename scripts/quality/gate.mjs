@@ -9,6 +9,7 @@ import {
   isCriticalJourneyFile,
   isDocumentationFile,
   isE2eFile,
+  isEvalIntegrityFile,
   isPerfBackendFile,
   isPerfFrontendFile,
   isQualityGateFile,
@@ -23,7 +24,7 @@ const REPORT_PATH = path.join(ARTIFACT_DIR, "quality-report.json");
 const LAYER_ORDER = ["docs", "architecture", "static", "e2e"];
 const LAYER_STEP_IDS = {
   docs: ["docs", "skills", "testplans"],
-  architecture: ["architecture", "no-unit-tests", "perf-guard"],
+  architecture: ["architecture", "no-unit-tests", "eval-integrity", "perf-guard"],
   static: ["typecheck", "lint"],
   e2e: ["e2e"],
 };
@@ -62,6 +63,12 @@ const ALL_STEPS = [
   {
     id: "no-unit-tests",
     command: ["pnpm", "quality:no-unit-tests"],
+    layers: ["architecture"],
+    critical: true,
+  },
+  {
+    id: "eval-integrity",
+    command: ["pnpm", "eval:integrity"],
     layers: ["architecture"],
     critical: true,
   },
@@ -260,8 +267,15 @@ export function selectStepsForChangedFiles(changedFiles) {
     changedFiles.length === 0 ||
     changedFiles.some(isPerfFrontendFile) ||
     touchesQualityGate;
+  const touchesEvalIntegrity =
+    changedFiles.length === 0 ||
+    changedFiles.some(isEvalIntegrityFile) ||
+    touchesQualityGate;
 
   const selectedSteps = expandStepsForLayers(selectedLayers);
+  if (touchesEvalIntegrity) {
+    insertStepAfter(selectedSteps, "eval-integrity", "no-unit-tests", true);
+  }
   if (touchesContextBudget) {
     insertStepAfter(selectedSteps, "context-budget", "docs", true);
   }

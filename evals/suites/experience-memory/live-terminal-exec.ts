@@ -13,7 +13,7 @@ import {
   type LiveBackendClient,
 } from "../../core/live-harness.ts";
 import { atomicWritePrivateFile, ensurePrivateDir } from "../../core/manifest.ts";
-import type { EvalPostCheckResult } from "../../core/types.ts";
+import type { EvalPostCheckResult, LiveTerminalArmLease } from "../../core/types.ts";
 import type { ClonedExperienceStoreHandle } from "./db-clone.ts";
 
 export interface ParsedAgentStream {
@@ -169,6 +169,7 @@ export async function runAgentInLiveTerminal(params: {
   repoRoot: string;
   liveExperienceStore?: boolean;
   timeoutMs?: number;
+  lease?: LiveTerminalArmLease;
 }): Promise<{
   parsed: ParsedAgentStream;
   exitCode: number;
@@ -191,6 +192,8 @@ export async function runAgentInLiveTerminal(params: {
       runId,
       caseId: `${caseId}-${arm}`,
       runtimePreference: "tmux",
+      lease: params.lease,
+      provider,
     }),
   );
 

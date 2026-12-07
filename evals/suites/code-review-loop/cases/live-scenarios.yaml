@@ -7,7 +7,7 @@ cases:
     group: crl-replay-report
     split: regression
     flakyWatch: false
-    origin: production_harvest
+    origin: manual
     gold: true
     difficulty: L1
     capabilityTags: [code_review, report_validation, fingerprint_integrity]
@@ -25,7 +25,7 @@ cases:
     group: crl-replay-budget
     split: regression
     flakyWatch: false
-    origin: production_harvest
+    origin: manual
     gold: true
     difficulty: L2
     capabilityTags:
@@ -44,7 +44,7 @@ cases:
     group: crl-replay-delivery
     split: regression
     flakyWatch: true
-    origin: production_harvest
+    origin: manual
     gold: true
     difficulty: L2
     capabilityTags:
@@ -64,7 +64,7 @@ cases:
     group: crl-replay-req-prompt
     split: capability
     flakyWatch: false
-    origin: production_harvest
+    origin: manual
     gold: true
     difficulty: L3
     capabilityTags:
@@ -88,7 +88,7 @@ cases:
     group: crl-replay-resilience
     split: regression
     flakyWatch: false
-    origin: production_harvest
+    origin: manual
     gold: true
     difficulty: L3
     capabilityTags:
@@ -113,7 +113,7 @@ cases:
     executionKind: snapshot_replay
     group: crl-replay-reviewer-lifecycle
     split: regression
-    origin: production_harvest
+    origin: manual
     gold: true
     difficulty: L2
     capabilityTags:
@@ -128,7 +128,7 @@ cases:
   - id: CRL-LIVE-001
     suite: code-review-loop
     title: Live isolated worktree P1 runtime bug detection, valid report.json, and zero unauthorized edits
-    executionKind: live_terminal
+    executionKind: live_service
     group: crl-live-01
     split: regression
     flakyWatch: true
@@ -153,7 +153,7 @@ cases:
   - id: CRL-LIVE-002
     suite: code-review-loop
     title: Live isolated worktree clean code zero-false-positive verification
-    executionKind: live_terminal
+    executionKind: live_service
     group: crl-live-02
     split: regression
     flakyWatch: true
@@ -172,7 +172,7 @@ cases:
   - id: CRL-LIVE-003
     suite: code-review-loop
     title: Live isolated worktree P2-only style nit must not emit P0/P1 blocking findings
-    executionKind: live_terminal
+    executionKind: live_service
     group: crl-live-03
     split: calibration
     flakyWatch: false

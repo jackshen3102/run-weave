@@ -9,6 +9,7 @@ import * as harnessNs from "../core/live-harness.ts";
 import * as manifestNs from "../core/manifest.ts";
 import * as typesNs from "../core/types.ts";
 import * as turnActionsNs from "./turn-actions-reader.ts";
+import * as trajSnapsNs from "./trajectory-snapshots.ts";
 import type { ModelCliProvider } from "../core/judge.ts";
 import type { EvalSuiteName } from "../core/types.ts";
 import type {
@@ -38,6 +39,7 @@ const {
 } = unwrapNs(manifestNs);
 const { EVAL_EXIT_CODES } = unwrapNs(typesNs);
 const { NativeTurnActionsCache } = unwrapNs(turnActionsNs);
+const { curateTrajectorySnapshots, verifyTrajectorySnapshots } = unwrapNs(trajSnapsNs);
 
 export interface CurateOptions {
   suite: EvalSuiteName;
@@ -46,6 +48,10 @@ export interface CurateOptions {
   limit: number;
   expandVariants: number;
   exportSnapshots?: boolean;
+  verifySnapshots?: boolean;
+  curateTrajectorySnapshots?: boolean;
+  activityDbPath?: string;
+  rawHookSourcePath?: string;
   provider?: ModelCliProvider;
   model?: string;
   target?: string;
@@ -1979,6 +1985,10 @@ function parseArgs(argv: string[]): CurateOptions {
   let limit = 20;
   let expandVariants = 0;
   let exportSnapshots = false;
+  let verifySnapshots = false;
+  let curateTrajectorySnapshotsFlag = false;
+  let activityDbPath: string | undefined;
+  let rawHookSourcePath: string | undefined;
   let provider: ModelCliProvider | undefined;
   let model: string | undefined;
   let target = "stable";
@@ -1993,6 +2003,10 @@ function parseArgs(argv: string[]): CurateOptions {
     else if (arg === "--limit") limit = Number(argv[++i] ?? "20");
     else if (arg === "--expand-variants") expandVariants = Number(argv[++i] ?? "0");
     else if (arg === "--export-snapshots") exportSnapshots = true;
+    else if (arg === "--verify-snapshots") verifySnapshots = true;
+    else if (arg === "--curate-trajectory-snapshots") curateTrajectorySnapshotsFlag = true;
+    else if (arg === "--activity-db") activityDbPath = argv[++i];
+    else if (arg === "--raw-hook-source") rawHookSourcePath = argv[++i];
     else if (arg === "--provider") provider = argv[++i] as ModelCliProvider;
     else if (arg === "--model") model = argv[++i];
     else if (arg === "--target") target = argv[++i] ?? "stable";
@@ -2012,6 +2026,10 @@ function parseArgs(argv: string[]): CurateOptions {
     expandVariants:
       Number.isFinite(expandVariants) && expandVariants >= 0 ? expandVariants : 0,
     exportSnapshots,
+    verifySnapshots,
+    curateTrajectorySnapshots: curateTrajectorySnapshotsFlag,
+    activityDbPath,
+    rawHookSourcePath,
     provider,
     model,
     target,
@@ -2027,6 +2045,30 @@ if (isDirectEntry) {
   process.env.PROMPTFOO_DISABLE_TELEMETRY = "1";
   try {
     const opts = parseArgs(process.argv.slice(2));
+    if (opts.curateTrajectorySnapshots) {
+      const repoRoot = resolveRepoRoot();
+      const created = curateTrajectorySnapshots({
+        repoRoot,
+        activityDbPath: opts.activityDbPath,
+        rawHookSourcePath: opts.rawHookSourcePath,
+      });
+      if (opts.json) {
+        process.stdout.write(`${JSON.stringify(created, null, 2)}\n`);
+      } else {
+        console.log(`[curate] curated ${created.manifest.snapshots.length} trajectory snapshots -> ${created.manifestPath}`);
+      }
+      process.exit(EVAL_EXIT_CODES.OK);
+    }
+    if (opts.verifySnapshots) {
+      const repoRoot = resolveRepoRoot();
+      const verified = verifyTrajectorySnapshots({ repoRoot, activityDbPath: opts.activityDbPath });
+      if (opts.json) {
+        process.stdout.write(`${JSON.stringify(verified, null, 2)}\n`);
+      } else {
+        console.log(`[curate] verify-snapshots ok=${verified.ok} checked=${verified.checked}${verified.errors.length ? ` errors=${verified.errors.join("; ")}` : ""}`);
+      }
+      process.exit(verified.ok ? EVAL_EXIT_CODES.OK : EVAL_EXIT_CODES.VALIDATION_OR_LEAKAGE_ERROR);
+    }
     const res = await runCurate(opts);
     if (opts.json) {
       process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);

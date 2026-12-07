@@ -58,6 +58,7 @@ const EVAL_USAGE = [
   "  rw eval view [--run <runId>] [--port <N>] [--no-open]",
   "  rw eval curate --suite <suite> [--from-logs] [--since-days <N>] [--limit <N>] [--expand-variants <N>] [--json]",
   "  rw eval calibrate-judge --suite <suite> --judge-provider <agy|codex> --judge-model <model> [--json]",
+  "  rw eval audit-reality [--target stable|<url>] [--activity-db <path>] [--from <iso>] [--to <iso>] [--session-ids <id1,id2>] [--require-providers <agy,codex>] [--json]",
 ].join("\n");
 
 const BOOLEAN_FLAGS = new Set(["json", "plain", "gold-only", "flaky-watch", "gold", "stdin", "repo"]);
@@ -426,7 +427,7 @@ function validateDelegatedRunArgs(args: string[]): string[] {
   return out;
 }
 
-async function delegateToEvalTool(subcommand: "run" | "view" | "curate" | "calibrate-judge", args: string[], io: CliIo, ctx: EvalStoreContext): Promise<number> {
+async function delegateToEvalTool(subcommand: "run" | "view" | "curate" | "calibrate-judge" | "audit-reality", args: string[], io: CliIo, ctx: EvalStoreContext): Promise<number> {
   if (!ctx.repoRoot) throw new CliError(`Cannot run "rw eval ${subcommand}" outside a Runweave repository (set RUNWEAVE_REPO_ROOT or run from repo).`, 2);
   const cliScript = path.join(ctx.repoRoot, "evals", "tools", "cli.mts");
   if (!existsSync(cliScript)) throw new CliError(`Eval runner entrypoint not found at ${cliScript}`, 2);
@@ -453,7 +454,7 @@ export async function runEvalCommand(command: string | undefined, args: string[]
   if (command === "case") return runCaseCommand(args, io, ctx);
   if (command === "exemplar") return runExemplarCommand(args, io, ctx);
   if (command === "runs") return runRunsCommand(args, io, ctx);
-  if (command === "run" || command === "view" || command === "curate" || command === "calibrate-judge") {
+  if (command === "run" || command === "view" || command === "curate" || command === "calibrate-judge" || command === "audit-reality") {
     return delegateToEvalTool(command, args, io, ctx);
   }
   throw new CliError(EVAL_USAGE, 2);

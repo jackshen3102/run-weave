@@ -3,12 +3,19 @@
 const { spawnSync } = require("node:child_process");
 const { performance } = require("node:perf_hooks");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
 
 const observedAt = performance.timeOrigin;
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TRANSCRIPT_POLL_DELAYS_MS = [0, 40, 80, 120, 160];
+const TRANSCRIPT_POLL_BUDGET_MS = 400;
+const SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4));
+const PENDING_AGY_TOOLS_DIR = path.join(os.tmpdir(), "runweave-agy-pending-tools");
+const PENDING_AGY_TOOL_TTL_MS = 10 * 60 * 1000;
+const PENDING_AGY_TOOL_MAX_ITEMS = 20;
 
 function readAgyIdentity() {
   const options = {
@@ -361,6 +368,189 @@ function isAgyCompletionEligible(payload, normalizedEvent) {
   );
 }
 
+function sleepSyncMs(ms) {
+  if (ms <= 0) return;
+  try { Atomics.wait(SLEEP_BUFFER, 0, 0, ms); } catch { /* ignore */ }
+}
+
+function parseAgyHeaderExitCode(content) {
+  if (typeof content !== "string" || !content.startsWith("Created At:")) return undefined;
+  const splitIdx = content.indexOf("\n\nCommand output:");
+  const header = (splitIdx >= 0 ? content.slice(0, splitIdx) : content.slice(0, 320)).split(/\r?\n/, 4).join("\n");
+  const match = /^Command exited with code (-?\d+)\.$/m.exec(header);
+  const code = match ? Number.parseInt(match[1], 10) : Number.NaN;
+  return Number.isSafeInteger(code) ? code : undefined;
+}
+
+function readTranscriptToolOutcomeOnce(files, stepIdx, toolUseId) {
+  let anyFileExists = false;
+  for (const filePath of files) {
+    let fd;
+    try {
+      fd = fs.openSync(filePath, "r");
+      anyFileExists = true;
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile() || stat.size === 0) continue;
+      const start = Math.max(0, stat.size - 512 * 1024);
+      const buf = Buffer.alloc(stat.size - start);
+      const tail = buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, start)).toString("utf8");
+      const lines = (start ? tail.slice(tail.indexOf("\n") + 1) : tail).split(/\r?\n/);
+      for (let i = lines.length - 1; i >= 0; i -= 1) {
+        if (!lines[i]) continue;
+        let rec;
+        try { rec = JSON.parse(lines[i]); } catch { continue; }
+        if (stepIdx !== undefined && rec?.step_index === stepIdx) {
+          const status = typeof rec.status === "string" ? rec.status.toUpperCase() : "";
+          const hasErr = typeof rec.error === "string" && rec.error.trim().length > 0;
+          const content = typeof rec.content === "string"
+            ? (rec.content.length <= 32000 ? rec.content : `${rec.content.slice(0, 32000)}\n...[truncated]`)
+            : undefined;
+          const exitCode = typeof rec.content === "string" ? parseAgyHeaderExitCode(rec.content) : undefined;
+          if (status === "ERROR" || status === "FAILED" || hasErr) {
+            return { found: true, anyFileExists, outcome: { content, exitCode, isError: true } };
+          }
+          if (status === "DONE") {
+            return { found: true, anyFileExists, outcome: { content, exitCode, isError: exitCode !== undefined && exitCode !== 0 } };
+          }
+          return { found: false, anyFileExists, outcome: null };
+        }
+        const item = toolUseId && rec?.type === "event_msg" && rec?.payload?.type === "item_completed" ? rec.payload.item : null;
+        if (item && item.id === toolUseId) {
+          const exitCode = Number.isSafeInteger(item.exit_code) ? item.exit_code : undefined;
+          const isError = item.status === "failed" || (exitCode !== undefined && exitCode !== 0)
+            ? true : item.status === "completed" || exitCode === 0 ? false : undefined;
+          if (exitCode !== undefined || isError !== undefined) return { found: true, anyFileExists, outcome: { exitCode, isError } };
+        }
+      }
+    } catch { /* Missing or unflushed transcript is recovered asynchronously. */ } finally {
+      if (fd !== undefined) fs.closeSync(fd);
+    }
+  }
+  return { found: false, anyFileExists, outcome: null };
+}
+
+function readTranscriptToolOutcome(payload, stepIdx, toolUseId, options = {}) {
+  const rawPath = payload?.transcriptPath ?? payload?.transcript_path;
+  if (typeof rawPath !== "string" || !rawPath) return null;
+  const files = /[/\\]transcript\.jsonl$/.test(rawPath) ? [rawPath.replace(/transcript\.jsonl$/, "transcript_full.jsonl"), rawPath] : [rawPath];
+  const maxAttempts = Number.isInteger(options.maxAttempts) && options.maxAttempts >= 1
+    ? Math.min(options.maxAttempts, TRANSCRIPT_POLL_DELAYS_MS.length) : TRANSCRIPT_POLL_DELAYS_MS.length;
+  const budgetMs = Number.isFinite(options.budgetMs) ? Math.max(0, options.budgetMs) : TRANSCRIPT_POLL_BUDGET_MS;
+  const startedAt = Date.now();
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (attempt > 0) {
+      const remaining = budgetMs - (Date.now() - startedAt);
+      if (remaining <= 0) break;
+      sleepSyncMs(Math.min(TRANSCRIPT_POLL_DELAYS_MS[attempt] ?? 80, remaining));
+    }
+    const probe = readTranscriptToolOutcomeOnce(files, stepIdx, toolUseId);
+    if (probe.found && probe.outcome) return probe.outcome;
+    if (!probe.anyFileExists && attempt === 0) {
+      if (!files.some((f) => { try { return fs.existsSync(path.dirname(f)); } catch { return false; } })) return null;
+    }
+  }
+  return null;
+}
+
+function readAgyLatestUserInputStepIndex(payload) {
+  const direct = payload?.userInputStepIndex ?? payload?.user_input_step_index;
+  if (Number.isSafeInteger(direct) && direct >= 0) return direct;
+  const rawPath = payload?.transcriptPath ?? payload?.transcript_path;
+  if (typeof rawPath !== "string" || !rawPath) return undefined;
+  const files = /[/\\]transcript\.jsonl$/.test(rawPath) ? [rawPath, rawPath.replace(/transcript\.jsonl$/, "transcript_full.jsonl")] : [rawPath];
+  for (const filePath of files) {
+    let fd;
+    try {
+      fd = fs.openSync(filePath, "r");
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile() || stat.size === 0) continue;
+      const start = Math.max(0, stat.size - 512 * 1024);
+      const buf = Buffer.alloc(stat.size - start);
+      const tail = buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, start)).toString("utf8");
+      const lines = (start ? tail.slice(tail.indexOf("\n") + 1) : tail).split(/\r?\n/);
+      for (let i = lines.length - 1; i >= 0; i -= 1) {
+        if (!lines[i]) continue;
+        let rec;
+        try { rec = JSON.parse(lines[i]); } catch { continue; }
+        if (rec?.type === "USER_INPUT" && (rec.source === "USER_EXPLICIT" || !rec.source) && Number.isSafeInteger(rec.step_index) && rec.step_index >= 0) {
+          return rec.step_index;
+        }
+      }
+    } catch { /* Fail-open when transcript is unavailable. */ } finally {
+      if (fd !== undefined) fs.closeSync(fd);
+    }
+  }
+  return undefined;
+}
+
+function getPendingAgyToolsPath(conversationId) {
+  if (typeof conversationId !== "string" || !/^[A-Za-z0-9._-]+$/.test(conversationId)) return null;
+  return path.join(PENDING_AGY_TOOLS_DIR, `${conversationId}.json`);
+}
+
+function readPendingAgyTools(conversationId) {
+  const filePath = getPendingAgyToolsPath(conversationId);
+  if (!filePath) return [];
+  try {
+    const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    const now = Date.now();
+    return Array.isArray(raw)
+      ? raw.filter((item) => item && typeof item.recordedAt === "number" && now - item.recordedAt <= PENDING_AGY_TOOL_TTL_MS)
+      : [];
+  } catch { return []; }
+}
+
+function writePendingAgyTools(conversationId, items) {
+  const filePath = getPendingAgyToolsPath(conversationId);
+  if (!filePath) return;
+  try {
+    if (!items.length) { try { fs.unlinkSync(filePath); } catch { /* ignore */ } return; }
+    fs.mkdirSync(PENDING_AGY_TOOLS_DIR, { recursive: true, mode: 0o700 });
+    const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(items.slice(-PENDING_AGY_TOOL_MAX_ITEMS)), { encoding: "utf8", mode: 0o600 });
+    fs.renameSync(tmp, filePath);
+  } catch { /* Best-effort */ }
+}
+
+function recordPendingAgyTool(conversationId, entry) {
+  if (!conversationId) return;
+  const pending = readPendingAgyTools(conversationId).filter((item) => item.toolUseId !== entry.toolUseId);
+  pending.push({ ...entry, recordedAt: Date.now() });
+  writePendingAgyTools(conversationId, pending);
+}
+
+async function flushPendingAgyTools(postAgentHook, params) {
+  const { conversationId, stateEndpoint, token, terminalSessionId, projectId, panelId, tmuxPaneId, commandName, agyContext, hookBundleSha256 } = params;
+  if (!conversationId || !stateEndpoint || !token || !terminalSessionId) return;
+  const pending = readPendingAgyTools(conversationId);
+  if (!pending.length) return;
+  const remaining = [];
+  for (const item of pending) {
+    const out = readTranscriptToolOutcome({ transcriptPath: item.transcriptPath }, item.toolStepIndex, item.toolUseId, { maxAttempts: 1, budgetMs: 0 });
+    if (!out || (typeof out.isError !== "boolean" && !Number.isSafeInteger(out.exitCode))) {
+      remaining.push(item);
+      continue;
+    }
+    const followUpEventId = crypto.randomUUID();
+    const followUpAgy = agyContext ? { ...agyContext, eventId: followUpEventId, event: "posttooluse", observedAt: Date.now() } : undefined;
+    await postAgentHook({
+      endpoint: stateEndpoint, token, terminalSessionId, projectId: item.projectId ?? projectId,
+      agent: "agy", hookEvent: "ToolCompleted", threadId: item.threadId ?? conversationId,
+      panelId: item.panelId ?? panelId, tmuxPaneId: item.tmuxPaneId ?? tmuxPaneId, commandName: item.commandName ?? commandName,
+      rawHookEvent: "PostToolUse",
+      toolHook: {
+        toolUseId: item.toolUseId, toolName: item.toolName, toolStepIndex: item.toolStepIndex,
+        ...(out.content !== undefined ? { toolResult: out.content } : {}),
+        toolExecution: { ...(Number.isSafeInteger(out.exitCode) ? { exitCode: out.exitCode } : {}), ...(typeof out.isError === "boolean" ? { isError: out.isError } : {}) },
+      },
+      hookBundleSha256, activityEventId: followUpEventId, ...(followUpAgy ? { agy: followUpAgy } : {}),
+      operationId: process.env.RUNWEAVE_TERMINAL_AGENT_OPERATION_ID || null,
+      trajectoryId: item.trajectoryId, parentSpanId: item.parentSpanId,
+    }).catch(() => undefined);
+  }
+  writePendingAgyTools(conversationId, remaining);
+}
+
 module.exports = {
   isAgySubagentConversation,
   readAgyContext,
@@ -368,4 +558,8 @@ module.exports = {
   writeAgyHookStdout,
   stripAgyPromptTags,
   isAgyCompletionEligible,
+  readTranscriptToolOutcome,
+  readAgyLatestUserInputStepIndex,
+  recordPendingAgyTool,
+  flushPendingAgyTools,
 };

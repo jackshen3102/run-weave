@@ -52,6 +52,16 @@ export async function handleAgentLifecycleEvent(
   if (!session) {
     return;
   }
+  let trajectoryId = session.trajectoryId?.trim() || undefined;
+  if (
+    !trajectoryId &&
+    session.status !== "exited" &&
+    typeof options.terminalSessionManager.ensureSessionTrajectoryId === "function"
+  ) {
+    trajectoryId = await options.terminalSessionManager
+      .ensureSessionTrajectoryId(session.id)
+      .catch(() => undefined);
+  }
   const panel = resolvePanel(event, options.terminalSessionManager);
   const owner = panel?.threadId || panel?.threadProvider ? panel : session;
   const currentThreadId = owner.threadId?.trim() || null;
@@ -186,7 +196,13 @@ export async function handleAgentLifecycleEvent(
       occurredAt: event.createdAt,
       actorType: "agent",
       actorAgent:
-        provider === "pi" ? "pi" : provider === "codex" ? "codex" : "trae",
+        provider === "pi"
+          ? "pi"
+          : provider === "codex"
+            ? "codex"
+            : provider === "agy"
+              ? "agy"
+              : "trae",
       scope: {
         cwd: panel?.cwd ?? session.cwd,
         projectId: session.projectId,
@@ -196,7 +212,7 @@ export async function handleAgentLifecycleEvent(
         threadId,
         turnId: turnId ?? undefined,
       },
-      correlationId: threadId,
+      ...(trajectoryId ? { correlationId: trajectoryId } : {}),
       payload: {
         provider,
         observedStatus,

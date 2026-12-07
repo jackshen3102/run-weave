@@ -10,6 +10,7 @@ const LAST_INPUT_OPERATION_TTL_MS = 10_000;
 const TOOL_DEDUP_TTL_MS = 60_000;
 const TURN_DEDUP_TTL_MS = 2_000;
 const MAX_SEMANTIC_DEDUP_ENTRIES = 10_000;
+const MAX_USER_INPUT_STEP_ENTRIES = 512;
 
 const COMMAND_TOOL_NAMES = new Set([
   "bash",
@@ -43,6 +44,16 @@ const semanticDedupByCache = new WeakMap<
   Map<string, SemanticDedupEntry>
 >();
 
+interface AgyPromptStepState {
+  lastStep: number;
+  awaitingFlushedStepAdvance: boolean;
+}
+
+const lastRecordedStepByCache = new WeakMap<
+  Map<string, ActivityEventInput>,
+  Map<string, AgyPromptStepState>
+>();
+
 function getSemanticDedupMap(
   hookActivityEvents: Map<string, ActivityEventInput>,
 ): Map<string, SemanticDedupEntry> {
@@ -50,6 +61,17 @@ function getSemanticDedupMap(
   if (!map) {
     map = new Map();
     semanticDedupByCache.set(hookActivityEvents, map);
+  }
+  return map;
+}
+
+function getLastRecordedStepMap(
+  hookActivityEvents: Map<string, ActivityEventInput>,
+): Map<string, AgyPromptStepState> {
+  let map = lastRecordedStepByCache.get(hookActivityEvents);
+  if (!map) {
+    map = new Map();
+    lastRecordedStepByCache.set(hookActivityEvents, map);
   }
   return map;
 }
@@ -122,6 +144,7 @@ function buildSemanticDedupKey(
   hook: AgentHookStateRequest,
   eventName: string,
   contentText: string | undefined,
+  scopeOperationId?: string,
 ): { key: string; ttlMs: number } | null {
   if (
     (eventName === "agent.tool.requested" || eventName === "agent.tool.completed") &&
@@ -138,11 +161,22 @@ function buildSemanticDedupKey(
     eventName === "agent.thread.started" ||
     eventName === "agent.thread.resumed"
   ) {
+    // AGY user prompts use authoritative (panel, thread, userInputStepIndex) state tracking
+    // + activityEventId dedup. Skipping the 2s text-TTL dedup prevents dropping genuine
+    // repeat/missing-step/reset-step AGY prompts within 2 seconds.
+    if (hook.agent === "agy" && eventName === "user.query.submit_requested") {
+      return null;
+    }
     const contentDigest = contentText
       ? crypto.createHash("sha256").update(contentText).digest("hex").slice(0, 16)
       : "";
+    const stepPart =
+      eventName === "user.query.submit_requested" && hook.userInputStepIndex !== undefined
+        ? String(hook.userInputStepIndex)
+        : "";
+    const opPart = eventName === "user.query.submit_requested" ? (scopeOperationId ?? "") : "";
     return {
-      key: `turn|${hook.terminalSessionId}|${hook.agent}|${eventName}|${hook.threadId ?? ""}|${hook.turnId ?? ""}|${contentDigest}`,
+      key: `turn|${hook.terminalSessionId}|${hook.panelId ?? ""}|${hook.agent}|${eventName}|${hook.threadId ?? ""}|${hook.turnId ?? ""}|${stepPart}|${opPart}|${contentDigest}`,
       ttlMs: TURN_DEDUP_TTL_MS,
     };
   }
@@ -162,14 +196,29 @@ export function resolveActivityActorAgent(agent: string): ActivityActorAgent {
 
 function consumeRecentInputOperationId(
   session: ReturnType<TerminalSessionManager["getSession"]> | undefined,
+  panelId?: string | null,
 ): string | undefined {
-  const recent = session?.lastInputOperation;
-  if (!recent) return undefined;
-  session.lastInputOperation = undefined;
-  if (Date.now() - recent.recordedAt > LAST_INPUT_OPERATION_TTL_MS) {
-    return undefined;
+  if (!session) return undefined;
+  const panelKey = panelId?.trim() || "";
+  if (session.lastInputOperationsByPanel) {
+    const panelEntry = session.lastInputOperationsByPanel.get(panelKey);
+    if (panelEntry) {
+      session.lastInputOperationsByPanel.delete(panelKey);
+      if (Date.now() - panelEntry.recordedAt <= LAST_INPUT_OPERATION_TTL_MS) {
+        return panelEntry.operationId;
+      }
+      return undefined;
+    }
   }
-  return recent.operationId;
+  // Legacy fallback only when no specific panelId is targeted, so parallel panes never steal slots.
+  if (!panelKey && session.lastInputOperation) {
+    const recent = session.lastInputOperation;
+    session.lastInputOperation = undefined;
+    if (Date.now() - recent.recordedAt <= LAST_INPUT_OPERATION_TTL_MS) {
+      return recent.operationId;
+    }
+  }
+  return undefined;
 }
 
 export function recordAgentHookActivity(
@@ -231,7 +280,72 @@ export function recordAgentHookActivity(
             : {}),
         }
       : undefined;
-  const semanticDedup = buildSemanticDedupKey(hook, eventName, contentText);
+  const scopeOperationId =
+    eventName === "user.query.submit_requested"
+      ? consumeRecentInputOperationId(session, hook.panelId)
+      : hook.toolUseId;
+  if (eventName === "agent.response.observed" && hook.agent === "agy") {
+    // Once a turn finishes, any subsequent PreInvocation with a higher step_index is a new turn.
+    const stepMap = getLastRecordedStepMap(hookActivityEvents);
+    const stepKey = `${hook.terminalSessionId}|${hook.panelId ?? ""}|${hook.threadId ?? ""}`;
+    const existing = stepMap.get(stepKey);
+    if (existing && existing.awaitingFlushedStepAdvance) {
+      stepMap.set(stepKey, {
+        lastStep: existing.lastStep,
+        awaitingFlushedStepAdvance: false,
+      });
+    }
+  }
+  if (eventName === "user.query.submit_requested" && hook.agent === "agy") {
+    const stepMap = getLastRecordedStepMap(hookActivityEvents);
+    const stepKey = `${hook.terminalSessionId}|${hook.panelId ?? ""}|${hook.threadId ?? ""}`;
+    const prevState = stepMap.get(stepKey);
+    const incomingStep = hook.userInputStepIndex;
+    // Fail-open when incomingStep is missing or reset (< lastStep).
+    // Skip internal continuations when:
+    //  1) incomingStep === lastStep and no fresh panel inputOperationId arrived; OR
+    //  2) previous turn's first PreInvocation arrived before transcript flushed (consuming a
+    //     fresh inputOperationId at old lastStep) and this internal continuation now observes
+    //     the newly flushed step (> lastStep) without a new inputOperationId.
+    if (incomingStep !== undefined && prevState !== undefined && !scopeOperationId) {
+      if (incomingStep === prevState.lastStep) {
+        return;
+      }
+      if (incomingStep > prevState.lastStep && prevState.awaitingFlushedStepAdvance) {
+        stepMap.delete(stepKey);
+        stepMap.set(stepKey, {
+          lastStep: incomingStep,
+          awaitingFlushedStepAdvance: false,
+        });
+        return;
+      }
+    }
+    if (incomingStep !== undefined) {
+      const unflushedFreshTurn = Boolean(
+        scopeOperationId && prevState !== undefined && incomingStep === prevState.lastStep,
+      );
+      stepMap.delete(stepKey);
+      stepMap.set(stepKey, {
+        lastStep: incomingStep,
+        awaitingFlushedStepAdvance: unflushedFreshTurn,
+      });
+      if (stepMap.size > MAX_USER_INPUT_STEP_ENTRIES) {
+        const oldestKey = stepMap.keys().next().value;
+        if (oldestKey !== undefined) stepMap.delete(oldestKey);
+      }
+    } else if (prevState && prevState.awaitingFlushedStepAdvance) {
+      stepMap.set(stepKey, {
+        lastStep: prevState.lastStep,
+        awaitingFlushedStepAdvance: false,
+      });
+    }
+  }
+  const semanticDedup = buildSemanticDedupKey(
+    hook,
+    eventName,
+    contentText,
+    scopeOperationId,
+  );
   if (semanticDedup) {
     const dedupMap = getSemanticDedupMap(hookActivityEvents);
     const now = Date.now();
@@ -253,10 +367,6 @@ export function recordAgentHookActivity(
       if (oldestKey) dedupMap.delete(oldestKey);
     }
   }
-  const scopeOperationId =
-    eventName === "user.query.submit_requested"
-      ? consumeRecentInputOperationId(session)
-      : hook.toolUseId;
   const correlationId = hook.trajectoryId ?? session?.trajectoryId ?? hook.threadId;
   const parentEventId = hook.parentSpanId ?? session?.parentTrajectorySpanId;
   const toolSummary =
@@ -285,6 +395,10 @@ export function recordAgentHookActivity(
       ...(hook.toolUseId ? { toolUseId: hook.toolUseId } : {}),
       ...(hook.toolName ? { toolName: hook.toolName } : {}),
       ...(hook.toolStepIndex !== undefined ? { stepIdx: hook.toolStepIndex } : {}),
+      ...(hook.userInputStepIndex !== undefined
+        ? { userInputStepIndex: hook.userInputStepIndex }
+        : {}),
+      ...(hook.hookBundleSha256 ? { hookBundleSha256: hook.hookBundleSha256 } : {}),
       ...(execution?.exitCode !== undefined ? { exitCode: execution.exitCode } : {}),
       ...(toolSummary.command ? { command: toolSummary.command } : {}),
       ...(toolSummary.filePath ? { filePath: toolSummary.filePath } : {}),
