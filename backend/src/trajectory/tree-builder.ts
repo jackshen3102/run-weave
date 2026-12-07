@@ -25,7 +25,7 @@ import {
   formatTrajectoryDigestMarkdown,
   type BuildTrajectoryDigestOptions,
 } from "./digest";
-import { parseIsoMs, resolveTrajectoryGraphScope } from "./graph-scope";
+import { clampTrajectorySpansToWindow, parseIsoMs, resolveTrajectoryGraphScope } from "./graph-scope";
 import { redactTrajectoryText } from "./redaction";
 import {
   buildActivityFactSpans,
@@ -429,7 +429,7 @@ export class TrajectoryService {
           candidateStartIso ??
           new Date().toISOString();
 
-    const spans: TrajectorySpan[] = [
+    const rawSpans: TrajectorySpan[] = [
       ...buildTerminalAndHandoffSpans({
         trajectoryId, rootTerminalSessionId, rootStartedAt, terminalIds, sessionsById, terminalParentSpanMap,
       }),
@@ -447,14 +447,13 @@ export class TrajectoryService {
         terminalParentSpanMap,
         terminalIdByBrowserGroup,
       }),
-    ].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+    ];
 
-    let createdAt = rootStartedAt;
+    const spans = clampTrajectorySpansToWindow(rawSpans, rootStartedAt);
+
+    const createdAt = rootStartedAt;
     let updatedAt = rootStartedAt;
     for (const span of spans) {
-      if (span.kind !== "supervision" && span.startedAt < createdAt) {
-        createdAt = span.startedAt;
-      }
       const end = span.endedAt ?? span.startedAt;
       if (end > updatedAt) updatedAt = end;
     }

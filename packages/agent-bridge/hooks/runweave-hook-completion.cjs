@@ -1,9 +1,24 @@
-/* global fetch, module, require, process, AbortSignal */
+/* global fetch, module, require, process, AbortSignal, __dirname */
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { buildCompletionHookBody, extractCompletionSummary, parsePayload, extractUserPrompt, isFeishuAttentionHook, readNotificationType } = require("./runweave-hook-payload.cjs");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
+
+let cachedHookBundleSha256 = null;
+function computeHookBundleSha256() {
+  if (cachedHookBundleSha256) return cachedHookBundleSha256;
+  try {
+    const hash = crypto.createHash("sha256");
+    for (const file of ["runweave-hook-bridge.cjs", "runweave-hook-payload.cjs", "runweave-hook-completion.cjs", "runweave-hook-agy.cjs"]) {
+      const full = path.join(__dirname, file);
+      if (fs.existsSync(full)) { hash.update(file); hash.update("\0"); hash.update(fs.readFileSync(full)); hash.update("\0"); }
+    }
+    cachedHookBundleSha256 = hash.digest("hex");
+    return cachedHookBundleSha256;
+  } catch { return undefined; }
+}
 
 function notifyFeishu(payload, source, terminalSessionId, terminalPanelId, bridgePath) {
   if (process.env.RUNWEAVE_HOOK_SUPPRESS_FEISHU_NOTIFY === "1") return;
@@ -89,6 +104,8 @@ async function postAgentHook({
   query,
   assistantResponse,
   toolHook,
+  userInputStepIndex,
+  hookBundleSha256 = computeHookBundleSha256(),
   activityEventId,
   operationId,
   trajectoryId,
@@ -127,6 +144,10 @@ async function postAgentHook({
     ...(toolHook?.toolStepIndex !== undefined
       ? { toolStepIndex: toolHook.toolStepIndex }
       : {}),
+    ...(userInputStepIndex !== undefined
+      ? { userInputStepIndex }
+      : {}),
+    ...(hookBundleSha256 ? { hookBundleSha256 } : {}),
     ...(hookEvent === "ToolCompleted" && toolHook?.toolExecution
       ? { toolExecution: toolHook.toolExecution }
       : {}),
@@ -153,10 +174,28 @@ async function postAgentHook({
         body,
         signal: AbortSignal.timeout(timeoutMs),
       });
-      if (response.status === 400 && attempt === 1 && (turnId || trajectoryId || parentSpanId || toolHook?.toolExecution || toolHook?.toolStepIndex !== undefined)) {
+      if (
+        response.status === 400 &&
+        attempt === 1 &&
+        (turnId ||
+          trajectoryId ||
+          parentSpanId ||
+          toolHook?.toolExecution ||
+          toolHook?.toolStepIndex !== undefined ||
+          userInputStepIndex !== undefined ||
+          hookBundleSha256)
+      ) {
         const error = await response.json().catch(() => null);
         const rejected = error?.errors?.formErrors ?? [];
-        const legacyFields = ["turnId", "trajectoryId", "parentSpanId", "toolExecution", "toolStepIndex"].filter((field) =>
+        const legacyFields = [
+          "turnId",
+          "trajectoryId",
+          "parentSpanId",
+          "toolExecution",
+          "toolStepIndex",
+          "userInputStepIndex",
+          "hookBundleSha256",
+        ].filter((field) =>
           rejected.some((msg) => typeof msg === "string" && msg.includes(`'${field}'`)),
         );
         if (legacyFields.length > 0) {
@@ -259,4 +298,4 @@ async function postCompletionHook({
   }
 }
 
-module.exports = { postAgentHook, postCompletionHook, notifyFeishu, notifyFeishuOnWindows };
+module.exports = { computeHookBundleSha256, postAgentHook, postCompletionHook, notifyFeishu, notifyFeishuOnWindows };

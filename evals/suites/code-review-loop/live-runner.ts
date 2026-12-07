@@ -366,7 +366,7 @@ export async function runCodeReviewLiveCase(
         capabilityTags: evalCase.capabilityTags,
         trialIndex,
         totalTrials,
-        executionKind: "live_terminal",
+        executionKind: evalCase.executionKind,
         executionPolicy: "full-access",
         startedAt,
         finishedAt: new Date().toISOString(),

@@ -137,6 +137,7 @@ export function exportPromptfooResults(
         artifacts: t.artifacts ?? {},
         changedFiles: t.changedFiles?.all ?? [],
         metrics: t.metrics,
+        ...(t.liveEvidence ? { liveEvidence: t.liveEvidence } : {}),
       },
     };
   });
@@ -314,6 +315,7 @@ export function generateHtmlReport(
             ${vetoHtml ? `<ul>${vetoHtml}</ul>` : ""}
             ${checksHtml ? `<ul>${checksHtml}</ul>` : ""}
             ${rubricHtml ? `<ul>${rubricHtml}</ul>` : ""}
+            ${t.liveEvidence ? `<p><small>Live Evidence: session=<code>${escapeHtml(t.liveEvidence.terminalSessionId)}</code> hookFacts=${t.liveEvidence.observedHookFactCount}/${t.liveEvidence.observedFactCount} backend=<code>${escapeHtml(t.liveEvidence.backendBaseUrl)}</code>${t.liveEvidence.hookBundleSha256 ? ` hookSha=<code>${escapeHtml(t.liveEvidence.hookBundleSha256.slice(0, 12))}</code>` : ""}</small></p>` : ""}
             ${t.changedFiles ? `<p><small>Changed files (${t.changedFiles.all.length}): ${escapeHtml(t.changedFiles.all.join(", "))}</small></p>` : ""}
             ${artifactLinks ? `<p><small>Artifacts: ${artifactLinks}</small></p>` : ""}
             <pre>${escapeHtml(t.candidateOutput.slice(0, 1500))}</pre>

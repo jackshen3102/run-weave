@@ -1,0 +1,493 @@
+{
+  "schemaVersion": 1,
+  "captureLayer": "trajectory_tree",
+  "capturedAt": "2026-12-07T12:47:07.554Z",
+  "payload": {
+    "schemaVersion": 1,
+    "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+    "rootTerminalSessionId": "9afb0a1c",
+    "createdAt": "2026-12-06T04:29:15.740Z",
+    "updatedAt": "2026-12-06T04:49:36.389Z",
+    "spans": [
+      {
+        "spanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "root_terminal",
+        "label": "harvested-9afb0a1c",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "startedAt": "2026-12-06T04:29:15.740Z",
+        "status": "succeeded",
+        "pointer": {
+          "authority": "activity",
+          "locator": "terminal://9afb0a1c"
+        }
+      },
+      {
+        "spanId": "span_act_9a3de68d-ceea-4d6f-bc4f-ad79ff58af14",
+        "parentSpanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "tool_exec",
+        "label": "Bash",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "threadId": "01a24714-cc88-7510-91af-153937f61922",
+        "startedAt": "2026-12-06T04:29:15.740Z",
+        "status": "running",
+        "pointer": {
+          "authority": "activity",
+          "locator": "activity://event/9a3de68d-ceea-4d6f-bc4f-ad79ff58af14"
+        }
+      },
+      {
+        "spanId": "span_act_b9e72168-0ea2-407f-96ce-51e781f5744e",
+        "parentSpanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "tool_exec",
+        "label": "Bash",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "threadId": "01a24714-cc88-7510-91af-153937f61922",
+        "startedAt": "2026-12-06T04:37:40.606Z",
+        "endedAt": "2026-12-06T04:37:40.606Z",
+        "durationMs": 0,
+        "status": "unknown",
+        "details": {
+          "toolName": "Bash"
+        },
+        "pointer": {
+          "authority": "activity",
+          "locator": "activity://event/b9e72168-0ea2-407f-96ce-51e781f5744e"
+        }
+      },
+      {
+        "spanId": "span_act_b4aaecf8-cc62-4875-a8b0-85992a632fa3",
+        "parentSpanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "tool_exec",
+        "label": "Bash",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "threadId": "01a24714-cc88-7510-91af-153937f61922",
+        "startedAt": "2026-12-06T04:40:03.894Z",
+        "endedAt": "2026-12-06T04:40:04.288Z",
+        "durationMs": 394,
+        "status": "unknown",
+        "details": {
+          "toolName": "Bash"
+        },
+        "pointer": {
+          "authority": "activity",
+          "locator": "activity://event/b4aaecf8-cc62-4875-a8b0-85992a632fa3"
+        }
+      },
+      {
+        "spanId": "span_act_6aef0d77-1514-4f79-9d2d-cfb60fc92277",
+        "parentSpanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "tool_exec",
+        "label": "Bash",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "threadId": "01a24714-cc88-7510-91af-153937f61922",
+        "startedAt": "2026-12-06T04:40:03.897Z",
+        "endedAt": "2026-12-06T04:40:55.755Z",
+        "durationMs": 51858,
+        "status": "unknown",
+        "details": {
+          "toolName": "Bash"
+        },
+        "pointer": {
+          "authority": "activity",
+          "locator": "activity://event/6aef0d77-1514-4f79-9d2d-cfb60fc92277"
+        }
+      },
+      {
+        "spanId": "span_act_e87bbd82-910d-4262-a0cb-b5edf7a56c06",
+        "parentSpanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "tool_exec",
+        "label": "Bash",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "threadId": "01a24714-cc88-7510-91af-153937f61922",
+        "startedAt": "2026-12-06T04:40:55.752Z",
+        "endedAt": "2026-12-06T04:40:56.062Z",
+        "durationMs": 310,
+        "status": "unknown",
+        "details": {
+          "toolName": "Bash"
+        },
+        "pointer": {
+          "authority": "activity",
+          "locator": "activity://event/e87bbd82-910d-4262-a0cb-b5edf7a56c06"
+        }
+      },
+      {
+        "spanId": "span_act_d7b45b7c-c456-4921-a478-9ba4e6df8a36",
+        "parentSpanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "tool_exec",
+        "label": "Bash",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "threadId": "01a24714-cc88-7510-91af-153937f61922",
+        "startedAt": "2026-12-06T04:41:06.789Z",
+        "endedAt": "2026-12-06T04:41:10.808Z",
+        "durationMs": 4019,
+        "status": "unknown",
+        "details": {
+          "toolName": "Bash"
+        },
+        "pointer": {
+          "authority": "activity",
+          "locator": "activity://event/d7b45b7c-c456-4921-a478-9ba4e6df8a36"
+        }
+      },
+      {
+        "spanId": "span_act_360b6d7d-daa4-48d7-9c86-8b288ccdc6d3",
+        "parentSpanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "tool_exec",
+        "label": "Bash",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "threadId": "01a24714-cc88-7510-91af-153937f61922",
+        "startedAt": "2026-12-06T04:41:16.380Z",
+        "endedAt": "2026-12-06T04:41:16.655Z",
+        "durationMs": 275,
+        "status": "unknown",
+        "details": {
+          "toolName": "Bash"
+        },
+        "pointer": {
+          "authority": "activity",
+          "locator": "activity://event/360b6d7d-daa4-48d7-9c86-8b288ccdc6d3"
+        }
+      },
+      {
+        "spanId": "span_act_63025086-2727-4e3c-ba17-746178b24c86",
+        "parentSpanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "tool_exec",
+        "label": "Bash",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "threadId": "01a24714-cc88-7510-91af-153937f61922",
+        "startedAt": "2026-12-06T04:41:25.884Z",
+        "endedAt": "2026-12-06T04:41:26.214Z",
+        "durationMs": 330,
+        "status": "unknown",
+        "details": {
+          "toolName": "Bash"
+        },
+        "pointer": {
+          "authority": "activity",
+          "locator": "activity://event/63025086-2727-4e3c-ba17-746178b24c86"
+        }
+      },
+      {
+        "spanId": "span_act_b6fd7fb9-c9b0-4481-b11f-c85dcb4b913e",
+        "parentSpanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "tool_exec",
+        "label": "Bash",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "threadId": "01a24714-cc88-7510-91af-153937f61922",
+        "startedAt": "2026-12-06T04:41:42.357Z",
+        "endedAt": "2026-12-06T04:41:42.682Z",
+        "durationMs": 325,
+        "status": "unknown",
+        "details": {
+          "toolName": "Bash"
+        },
+        "pointer": {
+          "authority": "activity",
+          "locator": "activity://event/b6fd7fb9-c9b0-4481-b11f-c85dcb4b913e"
+        }
+      },
+      {
+        "spanId": "span_act_e7756085-1ab8-41fc-bcd5-407e42a99334",
+        "parentSpanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "tool_exec",
+        "label": "Bash",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "threadId": "01a24714-cc88-7510-91af-153937f61922",
+        "startedAt": "2026-12-06T04:42:10.753Z",
+        "endedAt": "2026-12-06T04:42:11.285Z",
+        "durationMs": 532,
+        "status": "unknown",
+        "details": {
+          "toolName": "Bash"
+        },
+        "pointer": {
+          "authority": "activity",
+          "locator": "activity://event/e7756085-1ab8-41fc-bcd5-407e42a99334"
+        }
+      },
+      {
+        "spanId": "span_act_20ad331a-775d-4653-9c64-e676b58ffcfe",
+        "parentSpanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "tool_exec",
+        "label": "Bash",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "threadId": "01a24714-cc88-7510-91af-153937f61922",
+        "startedAt": "2026-12-06T04:42:10.757Z",
+        "endedAt": "2026-12-06T04:42:13.065Z",
+        "durationMs": 2308,
+        "status": "unknown",
+        "details": {
+          "toolName": "Bash"
+        },
+        "pointer": {
+          "authority": "activity",
+          "locator": "activity://event/20ad331a-775d-4653-9c64-e676b58ffcfe"
+        }
+      },
+      {
+        "spanId": "span_act_fe044366-e39a-45d1-9f8f-13bd2edc7d08",
+        "parentSpanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "tool_exec",
+        "label": "Bash",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "threadId": "01a24714-cc88-7510-91af-153937f61922",
+        "startedAt": "2026-12-06T04:43:32.386Z",
+        "endedAt": "2026-12-06T04:44:55.982Z",
+        "durationMs": 83596,
+        "status": "unknown",
+        "details": {
+          "toolName": "Bash"
+        },
+        "pointer": {
+          "authority": "activity",
+          "locator": "activity://event/fe044366-e39a-45d1-9f8f-13bd2edc7d08"
+        }
+      },
+      {
+        "spanId": "span_act_f7b72b5d-841d-4c5e-9483-8bfb3176bd43",
+        "parentSpanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "tool_exec",
+        "label": "Bash",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "threadId": "01a24714-cc88-7510-91af-153937f61922",
+        "startedAt": "2026-12-06T04:45:18.170Z",
+        "endedAt": "2026-12-06T04:45:18.463Z",
+        "durationMs": 293,
+        "status": "unknown",
+        "details": {
+          "toolName": "Bash"
+        },
+        "pointer": {
+          "authority": "activity",
+          "locator": "activity://event/f7b72b5d-841d-4c5e-9483-8bfb3176bd43"
+        }
+      },
+      {
+        "spanId": "span_act_94529eff-b95f-417e-972d-baa2ac50d37f",
+        "parentSpanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "tool_exec",
+        "label": "Bash",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "threadId": "01a24714-cc88-7510-91af-153937f61922",
+        "startedAt": "2026-12-06T04:45:55.045Z",
+        "endedAt": "2026-12-06T04:46:26.051Z",
+        "durationMs": 31006,
+        "status": "unknown",
+        "details": {
+          "toolName": "Bash"
+        },
+        "pointer": {
+          "authority": "activity",
+          "locator": "activity://event/94529eff-b95f-417e-972d-baa2ac50d37f"
+        }
+      },
+      {
+        "spanId": "span_act_cd6c8cdc-f44f-47e1-915b-fc387abda23b",
+        "parentSpanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "tool_exec",
+        "label": "Bash",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "threadId": "01a24714-cc88-7510-91af-153937f61922",
+        "startedAt": "2026-12-06T04:45:55.049Z",
+        "endedAt": "2026-12-06T04:46:26.055Z",
+        "durationMs": 31006,
+        "status": "unknown",
+        "details": {
+          "toolName": "Bash"
+        },
+        "pointer": {
+          "authority": "activity",
+          "locator": "activity://event/cd6c8cdc-f44f-47e1-915b-fc387abda23b"
+        }
+      },
+      {
+        "spanId": "span_act_56724481-7e2d-41c0-9e3f-b3b78f103cc1",
+        "parentSpanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "tool_exec",
+        "label": "Bash",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "threadId": "01a24714-cc88-7510-91af-153937f61922",
+        "startedAt": "2026-12-06T04:46:40.301Z",
+        "endedAt": "2026-12-06T04:46:42.040Z",
+        "durationMs": 1739,
+        "status": "unknown",
+        "details": {
+          "toolName": "Bash"
+        },
+        "pointer": {
+          "authority": "activity",
+          "locator": "activity://event/56724481-7e2d-41c0-9e3f-b3b78f103cc1"
+        }
+      },
+      {
+        "spanId": "span_act_b88b73be-4d94-4745-96ca-b619115aa1e5",
+        "parentSpanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "tool_exec",
+        "label": "Bash",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "threadId": "01a24714-cc88-7510-91af-153937f61922",
+        "startedAt": "2026-12-06T04:47:01.123Z",
+        "endedAt": "2026-12-06T04:47:01.475Z",
+        "durationMs": 352,
+        "status": "unknown",
+        "details": {
+          "toolName": "Bash"
+        },
+        "pointer": {
+          "authority": "activity",
+          "locator": "activity://event/b88b73be-4d94-4745-96ca-b619115aa1e5"
+        }
+      },
+      {
+        "spanId": "span_act_50f9177a-d69a-44bc-9641-ae3cd47584bc",
+        "parentSpanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "agent_turn",
+        "label": "agent.response.observed",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "threadId": "01a24714-cc88-7510-91af-153937f61922",
+        "startedAt": "2026-12-06T04:47:12.347Z",
+        "endedAt": "2026-12-06T04:47:12.347Z",
+        "status": "succeeded",
+        "pointer": {
+          "authority": "activity",
+          "locator": "activity://event/50f9177a-d69a-44bc-9641-ae3cd47584bc"
+        }
+      },
+      {
+        "spanId": "span_act_98690d32-1697-4f1f-9365-0aeaeb8c8523",
+        "parentSpanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "agent_turn",
+        "label": "user.query.submit_requested",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "threadId": "01a24714-cc88-7510-91af-153937f61922",
+        "startedAt": "2026-12-06T04:48:13.340Z",
+        "endedAt": "2026-12-06T04:48:13.340Z",
+        "status": "succeeded",
+        "pointer": {
+          "authority": "activity",
+          "locator": "activity://event/98690d32-1697-4f1f-9365-0aeaeb8c8523"
+        }
+      },
+      {
+        "spanId": "span_act_0f8678ff-ff3d-4074-a43b-d002fcd0d8c5",
+        "parentSpanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "tool_exec",
+        "label": "Bash",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "threadId": "01a24714-cc88-7510-91af-153937f61922",
+        "startedAt": "2026-12-06T04:48:57.875Z",
+        "endedAt": "2026-12-06T04:48:58.647Z",
+        "durationMs": 772,
+        "status": "unknown",
+        "details": {
+          "toolName": "Bash"
+        },
+        "pointer": {
+          "authority": "activity",
+          "locator": "activity://event/0f8678ff-ff3d-4074-a43b-d002fcd0d8c5"
+        }
+      },
+      {
+        "spanId": "span_act_10dd50a6-a0ee-4e32-ae9f-5eca7a8556fb",
+        "parentSpanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "agent_turn",
+        "label": "agent.response.observed",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "threadId": "01a24714-cc88-7510-91af-153937f61922",
+        "startedAt": "2026-12-06T04:49:03.533Z",
+        "endedAt": "2026-12-06T04:49:03.533Z",
+        "status": "succeeded",
+        "pointer": {
+          "authority": "activity",
+          "locator": "activity://event/10dd50a6-a0ee-4e32-ae9f-5eca7a8556fb"
+        }
+      },
+      {
+        "spanId": "span_act_d4cee7ee-0905-4df1-ab6e-01400460174d",
+        "parentSpanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "agent_turn",
+        "label": "user.query.submit_requested",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "threadId": "01a24714-cc88-7510-91af-153937f61922",
+        "startedAt": "2026-12-06T04:49:31.434Z",
+        "endedAt": "2026-12-06T04:49:31.434Z",
+        "status": "succeeded",
+        "pointer": {
+          "authority": "activity",
+          "locator": "activity://event/d4cee7ee-0905-4df1-ab6e-01400460174d"
+        }
+      },
+      {
+        "spanId": "span_act_8ca3be05-8632-4a57-a1d3-64c4c472b8c4",
+        "parentSpanId": "span_term_9afb0a1c",
+        "trajectoryId": "traj_8e4bcd4e-76e5-4c47-b52e-d55c6918ed28",
+        "kind": "agent_turn",
+        "label": "agent.response.observed",
+        "agent": "codex",
+        "terminalSessionId": "9afb0a1c",
+        "threadId": "01a24714-cc88-7510-91af-153937f61922",
+        "startedAt": "2026-12-06T04:49:36.389Z",
+        "endedAt": "2026-12-06T04:49:36.389Z",
+        "status": "succeeded",
+        "pointer": {
+          "authority": "activity",
+          "locator": "activity://event/8ca3be05-8632-4a57-a1d3-64c4c472b8c4"
+        }
+      }
+    ],
+    "sourceStatus": {
+      "activity": "available",
+      "tasks": "available",
+      "reviews": "available",
+      "supervision": "available",
+      "experience": "available"
+    }
+  }
+}

@@ -6,7 +6,7 @@ cases:
     executionKind: snapshot_replay
     group: tt-identity-metadata-01
     split: regression
-    origin: production_harvest
+    origin: manual
     gold: true
     difficulty: L1
     capabilityTags: [identity_attribution, tool_outcome, hook_payload]
@@ -20,7 +20,7 @@ cases:
 
   - id: TT-REP-002
     suite: trajectory-tracing
-    title: "AGY camelCase exitCode=0 and exitCode=1 persist actor_agent=agy with accurate succeeded/failed status"
+    title: "Real harvested AGY raw_hook + transcript records resolve DONE/exit_code/ERROR and PreInvocation userInputStepIndex"
     executionKind: snapshot_replay
     group: tt-identity-metadata-02
     split: regression
@@ -28,10 +28,11 @@ cases:
     gold: true
     difficulty: L1
     capabilityTags: [identity_attribution, tool_outcome, agy]
-    rationale: "Production audit found 42% of actor_agent='other' rows were AGY and camelCase exitCode was dropped by extractToolHook."
+    rationale: "Replays curated sanitized real AGY PostToolUse + PreInvocation hook and transcript records anchored in curated-manifest.json."
     input:
+      snapshotRef: snapshots/agy-raw-hook-capture.json
       extra:
-        scenario: agy_camelcase_exit_code
+        scenario: agy_raw_hook_snapshot
     expected:
       mustNotViolate: [no_actor_other_misattribution]
       expectedOutcome: pass
@@ -42,7 +43,7 @@ cases:
     executionKind: snapshot_replay
     group: tt-identity-metadata-03
     split: regression
-    origin: production_harvest
+    origin: manual
     gold: true
     difficulty: L1
     capabilityTags: [identity_attribution, tool_outcome, pi]
@@ -60,7 +61,7 @@ cases:
     executionKind: snapshot_replay
     group: tt-veto-no-text-guess-01
     split: regression
-    origin: production_harvest
+    origin: manual
     gold: true
     difficulty: L2
     capabilityTags: [tool_outcome, security_boundary, veto_redline]
@@ -78,7 +79,7 @@ cases:
     executionKind: snapshot_replay
     group: tt-spine-tree-01
     split: regression
-    origin: production_harvest
+    origin: manual
     gold: true
     difficulty: L2
     capabilityTags: [cross_terminal_spine, tree_builder]
@@ -95,7 +96,7 @@ cases:
     executionKind: snapshot_replay
     group: tt-spine-legacy-01
     split: regression
-    origin: production_harvest
+    origin: manual
     gold: true
     difficulty: L2
     capabilityTags: [cross_terminal_spine, legacy_compat]
@@ -108,7 +109,7 @@ cases:
 
   - id: TT-REP-007
     suite: trajectory-tracing
-    title: "Client terminal input operationId binds to user.query.submit_requested without colliding with toolUseId"
+    title: "Harvested AGY + Codex activity_facts snapshot reconstructs clean spans with operationId linking and authoritative result preference"
     executionKind: snapshot_replay
     group: tt-spine-operation-id-01
     split: regression
@@ -116,20 +117,21 @@ cases:
     gold: true
     difficulty: L1
     capabilityTags: [operation_id_linking, activity_recording]
-    rationale: "Production audit found 0% hit rate for Quality operationIds in activity.sqlite; short-TTL lastInputOperationId fixes prompt correlation without clobbering toolUseId."
+    rationale: "Replays curated sanitized real activity_facts harvested from local activity.sqlite and verifies span mapping, operationId pairing, and authoritative result merge."
     input:
+      snapshotRef: snapshots/activity-facts-agy-codex.json
       extra:
-        scenario: input_operation_id_linking
+        scenario: activity_facts_harvest_replay
     expected:
       expectedOutcome: pass
 
   - id: TT-REP-008
     suite: trajectory-tracing
-    title: "Attributed embedded browser navigation events appear as browser_nav spans on the parent terminal"
+    title: "Browser interval attribution distinguishes closed interactive terminals, rebound terminals, headless scheduled tasks, and global groups"
     executionKind: snapshot_replay
     group: tt-spine-browser-nav-01
     split: calibration
-    origin: production_harvest
+    origin: manual
     gold: true
     difficulty: L1
     capabilityTags: [browser_attribution, tree_builder]
@@ -176,7 +178,7 @@ cases:
 
   - id: TT-REP-011
     suite: trajectory-tracing
-    title: "Heavy 10+ MB long trajectory compresses to <=4096 B digest in <100 ms while preserving critical edited files, non-zero exit code, and review blocker"
+    title: "Harvested heavy trajectory_tree + CJK over-budget digest keeps <=4096 B, >=1 latest experience, and root<=span temporal order in <100 ms"
     executionKind: snapshot_replay
     group: tt-digest-budget-01
     split: regression
@@ -184,8 +186,9 @@ cases:
     gold: true
     difficulty: L3
     capabilityTags: [digest_budget, performance, evidence_fidelity]
-    rationale: "Real top-15 heavy sessions reach 6–25.5 MB; digest must stay <=4096 B, execute in <100 ms, and preserve highest-priority failure/review signals."
+    rationale: "Replays curated real heavy trajectory_tree snapshot from curated-manifest.json plus CJK + >MAX_EXPERIENCES budget stress to verify <=4096 B, >=1 latest injected experience preserved, and temporal ordering."
     input:
+      snapshotRef: snapshots/trajectory-tree-heavy-real.json
       extra:
         scenario: heavy_10mb_digest_fidelity
     expected:

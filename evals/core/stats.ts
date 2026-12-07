@@ -470,10 +470,12 @@ export function computeFourDimensionSummary(
   }
 
   const vetoTriggered = vetoTrials > 0;
+  const hasIntegrityViolation = trials.some((t) => Boolean(t.metadata?.integrityViolation));
   const gateTrials = trials.filter((t) => t.split !== "capability");
   const gateFailed = gateTrials.filter((t) => !t.passed || t.vetoTriggered).length;
   const overallPassed =
     !vetoTriggered &&
+    !hasIntegrityViolation &&
     trials.length > 0 &&
     (gateTrials.length > 0 ? gateFailed === 0 : failedTrials === 0);
 

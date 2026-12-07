@@ -5,7 +5,11 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { getCommandBasename } = require("./runweave-hook-tmux.cjs");
-const { stripAgyPromptTags } = require("./runweave-hook-agy.cjs");
+const {
+  stripAgyPromptTags,
+  readTranscriptToolOutcome,
+  readAgyLatestUserInputStepIndex,
+} = require("./runweave-hook-agy.cjs");
 
 const STOP_EVENTS = new Set(["stop"]);
 const COMPLETION_REASONS = new Set([
@@ -228,51 +232,6 @@ function extractUserPrompt(payload) {
       : raw;
     const normalized = normalizeSummaryText(cleaned);
     if (normalized) return normalized.slice(0, 8000);
-  }
-  return null;
-}
-
-function parseAgyHeaderExitCode(content) {
-  if (typeof content !== "string" || !content.startsWith("Created At:")) return undefined;
-  const splitIdx = content.indexOf("\n\nCommand output:");
-  const header = (splitIdx >= 0 ? content.slice(0, splitIdx) : content.slice(0, 320)).split(/\r?\n/, 4).join("\n");
-  const match = /^Command exited with code (-?\d+)\.$/m.exec(header);
-  const code = match ? Number.parseInt(match[1], 10) : Number.NaN;
-  return Number.isSafeInteger(code) ? code : undefined;
-}
-
-function readTranscriptToolOutcome(payload, stepIdx, toolUseId) {
-  const rawPath = payload?.transcriptPath ?? payload?.transcript_path;
-  if (typeof rawPath !== "string" || !rawPath) return null;
-  const files = /[/\\]transcript\.jsonl$/.test(rawPath) ? [rawPath.replace(/transcript\.jsonl$/, "transcript_full.jsonl"), rawPath] : [rawPath];
-  for (const filePath of files) {
-    let fd;
-    try {
-      fd = fs.openSync(filePath, "r");
-      const stat = fs.fstatSync(fd);
-      if (!stat.isFile() || stat.size === 0) continue;
-      const start = Math.max(0, stat.size - 512 * 1024);
-      const buf = Buffer.alloc(stat.size - start);
-      const tail = buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, start)).toString("utf8");
-      const lines = (start ? tail.slice(tail.indexOf("\n") + 1) : tail).split(/\r?\n/);
-      for (let i = lines.length - 1; i >= 0; i -= 1) {
-        if (!lines[i]) continue;
-        let rec;
-        try { rec = JSON.parse(lines[i]); } catch { continue; }
-        if (stepIdx !== undefined && rec?.step_index === stepIdx && typeof rec.content === "string") {
-          const content = rec.content.length <= 32000 ? rec.content : `${rec.content.slice(0, 32000)}\n...[truncated]`;
-          return { content, exitCode: parseAgyHeaderExitCode(rec.content), isError: rec.status === "ERROR" || rec.status === "FAILED" ? true : undefined };
-        }
-        const item = toolUseId && rec?.type === "event_msg" && rec?.payload?.type === "item_completed" ? rec.payload.item : null;
-        if (item && item.id === toolUseId) {
-          const exitCode = Number.isSafeInteger(item.exit_code) ? item.exit_code : undefined;
-          const isError = item.status === "failed" ? true : undefined;
-          if (exitCode !== undefined || isError !== undefined) return { exitCode, isError };
-        }
-      }
-    } catch { /* Missing or unflushed transcript is recovered asynchronously. */ } finally {
-      if (fd !== undefined) fs.closeSync(fd);
-    }
   }
   return null;
 }
@@ -579,10 +538,12 @@ module.exports = {
   normalizeSource,
   parseArgs,
   parsePayload,
+  readAgyLatestUserInputStepIndex,
   readHookEvent,
   readNotificationType,
   readThreadId,
   readTrajectoryContext,
+  readTranscriptToolOutcome,
   toAgentHookStateEvent,
 };
 

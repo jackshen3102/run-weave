@@ -1,0 +1,155 @@
+{
+  "schemaVersion": 1,
+  "captureLayer": "raw_hook",
+  "capturedAt": "2026-12-07T12:43:50.417Z",
+  "rawSourceRef": "snapshots/raw-sources/agy-raw-hook-capture.source.json",
+  "payload": {
+    "capturedAt": "2026-12-07T12:43:50.417Z",
+    "captureOrigin": "real_agy_hook_capture",
+    "description": "Real AGY hook stdin payloads and transcript_full.jsonl records captured directly from an isolated AGY CLI execution (DONE read_file, DONE run_command exit=1, ERROR read_file, PreInvocation USER_INPUT step_index=0) with hook-vs-transcript flush timing evidence.",
+    "hookPayloads": [
+      {
+        "expectedOutcome": {
+          "isError": false
+        },
+        "label": "agy_done_read_file",
+        "receivedAt": "2026-12-07T12:43:50.357Z",
+        "stdinPayload": {
+          "conversationId": "9491735a-e385-4fa8-bad5-c4dd5b0486e5",
+          "cwd": "<WORKSPACE>",
+          "error": "",
+          "hookEventName": "PostToolUse",
+          "lastUserInput": "Perform these exact 3 tool calls in order in the current workspace, then reply DONE:\\n1. Call read_file on sample.txt\\n2. Call run_command with: node -e \"console.error('probe_fail'); process.exit(1)\"\\n3. Call read_file on missing-file-404.txt (expect an error, do not create it)",
+          "modelName": "claude-opus-5-5-low",
+          "result": "Showing lines 1-2 of 2\n1: SAMPLE_KEY=ok\n2: LINE_TWO=42",
+          "rootConversationId": "9491735a-e385-4fa8-bad5-c4dd5b0486e5",
+          "stepIdx": 2,
+          "toolCall": {
+            "args": {
+              "Path": "<WORKSPACE>/sample.txt"
+            },
+            "id": "toolu_vrtx_013MEZG6vNx4gbAeJ8Uhc9Q4",
+            "name": "read_file"
+          },
+          "workspacePaths": ["<WORKSPACE>"]
+        },
+        "transcriptHasStepAtHook": false,
+        "transcriptSizeAtHook": 1200
+      },
+      {
+        "expectedOutcome": {
+          "exitCode": 1,
+          "isError": true
+        },
+        "label": "agy_done_run_command_exit1",
+        "receivedAt": "2026-12-07T12:43:53.705Z",
+        "stdinPayload": {
+          "conversationId": "9491735a-e385-4fa8-bad5-c4dd5b0486e5",
+          "cwd": "<WORKSPACE>",
+          "error": "",
+          "hookEventName": "PostToolUse",
+          "lastUserInput": "Perform these exact 3 tool calls in order in the current workspace, then reply DONE:\\n1. Call read_file on sample.txt\\n2. Call run_command with: node -e \"console.error('probe_fail'); process.exit(1)\"\\n3. Call read_file on missing-file-404.txt (expect an error, do not create it)",
+          "modelName": "claude-opus-5-5-low",
+          "result": "Command exited with code 1.\n\nCommand output:\nprobe_fail\n",
+          "rootConversationId": "9491735a-e385-4fa8-bad5-c4dd5b0486e5",
+          "stepIdx": 4,
+          "toolCall": {
+            "args": {
+              "CommandLine": "node -e \"console.error('probe_fail'); process.exit(1)\"",
+              "toolSummary": "Failing probe command",
+              "WaitMsBeforeAsync": 5000
+            },
+            "id": "toolu_vrtx_01WrE65UjyaTgP1cHwJvdoyK",
+            "name": "run_command"
+          },
+          "workspacePaths": ["<WORKSPACE>"]
+        },
+        "transcriptHasStepAtHook": false,
+        "transcriptSizeAtHook": 1842
+      },
+      {
+        "expectedOutcome": {
+          "isError": true
+        },
+        "label": "agy_error_read_file",
+        "receivedAt": "2026-12-07T12:43:56.856Z",
+        "stdinPayload": {
+          "conversationId": "9491735a-e385-4fa8-bad5-c4dd5b0486e5",
+          "cwd": "<WORKSPACE>",
+          "error": "file does not exist",
+          "hookEventName": "PostToolUse",
+          "lastUserInput": "Perform these exact 3 tool calls in order in the current workspace, then reply DONE:\\n1. Call read_file on sample.txt\\n2. Call run_command with: node -e \"console.error('probe_fail'); process.exit(1)\"\\n3. Call read_file on missing-file-404.txt (expect an error, do not create it)",
+          "modelName": "claude-opus-5-5-low",
+          "result": "",
+          "rootConversationId": "9491735a-e385-4fa8-bad5-c4dd5b0486e5",
+          "stepIdx": 6,
+          "toolCall": {
+            "args": {
+              "Path": "<WORKSPACE>/missing-file-404.txt"
+            },
+            "id": "toolu_vrtx_016h5pR22ULdE4D6fhFMHw42",
+            "name": "read_file"
+          },
+          "workspacePaths": ["<WORKSPACE>"]
+        },
+        "transcriptHasStepAtHook": false,
+        "transcriptSizeAtHook": 2473
+      },
+      {
+        "expectedOutcome": {
+          "userInputStepIndex": 0
+        },
+        "label": "agy_pre_invocation_step_index",
+        "receivedAt": "2026-12-07T12:43:50.417Z",
+        "stdinPayload": {
+          "conversationId": "9491735a-e385-4fa8-bad5-c4dd5b0486e5",
+          "cwd": "<WORKSPACE>",
+          "hookEventName": "PreInvocation",
+          "initialNumSteps": 3,
+          "invocationNum": 1,
+          "lastUserInput": "Perform these exact 3 tool calls in order in the current workspace, then reply DONE:\\n1. Call read_file on sample.txt\\n2. Call run_command with: node -e \"console.error('probe_fail'); process.exit(1)\"\\n3. Call read_file on missing-file-404.txt (expect an error, do not create it)",
+          "modelName": "claude-opus-5-5-low",
+          "rootConversationId": "9491735a-e385-4fa8-bad5-c4dd5b0486e5",
+          "workspacePaths": ["<WORKSPACE>"]
+        },
+        "transcriptHasStepAtHook": null,
+        "transcriptSizeAtHook": 1452
+      }
+    ],
+    "transcriptRecords": [
+      {
+        "content": "<USER_REQUEST>\nPerform these exact 3 tool calls in order in the current workspace, then reply DONE:\\n1. Call read_file on sample.txt\\n2. Call run_command with: node -e \"console.error('probe_fail'); process.exit(1)\"\\n3. Call read_file on missing-file-404.txt (expect an error, do not create it)\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-07T20:43:46+08:00.\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from None to Claude Op...",
+        "created_at": "2026-12-07T12:43:46Z",
+        "source": "USER_EXPLICIT",
+        "status": "DONE",
+        "step_index": 0,
+        "type": "USER_INPUT"
+      },
+      {
+        "content": "Created At: 2026-12-07T20:43:49+08:00\nCompleted At: 2026-12-07T20:43:50+08:00\nShowing lines 1-2 of 2\n1: SAMPLE_KEY=ok\n2: LINE_TWO=42",
+        "created_at": "2026-12-07T12:43:49Z",
+        "source": "MODEL",
+        "status": "DONE",
+        "step_index": 2,
+        "type": "GENERIC"
+      },
+      {
+        "content": "Created At: 2026-12-07T20:43:53+08:00\nCompleted At: 2026-12-07T20:43:53+08:00\nCommand exited with code 1.\n\nCommand output:\nprobe_fail\n",
+        "created_at": "2026-12-07T12:43:53Z",
+        "source": "MODEL",
+        "status": "DONE",
+        "step_index": 4,
+        "type": "GENERIC"
+      },
+      {
+        "content": "Created At: 2026-12-07T20:43:56+08:00\nCompleted At: 2026-12-07T20:43:56+08:00\nEncountered error in step execution: file does not exist",
+        "created_at": "2026-12-07T12:43:56Z",
+        "error": "file does not exist",
+        "source": "MODEL",
+        "status": "ERROR",
+        "step_index": 6,
+        "type": "GENERIC"
+      }
+    ]
+  }
+}

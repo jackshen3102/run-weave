@@ -77,6 +77,28 @@ type TerminalInputDispatchOptions = {
   terminalStateService?: TerminalStateService;
 };
 
+function recordSessionInputOperation(
+  session: TerminalSessionRecord,
+  panelId: string | null | undefined,
+  operationId: string,
+): void {
+  const entry = { operationId, recordedAt: Date.now() };
+  if (!session.lastInputOperationsByPanel) {
+    session.lastInputOperationsByPanel = new Map();
+  }
+  const key = panelId?.trim() || "";
+  session.lastInputOperationsByPanel.set(key, entry);
+  if (session.lastInputOperationsByPanel.size > 64) {
+    const oldestKey = session.lastInputOperationsByPanel.keys().next().value;
+    if (oldestKey !== undefined) {
+      session.lastInputOperationsByPanel.delete(oldestKey);
+    }
+  }
+  if (!key) {
+    session.lastInputOperation = entry;
+  }
+}
+
 export function isMissingTerminalRuntimeError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /can't find (pane|session)|no server running/i.test(message);
@@ -158,13 +180,14 @@ export async function sendInputToSession(
     const attachImagesOnReplace = (agent: ReturnType<typeof getAgentForCommand>) =>
       usesStandaloneClipboardImagePaste(agent) && (agent !== "agy" || submit === true);
     const exitTmuxCopyMode = mode === "tmux_exit_copy_mode";
-    if (
+    const shouldRecordInputOperation = Boolean(
       operationId &&
-      !exitTmuxCopyMode &&
-      intent.kind !== "browse" &&
-      (mode !== "prompt_replace" || submit === true)
-    ) {
-      session.lastInputOperation = { operationId, recordedAt: Date.now() };
+        !exitTmuxCopyMode &&
+        intent.kind !== "browse" &&
+        (mode !== "prompt_replace" || submit === true),
+    );
+    if (shouldRecordInputOperation && operationId && !isTmuxBackedSession(session)) {
+      recordSessionInputOperation(session, null, operationId);
     }
     aiDiagnosticLog("terminal input dispatch requested", {
       terminalSessionId: session.id,
@@ -196,6 +219,9 @@ export async function sendInputToSession(
               .listPanels(session.id)
               .find((candidate) => candidate.tmuxPaneId === target.paneId)
           : undefined;
+      if (shouldRecordInputOperation && operationId) {
+        recordSessionInputOperation(session, panel?.id ?? inputPanelId ?? null, operationId);
+      }
       const panelState = panel?.terminalState ?? currentTerminalState;
       const panelSubmitKey = panelState?.state === "agent_running" ? "Tab" : "Enter";
       const activeCommand = panel?.activeCommand ?? session.activeCommand;

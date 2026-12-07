@@ -52,8 +52,10 @@ const hookPayload = require("../../../packages/agent-bridge/hooks/runweave-hook-
   extractToolHook: (payload: Record<string, unknown>) => {
     toolUseId: string | null;
     toolName: string | null;
+    toolStepIndex?: number;
     toolExecution?: { exitCode?: number; isError?: boolean };
   };
+  readAgyLatestUserInputStepIndex: (payload: Record<string, unknown>) => number | undefined;
   toAgentHookStateEvent: (normalizedEvent: string) => string | null;
   normalizeEventName: (raw: string) => string;
   readTrajectoryContext: (env?: Record<string, string | undefined>) => {
@@ -109,24 +111,46 @@ async function main() {
     });
     assert.deepEqual(failureHook.toolExecution, { isError: true });
 
-    const camelOkHook = hookPayload.extractToolHook({
-      hook_event_name: "PostToolUse",
-      toolUseId: "tu-ok-1",
-      toolName: "Bash",
-      exitCode: 0,
-      tool_response: "ok",
+    // Real AGY transcript-based tool outcome & USER_INPUT step_index extraction
+    const agyStage1TranscriptPath = path.join(tempDir, "agy-stage1-transcript.jsonl");
+    await writeFile(
+      agyStage1TranscriptPath,
+      [
+        JSON.stringify({ step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", status: "DONE", content: "<USER_REQUEST>\nVerify\n</USER_REQUEST>" }),
+        JSON.stringify({ step_index: 3, source: "MODEL", type: "GENERIC", status: "DONE", content: "Created At: 2026-12-07T17:00:00+08:00\nCompleted At: 2026-12-07T17:00:01+08:00\nShowing lines 1-5 of 5" }),
+        JSON.stringify({ step_index: 4, source: "MODEL", type: "GENERIC", status: "DONE", content: "Created At: 2026-12-07T17:00:02+08:00\nCompleted At: 2026-12-07T17:00:03+08:00\nCommand exited with code 2.\n\nCommand output:\nfailed" }),
+        JSON.stringify({ step_index: 5, source: "MODEL", type: "GENERIC", status: "ERROR", error: "file does not exist", content: "Created At: 2026-12-07T17:00:04+08:00\nEncountered error in step execution: file does not exist" }),
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    const agyReadOk = hookPayload.extractToolHook({
+      hookEventName: "PostToolUse",
+      toolCall: { id: "tu-agy-read-ok", name: "read_file" },
+      stepIdx: 3,
+      transcriptPath: agyStage1TranscriptPath,
     });
-    assert.deepEqual(camelOkHook.toolExecution, { exitCode: 0 });
+    assert.deepEqual(agyReadOk.toolExecution, { isError: false });
 
-    const camelErrHook = hookPayload.extractToolHook({
-      hook_event_name: "PostToolUse",
-      toolUseId: "tu-err-1",
-      toolName: "Bash",
-      exitCode: 2,
-      isError: true,
-      tool_response: "err",
+    const agyCmdFail = hookPayload.extractToolHook({
+      hookEventName: "PostToolUse",
+      toolCall: { id: "tu-agy-cmd-fail", name: "run_command" },
+      stepIdx: 4,
+      transcriptPath: agyStage1TranscriptPath,
     });
-    assert.deepEqual(camelErrHook.toolExecution, { exitCode: 2, isError: true });
+    assert.deepEqual(agyCmdFail.toolExecution, { exitCode: 2, isError: true });
+
+    const agyReadErr = hookPayload.extractToolHook({
+      hookEventName: "PostToolUse",
+      toolCall: { id: "tu-agy-read-err", name: "read_file" },
+      stepIdx: 5,
+      transcriptPath: agyStage1TranscriptPath,
+    });
+    assert.deepEqual(agyReadErr.toolExecution, { isError: true });
+
+    assert.equal(
+      hookPayload.readAgyLatestUserInputStepIndex({ transcriptPath: agyStage1TranscriptPath }),
+      0,
+    );
 
     const claudeInterruptedFalse = hookPayload.extractToolHook({
       hook_event_name: "PostToolUse",
@@ -542,7 +566,7 @@ async function main() {
       },
     });
 
-    // AGY tool success (camelCase exitCode: 0) on reviewer terminal
+    // AGY tool success (authoritative DONE transcript outcome -> isError: false) on reviewer terminal
     const agyInstanceId = "agy-inst-1";
     await postHook({
       terminalSessionId: reviewerSession.id,
@@ -552,8 +576,9 @@ async function main() {
       rawHookEvent: "PostToolUse",
       threadId: "thread-agy-1",
       toolUseId: "tool-agy-ok",
-      toolName: "run_command",
-      toolExecution: { exitCode: 0 },
+      toolName: "read_file",
+      toolStepIndex: 3,
+      toolExecution: agyReadOk.toolExecution,
       trajectoryId,
       parentSpanId: reviewSpanId,
       agy: {
@@ -615,7 +640,6 @@ async function main() {
     assert.ok(agyOkFact, "Expected agy tool fact");
     assert.equal(agyOkFact.actor.agent, "agy");
     assert.equal(agyOkFact.result?.status, "succeeded");
-    assert.equal(agyOkFact.result?.code, "exit_code:0");
     assert.equal(agyOkFact.correlationId, trajectoryId);
     assert.equal(agyOkFact.parentEventId, reviewSpanId);
 
@@ -1184,8 +1208,8 @@ async function main() {
     });
     assert.deepEqual(
       codexTranscriptOutcome.toolExecution,
-      { exitCode: 1 },
-      "Codex PostToolUse must recover provider-structured exit_code from rollout transcript",
+      { exitCode: 1, isError: true },
+      "Codex PostToolUse must recover provider-structured exit_code and isError from rollout transcript",
     );
 
     const agyTranscriptPath = path.join(tempDir, "transcript.jsonl");
@@ -1211,8 +1235,8 @@ async function main() {
     });
     assert.deepEqual(
       agyTranscriptOutcome.toolExecution,
-      { exitCode: 2 },
-      "AGY PostToolUse must recover trusted header exitCode from transcript_full.jsonl",
+      { exitCode: 2, isError: true },
+      "AGY PostToolUse must recover trusted header exitCode and isError from transcript_full.jsonl",
     );
 
     const spoofedHeaderInResponse = hookPayload.extractToolHook({

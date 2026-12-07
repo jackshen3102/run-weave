@@ -18,7 +18,7 @@ import { listActivitySchemas, parseActivityEvents, type ActivityIngress } from "
 import type { ActivityStore } from "../../activity/recording/store";
 import { logger } from "../../logging/index";
 import type { TerminalSessionManager } from "../../terminal/manager/manager";
-import { resolveTerminalSessionForBrowserEvent } from "../../trajectory/browser-attribution";
+import { resolveBrowserAttributionForEvent } from "../../trajectory/browser-attribution";
 
 const factsQuerySchema = z.object({
   from: z.string().datetime({ offset: true }).optional(),
@@ -121,24 +121,28 @@ async function enrichElectronTrajectoryEvents(
 ): Promise<ActivityEventInput[]> {
   if (!terminalSessionManager) return events;
   for (const event of events) {
-    const session = resolveTerminalSessionForBrowserEvent(
+    const occurredAtMs = Date.parse(event.occurredAt);
+    const matched = resolveBrowserAttributionForEvent(
       terminalSessionManager,
       event.scope,
+      Number.isFinite(occurredAtMs) ? occurredAtMs : undefined,
     );
-    if (!session) continue;
+    if (!matched) continue;
     if (!event.scope.terminalSessionId) {
-      event.scope.terminalSessionId = session.id;
+      event.scope.terminalSessionId = matched.terminalSessionId;
     }
-    if (!event.scope.projectId && session.projectId) {
-      event.scope.projectId = session.projectId;
+    if (!event.scope.projectId && matched.projectId) {
+      event.scope.projectId = matched.projectId;
     }
     if (!event.correlationId) {
+      const liveSession = matched.session;
       const trajectoryId =
-        session.trajectoryId?.trim() ||
-        (session.status !== "exited" &&
+        matched.trajectoryId?.trim() ||
+        (liveSession &&
+        liveSession.status !== "exited" &&
         typeof terminalSessionManager.ensureSessionTrajectoryId === "function"
           ? await terminalSessionManager
-              .ensureSessionTrajectoryId(session.id)
+              .ensureSessionTrajectoryId(liveSession.id)
               .catch(() => undefined)
           : undefined);
       if (trajectoryId) {

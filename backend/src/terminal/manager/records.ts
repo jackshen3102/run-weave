@@ -94,6 +94,8 @@ export interface TerminalSessionRecord {
   panelSplitEnabled: boolean;
   /** Ephemeral in-memory operationId from the most recent client terminal input (short TTL). */
   lastInputOperation?: { operationId: string; recordedAt: number };
+  /** Panel-scoped ephemeral input operations keyed by panelId ("" for default/PTY). */
+  lastInputOperationsByPanel?: Map<string, { operationId: string; recordedAt: number }>;
 }
 
 export interface TerminalPanelRecord {

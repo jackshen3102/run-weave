@@ -84,6 +84,8 @@ const agentHookStateSchema = z
     toolInput: z.unknown().optional(),
     toolResult: z.unknown().optional(),
     toolStepIndex: z.number().int().min(0).safe().optional(),
+    userInputStepIndex: z.number().int().min(0).safe().optional(),
+    hookBundleSha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
     toolExecution: z
       .object({
         exitCode: z.number().int().safe().optional(),
@@ -477,18 +479,18 @@ export function createInternalTerminalAgentHookRouter(options: {
       result.terminalSessionId,
     );
     const hookWithTrajectory = await resolveHookTrajectory(
-      parsed.data,
+      parsed.data.panelId || !result.panelId
+        ? parsed.data
+        : { ...parsed.data, panelId: result.panelId },
       recordedSession,
     );
-    if (!result.agyMidTurnInvocation) {
-      recordAgentHookActivity(
-        options.activity,
-        hookWithTrajectory,
-        hookActivityEvents,
-        hookCwd,
-        recordedSession,
-      );
-    }
+    recordAgentHookActivity(
+      options.activity,
+      hookWithTrajectory,
+      hookActivityEvents,
+      hookCwd,
+      recordedSession,
+    );
     const experienceInjection = await resolveHookInjection(
       hookWithTrajectory,
       hookCwd,

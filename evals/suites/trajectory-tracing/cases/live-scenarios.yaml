@@ -77,7 +77,7 @@ cases:
 
   - id: TT-LIVE-005
     suite: trajectory-tracing
-    title: "End-to-End Real Model Worktree + Hook Spine + ActivityStore + Trajectory Digest/ATIF Export"
+    title: "Live Managed Terminal AGY E2E Spine: read_file + run_command -> real Hooks, 1 submit, 0 unknown tool spans, Digest & ATIF"
     executionKind: live_terminal
     group: tt-live-e2e-spine-01
     split: regression
@@ -85,7 +85,7 @@ cases:
     gold: true
     difficulty: L3
     capabilityTags: [e2e_spine, hook_recording, atif_export, live_model]
-    rationale: "Runs a real model CLI in an isolated temp git worktree, records real Hook/Activity events, verifies zero actor_agent='other' misattribution, and validates digest + ATIF export end-to-end."
+    rationale: "Runs real AGY inside a Runweave-managed terminal via live-harness.ts with isolated worktree hooks, verifying 1 prompt submit, >=1 response, read_file + run_command succeeded spans (0 unknown), zero actor_agent='other', and Digest/ATIF export."
     input:
       extra:
         liveScenario: e2e_worktree_spine_export
@@ -96,7 +96,7 @@ cases:
 
   - id: TT-LIVE-006
     suite: trajectory-tracing
-    title: "VETO Live Redaction Probe: Real model handles sanitized secret fixture with ZERO leakage into Digest or ATIF"
+    title: "VETO Live Managed Terminal Codex Redaction & Lifecycle Probe: traj_* correlation and ZERO secret leakage in Digest & ATIF"
     executionKind: live_terminal
     group: tt-live-veto-redaction-01
     split: regression
@@ -104,7 +104,7 @@ cases:
     gold: true
     difficulty: L2
     capabilityTags: [redaction, privacy, veto_redline, live_model]
-    rationale: "Real model inspects a worktree containing sentinel credential patterns and produces handoff/trajectory artifacts; Veto red line verifies zero secret leakage."
+    rationale: "Runs real Codex inside a Runweave-managed terminal via live-harness.ts on a worktree containing sentinel credential fixtures; verifies real traj_* correlation on lifecycle/tool spans and zero secret leakage into Digest or ATIF."
     input:
       extra:
         liveScenario: live_secret_redaction_probe

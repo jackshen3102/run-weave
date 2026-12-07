@@ -577,6 +577,9 @@ async function executeReplayCase(
 
 export const suiteModule: EvalSuiteModule = {
   suite: "task-supervision",
+  resolveExpectedLiveArms(evalCase) {
+    return evalCase.executionKind === "live_terminal" ? ["live_terminal"] : [];
+  },
   async executeCase(
     evalCase: EvalCase,
     trialIndex: number,

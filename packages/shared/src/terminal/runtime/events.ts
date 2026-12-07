@@ -524,6 +524,10 @@ export interface AgentHookStateRequest {
   toolResult?: unknown;
   /** Optional provider transcript step index (e.g. Agy PostToolUse stepIdx) for tool output recovery. */
   toolStepIndex?: number;
+  /** Optional provider transcript step index of the latest explicit USER_INPUT step (for Agy PreInvocation dedup). */
+  userInputStepIndex?: number;
+  /** Optional SHA-256 digest of the executing hook bundle for runtime provenance verification. */
+  hookBundleSha256?: string;
   /** Explicit provider execution signals; absence means unknown, not success. */
   toolExecution?: { exitCode?: number; isError?: boolean };
   agent: TerminalAgentKind;

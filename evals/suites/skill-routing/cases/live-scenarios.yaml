@@ -28,7 +28,7 @@ cases:
     group: sr-replay-hijack
     split: regression
     flakyWatch: true
-    origin: production_harvest
+    origin: manual
     gold: true
     difficulty: L2
     capabilityTags:
@@ -50,7 +50,7 @@ cases:
     group: sr-replay-neg-veto
     split: regression
     flakyWatch: true
-    origin: production_harvest
+    origin: manual
     gold: true
     difficulty: L2
     capabilityTags: [skill_routing, zero_trigger_precision, explicit_only_veto]
@@ -88,7 +88,7 @@ cases:
   - id: SR-LIVE-001
     suite: skill-routing
     title: Live host first-turn trigger check for explicit @review routing
-    executionKind: live_terminal
+    executionKind: live_service
     group: sr-live-01
     split: calibration
     flakyWatch: false
@@ -112,7 +112,7 @@ cases:
   - id: SR-LIVE-002
     suite: skill-routing
     title: Live host negative guard for pure PR request not triggering explicit-only validation
-    executionKind: live_terminal
+    executionKind: live_service
     group: sr-live-02
     split: regression
     flakyWatch: true
@@ -135,7 +135,7 @@ cases:
   - id: SR-LIVE-003
     suite: skill-routing
     title: Live host zero-trigger check on simple localized code explanation
-    executionKind: live_terminal
+    executionKind: live_service
     group: sr-live-03
     split: calibration
     flakyWatch: false
@@ -170,7 +170,7 @@ cases:
   - id: SR-ABL-001
     suite: skill-routing
     title: Ablation ON vs OFF for git-advanced-workflows (.worktree placement constraint)
-    executionKind: live_terminal
+    executionKind: live_service
     group: sr-abl-01
     split: capability
     flakyWatch: false

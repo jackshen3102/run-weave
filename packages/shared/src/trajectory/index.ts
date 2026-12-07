@@ -79,12 +79,14 @@ export interface TrajectorySpanDetails {
   blocker?: string;
   editedFiles?: string[];
   command?: string;
+  toolName?: string;
   exitCode?: number | null;
   findingCount?: number | null;
   reviewKind?: "code" | "plan";
   taskId?: string;
   reviewId?: string;
   experienceIds?: string[];
+  originStartedAt?: string;
 }
 
 export interface TrajectorySpan {

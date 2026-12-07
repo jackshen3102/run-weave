@@ -16,6 +16,9 @@ const require = createRequire(import.meta.url);
 
 export const suiteModule: EvalSuiteModule = {
   suite: "experience-memory",
+  resolveExpectedLiveArms(evalCase) {
+    return evalCase.executionKind === "live_terminal" ? ["memory_off", "memory_on"] : [];
+  },
 
   async executeCase(
     evalCase: EvalCase,

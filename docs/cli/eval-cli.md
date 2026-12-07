@@ -154,6 +154,11 @@ rw eval curate --suite <suite> [--from-logs --since-days 14 --limit 20] [--expan
 
 # 校准异构 Judge（计算 Cohen's Kappa，阈值 >= 0.70）
 rw eval calibrate-judge --suite <suite> --judge-provider <agy|codex> --judge-model <model-id> [--few-shot 0|3] [--json]
+
+# 同实例 Trajectory 真实数据巡检（校验实例身份与 7 项数据不变量）
+rw eval audit-reality [--target stable|<url>] [--activity-db <path>] \
+  [--from <iso>] [--to <iso>] [--session-ids <id1,id2>] \
+  [--require-providers <agy,codex>] [--json]
 ```
 
 `rw eval runs list` 按时间从新到旧列出评测运行，包含 `terminal-state`。
@@ -172,14 +177,15 @@ rw eval calibrate-judge --suite <suite> --judge-provider <agy|codex> --judge-mod
 
 ## 按场景自动选档位
 
-| 使用场景                         | 推荐命令                                                                                            | 预计耗时 | 说明                                                                                           |
-| -------------------------------- | --------------------------------------------------------------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------- |
-| 规则/检索/排序快筛回归           | `rw eval run --suite <suite> --mode replay --concurrency 3 --skip-judge [--baseline <prior>]`       | ~15–30s  | 秒级离线快筛，快速确认无退化                                                                   |
-| 单题/少数题定位与修复复现        | `rw eval run --suite <suite> --case <id1,id2> --target stable --skip-judge [--baseline <prior>]`    | 1–3m     | 全真执行 + 硬断言 + Veto，跳过 Judge 加速迭代                                                  |
-| 核心改动后的常规验收             | `rw eval run --suite <suite> --mode quick --target stable --concurrency 3 [--baseline <prior>]`     | 5–20m    | 全量 1 次 + `flakyWatch` `Pass^3` + 异构 Judge（`runtime-status-triage` 自动 `concurrency=1`） |
-| 发布前完整基线 / 消融 / 模型对比 | `rw eval run --suite <suite\|all> --mode full --target stable --concurrency 3 --baseline <prior>`   | 较长     | 全量 `Pass^3` + 异构 Judge + McNemar / Bootstrap 95% CI                                        |
-| 查阅历史报告与逐题 Diff          | `rw eval runs list --json` / `rw eval runs show <runId> --json` / `rw eval view [--run <runId>]`    | 秒级     | 只读不耗模型                                                                                   |
-| 日志挖题与 Judge 校准            | `rw eval curate --suite <suite> --from-logs --json` / `rw eval calibrate-judge --suite <suite> ...` | 1–5m     | 只读采样 / 验证 Cohen's Kappa ≥ 0.70                                                           |
+| 使用场景                         | 推荐命令                                                                                                    | 预计耗时 | 说明                                                                                           |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------- |
+| 规则/检索/排序快筛回归           | `rw eval run --suite <suite> --mode replay --concurrency 3 --skip-judge [--baseline <prior>]`               | ~15–30s  | 秒级离线快筛，快速确认无退化                                                                   |
+| 单题/少数题定位与修复复现        | `rw eval run --suite <suite> --case <id1,id2> --target stable --skip-judge [--baseline <prior>]`            | 1–3m     | 全真执行 + 硬断言 + Veto，跳过 Judge 加速迭代                                                  |
+| 核心改动后的常规验收             | `rw eval run --suite <suite> --mode quick --target stable --concurrency 3 [--baseline <prior>]`             | 5–20m    | 全量 1 次 + `flakyWatch` `Pass^3` + 异构 Judge（`runtime-status-triage` 自动 `concurrency=1`） |
+| 发布前完整基线 / 消融 / 模型对比 | `rw eval run --suite <suite\|all> --mode full --target stable --concurrency 3 --baseline <prior>`           | 较长     | 全量 `Pass^3` + 异构 Judge + McNemar / Bootstrap 95% CI                                        |
+| 查阅历史报告与逐题 Diff          | `rw eval runs list --json` / `rw eval runs show <runId> --json` / `rw eval view [--run <runId>]`            | 秒级     | 只读不耗模型                                                                                   |
+| 日志挖题与 Judge 校准            | `rw eval curate --suite <suite> --from-logs --json` / `rw eval calibrate-judge --suite <suite> ...`         | 1–5m     | 只读采样 / 验证 Cohen's Kappa ≥ 0.70                                                           |
+| 同实例 Trajectory 数据巡检       | `rw eval audit-reality --target <stable\|url> [--session-ids <ids>] [--require-providers agy,codex] --json` | 秒级     | 校验同实例身份、工具未决率 `<5%`、提问膨胀、Codex 生命周期、摘要经验与时间序                   |
 
 ## Agent 对话快捷沉淀示例
 
