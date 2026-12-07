@@ -207,7 +207,11 @@ export class DailyOverviewService {
       shanghaiDate: shanghaiDateString(new Date(now)),
       scheduledTaskRuns7d: taskOverview.baselineRuns
         .filter(run => !this.scope.mentionsRetiredSource(run.taskName))
-        .map(run => ({ ...run, summaryExcerpt: this.scope.summary(run.summaryExcerpt) })),
+        .map(run => ({
+          ...run,
+          summaryExcerpt: this.scope.summary(run.summaryExcerpt),
+          errorMessage: this.scope.summary(run.errorMessage),
+        })),
       qualityLatencyWindows: latencyWindows,
       openQualityIssues: quality.openIssues.map((issue) => ({
         issueId: issue.issueId,

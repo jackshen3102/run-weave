@@ -41,6 +41,16 @@ interface BrowseEntriesResponse {
 }
 
 const STALE_CONNECTION_MS = 36 * 3_600_000;
+const NON_FATAL_BROWSE_COVERAGE_CODES = new Set([
+  "observed-only",
+  "CONTENT_FORBIDDEN",
+  "CONTENT_NOT_FOUND",
+  "CONTENT_EMPTY_CONTENT",
+  "TRANSCRIPT_UNAVAILABLE",
+  "BUDGET_LIMITED",
+  "MYACTIVITY_TIMESTAMPS_UNAVAILABLE",
+  "YTDLP_METADATA_UNAVAILABLE",
+]);
 
 function shanghaiDateOffset(daysOffset: number): string {
   const target = new Date(Date.now() + daysOffset * 86_400_000);
@@ -134,7 +144,7 @@ export function useSuijiAnomalies(): SuijiAnomaliesResult {
 
       for (const conn of activeConns) {
         const rawErrors = (conn.latestCoverage?.errors ?? []).filter(
-          (e) => e !== "observed-only",
+          (e) => !NON_FATAL_BROWSE_COVERAGE_CODES.has(e),
         );
         const lastMs = conn.lastSuccessAt
           ? Date.parse(conn.lastSuccessAt)
