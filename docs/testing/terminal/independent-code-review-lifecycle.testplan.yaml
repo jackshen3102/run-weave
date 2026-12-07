@@ -81,3 +81,14 @@ cases:
       - 构造同一 open 事项下第 1 轮因启动超时阻塞无报告、随后 3 轮均产出含 P1 报告的记录，确认第 3 轮有效报告回传文本明确指示已达自动 Review 上限并停止自动复审，且 run.caseReportedRounds 为 3、run.autoRoundLimitReached 为 true。
       - 以带 replyTo 的新 requestId 调用 CodeReviewService.create 发起下一轮自动复审，确认拒绝并返回 409 review_round_limit_reached；以同一事项下未带 replyTo 的手动请求调用 create，确认允许创建新轮次。
       - 在另一独立 open 事项中构造连续 5 次无报告阻塞记录，再以带 replyTo 的请求发起第 6 次，确认触发 5 次总尝试兜底上限并返回 409 review_round_limit_reached；关闭事项后再以带 replyTo 发起新请求，确认开启新 caseId 的第 1 轮。
+  - id: ICL-009
+    name: UI 发起首轮代码 Review 后回传驱动来源 Agent 自动修复并复审闭环
+    required: true
+    description: 即使首轮代码 Review 由客户端按钮发起（无 replyTo）且来源会话未加载 review-agent 技能，含 P0/P1 阻断项的回传文本也须明确指导来源 Agent 在修复验证后（提交前）执行 rw terminal review start 发起下一轮复审并在受理后立即结束本轮等待自动回传，最终完成第 2 轮复审收口。
+    preconditions:
+      - 使用当前源码的隔离 Dev Session、隔离临时 Git 项目（含可复现 P1 运行时缺陷的未提交变更）与真实托管终端。
+      - 来源 Agent 仅收到业务需求并进入空闲状态，未加载 review-agent 技能，也不包含任何要求调用 rw terminal review 的前置提示。
+    steps:
+      - 通过无 replyTo 的 POST /api/terminal/session/<sourceId>/code-reviews 发起第 1 轮代码 Review；等待第 1 轮完成且向来源终端投递含 P1 阻断项的反馈（delivery=written）。
+      - 不再人工干预来源终端，等待来源 Agent 自动修复缺陷并通过本地验证后主动调用 rw terminal review start 发起同一 caseId 的第 2 轮复审（round=2，resultDelivery=source_conversation）。
+      - 等待第 2 轮复审完成，确认 caseStatus=passed、第 2 轮无 P0/P1 阻断项且业务源码已真实修复；清理所有临时终端、项目与工作区目录。

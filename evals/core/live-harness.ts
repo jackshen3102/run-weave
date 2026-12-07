@@ -519,6 +519,7 @@ export interface LiveTerminalHandle {
 
 export async function createLiveTerminal(params: {
   client: LiveBackendClient;
+  projectId?: string;
   cwd: string;
   runId: string;
   caseId: string;
@@ -543,6 +544,7 @@ export async function createLiveTerminal(params: {
   }
 
   const body: Record<string, unknown> = { cwd: params.cwd, runtimePreference: params.runtimePreference ?? "tmux" };
+  if (params.projectId) body.projectId = params.projectId;
   if (params.command) body.command = params.command;
   if (params.args) body.args = params.args;
 
