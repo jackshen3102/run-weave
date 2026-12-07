@@ -194,7 +194,9 @@ class WinstonBackendLogger implements BackendLogger {
   private write(level: LogLevel, event: string, fields: LogFields): void {
     const { error, legacyConsole, message, ...restFields } = fields;
     const buildMetadata =
-      level === "warn" || level === "error"
+      level === "warn" ||
+      level === "error" ||
+      event.startsWith("terminal.input.")
         ? resolveBackendLogBuildMetadata()
         : undefined;
     const record = {

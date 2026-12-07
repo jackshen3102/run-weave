@@ -364,11 +364,19 @@ export class ExperienceService {
     return retireCandidate(scope.directory, candidateId, expectedVersion, reason);
   }
 
+  async findCandidate(cwd: string, candidateId: string): Promise<ExperienceCandidate | null> {
+    const scope = await this.scope(cwd);
+    const c = withExperienceStore(scope.directory, (s) => s.get<ExperienceCandidate>("candidates", candidateId));
+    return c ? { ...c, record: withoutLegacyCodeHashes(c.record) } : null;
+  }
+  async learningSnapshot(cwd: string) {
+    const scope = await this.scope(cwd);
+    const { records, feedback } = this.loadSearchSnapshot(scope);
+    return { scope, records, feedback };
+  }
   async candidates(cwd: string): Promise<ExperienceCandidate[]> {
     const scope = await this.scope(cwd);
-    return withExperienceStore(scope.directory, (store) =>
-      store.list<ExperienceCandidate>("candidates"),
-    ).map((c) => ({ ...c, record: withoutLegacyCodeHashes(c.record) }));
+    return withExperienceStore(scope.directory, (s) => s.list<ExperienceCandidate>("candidates")).map((c) => ({ ...c, record: withoutLegacyCodeHashes(c.record) }));
   }
 
   async stage(cwd: string, candidate: ExperienceCandidate): Promise<ExperienceCandidate> {
@@ -384,13 +392,9 @@ export class ExperienceService {
     );
   }
 
-  async reviewCandidate(
-    cwd: string,
-    candidateId: string,
-    review: NonNullable<ExperienceCandidate["review"]>,
-  ): Promise<ExperienceCandidate> {
+  async reviewCandidate(cwd: string, candidateId: string, review: NonNullable<ExperienceCandidate["review"]>): Promise<ExperienceCandidate> {
     const scope = await this.scope(cwd);
-    const candidate = (await this.candidates(cwd)).find((c) => c.candidateId === candidateId);
+    const candidate = await this.findCandidate(cwd, candidateId);
     if (!candidate) throw new ExperienceError("experience_candidate_not_found", 404);
     if (candidate.status !== "pending") return candidate;
     const poison = detectMemoryPoisoning(candidate.record);

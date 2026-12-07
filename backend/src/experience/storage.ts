@@ -59,6 +59,8 @@ export function openExperienceStore(directory: string, readOnly = false): Experi
   try {
     if (!readOnly) {
     chmodSync(file, 0o600);
+    database.pragma("journal_mode = WAL");
+    database.pragma("synchronous = NORMAL");
     database.exec(`CREATE TABLE IF NOT EXISTS documents (
       bucket TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL,
       PRIMARY KEY (bucket, id)
@@ -71,6 +73,13 @@ export function openExperienceStore(directory: string, readOnly = false): Experi
     database.exec(`CREATE INDEX IF NOT EXISTS experience_active_jobs_idx
       ON documents(bucket, json_extract(value, '$.status'), json_extract(value, '$.updatedAt'))
       WHERE bucket = 'jobs' AND json_extract(value, '$.status') IN ('queued', 'running')`);
+    // Partial indexes so repository job listing and sourceDigest dedupe avoid scanning historical job payloads.
+    database.exec(`CREATE INDEX IF NOT EXISTS experience_jobs_repo_idx
+      ON documents(bucket, json_extract(value, '$.repositoryId'), id)
+      WHERE bucket = 'jobs'`);
+    database.exec(`CREATE INDEX IF NOT EXISTS experience_jobs_repo_digest_idx
+      ON documents(bucket, json_extract(value, '$.repositoryId'), json_extract(value, '$.sourceDigest'))
+      WHERE bucket = 'jobs' AND json_extract(value, '$.status') IN ('completed', 'skipped')`);
     }
     return new ExperienceStore(database, readOnly);
   } catch (error) {
@@ -204,11 +213,31 @@ export class ExperienceStore {
     return rows.map((row) => JSON.parse(row.value) as T);
   }
 
-  /** Fast SQLite fingerprint of mutable knowledge state (excludes lookups & watermarks). */
+  hasDuplicateSourceDigest(
+    repositoryId: string,
+    sourceDigest: string,
+    excludeJobId: string,
+  ): boolean {
+    return Boolean(
+      this.database
+        .prepare(
+          `SELECT 1 FROM documents
+           WHERE bucket = 'jobs'
+             AND json_extract(value, '$.repositoryId') = ?
+             AND json_extract(value, '$.sourceDigest') = ?
+             AND json_extract(value, '$.status') IN ('completed', 'skipped')
+             AND id != ?
+           LIMIT 1`,
+        )
+        .get(repositoryId, sourceDigest, excludeJobId),
+    );
+  }
+
+  /** Fast index-only SQLite fingerprint of mutable knowledge state (excludes lookups & watermarks). */
   knowledgeFingerprint(): string {
     const rows = this.database
       .prepare(
-        `SELECT bucket, COUNT(*) AS cnt, COALESCE(MAX(rowid), 0) AS maxRowId, COALESCE(SUM(length(value)), 0) AS totalLen
+        `SELECT bucket, COUNT(*) AS cnt, COALESCE(MAX(rowid), 0) AS maxRowId, COALESCE(SUM(rowid), 0) AS sumRowId
          FROM documents
          WHERE bucket IN ('records', 'revisions', 'feedback')
          GROUP BY bucket
@@ -218,10 +247,10 @@ export class ExperienceStore {
       bucket: string;
       cnt: number;
       maxRowId: number;
-      totalLen: number;
+      sumRowId: number;
     }>;
     return rows
-      .map((row) => `${row.bucket}:${row.cnt}:${row.maxRowId}:${row.totalLen}`)
+      .map((row) => `${row.bucket}:${row.cnt}:${row.maxRowId}:${row.sumRowId}`)
       .join("|");
   }
 
@@ -262,6 +291,15 @@ export class ExperienceStore {
   }
 
   deleteCheckpointPrefix(prefix: string): void {
+    if (!prefix) return;
+    const lastCode = prefix.charCodeAt(prefix.length - 1);
+    if (lastCode < 0xffff) {
+      const upper = prefix.slice(0, -1) + String.fromCharCode(lastCode + 1);
+      this.database
+        .prepare("DELETE FROM documents WHERE bucket = ? AND id >= ? AND id < ?")
+        .run("learning-checkpoints", prefix, upper);
+      return;
+    }
     this.database
       .prepare("DELETE FROM documents WHERE bucket = ? AND substr(id, 1, ?) = ?")
       .run("learning-checkpoints", prefix.length, prefix);
