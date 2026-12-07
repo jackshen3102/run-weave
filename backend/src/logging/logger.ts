@@ -152,10 +152,7 @@ function resolveBackendLogBuildMetadata(): {
   const appVersion =
     info.version && info.version !== "development" ? info.version : "unknown";
   const buildId = info.buildId?.trim() || "unknown";
-  const sourceRevision =
-    info.sourceRevision?.trim() ||
-    process.env.RUNWEAVE_SOURCE_REVISION?.trim() ||
-    "unknown";
+  const sourceRevision = info.sourceRevision?.trim() || "unknown";
   const sourceState =
     info.sourceDirty === undefined
       ? "unknown"
