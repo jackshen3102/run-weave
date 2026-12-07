@@ -66,24 +66,33 @@ export class ExperienceLearningQueue {
   }
   list(repositoryId?: string): LearningJob[] {
     return this.withStore((store) =>
-      store.list<LearningJob>("jobs"),
-    ).filter((job) => !repositoryId || job.repositoryId === repositoryId);
+      repositoryId
+        ? store.listJobsByRepository<LearningJob>(repositoryId)
+        : store.list<LearningJob>("jobs"),
+    );
   }
   claim(): LearningJob | null {
-    return this.withStore((store) =>
-      store.transaction(() => {
+    return this.withStore((store) => {
+      const now = Date.now();
+      if (
+        !store.hasExpiredCheckpoints(now) &&
+        store.listActiveJobs<LearningJob>().length === 0
+      ) {
+        return null;
+      }
+      return store.transaction(() => {
         store.expireCheckpoints();
-        const jobs = store.list<LearningJob>("jobs");
-        const now = Date.now();
+        const jobs = store.listActiveJobs<LearningJob>();
+        const txNow = Date.now();
         if (
-          jobs.some((job) => job.status === "running" && job.leaseUntil > now)
+          jobs.some((job) => job.status === "running" && job.leaseUntil > txNow)
         )
           return null;
         const job = jobs
           .filter(
             (j) =>
               j.status === "queued" ||
-              (j.status === "running" && j.leaseUntil <= now),
+              (j.status === "running" && j.leaseUntil <= txNow),
           )
           .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))[0];
         if (!job) return null;
@@ -92,13 +101,13 @@ export class ExperienceLearningQueue {
           status: "running",
           attempts: job.attempts + 1,
           claim: randomUUID(),
-          leaseUntil: now + 5 * 60_000,
+          leaseUntil: txNow + 5 * 60_000,
           updatedAt: new Date().toISOString(),
         };
         store.put("jobs", job.jobId, claimed);
         return claimed;
-      }),
-    );
+      });
+    });
   }
   update(job: LearningJob, update: Partial<LearningJob>): void {
     this.withStore((store) =>

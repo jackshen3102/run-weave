@@ -131,6 +131,11 @@ function fromLog(raw: Record<string, unknown>, seq: number, position: string, ki
   const parsedMs = typeof rawTimestamp === "string" ? Date.parse(rawTimestamp) : Number.NaN;
   if (Number.isFinite(parsedMs) && parsedMs < retentionCutoffMs) return null;
   const identifier = (v: unknown) => typeof v === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(v) ? v : undefined;
+  const metadata = (v: unknown) => typeof v === "string" && /^[a-zA-Z0-9._+ -]{1,128}$/.test(v) ? v : "unknown";
+  const sourceState: QualityEvent["sourceState"] =
+    raw.sourceState === "clean" || raw.sourceState === "modified" || raw.sourceState === "unknown"
+      ? raw.sourceState
+      : "unknown";
   const terminalSessionId = identifier(raw.terminalSessionId);
   const rawDetails = raw.details && typeof raw.details === "object" ? raw.details as Record<string, unknown> : undefined;
   const rawDuration = raw.durationMs ?? rawDetails?.durationMs ?? rawDetails?.probeDurationMs;
@@ -146,8 +151,8 @@ function fromLog(raw: Record<string, unknown>, seq: number, position: string, ki
     action: correlated ? "terminal_send" : kind === "backend" ? "backend_incident" : "desktop_incident", stage: raw.event === "terminal.input.accepted" ? "confirmed" : raw.event === "terminal.input.requested" ? "request_started" : "failed",
     operationId: correlated ? raw.operationId as string : createHash("sha256").update(position).digest("hex"),
     launchId: identifier(raw.launchId) ?? "log-source", elapsedMs,
-    // Rolling files can contain older builds. Never label historical lines with the reader's build.
-    appVersion: "unknown", buildId: "unknown", sourceRevision: "unknown", sourceState: "unknown",
+    // Rolling files can contain older builds. Use build metadata stamped on the line itself; never label with the reader's build.
+    appVersion: metadata(raw.appVersion), buildId: metadata(raw.buildId), sourceRevision: metadata(raw.sourceRevision), sourceState,
     ...(terminalSessionId ? { terminalSessionId } : {}), ...(identifier(raw.attemptId) ? { attemptId: identifier(raw.attemptId) } : {}),
     failureCode,
   };
