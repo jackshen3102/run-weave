@@ -214,5 +214,55 @@
       "40307293314929f8b22b9798398c65bde96f4bab"
     ],
     "reason": "Server 0.1.28 preserves persisted database schemas, event envelopes and thread projections. Reviewed storage-source changes since Server 0.1.27 only fence native reconciliation and skip unsupported Windows directory fsync after file sync and atomic replacement. Carry forward the previously reviewed storage sources and explicit populated v4 scheduled-task preview/apply requirement; bind permission to this exact source fingerprint."
+  },
+  {
+    "platform": "linux",
+    "target": "8fbcd0ab1a50832940bdfeeb826e36c55eeb9ee37026ab33313d3010b1657768",
+    "from": [
+      "83d0999909b1e5a50f6f5e56ed81693a960a709965e17822b5ad198a096a46f7",
+      "d9763770052272a9f9dfb33f0b3dc905cf19868ae2aefb80c201f3fff0efb694"
+    ],
+    "sourceRevisions": [
+      "f866322b32d9c3896ed3c60bc387f1184a104614",
+      "00347a2bbf83169939e5a5a4d4f32201d9e0ebda"
+    ],
+    "reason": "Server 0.1.33 uses the same SQLite schemas and migration history. The candidate adds optional scheduled-run fields and AGY thread projections. The separate Linux 0.1.3 upgrade check retains the explicit review and migration of populated v4 scheduled-task data."
+  },
+  {
+    "platform": "darwin",
+    "target": "8fbcd0ab1a50832940bdfeeb826e36c55eeb9ee37026ab33313d3010b1657768",
+    "from": [
+      "d9763770052272a9f9dfb33f0b3dc905cf19868ae2aefb80c201f3fff0efb694"
+    ],
+    "sourceRevisions": ["00347a2bbf83169939e5a5a4d4f32201d9e0ebda"],
+    "reason": "Server 0.1.33 uses the same SQLite schemas and migration history. The candidate adds optional scheduled-run fields and AGY thread projections."
+  },
+  {
+    "platform": "win32",
+    "target": "8fbcd0ab1a50832940bdfeeb826e36c55eeb9ee37026ab33313d3010b1657768",
+    "from": [
+      "394f073cb4bf3a05cfece55e92fbd68b0013e0ce2581c350fabb2f2c228ffd26",
+      "d9763770052272a9f9dfb33f0b3dc905cf19868ae2aefb80c201f3fff0efb694",
+      "f3d5fff69fce5d90f597975abe5f3740d0902b363d863a792ce5a9c517278388"
+    ],
+    "sourceRevisions": [
+      "57eead5bb509846aab7c9ce8c707276b3321abb9",
+      "00347a2bbf83169939e5a5a4d4f32201d9e0ebda"
+    ],
+    "reason": "Server 0.1.33 to the reviewed LF storage tree. SQLite schemas and migration history match; the separate v4 verification preserves explicit task migration for Server 0.1.7."
+  },
+  {
+    "platform": "win32",
+    "target": "06097a4268e9eaf216007ef5a57f416fd25f6286910dcfa2ec69939347767efa",
+    "from": [
+      "394f073cb4bf3a05cfece55e92fbd68b0013e0ce2581c350fabb2f2c228ffd26",
+      "d9763770052272a9f9dfb33f0b3dc905cf19868ae2aefb80c201f3fff0efb694",
+      "f3d5fff69fce5d90f597975abe5f3740d0902b363d863a792ce5a9c517278388"
+    ],
+    "sourceRevisions": [
+      "57eead5bb509846aab7c9ce8c707276b3321abb9",
+      "00347a2bbf83169939e5a5a4d4f32201d9e0ebda"
+    ],
+    "reason": "Same reviewed storage sources with CRLF checkout. The compatibility hash covers the source bytes, including line endings."
   }
 ]

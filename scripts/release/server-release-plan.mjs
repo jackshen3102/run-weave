@@ -85,36 +85,37 @@ function versionOnly(file, baseline) {
   delete after.version;
   return JSON.stringify(before) === JSON.stringify(after);
 }
-if (publishing && selected.includes("server")) {
-  const previous = await metadata("server", "latest");
-  if (previous) {
-    const baseline = `server-v${previous.version}`;
-    try {
-      execFileSync("git", ["merge-base", "--is-ancestor", baseline, "HEAD"], {
-        stdio: "pipe",
-      });
-      const files = execFileSync(
-        "git",
-        ["diff", "--name-only", `${baseline}..HEAD`],
-        { encoding: "utf8" },
-      )
-        .trim()
-        .split("\n")
-        .filter((file) => !versionOnly(file, baseline));
-      // Unknown history always retains full regression. Platform/runtime,
-      // configuration, storage, build and dependency changes also retain it.
-      fullRegression = files.some(
-        (file) =>
-          !/^(?:docs\/|frontend\/(?:src|public)\/|packages\/(?:app-ios|browser-ios|suiji-ios)\/|backend\/src\/routes\/)/.test(
-            file,
-          ) ||
-          /^backend\/src\/routes\/(?:auth|terminal|scheduled-tasks|configuration)/.test(
-            file,
-          ),
-      );
-    } catch {
-      fullRegression = true;
-    }
+const previous = selected.includes("server") && !resumePublished
+  ? await metadata("server", "latest")
+  : null;
+const upgradeFrom = previous?.version === versions.server ? "" : previous?.version ?? "";
+if (publishing && previous) {
+  const baseline = `server-v${previous.version}`;
+  try {
+    execFileSync("git", ["merge-base", "--is-ancestor", baseline, "HEAD"], {
+      stdio: "pipe",
+    });
+    const files = execFileSync(
+      "git",
+      ["diff", "--name-only", `${baseline}..HEAD`],
+      { encoding: "utf8" },
+    )
+      .trim()
+      .split("\n")
+      .filter((file) => !versionOnly(file, baseline));
+    // Unknown history always retains full regression. Platform/runtime,
+    // configuration, storage, build and dependency changes also retain it.
+    fullRegression = files.some(
+      (file) =>
+        !/^(?:docs\/|frontend\/(?:src|public)\/|packages\/(?:app-ios|browser-ios|suiji-ios)\/|backend\/src\/routes\/)/.test(
+          file,
+        ) ||
+        /^backend\/src\/routes\/(?:auth|terminal|scheduled-tasks|configuration)/.test(
+          file,
+        ),
+    );
+  } catch {
+    fullRegression = true;
   }
 }
 const matrix = windowsOnly
@@ -127,6 +128,7 @@ const plan = {
   server: selected.includes("server"),
   cli: selected.includes("cli"),
   fullRegression,
+  upgradeFrom,
   versions,
   matrix: { include: matrix },
 };
@@ -137,6 +139,7 @@ if (process.env.GITHUB_OUTPUT) {
     server: plan.server,
     cli: plan.cli,
     full_regression: fullRegression,
+    upgrade_from: upgradeFrom,
     matrix: plan.matrix,
     registry_matrix: { include: serverTargets },
     server_version: versions.server,

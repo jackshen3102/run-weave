@@ -1,5 +1,6 @@
 // Exercise the real public npm packages in an isolated HOME and prefix.
 import { createServer } from "node:net";
+import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
@@ -27,8 +28,11 @@ const upgradeFrom = process.argv.find(arg => arg.startsWith("--upgrade-from="))?
 const smoke = process.argv.includes("--smoke");
 const cliTarball = process.argv.find(arg => arg.startsWith("--cli-tarball="))?.slice(14);
 if (cliTarball && !path.isAbsolute(cliTarball)) throw new Error("CLI tarball must be an absolute path");
-if (upgradeFrom && (upgradeFrom !== "0.1.3" || process.platform !== "linux"))
-  throw new Error("Published database upgrade verification supports Linux Server 0.1.3");
+const legacyTaskMigration = upgradeFrom === "0.1.3";
+if (upgradeFrom && (!/^\d+\.\d+\.\d+$/.test(upgradeFrom) || upgradeFrom === serverVersion || !process.argv.includes("--local")))
+  throw new Error("Upgrade verification needs a local candidate and a different published Server version");
+if (legacyTaskMigration && process.platform !== "linux")
+  throw new Error("Server 0.1.3 task migration verification requires Linux");
 const initialVersion = upgradeFrom ?? serverVersion;
 const fixture = mkdtempSync(path.join(process.platform === "win32" ? os.homedir() : os.tmpdir(), "rw registry 中文-"));
 const home = path.join(fixture, "home"),
@@ -54,9 +58,6 @@ for (const key of Object.keys(env))
     key === "CODEX_HOME"
   )
     delete env[key];
-const assert = (ok, message) => {
-  if (!ok) throw new Error(message);
-};
 function run(command, args, input) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
@@ -172,9 +173,11 @@ try {
     JSON.parse(await rw("doctor", "--json")).runtimeReady,
     "Native runtime not ready",
   );
+  const serverHome = path.join(home, ".runweave/server");
+  let activeRelease = "current";
   if (process.platform === "win32") {
-    const serverHome = path.join(home, ".runweave/server");
     const pointer = JSON.parse(readFileSync(path.join(serverHome, "active-release.json"), "utf8"));
+    activeRelease = pointer.release;
     let rejected = false;
     try { await run(process.execPath, [path.join(serverHome, pointer.release, "server/index.cjs"), "component", "app-server"]); }
     catch (error) { rejected = error.message.includes("SERVER_CLI_INCOMPATIBLE"); }
@@ -222,17 +225,55 @@ try {
     signal: AbortSignal.timeout(30_000),
   });
   assert(verified.ok, "Authenticated request failed");
-  if (upgradeFrom) {
-    console.log(`Verify published Server ${upgradeFrom} upgrade and explicit task migration`);
-    const headers = { "content-type": "application/json", authorization: `Bearer ${session.accessToken}` };
-    const api = async (route, body, extraHeaders = {}) => {
-      const response = await fetch(`${url}${route}`, {
-        method: body === undefined ? "GET" : "POST", headers: { ...headers, ...extraHeaders },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(30_000),
-      });
-      assert(response.ok, `${route} failed (${response.status}): ${await response.clone().text()}`);
-      return response.json();
+  const headers = { "content-type": "application/json", authorization: `Bearer ${session.accessToken}` };
+  const api = async (route, body, extraHeaders = {}) => {
+    const response = await fetch(`${url}${route}`, {
+      method: body === undefined ? "GET" : "POST", headers: { ...headers, ...extraHeaders },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(30_000),
+    });
+    assert(response.ok, `${route} failed (${response.status}): ${await response.clone().text()}`);
+    return response.json();
+  };
+  const checkUpgrade = async () => {
+    const beforePid = status.backend.pid;
+    const preview = JSON.parse(await rw("update", "--version", serverVersion, "--dry-run"));
+    assert(preview.databaseCompatible && JSON.parse(await rw("status", "--json")).backend.pid === beforePid,
+      "Upgrade preview failed or stopped the old Backend");
+    await rw("update", "--version", serverVersion);
+    status = JSON.parse(await rw("status", "--json"));
+    assert(status.healthy && status.runningVersion === serverVersion && status.backend.pid !== beforePid,
+      "Published source did not upgrade to the built Server");
+  };
+  if (upgradeFrom && !legacyTaskMigration) {
+    console.log(`Verify published Server ${upgradeFrom} upgrade to ${serverVersion}`);
+    const now = new Date().toISOString();
+    const task = {
+      id: randomUUID(), revision: 1, createdAt: now, updatedAt: now, deletedAt: null,
+      name: "Persist a task across the upgrade",
+      provider: "codex",
+      prompt: "This task stays disabled throughout verification.",
+      enabled: false, nextRunAt: null,
+      schedule: { kind: "once", timezone: "UTC", runAt: "2100-01-01T00:00:00.000Z" },
+      misfirePolicy: { mode: "skip" },
     };
+    const storage = JSON.parse(await run(cliCommand[0], [...cliCommand.slice(1), "config", "explain",
+      "storage.scheduledTasksDirectory", "--instance", "stable", "--json"]));
+    const Database = createRequire(path.join(serverHome, activeRelease, "backend/index.cjs"))("better-sqlite3");
+    const seed = new Database(path.join(storage.resolved.value, "scheduled-tasks.sqlite"), { fileMustExist: true });
+    try {
+      // Seed a disabled task without requiring a provider installation or login.
+      seed.prepare("INSERT INTO scheduled_tasks (id, revision, name, enabled, next_run_at, deleted_at, payload_json) VALUES (?, ?, ?, 0, NULL, NULL, ?)")
+        .run(task.id, task.revision, task.name, JSON.stringify(task));
+    } finally { seed.close(); }
+    const route = `/api/scheduled-tasks/${task.id}`;
+    const before = await api(route);
+    assert.equal(before.prompt, task.prompt);
+    assert.equal(before.enabled, task.enabled);
+    await checkUpgrade();
+    assert.deepEqual(await api(route), before, "The existing task changed or became unreadable after upgrading");
+  }
+  if (legacyTaskMigration) {
+    console.log(`Verify published Server ${upgradeFrom} upgrade and explicit task migration`);
     const project = await api("/api/terminal/project", { name: "published upgrade", path: fixture });
     const config = {
       name: "preserve old task", projectId: project.projectId, provider: "codex", prompt: "Preserve this original prompt.",
@@ -278,14 +319,7 @@ try {
     assert(before.version === 4, "Published source did not create the expected v4 database");
     const sourcePackage = path.join(fixture, "published-server-source");
     cpSync(path.join(prefix, "lib/node_modules/@runweave/server"), sourcePackage, { recursive: true });
-    const beforePid = status.backend.pid;
-    const preview = JSON.parse(await rw("update", "--version", serverVersion, "--dry-run"));
-    assert(preview.databaseCompatible && JSON.parse(await rw("status", "--json")).backend.pid === beforePid,
-      "Upgrade preview failed or stopped the old Backend");
-    await rw("update", "--version", serverVersion);
-    status = JSON.parse(await rw("status", "--json"));
-    assert(status.healthy && status.runningVersion === serverVersion && status.backend.pid !== beforePid,
-      "Published source did not upgrade to the built Server");
+    await checkUpgrade();
     assert(JSON.stringify(snapshot()) === JSON.stringify(before), "Backend upgrade changed the old task database before explicit migration");
     const capabilities = await api("/api/scheduled-tasks/capabilities");
     assert(capabilities.taskContextVersion === 2 && capabilities.enabled === false && capabilities.reason.includes("migration_required"),
@@ -348,7 +382,8 @@ try {
       platform: `${process.platform}-${process.arch}`,
       serverVersion,
       cliVersion,
-      ...(upgradeFrom ? { upgradeFrom, taskMigrationVerified: true } : {}),
+      ...(upgradeFrom ? { upgradeFrom, upgradeVerified: true } : {}),
+      ...(legacyTaskMigration ? { taskMigrationVerified: true } : {}),
       healthy: true,
       loginVerified: true,
       terminal,
