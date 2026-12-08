@@ -236,7 +236,7 @@ Codex Reviewer 在 Windows 要求能解析到 Codex 的 `.exe`，启动前先完
 
 - 选中工作区内 1～5 份 Markdown（`.md`）文件即可发起审查，不依赖 Git diff，即使工作区完全干净或计划已提交也可单独审查。
 - 发起请求返回 `202` 前即同步冻结所选 Markdown 全文与 SHA-256 指纹写入只读 `snapshot.json`（`changeKind: "plan"`）。发审后再原地编辑计划文件，Reviewer 仍严格审查发审时的冻结版本；完成审查或后续读取时比对磁盘指纹，一旦发生变化即标记 `stale: true` 且禁止将旧报告的 `caseStatus` 置为 `passed`（已通过的旧报告在磁盘变更后亦降级为 `open` 并标记 `review_stale`）。
-- 计划 Review 允许基于冻结计划行号与只读代码库/需求核查提交 `P0/P1` 阻断问题（`basis: "static"` 或 `"runtime"`，须附同版指纹核查与产物证据）。发现 `P0/P1` 后自动回传来源终端要求主 Agent 定位并修复计划，主 Agent 修复后可通过 `rw terminal review start --plan <relative.md> --request-id <新UUID> --json` 发起下一轮计划复审完成闭环（沿用同一事项最多 3 轮有效报告 / 5 次自动尝试上限）。
+- 计划 Review 允许基于冻结计划行号与只读代码库/需求核查提交 `P0/P1` 阻断问题（`basis: "static"` 或 `"runtime"`，须附同版指纹核查与产物证据）。含 `P0/P1` 的来源回传会提供带原计划路径的复审命令。
 - 计划 Review 与代码 Review 拥有独立入口、独立 `caseId` 与独立 Reviewer 会话复用边界，不会相互串用。
   每轮有独立 reviewId、快照和报告，同一事项共用 caseId。零 Bug 且覆盖完整时 caseStatus 为 passed。
   有 Bug 时事项保持 open，回传只列已复现问题的级别、位置、标题、影响及完整报告路径。
@@ -293,6 +293,12 @@ CLI 回传绑定发起时的面板、会话和执行环境。原 Agent 忙时由
 启动等待上限为 120 秒，审查观察上限为 60 分钟。原生轮次记录延迟落盘时，如果 Backend
 在作出超时判定前已完整观测到绑定轮次在截止前完成且执行侧空闲，仍进入报告校验。
 超时后 Backend 尝试清理仍由其控制的 Reviewer 终端并保留已有证据。人工接管的终端继续保留。
+
+自动复审预算仍有余量时，含 `P0/P1` 的回传提供复审命令，适用于从界面或 CLI 发起的首轮。
+来源 Agent 在已有授权下修复并验证后，
+于提交前用 `"${RUNWEAVE_CLI_BIN:-rw}" terminal review start --request-id <新UUID> --json` 发起同一事项的下一轮。
+计划复审使用回传中附带 `--plan` 的命令。收到 `resultDelivery: "source_conversation"` 后结束当前轮，
+等待结果自动回传。用户最新的只读、等待确认、停止或人工接管要求优先。
 
 每个事项的自动闭环最多接受 3 轮有报告的审查，累计最多 5 次尝试，包含启动失败和超时。
 达到任一上限后，由用户决定是否继续或从界面手动复审。
