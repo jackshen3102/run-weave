@@ -26,7 +26,7 @@ import {
 
 const schemaVersion = 1;
 const repository = "https://github.com/cli117/antigravity-hakimi.git";
-const pinnedCommit = "4a4225211fb0f8d0072dc28c9c9584dd2de0837d";
+const pinnedCommit = "6ecc340c118e9d37d1e8f3ac2322934d4ba81f2c";
 const launchAgentLabel = "com.runweave.agy-guard";
 const shellBlockStart = "### Runweave AGY upgrade guard";
 const shellBlockEnd = "### end Runweave AGY upgrade guard";
@@ -409,13 +409,16 @@ function installManagedFiles(guardPaths, installation) {
     `${JSON.stringify(installation, null, 2)}\n`,
   );
   writeLauncher(guardPaths, installation);
-  writeLaunchAgent(guardPaths, installation);
+  if (process.platform === "darwin") writeLaunchAgent(guardPaths, installation);
   writeShellPath(guardPaths);
 }
 
 async function install(guardPaths, explicitBinary) {
-  if (process.platform !== "darwin" || process.arch !== "arm64") {
-    throw new Error("Managed AGY guard currently supports macOS arm64 only");
+  if (
+    !(process.platform === "darwin" && process.arch === "arm64") &&
+    !(process.platform === "linux" && ["x64", "arm64"].includes(process.arch))
+  ) {
+    throw new Error("Managed AGY guard supports macOS arm64 and Linux x64/arm64 only");
   }
   const binary = resolveAgyBinary(explicitBinary, guardPaths);
   installPinnedPatchSource(guardPaths);
@@ -429,8 +432,10 @@ async function install(guardPaths, explicitBinary) {
   };
   installManagedFiles(guardPaths, installation);
   const repairResult = await repair(guardPaths, { force: true });
-  unloadLaunchAgent();
-  launchctl(["bootstrap", `gui/${process.getuid()}`, guardPaths.launchAgent]);
+  if (process.platform === "darwin") {
+    unloadLaunchAgent();
+    launchctl(["bootstrap", `gui/${process.getuid()}`, guardPaths.launchAgent]);
+  }
   return {
     installed: true,
     installation,
@@ -481,6 +486,9 @@ async function execute(guardPaths, args) {
   }
   const result = run(binary, args, { stdio: "inherit", allowFailure: true });
   if (result.signal) process.kill(process.pid, result.signal);
+  if (args[0] === "update" && result.status === 0) {
+    await repair(guardPaths, { force: true });
+  }
   process.exitCode = result.status ?? 1;
 }
 

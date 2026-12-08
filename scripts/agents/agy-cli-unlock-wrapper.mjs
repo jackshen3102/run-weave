@@ -303,6 +303,8 @@ function main() {
   const pre = analyze(options.binary);
   const result =
     options.action === "apply" &&
+    pre.format === "Mach-O" &&
+    pre.arch === "arm64" &&
     pre.regionUnlock?.fnName?.endsWith(".checkFreeTierEligibility") &&
     pre.regionUnlock.status === "unpatched"
       ? applyFallback(options.binary, pre)

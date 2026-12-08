@@ -267,30 +267,33 @@ Windows PTY 的 Codex / TraeX 在使用 Enter 提交的 `line`、`prompt_paste` 
 
 本节使用 [cli117/antigravity-hakimi](https://github.com/cli117/antigravity-hakimi)
 提供的独立 `agy` CLI 分析与修补脚本，只采用已验证的 CLI 路径，不安装其增强版桌面客户端。
-脚本修改本机 `agy` 二进制中 `ValidateAndOnboardAccount` 的 `free-tier` 资格分支；它不会改变
+脚本修改本机 `agy` 二进制中 `ValidateAndOnboardAccount` 或 `checkFreeTierEligibility` 的资格分支；它不会改变
 代理出口或 Google 账号地区，因此不能替代前置网络排查。固定下方提交是为了让二进制修补逻辑
 与验收结果可复现；更新提交前需重新完成同一套分析、签名与真实模型调用验收。
 
-仅当 macOS arm64 的 `agy` 报 `Eligibility check failed`，且海外代理出口正常时使用；
-出口仍为 `CN` 时先修代理。本流程实测于 `agy 1.5.18`、`1.5.19` 和 `1.5.25`。
+仅当 macOS arm64 或 Linux x64/arm64 的 `agy` 报 `Eligibility check failed`，且 Google 流量的
+海外代理出口正常时使用。Google 流量的出口应以该流量的实际出口为准，出口为 `CN` 时先修代理。
+本流程实测于 macOS `agy 1.5.18`、`1.5.19`、`1.5.25` 和 Linux `agy 1.5.25`。
 `1.5.25` 将地区判断移到 `authclient.checkFreeTierEligibility`，守门器会匹配该函数的
-`free-tier` 分支并在签名校验后修补；其他版本只在只读分析安全命中已知分支时继续。
+`free-tier` 分支，macOS 会在签名校验后修补。其他版本只在只读分析返回
+`status: unpatched` 并安全命中已知资格分支时继续。
 
-源码工作区通过托管守门器安装固定补丁、启动前检查与 macOS LaunchAgent。安装器保留官方
-`agy` 自动升级；升级替换二进制后，文件监听会重新分析，只有安全命中原资格分支时才原子修补、
-重新签名并保存最后一份可用版本。结构不兼容时不改写新版，启动器临时尝试最后一份可用版本：
+源码工作区通过托管守门器安装固定补丁与启动前检查；macOS 另装 LaunchAgent 监听升级。
+安装器保留官方 `agy` 自动升级；Linux 在下次通过守门器启动时重打补丁，显式执行
+`agy update` 后立即重打。只有安全命中资格分支时才原子修补并保存最后一份可用版本；
+macOS 还会重新签名。结构不兼容时不改写新版，启动器临时尝试最后一份可用版本：
 
 ```bash
 uname -m
-curl -fsSL https://ipinfo.io/country
 agy --version
 
 pnpm agy:guard install
 pnpm agy:guard status --json
 ```
 
-安装器写入 `~/.runweave/agy-guard`、`~/.zshrc` 中带边界标记的 PATH 块和
-`~/Library/LaunchAgents/com.runweave.agy-guard.plist`；重复安装会更新托管脚本但继续固定已审计提交。
+安装器写入 `~/.runweave/agy-guard` 和 `~/.zshrc` 中带边界标记的 PATH 块；
+macOS 另写入 `~/Library/LaunchAgents/com.runweave.agy-guard.plist`。重复安装会更新托管脚本，
+并继续固定已审计提交。
 日常诊断、立即重打和卸载入口分别为：
 
 ```bash
@@ -303,7 +306,7 @@ pnpm agy:guard uninstall --json
 
 ```bash
 agy_bin="$HOME/.local/bin/agy"
-codesign --verify --strict "$agy_bin"
+# macOS 另执行：codesign --verify --strict "$agy_bin"
 agy models
 agy --print-timeout 60s --disable-slash-commands --print 'Reply with exactly: AGY_OK'
 ```
