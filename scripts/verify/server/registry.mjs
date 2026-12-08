@@ -173,9 +173,11 @@ try {
     JSON.parse(await rw("doctor", "--json")).runtimeReady,
     "Native runtime not ready",
   );
+  const serverHome = path.join(home, ".runweave/server");
+  let activeRelease = "current";
   if (process.platform === "win32") {
-    const serverHome = path.join(home, ".runweave/server");
     const pointer = JSON.parse(readFileSync(path.join(serverHome, "active-release.json"), "utf8"));
+    activeRelease = pointer.release;
     let rejected = false;
     try { await run(process.execPath, [path.join(serverHome, pointer.release, "server/index.cjs"), "component", "app-server"]); }
     catch (error) { rejected = error.message.includes("SERVER_CLI_INCOMPATIBLE"); }
@@ -256,11 +258,7 @@ try {
     };
     const storage = JSON.parse(await run(cliCommand[0], [...cliCommand.slice(1), "config", "explain",
       "storage.scheduledTasksDirectory", "--instance", "stable", "--json"]));
-    const serverHome = path.join(home, ".runweave/server");
-    const release = process.platform === "win32"
-      ? JSON.parse(readFileSync(path.join(serverHome, "active-release.json"), "utf8")).release
-      : "current";
-    const Database = createRequire(path.join(serverHome, release, "backend/index.cjs"))("better-sqlite3");
+    const Database = createRequire(path.join(serverHome, activeRelease, "backend/index.cjs"))("better-sqlite3");
     const seed = new Database(path.join(storage.resolved.value, "scheduled-tasks.sqlite"), { fileMustExist: true });
     try {
       // Seed a disabled task without requiring a provider installation or login.
