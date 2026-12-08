@@ -12,7 +12,7 @@ import { createDesktopLocalBrowserRouter, createLocalBrowserCapabilitiesRouter }
 import { registerTerminalTaskRoutes } from "./routes/registration/task-routes";
 import { initializeBackendConfiguration } from "./bootstrap/configuration";
 import { createConfigurationRouter } from "./routes/configuration";
-import { settingText } from "@runweave/config-node";
+import { BACKEND_CORE_CONFIGURATION_DOMAINS, settingText } from "@runweave/config-node";
 import { createKnowledgeInboxRouter } from "./routes/knowledge-inbox";
 import { attachLocalBrowserWebSocketServer } from "./ws/browser-local-server";
 import { createExperienceRouter } from "./routes/experience";
@@ -486,7 +486,7 @@ async function startRuntime(): Promise<void> {
       `backend:${profileLock.getOwner().backendId}`,
     );
     resources.defer("runtime-services", () => services.dispose());
-    config.markApplied("backend.server", "backend.auth", "backend.tunnelAuth", "storage", "terminal", "logging", "agents.codex", "agents.traex", "agents.claude");
+    config.markApplied(...BACKEND_CORE_CONFIGURATION_DOMAINS);
     for (const domain of ["scheduledTasks", "knowledge", "appServer"]) {
       try { config.requireDomain(domain); config.markApplied(domain); } catch { config.reportError(domain); }
     }
