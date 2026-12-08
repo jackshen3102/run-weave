@@ -155,7 +155,7 @@ rw eval view [--run <runId>] [--port <N>] [--no-open]
 # 只读采样生产日志并扩题
 rw eval curate --suite <suite> [--from-logs --since-days 14 --limit 20] [--expand-variants 3] [--json]
 
-# 校准异构 Judge（计算 Cohen's Kappa，阈值 >= 0.70）
+# 校准异构 Judge（计算 Cohen's Kappa 阈值 >= 0.70，同时输出整体与分维度 Pass/Veto TP/FP/TN/FN、TPR/TNR 与 3x3 混淆矩阵）
 rw eval calibrate-judge --suite <suite> --judge-provider <agy|codex> --judge-model <model-id> [--few-shot 0|3] [--json]
 
 # 同实例 Trajectory 真实数据巡检（校验实例身份与 7 项数据不变量）

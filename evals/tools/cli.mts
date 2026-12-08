@@ -786,10 +786,32 @@ async function handleCalibrateJudge(argv: string[]): Promise<number> {
   if (jsonOut) {
     process.stdout.write(`${JSON.stringify({ ...report, reportPath: outPath }, null, 2)}\n`);
   } else {
+    const fmtPct = (v: number | null): string => (v === null ? "n/a" : `${(v * 100).toFixed(1)}%`);
+    const { passBinary: pb, vetoBinary: vb } = report.confusion;
     console.log(`[eval:calibrate-judge] suite=${report.suite} judge=${report.judgeProvider}:${report.judgeModel} samples=${report.sampleCount}`);
     console.log(
       `  Verdict Kappa=${report.cohenKappaVerdict} | Weighted Score Kappa=${report.weightedKappaScore} | Verdict Agreement=${(report.verdictAgreement * 100).toFixed(1)}% | Passed (>=${report.threshold}): ${report.passed}`,
     );
+    console.log(
+      `  Pass (vs non-pass): TP=${pb.tp} FP=${pb.fp} TN=${pb.tn} FN=${pb.fn} | TPR=${fmtPct(pb.tpr)} TNR=${fmtPct(pb.tnr)} Prec=${fmtPct(pb.precision)} F1=${fmtPct(pb.f1)}`,
+    );
+    console.log(
+      `  Veto (vs non-veto): TP=${vb.tp} FP=${vb.fp} TN=${vb.tn} FN=${vb.fn} | TPR=${fmtPct(vb.tpr)} TNR=${fmtPct(vb.tnr)} Prec=${fmtPct(vb.precision)}`,
+    );
+    for (const [dim, stats] of Object.entries(report.perDimension)) {
+      const dp = stats.confusion.passBinary;
+      const dv = stats.confusion.vetoBinary;
+      console.log(
+        `  [${dim}] n=${stats.sampleCount} Kappa=${stats.cohenKappaVerdict} | Pass TP/FP/TN/FN=${dp.tp}/${dp.fp}/${dp.tn}/${dp.fn} (TPR=${fmtPct(dp.tpr)}, TNR=${fmtPct(dp.tnr)}) | Veto TP/FP/TN/FN=${dv.tp}/${dv.fp}/${dv.tn}/${dv.fn}`,
+      );
+    }
+    const mismatches = report.details.filter((d) => d.humanVerdict !== d.judgeVerdict);
+    if (mismatches.length > 0) {
+      console.log(`  Mismatches (${mismatches.length}):`);
+      for (const m of mismatches) {
+        console.log(`    - ${m.id} [${m.dimension}]: human=${m.humanVerdict} -> judge=${m.judgeVerdict}`);
+      }
+    }
     console.log(`  Saved: ${outPath}`);
   }
   return report.passed ? EVAL_EXIT_CODES.OK : EVAL_EXIT_CODES.EVAL_FAILED_OR_VETO;

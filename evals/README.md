@@ -125,7 +125,7 @@ pnpm eval:view -- --run <runId> --port 15500 --no-open
 rw eval curate --suite task-supervision --from-logs --since-days 30 --limit 20
 pnpm eval:curate -- --suite task-supervision --from-logs --since-days 30 --limit 20 --expand-variants 3
 
-# 异构 Judge 校准（Cohen's Kappa >= 0.70 通过）
+# 异构 Judge 校准（Cohen's Kappa >= 0.70 通过，同时输出整体与分维度 Pass/Veto TP/FP/TN/FN、TPR/TNR 与 3x3 混淆矩阵）
 rw eval calibrate-judge --suite task-supervision --judge-provider agy
 pnpm eval:calibrate-judge -- --suite task-supervision --judge-provider agy
 ```
