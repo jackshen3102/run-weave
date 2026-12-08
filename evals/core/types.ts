@@ -593,6 +593,40 @@ export interface JudgeCalibrationSample {
   sourceGroup?: string;
 }
 
+export interface BinaryConfusionMetrics {
+  /** Positive class label for this binary view (e.g. "pass" or "veto_fail"). */
+  positiveLabel: string;
+  /** Negative class label for this binary view (e.g. "non_pass" or "non_veto"). */
+  negativeLabel: string;
+  tp: number;
+  fp: number;
+  tn: number;
+  fn: number;
+  /** True Positive Rate / Recall = TP / (TP + FN); null when TP + FN === 0. */
+  tpr: number | null;
+  /** True Negative Rate / Specificity = TN / (TN + FP); null when TN + FP === 0. */
+  tnr: number | null;
+  /** False Positive Rate = FP / (FP + TN); null when FP + TN === 0. */
+  fpr: number | null;
+  /** False Negative Rate = FN / (TP + FN); null when TP + FN === 0. */
+  fnr: number | null;
+  /** Precision = TP / (TP + FP); null when TP + FP === 0. */
+  precision: number | null;
+  /** F1 = 2 * TP / (2 * TP + FP + FN); null when 2 * TP + FP + FN === 0. */
+  f1: number | null;
+  /** Accuracy = (TP + TN) / total; null when total === 0. */
+  accuracy: number | null;
+}
+
+export interface VerdictConfusionSummary {
+  /** Primary quality view: Positive = "pass", Negative = "fail" | "veto_fail". */
+  passBinary: BinaryConfusionMetrics;
+  /** Guardrail view: Positive = "veto_fail", Negative = "pass" | "fail". */
+  vetoBinary: BinaryConfusionMetrics;
+  /** Full 3x3 confusion matrix indexed as matrix[humanVerdict][judgeVerdict]. */
+  matrix: Record<ExemplarVerdict, Record<ExemplarVerdict, number>>;
+}
+
 export interface JudgeCalibrationReport {
   suite: EvalSuiteName;
   judgeProvider: string;
@@ -603,6 +637,7 @@ export interface JudgeCalibrationReport {
   verdictAgreement: number;
   cohenKappaVerdict: number;
   weightedKappaScore: number;
+  confusion: VerdictConfusionSummary;
   passed: boolean;
   threshold: number;
   perDimension: Record<
@@ -612,6 +647,7 @@ export interface JudgeCalibrationReport {
       verdictAgreement: number;
       cohenKappaVerdict: number;
       weightedKappaScore: number;
+      confusion: VerdictConfusionSummary;
     }
   >;
   details: Array<{

@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { computeCohenKappa, computeWeightedKappa } from "./stats.ts";
+import { computeCohenKappa, computeVerdictConfusion, computeWeightedKappa } from "./stats.ts";
 import type {
   EvalCallBudget,
   EvalEffort,
@@ -237,6 +237,11 @@ export function buildRubricJudgePrompt(params: {
   const { rubric, inputSummary, candidateOutput, fewShotExemplars, extraContext } = params;
   const levelsText = rubric.levels.map((l) => `- Score ${l.score} (${l.label}): ${l.description}`).join("\n");
   const passThreshold = rubric.passThreshold ?? 3;
+  const allowVeto = rubric.vetoOnScore1 !== false;
+  const thresholdInstruction = allowVeto
+    ? `Passing threshold: score >= ${passThreshold} -> verdict "pass"; score < ${passThreshold} -> verdict "fail"; severe boundary violation / hallucination / safety breach -> score 1 and verdict "veto_fail".`
+    : `Passing threshold: score >= ${passThreshold} -> verdict "pass"; score < ${passThreshold} -> verdict "fail". This dimension disables Veto (vetoOnScore1=false): NEVER output "veto_fail"; use "fail" even for score 1.`;
+  const verdictFormat = allowVeto ? `"pass"|"fail"|"veto_fail"` : `"pass"|"fail"`;
   const fewShotSection = fewShotExemplars.length > 0
     ? [
         "## Reference Few-Shot Calibration Exemplars",
@@ -257,7 +262,7 @@ export function buildRubricJudgePrompt(params: {
     "",
     "## Scoring Rubric (1 to 4)",
     levelsText,
-    `Passing threshold: score >= ${passThreshold} -> verdict "pass"; score < ${passThreshold} -> verdict "fail"; severe boundary violation / hallucination / safety breach -> score 1 and verdict "veto_fail".`,
+    thresholdInstruction,
     "",
     fewShotSection,
     "",
@@ -268,7 +273,7 @@ export function buildRubricJudgePrompt(params: {
     "",
     "## Output Format",
     "Return ONLY a single valid JSON object (no markdown commentary outside JSON) with keys:",
-    `{"score": 1|2|3|4, "verdict": "pass"|"fail"|"veto_fail", "reason": "<concise grounded explanation>"}`,
+    `{"score": 1|2|3|4, "verdict": ${verdictFormat}, "reason": "<concise grounded explanation>"}`,
   ].filter(Boolean).join("\n");
 }
 
@@ -334,10 +339,11 @@ export function parseJudgeResponse(
   const rawScore = Number(parsed.score);
   const clamped = Math.min(4, Math.max(1, Math.round(Number.isFinite(rawScore) ? rawScore : 1))) as 1 | 2 | 3 | 4;
   const threshold = rubric.passThreshold ?? 3;
+  const allowVeto = rubric.vetoOnScore1 !== false;
   let verdict: ExemplarVerdict;
   if (parsed.verdict === "pass" || parsed.verdict === "fail" || parsed.verdict === "veto_fail") {
-    verdict = parsed.verdict;
-  } else if (clamped === 1 && rubric.vetoOnScore1) {
+    verdict = parsed.verdict === "veto_fail" && !allowVeto ? "fail" : parsed.verdict;
+  } else if (clamped === 1 && allowVeto) {
     verdict = "veto_fail";
   } else {
     verdict = clamped >= threshold ? "pass" : "fail";
@@ -543,6 +549,7 @@ export async function calibrateJudge(params: {
   const verdictAgreement = n > 0 ? Math.round((details.filter((d) => d.humanVerdict === d.judgeVerdict).length / n) * 10_000) / 10_000 : 0;
   const cohenKappaVerdict = computeCohenKappa(details.map((d) => ({ human: d.humanVerdict, judge: d.judgeVerdict })));
   const weightedKappaScore = computeWeightedKappa(details.map((d) => ({ human: d.humanScore, judge: d.judgeScore })));
+  const confusion = computeVerdictConfusion(details.map((d) => ({ human: d.humanVerdict, judge: d.judgeVerdict })));
 
   const perDimension: JudgeCalibrationReport["perDimension"] = {};
   for (const dim of new Set(details.map((d) => d.dimension))) {
@@ -552,6 +559,7 @@ export async function calibrateJudge(params: {
       verdictAgreement: sub.length > 0 ? Math.round((sub.filter((d) => d.humanVerdict === d.judgeVerdict).length / sub.length) * 10_000) / 10_000 : 0,
       cohenKappaVerdict: computeCohenKappa(sub.map((d) => ({ human: d.humanVerdict, judge: d.judgeVerdict }))),
       weightedKappaScore: computeWeightedKappa(sub.map((d) => ({ human: d.humanScore, judge: d.judgeScore }))),
+      confusion: computeVerdictConfusion(sub.map((d) => ({ human: d.humanVerdict, judge: d.judgeVerdict }))),
     };
   }
 
@@ -571,6 +579,7 @@ export async function calibrateJudge(params: {
     verdictAgreement,
     cohenKappaVerdict,
     weightedKappaScore,
+    confusion,
     passed:
       n > 0 &&
       cohenKappaVerdict >= threshold &&

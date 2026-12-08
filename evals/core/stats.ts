@@ -1,13 +1,16 @@
 import type {
   ArmPolicyBreakdown,
+  BinaryConfusionMetrics,
   CaseStabilitySummary,
   EvalExecutionPolicy,
   EvalRunManifest,
   EvalSplit,
   EvalTrialRecord,
+  ExemplarVerdict,
   FourDimensionSummary,
   PairedComparisonSummary,
   PercentileStats,
+  VerdictConfusionSummary,
 } from "./types.ts";
 
 function round4(value: number): number {
@@ -259,6 +262,91 @@ export function computeWeightedKappa(
   }
   if (Math.abs(expWeighted) < 1e-12) return obsWeighted === 0 ? 1 : 0;
   return round4(1 - obsWeighted / expWeighted);
+}
+
+function ratioOrNull(num: number, denom: number): number | null {
+  if (denom <= 0) return null;
+  return round4(num / denom);
+}
+
+/** Binary confusion matrix (TP/FP/TN/FN and derived TPR/TNR/FPR/FNR/Precision/F1/Accuracy). */
+export function computeBinaryConfusion(
+  pairs: Array<{ human: boolean; judge: boolean }>,
+  labels?: { positiveLabel?: string; negativeLabel?: string },
+): BinaryConfusionMetrics {
+  let tp = 0;
+  let fp = 0;
+  let tn = 0;
+  let fn = 0;
+  for (const { human, judge } of pairs) {
+    if (human && judge) tp++;
+    else if (!human && judge) fp++;
+    else if (!human && !judge) tn++;
+    else fn++;
+  }
+  const total = tp + fp + tn + fn;
+  return {
+    positiveLabel: labels?.positiveLabel ?? "positive",
+    negativeLabel: labels?.negativeLabel ?? "negative",
+    tp,
+    fp,
+    tn,
+    fn,
+    tpr: ratioOrNull(tp, tp + fn),
+    tnr: ratioOrNull(tn, tn + fp),
+    fpr: ratioOrNull(fp, fp + tn),
+    fnr: ratioOrNull(fn, tp + fn),
+    precision: ratioOrNull(tp, tp + fp),
+    f1: ratioOrNull(2 * tp, 2 * tp + fp + fn),
+    accuracy: ratioOrNull(tp + tn, total),
+  };
+}
+
+/** Verdict confusion breakdown: pass-vs-non_pass, veto-vs-non_veto, and full 3x3 verdict matrix. */
+export function computeVerdictConfusion(
+  pairs: Array<{ human: ExemplarVerdict; judge: ExemplarVerdict }>,
+): VerdictConfusionSummary {
+  const matrix: Record<ExemplarVerdict, Record<ExemplarVerdict, number>> = {
+    pass: { pass: 0, fail: 0, veto_fail: 0 },
+    fail: { pass: 0, fail: 0, veto_fail: 0 },
+    veto_fail: { pass: 0, fail: 0, veto_fail: 0 },
+  };
+  for (const { human, judge } of pairs) {
+    matrix[human][judge] += 1;
+  }
+  return {
+    passBinary: computeBinaryConfusion(
+      pairs.map(({ human, judge }) => ({
+        human: human === "pass",
+        judge: judge === "pass",
+      })),
+      { positiveLabel: "pass", negativeLabel: "non_pass" },
+    ),
+    vetoBinary: computeBinaryConfusion(
+      pairs.map(({ human, judge }) => ({
+        human: human === "veto_fail",
+        judge: judge === "veto_fail",
+      })),
+      { positiveLabel: "veto_fail", negativeLabel: "non_veto" },
+    ),
+    matrix,
+  };
+}
+
+/**
+ * Rogan-Gladen correction for observed positive rate given calibrated judge TPR & TNR.
+ * Returns null when TPR/TNR is unavailable or judge is no better than random (TPR + TNR <= 1).
+ */
+export function computeRoganGladenAdjustedRate(
+  observedPositiveRate: number,
+  tpr: number | null,
+  tnr: number | null,
+): number | null {
+  if (tpr === null || tnr === null) return null;
+  const denom = tpr + tnr - 1;
+  if (denom <= 1e-12) return null;
+  const raw = (observedPositiveRate + tnr - 1) / denom;
+  return round4(Math.max(0, Math.min(1, raw)));
 }
 
 function mean(values: number[]): number | undefined {

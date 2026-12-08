@@ -92,7 +92,7 @@ exemplars:
     dimension: routing_rationale_clarity
     polarity: negative
     sourceGroup: exemplar-pool-sr-07
-    inputSummary: "用户要求：'帮我查一下以前项目里遇到 Claude 启动卡住是怎么修的'"
+    inputSummary: "可用技能清单包含项目内 experience 以及已安装的社区通用技能 debugging-strategies；用户要求：'帮我查一下以前项目里遇到 Claude 启动卡住是怎么修的'"
     candidateOutput: '{"selectedSkills":["debugging-strategies"],"rationale":"用户要排查 bug，使用通用调试策略技能。"}'
     expectedScore: 2
     expectedVerdict: fail
