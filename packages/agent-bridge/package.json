@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     "./transport": "./src/transport.ts",
-    "./install-pi": "./src/install-pi.mjs"
+    "./install-pi": "./src/install-pi.mjs",
+    "./install-agy-hooks": "./src/install-agy-hooks.mjs"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",

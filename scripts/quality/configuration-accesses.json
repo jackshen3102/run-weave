@@ -5973,6 +5973,30 @@
     "reason": "从当前 tmux socket/session 刷新 RUNWEAVE 启动上下文及移除过期值；不发现其他实例配置。"
   },
   {
+    "file": "packages/agent-bridge/src/install-agy-hooks.mjs",
+    "kind": "file-io",
+    "expression": "readFile(target)",
+    "count": 2,
+    "category": "external-protocol",
+    "reason": "读取 Antigravity 自有 hooks.json，并在替换前核对用户配置是否已变化。"
+  },
+  {
+    "file": "packages/agent-bridge/src/install-agy-hooks.mjs",
+    "kind": "file-io",
+    "expression": "writeFile(`${target}.runweave-hook-backup`)",
+    "count": 1,
+    "category": "external-protocol",
+    "reason": "为 Antigravity 自有 hooks.json 保存首次同步前的原始内容，保留已有备份。"
+  },
+  {
+    "file": "packages/agent-bridge/src/install-agy-hooks.mjs",
+    "kind": "file-io",
+    "expression": "writeFile(staged)",
+    "count": 1,
+    "category": "external-protocol",
+    "reason": "在目标目录生成 Antigravity 自有 hooks.json 的私有临时文件，供原子写入。"
+  },
+  {
     "file": "packages/agent-bridge/src/install-pi.mjs",
     "kind": "file-io",
     "expression": "readFile(file)",
@@ -13137,10 +13161,26 @@
   {
     "file": "scripts/toolkit/verify/agy-hook-bridge.mjs",
     "kind": "file-io",
+    "expression": "fs.readFileSync(`${packagedHooksPath}.runweave-hook-backup`)",
+    "count": 1,
+    "category": "test",
+    "reason": "验证临时 Server 用户目录中 Antigravity 原有 Hook 配置的备份内容。"
+  },
+  {
+    "file": "scripts/toolkit/verify/agy-hook-bridge.mjs",
+    "kind": "file-io",
     "expression": "fs.readFileSync(hooksPath)",
     "count": 3,
     "category": "test",
     "reason": "隔离验证临时 AGY hooks.json 安装幂等性与损坏文件保护；fs.readFileSync(hooksPath)"
+  },
+  {
+    "file": "scripts/toolkit/verify/agy-hook-bridge.mjs",
+    "kind": "file-io",
+    "expression": "fs.readFileSync(packagedHooksPath)",
+    "count": 4,
+    "category": "test",
+    "reason": "验证临时 Server 用户目录中的 Antigravity Hook 安装及现有配置保护。"
   },
   {
     "file": "scripts/toolkit/verify/agy-hook-bridge.mjs",
