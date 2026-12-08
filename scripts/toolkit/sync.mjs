@@ -3,11 +3,12 @@
 import {
   cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, symlinkSync,
 } from "node:fs";
+import { installPackagedAgyHooks } from "../../packages/agent-bridge/src/install-agy-hooks.mjs";
 import { bridgeAssets, installPi } from "../../packages/agent-bridge/src/install-pi.mjs";
 import { homedir } from "node:os";
 import path from "node:path";
 import {
-  assertFile, commandExists, log, readJson, repoRoot, run, runCapture, runOptional, runResult,
+  assertFile, commandExists, log, readJson, repoRoot, run, runCapture, runOptional, runResult, shellQuote,
 } from "./sync-runtime.mjs";
 import { codexReleaseInstalled, collectSessionReferencedCodexVersions } from "./codex-state.mjs";
 import {
@@ -109,10 +110,16 @@ if (packageMatches(path.join(getTraePluginCacheRoot(pluginName), release.version
   }
 }
 
-if (packageMatches(getAgyPluginInstallRoot(pluginName), release.files)) {
+const agyPluginDir = getAgyPluginInstallRoot(pluginName);
+if (packageMatches(agyPluginDir, release.files)) {
   log("Antigravity already has this exact Toolkit content; leaving its installation unchanged.");
 } else {
   installForAgy(pluginName);
+}
+const agyHookBridge = path.join(agyPluginDir, "hooks", "runweave-hook-bridge.cjs");
+if (packaged && process.platform !== "win32" && existsSync(agyHookBridge)) {
+  const command = [process.execPath, agyHookBridge].map(shellQuote).join(" ");
+  log(`Antigravity session hooks: ${await installPackagedAgyHooks(agyConfigHome, command)}.`);
 }
 
 stageGeneratedAssets();

@@ -42,10 +42,12 @@ rw server toolkit update --json
 ```
 
 `install` 和 `update` 均为可重复执行的同步，使用 **active Server** 的资源；直接 npm 安装新版尚未激活时仍使用旧 active 版。
-命令校验完整发行清单后复用源码 Toolkit 同步器：为 PATH 中可用的 Codex、Trae 安装插件，
+命令校验完整发行清单后复用源码 Toolkit 同步器：为 PATH 中可用的 Codex、Trae、Antigravity 安装插件，
 并为已有的 Pi Agent 目录安装托管扩展；缺失 Agent 的跳过原因写入 stderr，stdout 为 JSON 回执。
 当前用户的 `CODEX_HOME`、`PI_CODING_AGENT_DIR` 继续生效；相同内容不重复安装，历史插件缓存保留，Pi 非托管扩展不覆盖。
-同步后需新建 Agent 会话加载技能。该命令不负责 Agent 登录，不更新系统级托管 Hook 快照。
+Linux 和 macOS 上，Antigravity 插件同步后会在其 `hooks.json` 补齐缺失的 Runweave 会话 Hook，保留已有的 Runweave 启停设置和第三方 Hook。
+新启动的 Agent 进程会加载同步后的技能。续开已有 AGY 会话后，面板会在下一轮实际会话事件到达时绑定。
+该命令不负责 Agent 登录，不更新系统级托管 Hook 快照。
 `--dry-run` 只校验发行资源并展示携带版本，不运行插件安装器，也不修改 Agent 配置。
 旧 Server 缺少资源时返回 `TOOLKIT_NOT_PACKAGED`，须先升级 Server。
 `rw server update` 在激活新版并完成服务检查后，自动运行同一同步器：内容有变更时更新，

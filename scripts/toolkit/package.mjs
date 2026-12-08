@@ -19,6 +19,7 @@ export async function packageToolkit(repo, payload) {
     "scripts/toolkit/sync-runtime.mjs",
     "scripts/toolkit/release.mjs",
     "scripts/toolkit/codex-state.mjs",
+    "packages/agent-bridge/src/install-agy-hooks.mjs",
     "packages/agent-bridge/src/install-pi.mjs",
     "plugins/pi/dist",
   ]) {

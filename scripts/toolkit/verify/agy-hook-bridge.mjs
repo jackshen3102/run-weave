@@ -16,6 +16,7 @@ import { createInternalTerminalCompletionRouter } from "../../../backend/src/rou
 import { createInternalTerminalAgentHookRouter } from "../../../backend/src/routes/terminal/state.ts";
 import { resolveConversationTarget } from "../../../backend/src/terminal/application/conversation.ts";
 import { installAgyHooks } from "../../../electron/src/hooks/hook-installer.ts";
+import { installPackagedAgyHooks } from "../../../packages/agent-bridge/src/install-agy-hooks.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const resourcesDir = path.join(repoRoot, "electron", "resources");
@@ -129,6 +130,27 @@ async function verifyAgyHookInstaller(tmpRoot) {
     corruptHash,
     "corrupted hooks.json must stay byte-for-byte untouched",
   );
+
+  const packagedConfig = path.join(tmpRoot, "server-home", ".gemini", "config");
+  const packagedHooksPath = path.join(packagedConfig, "hooks.json");
+  const command = "/usr/bin/node '/tmp/installed Toolkit/hooks/runweave-hook-bridge.cjs'";
+  assert.equal(await installPackagedAgyHooks(packagedConfig, command), "installed");
+  const serverHooks = JSON.parse(fs.readFileSync(packagedHooksPath, "utf8"));
+  assert.deepEqual(Object.keys(serverHooks.runweave), Object.keys(firstInstall.runweave));
+  assert.equal(serverHooks.runweave.SessionStart[0].command, `${command} --source agy`);
+  serverHooks.runweave.enabled = false;
+  writeFile0600(packagedHooksPath, JSON.stringify(serverHooks));
+  assert.equal(await installPackagedAgyHooks(packagedConfig, command), "already configured");
+  assert.equal(JSON.parse(fs.readFileSync(packagedHooksPath, "utf8")).runweave.enabled, false);
+
+  const thirdParty = JSON.stringify({ thirdParty: firstInstall.thirdParty });
+  writeFile0600(packagedHooksPath, thirdParty);
+  assert.equal(await installPackagedAgyHooks(packagedConfig, command), "installed");
+  assert.deepEqual(JSON.parse(fs.readFileSync(packagedHooksPath, "utf8")).thirdParty, firstInstall.thirdParty);
+  assert.equal(fs.readFileSync(`${packagedHooksPath}.runweave-hook-backup`, "utf8"), thirdParty);
+  writeFile0600(packagedHooksPath, corruptBytes);
+  assert.equal(await installPackagedAgyHooks(packagedConfig, command), "invalid configuration");
+  assert.equal(fs.readFileSync(packagedHooksPath, "utf8"), corruptBytes);
 }
 
 function createFixtureHarness(session, panel) {
