@@ -224,6 +224,9 @@ function ensureZshHookDirectory(command: string, env: NodeJS.ProcessEnv): string
     ].join("\n");
   const zshrcScript = [
     '_runweave_original_zdotdir="${RUNWEAVE_ORIGINAL_ZDOTDIR:-${BROWSER_VIEWER_ORIGINAL_ZDOTDIR:-$HOME}}"',
+    "DISABLE_AUTO_UPDATE=true",
+    "ZSH_DISABLE_COMPFIX=true",
+    "POWERLEVEL9K_DISABLE_CONFIGURATION_WIZARD=true",
     `if [[ "$_runweave_original_zdotdir" != */${ZSH_HOOK_PREFIX}* && -r "$_runweave_original_zdotdir/.zshrc" ]]; then`,
     '  source "$_runweave_original_zdotdir/.zshrc"',
     "fi",

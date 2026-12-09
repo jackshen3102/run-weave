@@ -541,6 +541,9 @@ function providerErrorMessage(code: string): string {
     case "provider_cancelled":
       return "The scheduled run was cancelled";
     default:
+      if (code.includes("Timed out waiting for the terminal zsh prompt")) {
+        return "等待终端 Shell 初始化超时，可能被交互式启动提示阻塞（如 Oh My Zsh 更新确认）；请查看保留终端或检查 Shell 启动配置。";
+      }
       return "The scheduled provider failed";
   }
 }
