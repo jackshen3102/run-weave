@@ -9,9 +9,11 @@ import {
 } from "@runweave/shared/terminal/code-review";
 import { isRunweaveSystemUserPrompt } from "@runweave/shared/terminal/task";
 import type { TerminalSessionManager } from "../manager/manager";
-import { readTerminalConversation } from "../application/conversation";
+import { readTerminalConversation, resolveConversationTarget } from "../application/conversation";
 import type { TerminalSessionCreationOptions } from "../application/create-session";
+import { readCodexContext } from "../runtime/codex-context";
 import { INPUT_ADMISSION_RUNTIME_ID, TerminalInputBusyError } from "../runtime/input-admission";
+import { getTerminalSessionAgent } from "../state/terminal-state-service";
 import {
   bindSourceReply,
   readSourceBinding,
@@ -25,6 +27,103 @@ import { summarizeCaseReviewBudget } from "./limits";
 import { CodeReviewError, type CodeReviewStore, type ReviewRecord, type SourceBinding } from "./store";
 
 export { readSourceBinding };
+
+export interface ResolvedCodeReviewSourceThread {
+  panelId: string | null;
+  threadId: string | null;
+  provider: string | null;
+}
+
+/** Resolve the live conversation thread currently active in the target terminal/panel. */
+export function resolveCodeReviewSourceThread(
+  manager: TerminalSessionManager,
+  terminalId: string,
+  panelId?: string | null,
+): ResolvedCodeReviewSourceThread {
+  const session = manager.getSession(terminalId);
+  if (!session || session.status !== "running") {
+    return { panelId: null, threadId: null, provider: null };
+  }
+  let panel = undefined as ReturnType<TerminalSessionManager["getPanel"]> | undefined;
+  if (session.runtimeKind === "tmux") {
+    const requestedPanelId =
+      panelId && panelId !== "default"
+        ? panelId
+        : (manager.getPanelWorkspace(terminalId)?.activePanelId ?? null);
+    const candidate = requestedPanelId ? manager.getPanel(requestedPanelId) : undefined;
+    if (candidate && candidate.terminalSessionId === terminalId) {
+      panel = candidate;
+    } else if (!requestedPanelId) {
+      const runningPanels = manager
+        .listPanels(terminalId)
+        .filter((item) => item.status === "running");
+      if (runningPanels.length === 1) {
+        panel = runningPanels[0];
+      }
+    }
+  }
+  const owner = panel ?? session;
+  const resolvedPanelId = panel?.id ?? null;
+  if (owner.status !== "running" || owner.terminalState?.state === "shell_idle") {
+    return { panelId: resolvedPanelId, threadId: null, provider: null };
+  }
+  const agent = getTerminalSessionAgent(owner) ?? owner.terminalState?.agent ?? null;
+  if (!agent) {
+    return { panelId: resolvedPanelId, threadId: null, provider: null };
+  }
+  if (agent === "codex" && panel) {
+    const observed = readCodexContext(panel);
+    if (observed.managed) {
+      const generation = manager.getPanelAgentOperationGeneration(terminalId, panel.id);
+      if (
+        !observed.context ||
+        observed.context.closed ||
+        (generation && observed.context.operationId !== generation.operationId)
+      ) {
+        return { panelId: resolvedPanelId, threadId: null, provider: "codex" };
+      }
+      return {
+        panelId: resolvedPanelId,
+        threadId: observed.context.primaryThreadId?.trim() || null,
+        provider: "codex",
+      };
+    }
+  }
+  try {
+    const resolved = resolveConversationTarget(manager, terminalId, panel?.id);
+    if (resolved.target?.threadId && resolved.target.provider === agent) {
+      return {
+        panelId: resolved.target.panelId,
+        threadId: resolved.target.threadId,
+        provider: resolved.target.provider,
+      };
+    }
+  } catch {
+    // Provider mismatch or unavailable conversation resolves to no active thread.
+  }
+  return { panelId: resolvedPanelId, threadId: null, provider: agent };
+}
+
+export function resolveCodeReviewListTarget(
+  manager: TerminalSessionManager,
+  terminalId: string,
+  panelId?: string | null,
+) {
+  try {
+    const source = readSourceBinding(manager, terminalId);
+    const sourceThread = resolveCodeReviewSourceThread(manager, terminalId, panelId);
+    return {
+      panelId: sourceThread.panelId,
+      expectedTarget: {
+        projectId: source.projectId,
+        provider: sourceThread.provider,
+        threadId: sourceThread.threadId,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
 
 export const DEFAULT_DELIVERY_BUSY_TIMEOUT_MS = 10 * 60_000;
 export const DEFAULT_DELIVERY_DRAFT_GRACE_MS = 90_000;

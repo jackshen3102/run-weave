@@ -44,9 +44,15 @@ final class TerminalCodeReviewModel: ObservableObject {
   }
 
   var canRead: Bool { current && session?.foreground == true && session?.authenticated == true && session?.health.status == .online }
-  var latest: TerminalCodeReviewRun? { page?.runs.first }
-  var latestCode: TerminalCodeReviewRun? { page?.runs.first(where: { !$0.isPlan }) }
-  var latestPlan: TerminalCodeReviewRun? { page?.runs.first(where: { $0.isPlan }) }
+  var currentThreadRuns: [TerminalCodeReviewRun] {
+    guard let page else { return [] }
+    guard let target = page.target else { return page.runs }
+    let currentThreadID = target.expectedTarget.threadId
+    return page.runs.filter { $0.matchesSourceThread(currentThreadID) }
+  }
+  var latest: TerminalCodeReviewRun? { currentThreadRuns.first ?? page?.runs.first }
+  var latestCode: TerminalCodeReviewRun? { currentThreadRuns.first(where: { !$0.isPlan }) }
+  var latestPlan: TerminalCodeReviewRun? { currentThreadRuns.first(where: { $0.isPlan }) }
   var activeReportReviewID: String? { selectedReportReviewID ?? latest?.reviewId }
   var isPresentingSheet: Bool { showingReport || showingPlanLaunch }
 
@@ -151,13 +157,20 @@ final class TerminalCodeReviewModel: ObservableObject {
     loading = true
     defer { if lifecycleSequence == life { loading = false } }
     do {
+      let panelID = session.home.terminal(terminalID)?.activePanelId
       let (value, profileResponse) = try await session.withConnection(reportFailure: false) { api -> (TerminalCodeReviewPage, AgentProfilesResponse?) in
         let service = TerminalCodeReviewService(api: api)
-        let page = try await service.list(terminalID: self.terminalID)
+        let page = try await service.list(terminalID: self.terminalID, panelID: panelID)
         let profiles = try? await service.profiles()
         return (page, profiles)
       }
       guard current, lifecycleSequence == life, !Task.isCancelled else { return }
+      let previousThreadID = page?.target?.expectedTarget.threadId
+      let nextThreadID = value.target?.expectedTarget.threadId
+      if page?.target != nil && value.target != nil && previousThreadID != nextThreadID {
+        codeActionFailure = nil
+        planActionFailure = nil
+      }
       page = value
       failure = nil
       if let profileResponse {
@@ -181,7 +194,8 @@ final class TerminalCodeReviewModel: ObservableObject {
 
   func startCode(profileID: String? = nil) {
     guard canStartCode, let session else { return }
-    let options = TerminalCodeReviewStartOptions(kind: .code, profileID: profileID)
+    let panelID = session.home.terminal(terminalID)?.activePanelId
+    let options = TerminalCodeReviewStartOptions(kind: .code, panelID: panelID, profileID: profileID)
     let life = lifecycleSequence
     codeSequence += 1
     let revision = codeSequence

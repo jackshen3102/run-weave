@@ -1,20 +1,36 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useMemoizedFn } from "ahooks";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
-import type { CodeReviewKind, CodeReviewPage, CreateCodeReviewRequest } from "@runweave/shared/terminal/code-review";
+import { useShallow } from "zustand/react/shallow";
+import {
+  matchesCodeReviewSourceThread,
+  type CodeReviewKind,
+  type CodeReviewPage,
+  type CreateCodeReviewRequest,
+} from "@runweave/shared/terminal/code-review";
 import type { TerminalSessionListItem } from "@runweave/shared/terminal/session";
 import { closeCodeReview, createCodeReview, getCodeReview, getPlanReviewCandidates, listCodeReviews } from "../../../services/terminal/code-review";
 import { HttpError } from "../../../services/http";
 import { useTerminalRuntime } from "./provider";
 import { terminalQueryKeys } from "./keys";
+import { EMPTY_TERMINAL_SESSIONS, useTerminalSessionsQuery } from "./workspace";
 import { useTerminalWorkspaceStore } from "../state/workspace-store";
 
-interface ActionState { pending: boolean; error: string | null; request: CreateCodeReviewRequest }
+interface ActionState { pending: boolean; error: string | null; request: CreateCodeReviewRequest; sourceThreadId?: string | null }
 const useActions = create<{ states: Record<string, ActionState>; put: (key: string, value: ActionState) => void }>((set) => ({
   states: {}, put: (key, value) => set((state) => ({ states: { ...state.states, [key]: value } })),
 }));
 const listKey = (scope: string, id: string | null) => [...terminalQueryKeys.all(scope), "code-reviews", id];
+export function selectCodeReviewsForCurrentThread(page: CodeReviewPage | undefined) {
+  const allRuns = page?.runs ?? [];
+  const hasTarget = page?.target != null;
+  const currentThreadId = page?.target?.expectedTarget.threadId ?? null;
+  const threadRuns = hasTarget
+    ? allRuns.filter((run) => matchesCodeReviewSourceThread(run, currentThreadId))
+    : allRuns;
+  return { allRuns, threadRuns, currentThreadId, hasTarget };
+}
 export const codeReviewError = (error: unknown) => error instanceof HttpError && [404, 501].includes(error.status)
   ? "此电脑尚不支持代码 Review" : error instanceof Error ? error.message : String(error);
 export function useCodeReviewActionState(id: string | null, kind: CodeReviewKind = "code") {
@@ -56,13 +72,15 @@ export function useStartCodeReview(session: TerminalSessionListItem | null) {
       useTerminalWorkspaceStore.getState().activePanelIdBySessionId[id] ??
       session.activePanelId ??
       null;
+    const cachedPage = client.getQueryData<CodeReviewPage>([...listKey(scope, id), activePanelId ?? null]);
+    const sourceThreadId = cachedPage?.target?.expectedTarget.threadId;
     const request: CreateCodeReviewRequest = {
       requestId: crypto.randomUUID(),
+      ...(activePanelId ? { panelId: activePanelId } : {}),
       ...(kind === "plan"
         ? {
             kind: "plan",
             planFilePaths: options?.planFilePaths,
-            ...(activePanelId ? { panelId: activePanelId } : {}),
           }
         : {}),
       ...(options?.profileId ? { profileId: options.profileId } : {}),
@@ -72,28 +90,70 @@ export function useStartCodeReview(session: TerminalSessionListItem | null) {
         : {}),
     };
     const put = useActions.getState().put;
-    put(key, { pending: true, error: null, request });
+    put(key, { pending: true, error: null, request, sourceThreadId });
     try {
-      try { await createCodeReview(apiBase, token, id, request); }
+      let created;
+      try { created = await createCodeReview(apiBase, token, id, request); }
       catch (error) {
         // Retry one lost transport response with the same operation identity.
         if (error instanceof HttpError) throw error;
-        await createCodeReview(apiBase, token, id, request);
+        created = await createCodeReview(apiBase, token, id, request);
       }
-      put(key, { pending: false, error: null, request });
+      put(key, { pending: false, error: null, request, sourceThreadId: created.sourceThreadId ?? sourceThreadId });
       await Promise.all([client.invalidateQueries({ queryKey: listKey(scope, id) }), client.invalidateQueries({ queryKey: terminalQueryKeys.sessions(scope) })]);
     } catch (error) {
-      put(key, { pending: false, error: codeReviewError(error), request });
+      put(key, { pending: false, error: codeReviewError(error), request, sourceThreadId });
       if (error instanceof HttpError && error.status === 401) onAuthExpired?.();
     }
   });
 }
 export function useCodeReviews(id: string | null, poll = true) {
   const { scope, apiBase, token, onAuthExpired } = useTerminalRuntime();
-  const query = useQuery({ queryKey: listKey(scope, id), queryFn: ({ signal }) => listCodeReviews(apiBase, token, id!, signal),
+  const sessions = useTerminalSessionsQuery().data ?? EMPTY_TERMINAL_SESSIONS;
+  const session = id ? (sessions.find((item) => item.terminalSessionId === id) ?? null) : null;
+  const { activePanelId, panel } = useTerminalWorkspaceStore(
+    useShallow((state) => {
+      if (!id) return { activePanelId: null, panel: undefined };
+      const workspace = state.panelWorkspaceBySessionId[id];
+      const resolvedPanelId =
+        state.activePanelIdBySessionId[id] ??
+        workspace?.activePanelId ??
+        null;
+      const matchedPanel = resolvedPanelId
+        ? workspace?.panels.find((item) => item.panelId === resolvedPanelId)
+        : undefined;
+      return { activePanelId: resolvedPanelId, panel: matchedPanel };
+    }),
+  );
+  const effectivePanelId = activePanelId ?? session?.activePanelId ?? null;
+  const owner = panel ?? ((session?.panelCount ?? 0) <= 1 ? session : null);
+  const threadSignal = id
+    ? [
+        id,
+        effectivePanelId ?? "",
+        panel?.codexContext?.closed ? "closed" : (panel?.codexContext?.primaryThreadId ?? ""),
+        owner?.threadId ?? "",
+        owner?.lastThreadId ?? "",
+        owner?.terminalState?.state ?? "",
+      ].join("|")
+    : null;
+  const query = useQuery({
+    queryKey: [...listKey(scope, id), effectivePanelId ?? null],
+    queryFn: ({ signal }) => listCodeReviews(apiBase, token, id!, signal, undefined, undefined, effectivePanelId),
     enabled: !!id, retry: false, staleTime: 3000,
     refetchInterval: (query) => poll && !(query.state.error instanceof HttpError && [404, 501].includes(query.state.error.status)) ? 5000 : false,
     refetchIntervalInBackground: false });
+  const triggerRefetch = useMemoizedFn(() => {
+    void query.refetch();
+  });
+  const previousSignalRef = useRef<{ id: string | null; signal: string | null }>({ id, signal: threadSignal });
+  useEffect(() => {
+    const previous = previousSignalRef.current;
+    previousSignalRef.current = { id, signal: threadSignal };
+    if (poll && id && previous.id === id && previous.signal !== null && previous.signal !== threadSignal) {
+      triggerRefetch();
+    }
+  }, [poll, id, threadSignal, triggerRefetch]);
   useEffect(() => { if (query.error instanceof HttpError && query.error.status === 401) onAuthExpired?.(); }, [query.error, onAuthExpired]);
   return query;
 }
@@ -112,7 +172,7 @@ export function useCloseCodeReview(sessionId: string | null) {
   return useMutation({
     mutationFn: (reviewId: string) => closeCodeReview(apiBase, token, reviewId),
     onSuccess: (run) => {
-      client.setQueryData<CodeReviewPage>(listKey(scope, sessionId), (page) => page ? {
+      client.setQueriesData<CodeReviewPage>({ queryKey: listKey(scope, sessionId) }, (page) => page ? {
         ...page, runs: page.runs.map((item) => item.caseId === run.caseId ? { ...item, caseStatus: run.caseStatus } : item),
       } : page);
       void client.invalidateQueries({ queryKey: listKey(scope, sessionId) });

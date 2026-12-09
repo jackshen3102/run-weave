@@ -6,7 +6,7 @@ import {
 } from "@runweave/shared/terminal/code-review";
 import { resolveTerminalParentProjectId } from "@runweave/shared/terminal/project-context";
 import { useMemoizedFn } from "ahooks";
-import { codeReviewError, useCloseCodeReview, useCodeReviewActionState, useCodeReviews } from "../../../features/terminal/queries/code-review";
+import { codeReviewError, selectCodeReviewsForCurrentThread, useCloseCodeReview, useCodeReviewActionState, useCodeReviews } from "../../../features/terminal/queries/code-review";
 import { useTerminalRuntime } from "../../../features/terminal/queries/provider";
 import { EMPTY_TERMINAL_SESSIONS, useTerminalSessionsQuery } from "../../../features/terminal/queries/workspace";
 import { useTerminalPreviewStore } from "../../../features/terminal/preview/store";
@@ -181,14 +181,30 @@ function ReviewStatusRow({
 
 export function CodeReviewStatus({ sessionId }: { sessionId: string | null }) {
   const query = useCodeReviews(sessionId);
-  const codeAction = useCodeReviewActionState(sessionId, "code");
-  const planAction = useCodeReviewActionState(sessionId, "plan");
+  const rawCodeAction = useCodeReviewActionState(sessionId, "code");
+  const rawPlanAction = useCodeReviewActionState(sessionId, "plan");
   const close = useCloseCodeReview(sessionId);
   const { scope } = useTerminalRuntime();
   const sessions = useTerminalSessionsQuery().data ?? EMPTY_TERMINAL_SESSIONS;
-  const runs = query.data?.runs ?? [];
-  const codeRun = runs.find((item) => (item.kind ?? "code") === "code");
-  const planRun = runs.find((item) => item.kind === "plan");
+  const { threadRuns, currentThreadId, hasTarget } = selectCodeReviewsForCurrentThread(query.data);
+  const codeRun = threadRuns.find((item) => (item.kind ?? "code") === "code");
+  const planRun = threadRuns.find((item) => item.kind === "plan");
+  const codeAction =
+    rawCodeAction &&
+    (rawCodeAction.pending ||
+      !hasTarget ||
+      rawCodeAction.sourceThreadId === undefined ||
+      rawCodeAction.sourceThreadId === currentThreadId)
+      ? rawCodeAction
+      : undefined;
+  const planAction =
+    rawPlanAction &&
+    (rawPlanAction.pending ||
+      !hasTarget ||
+      rawPlanAction.sourceThreadId === undefined ||
+      rawPlanAction.sourceThreadId === currentThreadId)
+      ? rawPlanAction
+      : undefined;
   const openReport = useMemoizedFn((reviewId: string) => {
     useTerminalPreviewStore.getState().openCodeReview({ scope, reviewId });
   });
