@@ -3,6 +3,7 @@ import type {
   DailyAbnormalTaskItem,
   DailyAiAnalysisSnapshot,
   DailyAiAnomalyItem,
+  DailyHarnessAnomalies,
   DailyOpenQualityIssue,
 } from "@runweave/shared/daily-overview";
 import { Button } from "../../components/ui/button";
@@ -241,21 +242,53 @@ export function AbnormalTasksSection({
   );
 }
 
+export function HarnessAnomaliesSection({ anomalies }: { anomalies: DailyHarnessAnomalies }) {
+  const { liveness, evalHealth, items } = anomalies;
+  const status = { healthy: "索引已更新", stale: "索引更新超期", unreadable: "索引不可读" }[liveness.status];
+  const counts = [
+    [evalHealth.failedRunCount, "次评测失败"],
+    [evalHealth.abandonedIncompleteCount, "次跑批残缺"],
+    [evalHealth.integrityFailedCount, "次完整性失败"],
+    [evalHealth.skipJudgeRunCount, "次跳过 Judge"],
+    [evalHealth.staleOrFailedCalibrationCount, "份校准需复核"],
+  ] as const;
+  return (
+    <section data-testid="harness-anomalies-section" className="space-y-2 rounded-xl border border-amber-500/35 bg-slate-900/70 p-4">
+      <h2 className="text-sm font-semibold text-slate-100">Harness 异常</h2>
+      <p className="text-xs text-slate-300">
+        {[status, ...counts.filter(([count]) => count > 0).map(([count, label]) => `${count} ${label}`)].join(" · ")}
+      </p>
+      <ul className="space-y-2">
+        {items.slice(0, 2).map(item => (
+          <li key={item.id} className="text-sm text-slate-200">
+            <strong>{item.title}</strong>{item.suite && <span className="ml-2 text-xs text-slate-400">{item.suite}</span>}
+            <p className="text-xs text-slate-300">{item.summary}
+              {item.prUrl && <a href={item.prUrl} target="_blank" rel="noopener noreferrer" className="ml-2 text-sky-300 underline">审阅修复</a>}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function OtherAnomaliesSection({
   storageFull,
+  overdueObservingCount,
   suijiAnomalies,
   openQualityIssues,
   onOpenSuiji,
   onHandoffQualityIssue,
 }: {
   storageFull: boolean;
+  overdueObservingCount: number;
   suijiAnomalies: SuijiAnomalyItem[];
   openQualityIssues: DailyOpenQualityIssue[];
   onOpenSuiji: () => void;
   onHandoffQualityIssue: (issue: DailyOpenQualityIssue) => void;
 }) {
   const count =
-    openQualityIssues.length + (storageFull ? 1 : 0) + suijiAnomalies.length;
+    openQualityIssues.length + overdueObservingCount + (storageFull ? 1 : 0) + suijiAnomalies.length;
   if (count === 0) return null;
 
   return (
@@ -278,6 +311,11 @@ export function OtherAnomaliesSection({
       </div>
 
       <div className="space-y-2.5">
+        {overdueObservingCount > 0 && (
+          <p data-testid="overdue-observing" className="text-sm text-amber-200">
+            {overdueObservingCount} 项观察中的质量问题已过复核日期
+          </p>
+        )}
         {storageFull ? (
           <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-rose-500/35 bg-rose-950/20 p-3.5">
             <div className="space-y-1">

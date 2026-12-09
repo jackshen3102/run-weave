@@ -12,11 +12,21 @@ import {
   createDefaultAgentProviderRegistry,
   HeadlessExecutionService,
 } from "../agent-providers";
-import type { EvolutionProviderAdapter } from "../evolution/providers/types";
 import type { DailyReportingScope } from "./reporting-scope";
 import { logger } from "../logging/index";
 import type { QualityLatencyWindowComparisonItem } from "../quality-workflow/store";
 import type { ScheduledDailyBaselineRun } from "../scheduled-tasks/storage/worker-protocol";
+
+export interface DailyAnalysisProvider {
+  run(request: {
+    prompt: string;
+    workingDirectory: string;
+    outputSchemaPath: string;
+    maxWallTimeMs: number;
+    maxOutputBytes: number;
+    signal: AbortSignal;
+  }): Promise<{ output: unknown }>;
+}
 
 const AI_ANALYSIS_TIMEOUT_MS = 180_000;
 const AI_MAX_OUTPUT_BYTES = 128_000;
@@ -245,7 +255,7 @@ export class DailyAiAnalysisService {
       suijiDailyDigest?: TriggerDailyAiAnalysisRequest["suijiDailyDigest"],
     ) => Promise<DailyAiBaselineInput>,
     private readonly scope: DailyReportingScope,
-    private readonly provider?: EvolutionProviderAdapter,
+    private readonly provider?: DailyAnalysisProvider,
     private readonly providerId: AgentProviderId = "codex",
   ) {
     this.stateFile = path.join(directory, "ai-analysis.json");

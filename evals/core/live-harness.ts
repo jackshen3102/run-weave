@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
-import type { ActivityFactRecord } from "@runweave/shared/activity";
+import type { ActivityFactDto } from "@runweave/shared/activity";
 import { atomicWritePrivateFile, ensurePrivateDir, parseYaml, resolveRepoRoot } from "./manifest.ts";
 import type {
   EvalPostCheckResult,
@@ -666,7 +666,7 @@ export async function createLiveTerminal(params: {
 }
 
 export interface ActivityFactsPageResponse {
-  facts: ActivityFactRecord[];
+  facts: ActivityFactDto[];
   asOfActivityOffset: number;
   nextCursor?: string;
 }
@@ -685,10 +685,10 @@ export async function fetchAllActivityFacts(
     limit?: number;
     maxPages?: number;
   },
-): Promise<{ facts: ActivityFactRecord[]; asOfActivityOffset: number; pageCount: number }> {
+): Promise<{ facts: ActivityFactDto[]; asOfActivityOffset: number; pageCount: number }> {
   const limit = Math.min(200, Math.max(1, params.limit ?? 200));
   const maxPages = params.maxPages ?? 50;
-  const allFacts: ActivityFactRecord[] = [];
+  const allFacts: ActivityFactDto[] = [];
   let lockedOffset: number | undefined;
   let cursor: string | undefined;
   let pageCount = 0;

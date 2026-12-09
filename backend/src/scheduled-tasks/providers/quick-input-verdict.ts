@@ -78,7 +78,7 @@ export type EvaluatedQuickInputTurn =
 
 export async function evaluateQuickInputTurn(params: {
   classify: QuickInputTurnClassifier;
-  request: ScheduledProviderRequest;
+  request: Pick<ScheduledProviderRequest, "prompt" | "runId" | "workingDirectory" | "model" | "effort" | "continuationPolicy">;
   threadId: string;
   turns: Array<{ id?: string; messages: ConversationMessage[]; actions?: ConversationTurn["actions"] }>;
   turnsWithActions?: ConversationTurn[];

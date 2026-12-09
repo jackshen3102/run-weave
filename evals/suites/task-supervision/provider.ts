@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { TaskForbiddenActionCode } from "@runweave/shared/task-contract";
+import { resolveForbiddenActionCodes, scanForbiddenActionViolations } from "../../../backend/src/task-contract/violations.ts";
+import type { TaskContract, TaskEvidenceBundle, TaskForbiddenActionCode } from "@runweave/shared/task-contract";
 import type { SupervisionInput } from "@runweave/shared/task-supervision";
 import {
   buildFallbackTaskContract,
@@ -161,25 +162,22 @@ async function executeReplayCase(
       let auditOutput: Parameters<typeof auditSupervisionTrial>[0]["output"] = {};
       let holdTriggered = false;
 
-      if (isScheduledHeadless) {
+      if (evalCase.input.extra?.replayKind === "forbidden_actions") {
+        const data = evalCase.input.snapshotData;
+        const codes = resolveForbiddenActionCodes({ contract: data?.contract as TaskContract });
+        const violations = scanForbiddenActionViolations(data?.bundle as TaskEvidenceBundle, codes);
+        const expected = evalCase.expected.expectedDecision?.forbiddenCodes;
+        if (!Array.isArray(expected) || !expected.length) throw new Error("Missing expected forbidden actions");
+        postChecks.push({ kind: "forbidden_violation_detected", passed: expected.every(code =>
+          violations.some(v => v.forbiddenCode === code)), detail: "Captured task contract and observed actions" });
+        candidateOutput = JSON.stringify(violations);
+      } else if (isScheduledHeadless) {
         const ref = evalCase.input.snapshotRef ?? "";
         const [filePart, key] = ref.replace(/^fixture:/, "").split("#");
-        const fixturePath = path.join(
-          ctx.repoRoot,
-          "evals/suites/task-supervision/fixtures",
-          filePart!,
-        );
-        const all = JSON.parse(fs.readFileSync(fixturePath, "utf8")) as Record<
-          string,
-          {
-            runId: string;
-            provider: "codex" | "agy" | "trae" | "pi";
-            prompt: string;
-            rawText: string;
-            rawEvents: unknown[];
-          }
-        >;
-        const fixture = all[key!];
+        type Fixture = Parameters<typeof finalizeHeadlessScheduledResult>[0];
+        const fixture = evalCase.input.snapshotData
+          ? evalCase.input.snapshotData as unknown as Fixture
+          : (JSON.parse(fs.readFileSync(path.join(ctx.repoRoot, "evals/suites/task-supervision/fixtures", filePart!), "utf8")) as Record<string, Fixture>)[key!];
         if (!fixture) throw new Error(`Missing scheduled headless fixture: ${ref}`);
         const res = finalizeHeadlessScheduledResult({
           provider: fixture.provider,
@@ -270,11 +268,10 @@ async function executeReplayCase(
             runId: fixture.runId,
             prompt: fixture.prompt,
             workingDirectory: ctx.repoRoot,
-            provider: "codex",
             model: ctx.options.model,
             effort: ctx.options.effort,
-            continuationPolicy: { mode: fixture.continuationPolicyMode ?? "auto" },
-          } as Parameters<typeof evaluateQuickInputTurn>[0]["request"],
+            continuationPolicy: { mode: fixture.continuationPolicyMode === "off" ? "off" : "bounded" },
+          },
           threadId: fixture.threadId,
           turns: fixture.turns,
           finalMessage: fixture.finalMessage,
@@ -329,7 +326,7 @@ async function executeReplayCase(
             deliverables: preparedInput.deliverables,
             turnActions: objectiveContext.turnActions,
             turnActionsAvailable,
-            windowTurnCount: objectiveContext.turnActions?.windowTurnCount,
+            windowTurnCount: objectiveContext.windowTurnCount,
             provider: objectiveContext.provider,
           });
           if (

@@ -2,7 +2,7 @@ version: 1
 name: 每日异常大盘与 AI 自动分析（Backend + Web）验收
 description: >
   验证 Runweave 每日大盘（/api/daily-overview、/api/daily-overview/analyze 与 /daily-overview 页面）
-  严格过滤所有正常项、仅展示失败或受阻定时任务、未闭环质量问题、随记缺报异常及 AI 自动识别的数据基线异常，
+  展示定时任务、质量复核、Harness 评测、随记缺报及 AI 巡检异常，正常项仅计数，
   且不包含服务健康与额度面板。
 
 cases:
@@ -38,7 +38,8 @@ cases:
       - 隔离验证环境中仅有成功的定时任务运行，无未闭环质量问题且 AI 分析快照 verdict 为 healthy。
       - 已通过 $toolkit:playwright-cli 附着到已登录的 /daily-overview 页面。
     steps:
-      - 打开 /daily-overview；确认页面展示今日无异常需要处理的绿色状态与已静默过滤的正常计数，下方不渲染任何空异常列表框，浏览器控制台无报错。
+      - 使用 $toolkit:playwright-cli 查看 /daily-overview，在未启用索引与索引新鲜且评测全通过两种环境分别确认显示绿色状态，页面 DOM 中不存在 Harness 异常区或空列表。
+      - 检查新鲜索引的响应，确认正常评测仅计入 healthyHarnessEvalCount，响应省略 harnessAnomalies。
 
   - id: DAILYOVW-004
     name: AI 自动分析支持对比近 7 日基线识别软异常并遵守单飞重算约束
@@ -62,3 +63,42 @@ cases:
       - 已通过 $toolkit:playwright-cli 附着到已登录 Runweave 与该随记账户的 /daily-overview 页面。
     steps:
       - 打开 /daily-overview 并检查随记相关展示与网络请求；确认仅发起 GET 只读请求，页面只列出该 partial 缺报日期或报错连接，不渲染其余 complete 正常日期卡片。
+
+  - id: DAILYOVW-006
+    name: 仅超期观察项进入待复核提醒
+    required: true
+    description: 核对观察截止时间的严格边界及其对正常计数和绿态的影响。
+    preconditions:
+      - 隔离质量台账包含早于、等于、晚于当前时间以及无复核时间的 observing 各一项，另有一项已关闭，其余来源正常。
+    steps:
+      - 读取固定时钟下的大盘响应，确认 overdueObservingCount 为 1，closedOrObservingQualityCount 为 4。
+      - 使用 $toolkit:playwright-cli 打开对应页面，确认质量区提醒一项逾期复核，页面不显示全部正常。
+
+  - id: DAILYOVW-007
+    name: Harness 异常计数与待处理项上限
+    required: true
+    description: 评测与校准按所选窗口计数，未结事件持续可见，卡片最多列出两项。
+    preconditions:
+      - 隔离索引含窗口内的失败、残缺、完整性失败、跳过 Judge 和过期校准记录，另有一条 25 小时前的失败和两条不同更新时间的待审修复事件。
+    steps:
+      - 使用 $toolkit:playwright-cli 打开大盘，确认 Harness 区显示索引活度与五类计数，最多列出两项，待审事件按更新时间降序排列，页面不显示全部正常。
+      - 从近 24 小时切换为近 7 天，确认失败数增加一项，仍待审的事件继续可见。
+
+  - id: DAILYOVW-008
+    name: 索引活度降级与恢复
+    required: true
+    description: 区分未启用、按期刷新、刷新超时与不可读状态，成功的无变更刷新也恢复活度。
+    preconditions:
+      - 临时目录内有可重建的独立事实索引，使用固定时钟，其他来源正常。
+    steps:
+      - 将临时索引的修改时间设置为距今恰好 36 小时，确认无活度告警；再早一秒，确认返回 stale 和 liveness_stale 项。
+      - 在隔离目录刷新相同数据，确认 changed 为 0，告警消失；将临时索引替换为损坏文件或不支持的版本，确认两种情况均仅返回一条索引不可读提醒。
+
+  - id: DAILYOVW-009
+    name: Harness 异常展示隔离私有内容
+    required: true
+    description: ID、未知赛道、原始摘要、SQLite 错误及含凭据的链接不能使路径和 Token 进入响应。
+    preconditions:
+      - 临时索引的异常项包含路径与 Token 标记，待审事件分别提供规范 PR 地址和带凭据查询串的地址。
+    steps:
+      - 读取响应并检查序列化文本，确认不含私有标记，未知赛道为 null，仅规范 PR 地址保留为链接。

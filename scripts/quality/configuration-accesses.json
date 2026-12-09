@@ -1572,6 +1572,15 @@
     "reason": "读取用户明确引用且已核对项目边界的计划原文，不读取应用配置。"
   },
   {
+    "file": "backend/src/task-supervision/failure-history.ts",
+    "kind": "file-io",
+    "expression": "file.writeFile(JSON.stringify(fact) + \"\\n\")",
+    "count": 1,
+    "line": 149,
+    "category": "runtime-state",
+    "reason": "任务监督关闭监听前以 0600 原子写入精简标量失败归档 JSONL，属于运行态事实存储，不是用户业务配置文件。"
+  },
+  {
     "file": "backend/src/task-supervision/goals.ts",
     "kind": "file-io",
     "expression": "writeFile(outputSchemaPath)",

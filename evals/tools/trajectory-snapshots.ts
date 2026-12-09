@@ -7,7 +7,7 @@ import type Database from "better-sqlite3";
 import type { ActivityFactDto } from "@runweave/shared/activity";
 import type { TrajectoryTree } from "@runweave/shared/trajectory";
 import { redactTrajectoryText } from "../../backend/src/trajectory/redaction.ts";
-import { buildActivityFactSpans, terminalSpanId } from "../../backend/src/trajectory/span-mappers.ts";
+import { buildActivityFactSpans, terminalSpanId, type ActivitySpanFact } from "../../backend/src/trajectory/span-mappers.ts";
 import { clampTrajectorySpansToWindow } from "../../backend/src/trajectory/graph-scope.ts";
 import { sha256Json } from "../core/manifest.ts";
 
@@ -114,12 +114,12 @@ function openReadOnlyActivityDb(activityDbPath: string): Database.Database {
   });
 }
 
-function rowToSanitizedFactDto(row: RawBehaviorFactRow): ActivityFactDto {
-  let payload: Record<string, unknown> = {};
+function rowToSanitizedFactDto(row: RawBehaviorFactRow) {
+  let payload: ActivityFactDto["payload"] = {};
   try {
     const parsed = JSON.parse(row.payload_json) as unknown;
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      payload = sanitizeTrajectoryValue(parsed) as Record<string, unknown>;
+      payload = sanitizeTrajectoryValue(parsed) as ActivityFactDto["payload"];
     }
   } catch {
     payload = {};
@@ -208,7 +208,7 @@ export function validateRealRawHookSource(source: RawHookCaptureSource): string[
     return ["raw_hook source must be an object"];
   }
   if (source.captureOrigin !== "real_agy_hook_capture") {
-    errors.push(`raw_hook source must declare captureOrigin="real_agy_hook_capture" (got "${String((source as Record<string, unknown>).captureOrigin ?? "")}")`);
+    errors.push(`raw_hook source must declare captureOrigin="real_agy_hook_capture" (got "${String(source.captureOrigin ?? "")}")`);
   }
   if (!source.capturedAt || !Number.isFinite(Date.parse(source.capturedAt))) {
     errors.push("raw_hook source missing valid capturedAt ISO timestamp");
@@ -311,7 +311,7 @@ export function buildRawHookSnapshotPayload(source: RawHookCaptureSource): Recor
 }
 
 export function buildTreeSnapshotPayloadFromFacts(
-  facts: readonly ActivityFactDto[],
+  facts: readonly ActivitySpanFact[],
 ): TrajectoryTree {
   const sorted = [...facts].sort(
     (a, b) => a.occurredAt.localeCompare(b.occurredAt) || a.activityOffset - b.activityOffset,
