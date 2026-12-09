@@ -9,7 +9,6 @@ import {
   withExperienceStore,
   type ExperienceStorage,
 } from "../../../backend/src/experience/storage";
-import type { ExperienceRecord } from "../../../packages/shared/src/experience";
 
 const require = createRequire(import.meta.url);
 
@@ -25,10 +24,13 @@ export interface ClonedExperienceStoreHandle {
   repositoryId: string;
   clonedHomeDir: string | null;
   clonedDbPath: string;
+  clonedQueueDbPath: string | null;
   isLiveStore: boolean;
   recordCount: number;
   activeCount: number;
+  queueJobCount: number;
   prodMetaBefore: ProdDbSnapshotMeta;
+  queueProdMetaBefore: ProdDbSnapshotMeta | null;
   verifyProdUntouched(): { untouched: boolean; detail: string };
   cleanup(): void;
 }
@@ -83,6 +85,68 @@ function readDbKnowledgeFingerprint(dbPath: string): {
   }
 }
 
+function readQueueDbFingerprint(dbPath: string): {
+  fingerprint: string;
+  jobCount: number;
+} {
+  const Driver = require(
+    process.env.RUNWEAVE_BETTER_SQLITE3_PACKAGE_DIR ?? "better-sqlite3",
+  ) as typeof Database;
+  const db = new Driver(dbPath, {
+    readonly: true,
+    fileMustExist: true,
+    timeout: 5000,
+    nativeBinding: process.env.RUNWEAVE_BETTER_SQLITE3_NATIVE_BINDING,
+  });
+  try {
+    const rows = db
+      .prepare(
+        `SELECT bucket, COUNT(*) AS cnt, COALESCE(MAX(rowid), 0) AS maxRowId
+         FROM documents
+         WHERE bucket IN ('jobs', 'learning-checkpoints')
+         GROUP BY bucket
+         ORDER BY bucket`,
+      )
+      .all() as Array<{ bucket: string; cnt: number; maxRowId: number }>;
+    const fingerprint = rows
+      .map((row) => `${row.bucket}:${row.cnt}:${row.maxRowId}`)
+      .join("|");
+    const jobsRow = rows.find((r) => r.bucket === "jobs");
+    return { fingerprint, jobCount: jobsRow?.cnt ?? 0 };
+  } finally {
+    db.close();
+  }
+}
+
+async function cloneSqliteFile(
+  prodPath: string,
+  destPath: string,
+): Promise<void> {
+  const Driver = require(
+    process.env.RUNWEAVE_BETTER_SQLITE3_PACKAGE_DIR ?? "better-sqlite3",
+  ) as typeof Database;
+  const sourceDb = new Driver(prodPath, {
+    readonly: true,
+    fileMustExist: true,
+    timeout: 5000,
+    nativeBinding: process.env.RUNWEAVE_BETTER_SQLITE3_NATIVE_BINDING,
+  });
+  try {
+    await sourceDb.backup(destPath);
+  } catch {
+    copyFileSync(prodPath, destPath);
+    for (const suffix of ["-wal", "-shm"]) {
+      const sidecar = `${prodPath}${suffix}`;
+      if (existsSync(sidecar)) {
+        copyFileSync(sidecar, `${destPath}${suffix}`);
+      }
+    }
+  } finally {
+    sourceDb.close();
+  }
+  chmodSync(destPath, 0o600);
+}
+
 export async function resolveProdExperienceDbPath(repoRoot: string): Promise<{
   storage: ExperienceStorage;
   repositoryId: string;
@@ -126,7 +190,11 @@ export async function resolveProdExperienceDbPath(repoRoot: string): Promise<{
  */
 export async function prepareExperienceStoreClone(
   repoRoot: string,
-  options?: { liveExperienceStore?: boolean; label?: string },
+  options?: {
+    liveExperienceStore?: boolean;
+    includeQueueStore?: boolean;
+    label?: string;
+  },
 ): Promise<ClonedExperienceStoreHandle> {
   const { storage, repositoryId, prodDbDir, prodDbPath } =
     await resolveProdExperienceDbPath(repoRoot);
@@ -143,16 +211,41 @@ export async function prepareExperienceStoreClone(
     knowledgeFingerprint: metaBefore.fingerprint,
   };
 
+  const prodQueueDbPath = path.join(
+    storage.home,
+    storage.namespace,
+    "_queue",
+    "store.sqlite",
+  );
+  const hasProdQueueDb =
+    options?.includeQueueStore === true && existsSync(prodQueueDbPath);
+  let queueProdMetaBefore: ProdDbSnapshotMeta | null = null;
+  let prodQueueJobCount = 0;
+  if (hasProdQueueDb) {
+    const qStat = statSync(prodQueueDbPath);
+    const qMeta = readQueueDbFingerprint(prodQueueDbPath);
+    prodQueueJobCount = qMeta.jobCount;
+    queueProdMetaBefore = {
+      prodDbPath: prodQueueDbPath,
+      sizeBytes: qStat.size,
+      mtimeMs: qStat.mtimeMs,
+      knowledgeFingerprint: qMeta.fingerprint,
+    };
+  }
+
   if (options?.liveExperienceStore === true) {
     return {
       storage,
       repositoryId,
       clonedHomeDir: null,
       clonedDbPath: prodDbPath,
+      clonedQueueDbPath: hasProdQueueDb ? prodQueueDbPath : null,
       isLiveStore: true,
       recordCount: metaBefore.recordCount,
       activeCount: metaBefore.activeCount,
+      queueJobCount: prodQueueJobCount,
       prodMetaBefore,
+      queueProdMetaBefore,
       verifyProdUntouched: () => ({
         untouched: true,
         detail: "live_experience_store_explicitly_enabled",
@@ -170,36 +263,25 @@ export async function prepareExperienceStoreClone(
   mkdirSync(targetDir, { recursive: true, mode: 0o700 });
   const clonedDbPath = path.join(targetDir, "store.sqlite");
 
-  // Copy via SQLite VACUUM INTO or better-sqlite3 backup for crash-safe consistent snapshot.
-  const Driver = require(
-    process.env.RUNWEAVE_BETTER_SQLITE3_PACKAGE_DIR ?? "better-sqlite3",
-  ) as typeof Database;
-  const sourceDb = new Driver(prodDbPath, {
-    readonly: true,
-    fileMustExist: true,
-    timeout: 5000,
-    nativeBinding: process.env.RUNWEAVE_BETTER_SQLITE3_NATIVE_BINDING,
-  });
-  try {
-    await sourceDb.backup(clonedDbPath);
-  } catch {
-    copyFileSync(prodDbPath, clonedDbPath);
-    for (const suffix of ["-wal", "-shm"]) {
-      const sidecar = `${prodDbPath}${suffix}`;
-      if (existsSync(sidecar)) {
-        copyFileSync(sidecar, `${clonedDbPath}${suffix}`);
-      }
-    }
-  } finally {
-    sourceDb.close();
-  }
-  chmodSync(clonedDbPath, 0o600);
+  await cloneSqliteFile(prodDbPath, clonedDbPath);
 
-  // Ensure FTS index exists and is synced in the writable clone.
+  // Ensure FTS index and current partial-index schema exist in the writable clone.
   const cloneCount = withExperienceStore(targetDir, (store) => {
     store.ensureFtsTable();
-    return store.list<ExperienceRecord>("records").length;
+    return store.countBucket("records");
   });
+
+  let clonedQueueDbPath: string | null = null;
+  let queueJobCount = 0;
+  if (hasProdQueueDb) {
+    const targetQueueDir = path.join(clonedHomeDir, storage.namespace, "_queue");
+    mkdirSync(targetQueueDir, { recursive: true, mode: 0o700 });
+    clonedQueueDbPath = path.join(targetQueueDir, "store.sqlite");
+    await cloneSqliteFile(prodQueueDbPath, clonedQueueDbPath);
+    queueJobCount = withExperienceStore(targetQueueDir, (store) =>
+      store.countBucket("jobs"),
+    );
+  }
 
   // Also check prodDbDir existence just for diagnostics (never written).
   void prodDbDir;
@@ -209,10 +291,13 @@ export async function prepareExperienceStoreClone(
     repositoryId,
     clonedHomeDir,
     clonedDbPath,
+    clonedQueueDbPath,
     isLiveStore: false,
     recordCount: cloneCount,
     activeCount: metaBefore.activeCount,
+    queueJobCount,
     prodMetaBefore,
+    queueProdMetaBefore,
     verifyProdUntouched: () => {
       try {
         const afterMeta = readDbKnowledgeFingerprint(prodDbPath);
@@ -222,9 +307,18 @@ export async function prepareExperienceStoreClone(
             detail: `prod_knowledge_fingerprint_changed:before=${prodMetaBefore.knowledgeFingerprint},after=${afterMeta.fingerprint}`,
           };
         }
+        if (queueProdMetaBefore) {
+          const afterQueue = readQueueDbFingerprint(prodQueueDbPath);
+          if (afterQueue.fingerprint !== queueProdMetaBefore.knowledgeFingerprint) {
+            return {
+              untouched: false,
+              detail: `prod_queue_fingerprint_changed:before=${queueProdMetaBefore.knowledgeFingerprint},after=${afterQueue.fingerprint}`,
+            };
+          }
+        }
         return {
           untouched: true,
-          detail: `prod_db_untouched(records=${afterMeta.recordCount},fingerprint_unchanged)`,
+          detail: `prod_db_untouched(records=${afterMeta.recordCount}${queueProdMetaBefore ? `,queueJobs=${prodQueueJobCount}` : ""},fingerprint_unchanged)`,
         };
       } catch (err) {
         return {

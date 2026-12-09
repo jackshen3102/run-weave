@@ -42,6 +42,9 @@ export function withExperienceStore<T>(
   }
 }
 
+/** Bump whenever table or partial-index definitions in openExperienceStore change. */
+const EXPERIENCE_SCHEMA_VERSION = 1;
+
 /** A runtime owner may reuse the connection, but must close it when stopped. */
 export function openExperienceStore(directory: string, readOnly = false): ExperienceStore {
   if (!readOnly) mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -58,28 +61,45 @@ export function openExperienceStore(directory: string, readOnly = false): Experi
   });
   try {
     if (!readOnly) {
-    chmodSync(file, 0o600);
-    database.pragma("journal_mode = WAL");
-    database.pragma("synchronous = NORMAL");
-    database.exec(`CREATE TABLE IF NOT EXISTS documents (
-      bucket TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL,
-      PRIMARY KEY (bucket, id)
-    )`);
-    // Existing stores gain the index on first open; idle polls need not parse checkpoint bodies.
-    database.exec(`CREATE INDEX IF NOT EXISTS experience_checkpoint_expiry_idx
-      ON documents(bucket, json_extract(value, '$.expiresAt'))
-      WHERE bucket = 'learning-checkpoints'`);
-    // Partial index for active jobs so 5s idle polls never scan historical completed/skipped/failed rows.
-    database.exec(`CREATE INDEX IF NOT EXISTS experience_active_jobs_idx
-      ON documents(bucket, json_extract(value, '$.status'), json_extract(value, '$.updatedAt'))
-      WHERE bucket = 'jobs' AND json_extract(value, '$.status') IN ('queued', 'running')`);
-    // Partial indexes so repository job listing and sourceDigest dedupe avoid scanning historical job payloads.
-    database.exec(`CREATE INDEX IF NOT EXISTS experience_jobs_repo_idx
-      ON documents(bucket, json_extract(value, '$.repositoryId'), id)
-      WHERE bucket = 'jobs'`);
-    database.exec(`CREATE INDEX IF NOT EXISTS experience_jobs_repo_digest_idx
-      ON documents(bucket, json_extract(value, '$.repositoryId'), json_extract(value, '$.sourceDigest'))
-      WHERE bucket = 'jobs' AND json_extract(value, '$.status') IN ('completed', 'skipped')`);
+      database.pragma("synchronous = NORMAL");
+      const currentVersion = Number(
+        database.pragma("user_version", { simple: true }) ?? 0,
+      );
+      if (currentVersion < EXPERIENCE_SCHEMA_VERSION) {
+        chmodSync(file, 0o600);
+        database.pragma("journal_mode = WAL");
+        database.exec(`CREATE TABLE IF NOT EXISTS documents (
+          bucket TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL,
+          PRIMARY KEY (bucket, id)
+        )`);
+        // Existing stores gain the index on first open; idle polls need not parse checkpoint bodies.
+        database.exec(`CREATE INDEX IF NOT EXISTS experience_checkpoint_expiry_idx
+          ON documents(bucket, json_extract(value, '$.expiresAt'))
+          WHERE bucket = 'learning-checkpoints'`);
+        // Partial index for active jobs so 5s idle polls never scan historical completed/skipped/failed rows.
+        database.exec(`CREATE INDEX IF NOT EXISTS experience_active_jobs_idx
+          ON documents(bucket, json_extract(value, '$.status'), json_extract(value, '$.updatedAt'))
+          WHERE bucket = 'jobs' AND json_extract(value, '$.status') IN ('queued', 'running')`);
+        // Partial indexes so repository job listing and sourceDigest dedupe avoid scanning historical job payloads.
+        database.exec(`CREATE INDEX IF NOT EXISTS experience_jobs_repo_idx
+          ON documents(bucket, json_extract(value, '$.repositoryId'), id)
+          WHERE bucket = 'jobs'`);
+        database.exec(`CREATE INDEX IF NOT EXISTS experience_jobs_repo_updated_idx
+          ON documents(bucket, json_extract(value, '$.repositoryId'), json_extract(value, '$.updatedAt') DESC, id ASC)
+          WHERE bucket = 'jobs'`);
+        database.exec(`CREATE INDEX IF NOT EXISTS experience_jobs_repo_digest_idx
+          ON documents(bucket, json_extract(value, '$.repositoryId'), json_extract(value, '$.sourceDigest'))
+          WHERE bucket = 'jobs' AND json_extract(value, '$.status') IN ('completed', 'skipped')`);
+        // Covering partial index for revision counts so cold search snapshots never parse multi-MB revision blobs.
+        database.exec(`CREATE INDEX IF NOT EXISTS experience_revisions_record_id_idx
+          ON documents(bucket, json_extract(value, '$.id'))
+          WHERE bucket = 'revisions'`);
+        // Partial index for recent candidate listing so status() reads only the bounded page.
+        database.exec(`CREATE INDEX IF NOT EXISTS experience_candidates_updated_idx
+          ON documents(bucket, json_extract(value, '$.record.updatedAt') DESC, id ASC)
+          WHERE bucket = 'candidates'`);
+        database.pragma(`user_version = ${EXPERIENCE_SCHEMA_VERSION}`);
+      }
     }
     return new ExperienceStore(database, readOnly);
   } catch (error) {
@@ -202,6 +222,27 @@ export class ExperienceStore {
     return rows.map((row) => JSON.parse(row.value) as T);
   }
 
+  countBucket(bucket: Bucket): number {
+    const row = this.database
+      .prepare("SELECT COUNT(*) AS cnt FROM documents WHERE bucket = ?")
+      .get(bucket) as { cnt: number } | undefined;
+    return row?.cnt ?? 0;
+  }
+
+  listRecentCandidates<T>(limit: number): T[] {
+    const bounded = Math.max(0, Math.floor(limit));
+    if (bounded === 0) return [];
+    const rows = this.database
+      .prepare(
+        `SELECT value FROM documents
+         WHERE bucket = 'candidates'
+         ORDER BY json_extract(value, '$.record.updatedAt') DESC, id ASC
+         LIMIT ?`,
+      )
+      .all(bounded) as Array<{ value: string }>;
+    return rows.map((row) => JSON.parse(row.value) as T);
+  }
+
   listJobsByRepository<T>(repositoryId: string): T[] {
     const rows = this.database
       .prepare(
@@ -210,6 +251,20 @@ export class ExperienceStore {
          ORDER BY id`,
       )
       .all(repositoryId) as Array<{ value: string }>;
+    return rows.map((row) => JSON.parse(row.value) as T);
+  }
+
+  listRecentJobsByRepository<T>(repositoryId: string, limit: number): T[] {
+    const bounded = Math.max(0, Math.floor(limit));
+    if (bounded === 0) return [];
+    const rows = this.database
+      .prepare(
+        `SELECT value FROM documents
+         WHERE bucket = 'jobs' AND json_extract(value, '$.repositoryId') = ?
+         ORDER BY json_extract(value, '$.updatedAt') DESC, id ASC
+         LIMIT ?`,
+      )
+      .all(repositoryId, bounded) as Array<{ value: string }>;
     return rows.map((row) => JSON.parse(row.value) as T);
   }
 
@@ -317,8 +372,10 @@ export class ExperienceStore {
 
   expireCheckpoints(): void {
     this.database
-      .prepare("DELETE FROM documents WHERE bucket = ? AND json_extract(value, '$.expiresAt') <= ?")
-      .run("learning-checkpoints", Date.now());
+      .prepare(
+        "DELETE FROM documents WHERE bucket = 'learning-checkpoints' AND json_extract(value, '$.expiresAt') <= ?",
+      )
+      .run(Date.now());
   }
 
   transaction<T>(operation: () => T): T {
