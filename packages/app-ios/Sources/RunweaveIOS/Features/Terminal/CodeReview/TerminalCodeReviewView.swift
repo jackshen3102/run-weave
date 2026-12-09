@@ -1,6 +1,7 @@
-import SwiftUI
 import Clarity
 import QuickLook
+import RunweaveMarkdown
+import SwiftUI
 
 struct TerminalCodeReviewStrip: View {
   @ObservedObject var model: TerminalCodeReviewModel
@@ -18,7 +19,7 @@ struct TerminalCodeReviewStrip: View {
     }.onDisappear { model.suspend() }
       .sheet(isPresented: $model.showingReport, onDismiss: onDismissSheet) {
         if let reviewID = model.activeReportReviewID {
-          TerminalCodeReviewView(model: model, reviewID: reviewID)
+          TerminalCodeReviewView(session: session, model: model, reviewID: reviewID)
         }
       }
       .background {
@@ -94,6 +95,7 @@ struct TerminalMonitoringStrips: View {
 }
 
 struct TerminalCodeReviewView: View {
+  @ObservedObject var session: AppSession
   @ObservedObject var model: TerminalCodeReviewModel
   let reviewID: String
   @Environment(\.dismiss) private var dismiss
@@ -167,7 +169,7 @@ struct TerminalCodeReviewView: View {
           if let report = detail.report {
             Section("结论") {
               Text(scopeDescription(report.scope))
-              Text(report.summary).textSelection(.enabled)
+              RunweaveMarkdownView(report.summary, density: .compact)
               Text(report.coverageComplete ? "已声明覆盖完整，仍需核对证据" : "覆盖存在缺口")
             }
             Section("问题（\(report.findings.count)）") {
@@ -175,7 +177,7 @@ struct TerminalCodeReviewView: View {
                 VStack(alignment: .leading, spacing: 6) {
                   Text("\(finding.severity) · \(finding.title)").font(.headline)
                   Text("\(finding.path):\(finding.lineStart)–\(finding.lineEnd) · \(finding.changeKind)/\(finding.side) · \(finding.basis)").font(.caption)
-                  Text(finding.impact).textSelection(.enabled)
+                  RunweaveMarkdownView(finding.impact, density: .compact)
                   evidence(finding.evidenceRefs, report: report)
                 }
               }
@@ -185,7 +187,7 @@ struct TerminalCodeReviewView: View {
                 VStack(alignment: .leading, spacing: 6) {
                   Text("\(check.description) · \(check.status)")
                   Text(check.environment).font(.caption).foregroundStyle(.secondary)
-                  Text(check.observedResult).textSelection(.enabled)
+                  RunweaveMarkdownView(check.observedResult, density: .compact)
                   evidence(check.evidenceRefs, report: report)
                 }
               }
@@ -217,6 +219,13 @@ struct TerminalCodeReviewView: View {
       }
     }.quickLookPreview($preview)
       .onDisappear { for url in artifacts { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) } }
+      .modifier(RunweaveMarkdownBrowserHost(
+        session: session,
+        returnLabel: "返回审查",
+        isUnavailable: preview != nil,
+        showResumeBar: true,
+        resumeAccessibilityIdentifier: "code-review-browser-resume"
+      ))
       .clarityMask().accessibilityIdentifier("code-review-report")
   }
   @ViewBuilder private func evidence(_ ids: [String], report: TerminalCodeReviewReport) -> some View {

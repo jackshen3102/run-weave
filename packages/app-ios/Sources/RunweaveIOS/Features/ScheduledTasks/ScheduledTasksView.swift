@@ -15,7 +15,7 @@ struct ScheduledTasksView: View {
   }
   private var polling: Bool { visible && session.foreground && session.health.status == .online && session.terminal == nil && editor == nil }
   var body: some View {
-    Group {
+    ZStack {
       if let run = model.backgroundRun {
         List {
           ScheduledStatusView(session: session, model: model)
@@ -57,15 +57,27 @@ struct ScheduledTasksView: View {
       }
     }
     .modifier(ScheduledTerminalDestination(session: session, ownsRoute: true))
+    .modifier(RunweaveMarkdownBrowserHost(
+      session: session,
+      returnLabel: model.backgroundRun != nil ? "返回运行" : "返回任务",
+      isUnavailable: editor != nil || session.terminal != nil,
+      showResumeBar: true,
+      resumeAccessibilityIdentifier: "scheduled-browser-resume"
+    ))
     .sheet(item: $editor) { selection in
       ScheduledTaskEditorView(session: session, model: model, task: selection.task) { task in
         model.select(task.id); editor = nil
       }.mobileAnalyticsScreen(.scheduledTaskEditor)
     }
-    .onAppear { visible = true; consumeSource() }
+    .onAppear {
+      visible = true
+      if listAnchor == nil { listAnchor = session.scheduledNavigationState.listAnchor }
+      consumeSource()
+    }
     .onDisappear { visible = false }
     .onChange(of: session.scheduledSource) { _ in consumeSource() }
-    .task(id: "\(polling):\(model.filterID):\(model.targetID ?? ""):\(model.highlightedRun ?? "")") {
+    .onChange(of: session.generation) { _ in model.handleTransportGenerationChange() }
+    .task(id: "\(session.generation):\(polling):\(model.filterID):\(model.targetID ?? ""):\(model.highlightedRun ?? "")") {
       guard polling else { return }
       do {
         try await Task.sleep(nanoseconds: 250_000_000)
@@ -94,7 +106,11 @@ struct ScheduledTasksView: View {
         ForEach(model.items) { task in
           VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
-              Button { listAnchor = task.id; model.select(task.id) } label: {
+              Button {
+                listAnchor = task.id
+                session.scheduledNavigationState.listAnchor = task.id
+                model.select(task.id)
+              } label: {
                 VStack(alignment: .leading, spacing: 8) {
                   Text(task.config.name).font(.headline).foregroundColor(.primary)
                   Text(task.config.prompt).font(.subheadline).foregroundColor(.secondary).lineLimit(2)
@@ -196,7 +212,7 @@ struct ScheduledTerminalDestination: ViewModifier {
       )) {
         if let details = session.terminal, let controller = session.terminalController {
           TerminalScreen(session: session, controller: controller, details: details, sourceIsParent: true)
-            .id("\(session.generation):\(details.id):\(details.projectId)")
+            .id("\(session.connectionIdentityKey):\(details.id):\(details.projectId):\(ObjectIdentifier(controller))")
         }
       } label: { EmptyView() }.hidden()
     }

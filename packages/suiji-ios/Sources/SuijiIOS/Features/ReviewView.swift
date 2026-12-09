@@ -1,4 +1,5 @@
 import Clarity
+import RunweaveMarkdown
 import SwiftUI
 
 struct ReviewView: View {
@@ -44,7 +45,7 @@ struct ReviewView: View {
   }
   private func answerView(_ answer: ReviewAnswer) -> some View {
     VStack(alignment: .leading, spacing: 16) {
-      Text(verbatim: answer.text).textSelection(.enabled)
+      RunweaveMarkdownView(answer.text, density: .compact, preserveSingleLineBreaks: true, remoteImagePolicy: .blocked)
       ForEach(Array(answer.citations.enumerated()), id: \.offset) { index, citation in
         NavigationLink { ReviewCitationDetail(session: session, citation: citation) } label: {
           VStack(alignment: .leading, spacing: 6) {

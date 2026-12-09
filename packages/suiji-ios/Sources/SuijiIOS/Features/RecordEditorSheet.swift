@@ -3,6 +3,7 @@ import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
 struct RecordEditorSheet: View {
+  @ObservedObject var session: SuijiSession
   @ObservedObject var model: EditorModel
   var availableTags: [String] = []
   @Environment(\.dismiss) private var dismiss
@@ -78,7 +79,7 @@ struct RecordEditorSheet: View {
       .confirmationDialog("放弃本机草稿？服务器记录不会被删除。", isPresented: $discarding, titleVisibility: .visible) {
         Button("放弃草稿", role: .destructive) { Task { if await model.discard() { dismiss() } } }
       }
-      .sheet(item: $preview) { item in AttachmentReader(title: item.fileName, kind: item.kind) { try await model.store.data(item) } }
+      .sheet(item: $preview) { item in AttachmentReader(session: session, title: item.fileName, kind: item.kind) { try await model.store.data(item) } }
       .sheet(isPresented: $choosingTag) {
         TagPickerSheet(available: availableTags, selected: model.draft.tags ?? [], allowsCreate: true) { tag in
           guard model.editable else { return }

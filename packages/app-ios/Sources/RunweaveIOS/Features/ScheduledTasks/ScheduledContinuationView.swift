@@ -1,5 +1,5 @@
+import RunweaveMarkdown
 import SwiftUI
-import MarkdownUI
 
 struct ScheduledContinuationView: View {
   @ObservedObject var session: AppSession
@@ -62,7 +62,7 @@ struct ScheduledContinuationView: View {
             VStack(alignment: .leading, spacing: 6) {
               Text("第 \(attempt.sequence) 轮 · \(scheduledDate(attempt.startedAt)) · \(attempt.finishedAt == nil ? "执行中" : "已结束")").font(.caption)
               if let input = attempt.userReply { Text("你的回复：\(input)").font(.caption) }
-              if let summary = attempt.summary { Markdown(summary).markdownTheme(.gitHub).font(.caption) }
+              if let summary = attempt.summary { RunweaveMarkdownView(summary, density: .compact) }
               if let error = attempt.error { Text(error.message).font(.caption).foregroundColor(.orange) }
             }.padding(.vertical, 6)
           }

@@ -4,6 +4,19 @@ import { ArrowLeftRight, Gauge } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover";
 
 const CONTEXT_HANDOFF_THRESHOLD = 0.75;
+const NEAR_FULL_CACHE_RATIO = 0.9999;
+const cachePercentFormatter = new Intl.NumberFormat(undefined, {
+  style: "percent",
+  maximumFractionDigits: 2,
+});
+
+function formatCachePercent(ratio: number | null | undefined): string | null {
+  if (ratio == null || !Number.isFinite(ratio) || ratio < 0 || ratio > 1) return null;
+  if (ratio > NEAR_FULL_CACHE_RATIO && ratio < 1) {
+    return `>${cachePercentFormatter.format(NEAR_FULL_CACHE_RATIO)}`;
+  }
+  return cachePercentFormatter.format(ratio);
+}
 
 export function formatCompactTokens(tokens: number): string {
   if (tokens < 1_000) return String(Math.round(tokens));
@@ -41,9 +54,10 @@ export function ConversationSessionMetricsPill({
   });
   if (!metrics) return null;
   const providerLabel = provider === "codex" ? "Codex" : "AGY";
+  const cachePercent = formatCachePercent(metrics.cacheHitRatio);
   const hasAnyValue =
     metrics.latestContextTokens != null ||
-    metrics.cacheHitRatio != null ||
+    cachePercent !== null ||
     metrics.totalOutputTokens != null ||
     metrics.lastTurnElapsedMs != null;
   if (!hasAnyValue) return null;
@@ -58,11 +72,6 @@ export function ConversationSessionMetricsPill({
     contextRatio !== null ? Math.min(999, Math.round(contextRatio * 100)) : null;
   const nearLimit =
     contextRatio !== null && contextRatio >= CONTEXT_HANDOFF_THRESHOLD;
-  const cachePercent =
-    metrics.cacheHitRatio != null
-      ? Math.max(0, Math.min(100, Math.round(metrics.cacheHitRatio * 100)))
-      : null;
-
   const summaryParts: string[] = [];
   if (contextPercent !== null) {
     summaryParts.push(`${contextPercent}% ctx`);
@@ -70,7 +79,7 @@ export function ConversationSessionMetricsPill({
     summaryParts.push(`${formatCompactTokens(metrics.latestContextTokens)} ctx`);
   }
   if (cachePercent !== null) {
-    summaryParts.push(`缓存 ${cachePercent}%`);
+    summaryParts.push(`缓存 ${cachePercent}`);
   }
   if (!compact && metrics.lastTurnElapsedMs != null) {
     summaryParts.push(formatTurnElapsed(metrics.lastTurnElapsedMs));
@@ -153,7 +162,7 @@ export function ConversationSessionMetricsPill({
                 <>
                   <dt className="text-slate-400">缓存命中率</dt>
                   <dd className="text-right font-medium text-emerald-300">
-                    {cachePercent}%
+                    {cachePercent}
                   </dd>
                 </>
               ) : null}

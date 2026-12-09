@@ -1,3 +1,4 @@
+import RunweaveMarkdown
 import SwiftUI
 struct WorkReportFeedButton: View {
   @ObservedObject var model: WorkRecordModel
@@ -46,7 +47,7 @@ struct WorkReportView: View {
             else { Button("读取最新版本并保留草稿") { Task { await model.refreshReportVersion() } }.disabled(model.busy) }
           } else {
             Text(report.title).font(.title2.bold())
-            RecordBody(text: report.body)
+            RunweaveMarkdownView(report.body, density: .document, remoteImagePolicy: .blocked)
           }
         }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
       }

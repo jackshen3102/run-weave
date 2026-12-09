@@ -22,9 +22,16 @@ final class ScheduledTasksModel: ObservableObject {
   private var request = 0
   private var runKeys: [String: String] = [:]
   let session: AppSession
-  let generation: Int
-  init(session: AppSession) { self.session = session; generation = session.generation }
-  var current: Bool { generation == session.generation && session.authenticated }
+  let connectionIdentityKey: String
+  init(session: AppSession) {
+    self.session = session
+    self.connectionIdentityKey = session.connectionIdentityKey
+    if session.scheduledSource == nil {
+      self.targetID = session.scheduledNavigationState.targetID
+      self.highlightedRun = session.scheduledNavigationState.highlightedRun
+    }
+  }
+  var current: Bool { connectionIdentityKey == session.connectionIdentityKey && session.authenticated }
   var canWrite: Bool { current && session.canWrite && capabilities?.enabled == true && !writing }
   var filterID: String { "\(query)\u{0}\(archived)" }
   var backgroundRun: ScheduledRun? {
@@ -41,13 +48,31 @@ final class ScheduledTasksModel: ObservableObject {
   func select(_ id: String?, run: String? = nil) {
     request += 1
     targetID = id; highlightedRun = run
+    session.scheduledNavigationState.targetID = id
+    session.scheduledNavigationState.highlightedRun = run
+    if id == nil {
+      session.scheduledNavigationState.anchorRunID = nil
+    } else if let run {
+      session.scheduledNavigationState.anchorRunID = run
+    }
     detail = nil; runs = []; runsCursor = nil; runPages = 1
     failure = nil; actionFailure = nil; loading = false
+  }
+  func noteAnchorRun(_ runID: String) {
+    session.scheduledNavigationState.anchorRunID = runID
+  }
+  func handleTransportGenerationChange() {
+    guard current else { return }
+    // Invalidate in-flight responses from the old transport while preserving
+    // targetID, highlightedRun, detail, runs, and reading position.
+    request += 1
+    loading = false
+    writing = false
   }
   func refresh(more: Bool = false) async {
     guard current, session.foreground, session.health.status == .online else { return }
     request += 1
-    let ticket = request, selected = targetID, selectedFilter = filterID
+    let ticket = request, selected = targetID, selectedFilter = filterID, epoch = session.generation
     if filter != selectedFilter {
       filter = selectedFilter; items = []; nextCursor = nil; listPages = 1
     }
@@ -55,7 +80,7 @@ final class ScheduledTasksModel: ObservableObject {
     defer { if request == ticket { loading = false } }
     do {
       let caps = try await call { try await $0.capabilities() }
-      guard current, request == ticket, !Task.isCancelled else { return }
+      guard current, request == ticket, session.generation == epoch, !Task.isCancelled else { return }
       capabilities = caps
       if let selected {
         let target: ScheduledRun?
@@ -63,7 +88,7 @@ final class ScheduledTasksModel: ObservableObject {
           target = try await call { try await $0.run(id) }
           guard target?.taskId == selected else { throw ScheduledFailure(code: "wrong_task", message: "此运行不属于当前任务。") }
         } else { target = nil }
-        guard current, request == ticket, !Task.isCancelled else { return }
+        guard current, request == ticket, session.generation == epoch, !Task.isCancelled else { return }
         if let target, target.snapshot.origin?.kind == "quick-input" {
           detail = nil; runs = [target]; runsCursor = nil; failure = nil
           return
@@ -81,7 +106,7 @@ final class ScheduledTasksModel: ObservableObject {
         if let target {
           records.removeAll { $0.id == target.id }; records.insert(target, at: 0)
         }
-        guard current, request == ticket, targetID == selected, !Task.isCancelled else { return }
+        guard current, request == ticket, session.generation == epoch, targetID == selected, !Task.isCancelled else { return }
         detail = task
         runs = unique((more ? runs : []) + records)
         runsCursor = page.nextCursor
@@ -96,13 +121,13 @@ final class ScheduledTasksModel: ObservableObject {
             records += page.items
           }
         }
-        guard current, request == ticket, filterID == selectedFilter, !Task.isCancelled else { return }
+        guard current, request == ticket, session.generation == epoch, filterID == selectedFilter, !Task.isCancelled else { return }
         items = unique((more ? items : []) + records); nextCursor = page.nextCursor
         if more { listPages += 1 }
       }
       failure = nil
     } catch {
-      guard current, request == ticket, !Task.isCancelled, !(error is CancellationError) else { return }
+      guard current, request == ticket, session.generation == epoch, !Task.isCancelled, !(error is CancellationError) else { return }
       if case APIError.http(404) = error, capabilities == nil { failure = "此电脑的 Backend 尚不支持定时任务，请更新后重试。" }
       else { failure = displayError(error) }
     }

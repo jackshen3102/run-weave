@@ -13,6 +13,7 @@ packages/app-ios (SwiftUI/SwiftTerm) ── HTTP/WS
 
 packages/shared        跨运行时 TypeScript 合同；Swift DTO 对照接口
 packages/browser-ios   Runweave / 随记 iOS 共用 Swift 浏览器；宿主提供业务生命周期
+packages/markdown-ios  Runweave / 随记 iOS 共用 Swift Markdown 与语法高亮；零外跳、双图片阻断
 packages/remote-desktop-ios ── 独立 TLS ── packages/remote-desktop-host (macOS)
 packages/remote-desktop-protocol   远控两个 Swift 运行时共用的线协议
 packages/common        Web 前端使用的终端与图片基础能力
@@ -86,7 +87,7 @@ HTML 与资源整版原子发布和回退，不使用 SPA 首页 fallback。
   Electron preload 使用完整合同，Frontend 通过可选宿主合同兼容旧安装态能力。
 - `packages/app-ios/` 业务通过 Backend API 工作，独立构建，不依赖 Electron 或 Web 源码；
   [远控限定例外](./remote-desktop.md)只通过独立 Swift 包访问用户明确配对的 Mac Host，不复用 Backend 凭据。
-- `packages/app-ios/` 与 `packages/suiji-ios/` 共同依赖独立 [Swift 浏览器包](../../packages/browser-ios/README.md)，两个业务 App 不互相依赖；网页数据仍按 App 沙箱隔离。
+- `packages/app-ios/` 与 `packages/suiji-ios/` 共同依赖独立 [Swift 浏览器包](../../packages/browser-ios/README.md) 与 [Swift Markdown 包](../../packages/markdown-ios/README.md)，两个业务 App 不互相依赖；网页数据仍按 App 沙箱隔离。
 - `backend/` 通过 `backend/src/app-server/` 消费 App Server，不把 App Server 并入自身状态。
 - `packages/shared` 不依赖具体运行时；`packages/common` 不承载协议、存储或 Node/Electron 能力。
 - 电脑配置的模型字段通过可选 `modelSelection` 元数据关联推理强度字段。Web 与原生 iOS 设置从当前电脑的模型目录构建级联选择，保存仍使用原配置字段；旧 Backend 未提供元数据时保留通用字段编辑。原生输入框与设置共用选择界面，分别保留当前终端更新和配置草稿保存的生命周期。

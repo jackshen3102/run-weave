@@ -1,4 +1,5 @@
 import Clarity
+import RunweaveMarkdown
 import SwiftUI
 
 struct FollowupsView: View {
@@ -30,7 +31,8 @@ struct FollowupsView: View {
           if item.id == matchedID { Label("命中的跟进", systemImage: "magnifyingglass").font(.caption.weight(.semibold)).foregroundStyle(SuijiTheme.green) }
           Text((item.source.actor == "app" ? "你" : "Agent" + (item.source.agentName.map { " · " + $0 } ?? "")) + " · " + displayDate(item.createdAt)).font(.caption).foregroundStyle(.secondary)
           if let id = item.source.sessionId { Text("会话：" + id).font(.caption).foregroundStyle(.secondary) }
-          RecordBody(text: item.body).frame(maxWidth: .infinity, alignment: .leading)
+          RunweaveMarkdownView(item.body, density: .compact, preserveSingleLineBreaks: true, remoteImagePolicy: .blocked)
+            .frame(maxWidth: .infinity, alignment: .leading)
           ForEach(item.attachments) { file in
             Button { attachment = file } label: { Label(file.fileName, systemImage: file.kind == "image" ? "photo" : "doc.text") }
           }
@@ -47,7 +49,7 @@ struct FollowupsView: View {
     .task(id: record.id + ":" + String(record.followupSummary?.latest?.sequence ?? 0)) { await load() }
     .onDisappear { requestID = UUID() }
     .sheet(item: $attachment) { item in
-      if let client = session.client { AttachmentReader(title: item.fileName, kind: item.kind) { try await client.bytes(path: "api/suiji/v1/attachments/\(item.id)/content") } }
+      if let client = session.client { AttachmentReader(session: session, title: item.fileName, kind: item.kind) { try await client.bytes(path: "api/suiji/v1/attachments/\(item.id)/content") } }
     }
     .mobileAnalyticsScreen(.followups)
   }

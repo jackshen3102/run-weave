@@ -3,11 +3,12 @@
 Runweave 的原生 iOS 应用，使用 SwiftUI/UIKit 和 SwiftTerm，通过 HTTP/WebSocket 连接 Runweave Backend。
 应用包含连接管理、登录、项目与终端、命令输入、图片与文件上传、Files/Changes 预览与单文件删除、Reset及诊断；终端链接可在单页内置浏览器阅读、收起与恢复。
 
-内置浏览器使用相邻的 [RunweaveBrowser Swift Package](../browser-ios/README.md)，与随记共享实现；终端来源和呈现条件仍由本 App 管理。
+内置浏览器使用相邻的 [RunweaveBrowser Swift Package](../browser-ios/README.md)，与随记共享实现；来源、呈现栈和呈现条件仍由本 App 管理。
+Markdown 渲染与代码语法高亮使用相邻的 [RunweaveMarkdown Swift Package](../markdown-ios/README.md)，与随记共享实现；全端 Markdown 链接全部拦截后交给应用内唯一 `BrowserSession` 与 `BrowserURLPolicy` 处理，不跳到系统外部浏览器或外部应用。
 Bundle ID 为 `com.runweave.app.native`，保留已有安装的连接、主题和安全凭据。
 
-Markdown 文件预览中的 HTTP(S) 链接默认在内置浏览器打开。“返回文档”回到原预览，
-“继续浏览网页”恢复保留的页面；需要系统浏览器时，从网页的“更多”选择“在默认浏览器打开”。
+Markdown 文件预览、会话阅读、定时任务、后台快捷指令、旁聊与 Code Review 中的 HTTP(S) 链接默认在应用内共享浏览器打开，
+由当前可见页面或模态 Sheet 的宿主呈现并在返回后回到原位置；“继续浏览网页”恢复保留的页面，需要系统浏览器时从网页的“更多”选择“在默认浏览器打开”。
 
 点击首页当前电脑打开半屏连接列表，点整行切换，点信息按钮进入连接详情；无连接时直接提供扫码与手动添加。
 点击首页项目的“＋”后，可选择主项目或已有 Worktree，再创建终端；列表展示分支和工作目录，已移除或不可用的 Worktree 无法选择。

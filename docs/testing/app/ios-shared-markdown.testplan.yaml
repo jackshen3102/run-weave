@@ -1,0 +1,187 @@
+version: 1
+name: iOS 共享 Markdown 组件与全端内置浏览器链接统一
+description: >
+  验证抽离后的独立 Swift Package（packages/markdown-ios / RunweaveMarkdown）在 Runweave iOS 与随记 iOS 两个宿主中的统一渲染、
+  体验打磨、单 BrowserSession 存储隔离与 Markdown 链接零系统外跳硬约束。本计划为目标合同，不代表当前实现已通过。
+  静态门禁核对依赖与源码约束；行为验收在共享模拟器池或受控真机上通过 $toolkit:agent-device 操作真实原生 UI，
+  搭配受控 HTTPS 测试页面保存截图、控件树与构建日志，不得使用外部浏览器或纯静态检查替代原生交互证据。
+  非 Markdown 产物链接等未确认建议不计入本计划必选范围；按实施计划保留纯文本的场景仍须满足链接不外跳约束。
+cases:
+  - id: IOSMD-001
+    name: 依赖收口、单会话约束、零外跳源码门禁与双宿主构建核验
+    required: true
+    description: >
+      MarkdownUI 仅由 packages/markdown-ios 依赖，两个业务宿主不再直接导入 MarkdownUI 且各自只实例化一个 BrowserSession，
+      共享包及 Markdown 接入点不包含 systemAction，且 RunweaveIOS 与 SuijiIOS 均能通过真实 Xcode iOS 构建并编译 RunweaveMarkdown。
+    preconditions:
+      - 当前工作区已完成 packages/markdown-ios 抽离及两个宿主接入。
+      - 本机已安装 Xcode 与可用 iOS 模拟器 destination。
+    steps:
+      - 检查 packages/app-ios/Sources 与 packages/suiji-ios/Sources 中是否存在 import MarkdownUI；确认匹配数为 0。
+      - 检查 packages/markdown-ios/Sources 与 Markdown 接入点中是否存在 systemAction；确认匹配数为 0，且 packages/markdown-ios/Sources 中不引用 Clarity、RunweaveBrowser、RunweaveIOS 或 SuijiIOS。
+      - 检查 BrowserSession( 构造点；确认 RunweaveIOS 仅在 AppSession.swift 出现 1 处、SuijiIOS 仅在 SuijiSession.swift 出现 1 处。
+      - 运行 RunweaveIOS 与 SuijiIOS 的 iOS Simulator Debug 构建脚本；确认两次构建均成功退出，且构建日志包含 Sources/RunweaveMarkdown 编译记录。
+
+  - id: IOSMD-002
+    name: Runweave 定时任务详情页与后台运行直达页在无终端态均走内置浏览器
+    required: true
+    description: >
+      在未打开任何终端的情况下，从定时任务详情页与 ScheduledTasksView 的 quick-input 后台运行直达分支进入，
+      运行摘要、自动续接每轮进展及启用 Markdown 的提示词/快照均由统一组件渲染，点击其中任意合法 HTTPS 链接均通过内置 RunweaveBrowser 打开，
+      绝不跳去 Safari，返回后回到对应来源页且保持原位置。
+    preconditions:
+      - 候选 RunweaveIOS 已登录真实 Backend，当前未打开任何终端（session.terminal 为 nil）。
+      - 存在本例专用定时任务及一条可由 ScheduledTasksView.backgroundRun 直达的 quick-input 后台运行记录，二者摘要、续接进展与提示词均包含指向受控 HTTPS 页面的链接。
+    steps:
+      - 使用 $toolkit:agent-device 从首页分别进入定时任务详情页与 backgroundRun 后台运行直达页；确认运行摘要与续接进展按紧凑 Markdown 渲染，提示词与快照符合选定渲染方式且无裁切。
+      - 在定时任务详情页的摘要、续接进展及启用链接的提示词中分别点击受控 HTTPS 链接；确认均在应用内弹出 BrowserScreen，未跳转 Safari，点击返回回到原详情页。
+      - 在 backgroundRun 后台运行直达页的摘要与续接进展中点击受控 HTTPS 链接；确认同样在应用内弹出 BrowserScreen 并加载页面，点击返回回到原直达页。
+
+  - id: IOSMD-003
+    name: Runweave 会话阅读外链改走内置浏览器、支持终端本地预览且保留文件链接预览
+    required: true
+    description: >
+      会话阅读中的公网 HTTPS 链接通过内置 RunweaveBrowser 打开并返回阅读页，不再触发系统 Safari 外跳；
+      具备授权终端通道时的电脑 localhost 链接走本地预览通道；同一消息中的 file:// 或绝对路径文件链接继续打开应用内 TerminalFilePreview，返回后保留原滚动位置。
+    preconditions:
+      - 候选 RunweaveIOS 已打开专用终端并进入会话阅读页，终端所在电脑已启动本例受控本地 HTTP 服务用于验证本地预览。
+      - 会话中存在可滚动历史与一条同时包含公网受控 HTTPS 链接、电脑 localhost 链接与工作区有效文件路径的消息。
+    steps:
+      - 使用 $toolkit:agent-device 滚动到目标消息并点击公网 HTTPS 链接；确认应用内呈现 BrowserScreen（返回标签为“返回阅读”），未跳去 Safari，点击返回回到原消息附近。
+      - 点击同一消息中的电脑 localhost 链接；确认通过已授权的终端本地预览通道在内置浏览器加载，未跳去 Safari，点击返回回到会话阅读页。
+      - 点击同一消息中的本地文件路径链接；确认打开应用内 TerminalFilePreview，关闭预览后仍停留在会话阅读页原位置。
+
+  - id: IOSMD-004
+    name: Runweave 文件预览长文档链接回归、mailto 阻断与来源刷新保鲜
+    required: true
+    description: >
+      MarkdownPreview 抽离为 MarkdownStableDocumentView 后，同一长 Markdown 文档中的 HTTPS 链接可在内置浏览器打开并返回原滚动位置，
+      mailto 链接留在应用内不拉起系统邮件，且在文档内容不变但外部来源状态刷新后再次点击链接仍命中最新有效处理器。
+    preconditions:
+      - 候选 RunweaveIOS 已打开一个足够长（可明显滚动）的工作区 Markdown 文件预览，文档中段包含受控 HTTPS 链接与 mailto 链接。
+    steps:
+      - "使用 $toolkit:agent-device 滚动到文档中段并点击受控 HTTPS 链接；确认应用内弹出 BrowserScreen（返回标签为“返回文档”）并成功加载，点击“返回文档”后回到原文档滚动位置。"
+      - "点击同一位置的 mailto: 链接；确认留在应用内，未拉起系统邮件应用或外部浏览器，文档位置不变。"
+      - 触发外部来源状态刷新（如保持当前长文档内容不变并经历一次同身份重连或宿主刷新）后再次点击该 HTTPS 链接；确认仍通过更新后的有效处理器正常打开内置浏览器而非静默丢弃。
+
+  - id: IOSMD-005
+    name: Runweave 模态 Sheet 场景中的 Markdown 链接在当前 Sheet 内打开内置浏览器
+    required: true
+    description: >
+      以模态 Sheet 呈现的后台快捷指令详情、旁聊与 Code Review 报告中的 Markdown 链接直接在当前 Sheet 之上弹出内置浏览器，
+      返回后回到原 Sheet 而不是被拒绝呈现或跳去 Safari。
+    preconditions:
+      - 候选 RunweaveIOS 已登录真实 Backend，具备可打开的后台快捷指令运行记录、终端旁聊会话及 Code Review 报告，三者 Markdown 文本中均含受控 HTTPS 链接。
+    steps:
+      - 使用 $toolkit:agent-device 分别打开后台快捷指令详情 Sheet、旁聊 Sheet 与 Code Review 报告，确认 Markdown 正文按紧凑模式渲染。
+      - 在每个 Sheet 内分别点击受控 HTTPS 链接；确认均在当前 Sheet 上弹出内置 BrowserScreen 并成功加载页面，未跳转系统浏览器。
+      - 在内置浏览器中点击返回；确认每次都返回对应的来源 Sheet，原 Sheet 内容和滚动状态未丢失。
+
+  - id: IOSMD-006
+    name: 共享 Markdown 排版打磨（代码块复制、表格横滑、Mermaid 缩放与 List 稳定性）
+    required: true
+    description: >
+      统一组件在文档模式与紧凑模式下均正确渲染语法高亮代码块、语言标签与一键复制、260pt 列宽限宽横滑表格及离线 Mermaid 流程图，
+      且在定时任务 List 容器内滚动与展开时无裁切或撑破屏幕。
+    preconditions:
+      - 候选 RunweaveIOS 中准备一份包含多语言代码块、宽表格、有效 Mermaid 流程图与无效 Mermaid 语法的测试内容（在文件预览和定时任务摘要中均可访问）。
+    steps:
+      - 使用 $toolkit:agent-device 打开文件预览与定时任务摘要；确认代码块显示语言标签与高亮着色，点击复制按钮出现已复制反馈且剪贴板内容与原代码一致。
+      - 横向拖动宽表格与超长代码行；确认横向滚动流畅、单元格文字在限宽内自动换行、页面整体未被撑出屏幕宽度。
+      - 确认有效 Mermaid 渲染出流程图且点击“放大”可进入全屏平移缩放并正常返回；确认无效 Mermaid 自动降级展示源码且支持复制源码。
+
+  - id: IOSMD-007
+    name: 地址安全策略（无通道回环与用户信息 URL）及非 HTTP(S) 协议零外跳
+    required: true
+    description: >
+      保留 BrowserURLPolicy 地址安全策略：在无终端通道的定时任务或随记中点击 localhost 链接，或在任意页面点击含 user:pass@ 的 URL 时，
+      均在应用内给出原因提示且不发起网络加载或外跳；mailto:、tel:、javascript: 等非 HTTP(S) 协议静默阻断不拉起外部应用。
+    preconditions:
+      - "候选 RunweaveIOS（无打开终端的定时任务页）与 SuijiIOS 中准备包含 localhost 链接、含 user:pass@ 的 HTTPS 链接以及 mailto:、tel:、javascript: 链接的 Markdown 内容。"
+    steps:
+      - 使用 $toolkit:agent-device 在无终端的定时任务页与随记中分别点击 localhost 链接；确认应用内弹出 BrowserURLPolicy 拒绝原因提示，未跳去 Safari，未打开本地页面。
+      - 点击含 user:pass@ 的 HTTPS 链接；确认应用内给出链接无效/不支持用户密码的原因提示，未加载网页且未跳去 Safari。
+      - "依次点击 mailto:、tel: 与 javascript: 链接；确认 App 保持前台无任何系统外部应用跳转、无系统确认弹窗、无崩溃。"
+
+  - id: IOSMD-008
+    name: 随记独段块级图片与段落内行内图片均零远程请求
+    required: true
+    description: >
+      在 blocked 策略下，RunweaveMarkdown 同时拦截块级 imageProvider 与行内 inlineImageProvider；
+      阅读同时包含独段图片与段落内行内图片的随记 Markdown 内容时，服务端对两个不同受控图片 URL 的命中数均为 0。
+    preconditions:
+      - 受控测试服务提供两个可独立计数的远程图片 URL：块级图片 URL A 与行内图片 URL B，测试开始前两者命中计数均归零。
+      - 候选 SuijiIOS 中存在包含独段块级图片语法指向 URL A、且同一文档另一段落内包含文字混排行内图片语法指向 URL B 的 Markdown 附件或周报。
+    steps:
+      - 使用 $toolkit:agent-device 打开该随记 Markdown 内容并完整滚过独段图片与行内图片所在段落；确认两处均正常渲染非破坏性离线占位，页面无崩溃或空白卡死。
+      - 读取受控测试服务的访问计数；确认 URL A 命中数为 0 且 URL B 命中数也为 0。
+
+  - id: IOSMD-009
+    name: 随记根级报告、回顾与详情场景的链接全部走根级内置浏览器
+    required: true
+    description: >
+      随记的周报详情、AI 回顾回答、阅读回顾采用 RunweaveMarkdown 与 SuijiTheme 渲染，
+      记录详情与浏览详情按方案接入统一 Markdown（或在纯文本取舍下保留 RecordBody）；
+      所有上述页面中的 Markdown 链接与中文标点紧贴的裸 HTTPS 链接均通过根级 SuijiBrowserHost 打开内置浏览器，绝不跳去 Safari。
+    preconditions:
+      - 候选 SuijiIOS 已登录专用测试服务，存在含 Markdown 语法与中文标点紧贴受控 HTTPS 裸链接的周报、回顾结果、记录与浏览条目。
+    steps:
+      - 使用 $toolkit:agent-device 依次打开周报详情、AI 回顾与阅读回顾；确认均呈现 SuijiTheme 风格 Markdown 排版，无原始标记裸露。
+      - 打开记录详情与浏览详情并分别点击其中的 Markdown 链接与裸 HTTPS 链接；确认全部在应用内弹出随记内置 BrowserScreen，受控站点收到的完整 URL 未被中文标点污染，未跳转 Safari。
+      - 点击返回随记；确认回到原详情或回顾页面，且底部出现可恢复会话的“继续浏览”控件。
+
+  - id: IOSMD-010
+    name: 随记全部模态入口链接均在当前 Sheet 内打开内置浏览器并返回原位置
+    required: true
+    description: >
+      从工作页弹出的 AI 回顾 Sheet、回收站 Sheet 内导航进入的记录详情与浏览详情、Markdown 附件 Sheet 以及跟进列表 Sheet，
+      点击其中链接均通过复用唯一会话的模态呈现宿主在当前 Sheet 上弹出内置浏览器，不因根控制器已有弹层被拒绝，返回后留在对应 Sheet 原位置。
+    preconditions:
+      - 候选 SuijiIOS 已登录专用测试服务，工作页已启用可弹出 AI 回顾 Sheet；回收站中存在含受控 HTTPS 链接的已删记录与已删浏览条目；正常记录附带含受控 HTTPS 链接的 .md 附件与跟进。
+    steps:
+      - 使用 $toolkit:agent-device 从工作页打开 AI 回顾 Sheet 并点击回答中的 HTTPS 链接；确认在 Sheet 之上弹出内置 BrowserScreen，返回后仍在 AI 回顾 Sheet。
+      - 打开回收站 Sheet，分别进入已删记录详情与浏览回收站下的浏览详情并点击其中 HTTPS 链接；确认均在回收站 Sheet 之上弹出内置 BrowserScreen，返回后停留在对应详情页。
+      - 打开记录的 .md 附件 Sheet（确认按文档模式 Markdown 渲染）与跟进 Sheet，分别点击其中 HTTPS 链接；确认均在对应 Sheet 之上弹出内置 BrowserScreen，返回后停留在原 Sheet。
+
+  - id: IOSMD-011
+    name: 随记首页 Feed 列表卡片保持 8 行截断与原有点击分流行为
+    required: true
+    description: >
+      随记首页列表卡片保留既有 RecordBody 截断展示，点击链接直接进入内置浏览器而不误进详情，点击非链接空白区域正常进入记录详情。
+    preconditions:
+      - 候选 SuijiIOS 已登录专用测试服务，首页列表存在一条超过 8 行且前段包含受控 HTTPS 链接的记录。
+    steps:
+      - 使用 $toolkit:agent-device 查看首页列表该卡片；确认正文在 8 行处截断，未撑开整屏高度。
+      - 点击卡片中的链接；确认直接打开内置浏览器，返回后仍在首页列表。
+      - 点击同一卡片的非链接空白区域；确认进入记录详情页且正文可完整阅读。
+
+  - id: IOSMD-012
+    name: 根页收起网页后在 Sheet 清除网站数据须先卸载原根页并同步清空根页状态
+    required: true
+    description: >
+      同一 App 内复用唯一 BrowserSession：当根页已打开受控网页并收起后，在 Sheet 内触发清除本机全部内置网站数据时，
+      必须先安全卸载原根页再清除 WKWebsiteDataStore，服务端不再收到原根页周期请求，返回根页后不再残留继续浏览入口或旧网页。
+    preconditions:
+      - 受控测试页面会发出可识别的周期请求并保存持久 Cookie。
+      - 候选 SuijiIOS（及 RunweaveIOS）已在根页/终端打开该受控网页、确认周期请求到达后点击返回收起（底部存在继续浏览入口）。
+    steps:
+      - 使用 $toolkit:agent-device 进入带 Markdown 的 Sheet（如随记附件 Sheet 或 Runweave 后台任务详情 Sheet），打开内置浏览器并从更多菜单执行“清除网站数据”并确认。
+      - 等待清理完成提示；核对受控服务端日志，确认原根页的周期请求在清理前即已停止且未回写旧 Cookie，界面提示已清除而非卸载失败。
+      - 关闭 Sheet 返回根页；确认根页原有的“继续浏览”恢复入口已消失，重新点击原链接仅创建全新页面且原有网站登录态已清空。
+
+  - id: IOSMD-013
+    name: 同身份换线路恢复传输保留网页表单与原任务运行位置，业务身份变化同步失效旧页
+    required: true
+    description: >
+      RunweaveIOS 连接来源与定时任务视图身份均使用业务级 connectionBrowserGeneration 而非请求代次 generation：
+      从指定定时任务或运行详情打开受控表单网页后，同一电脑换线路/传输恢复时既保持网页与未提交表单不变，
+      返回后也仍停留在原任务 ID/运行 ID 详情与原阅读位置（不退回任务列表），同时旧传输在途请求被隔离；
+      切换终端、切换连接或登出时，旧网页与延迟回调立即失效且不残留恢复入口。
+    preconditions:
+      - 候选 RunweaveIOS 已登录专用测试电脑，存在含多条运行记录的指定定时任务（以及可从每日大盘进入的任务详情入口），目标运行记录摘要中包含带可填写未提交表单与加载计数的受控 HTTPS 页面链接。
+      - 具备可触发同一电脑传输恢复/线路重连的条件，以及另一台可切换连接或登出重登权限。
+    steps:
+      - 使用 $toolkit:agent-device 在无终端态进入该指定定时任务详情（记录当前任务 ID），滚动到目标运行卡片（记录目标运行 ID 与卡片位置），点击摘要中的链接打开受控表单页面，填写唯一未提交文本并记住加载计数。
+      - 触发同一电脑的传输恢复或线路重连并待连接恢复在线（包含网页处于打开态与收起态的恢复验证）；确认网页未关闭、表单未提交文本与加载计数均保持不变。
+      - 点击内置浏览器返回按钮回到定时任务页；确认仍停留在原任务 ID 详情与原目标运行卡片位置（未退回任务列表或顶部），新线路下下拉刷新或轮询正常更新且无旧传输脏数据覆盖；再次点击“继续浏览网页”确认表单与加载计数仍保留。
+      - 随后执行打开/切换终端、切换另一电脑连接或登出操作；确认原网页立即失效且恢复入口消失，切回原页面不会自动弹出旧网页或旧提示。

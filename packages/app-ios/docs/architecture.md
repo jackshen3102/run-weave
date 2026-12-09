@@ -279,11 +279,11 @@ Codex / TraeX / AGY 的当前终端模型选择按连接 scope 与 terminal ID �
 
 ## 终端内置网页
 
-浏览器实现位于独立 [RunweaveBrowser](../../browser-ios/README.md) 包，终端的选区识别留在
-`TerminalLinkSelection`。宿主将下面的业务来源映射到不透明 `BrowserContext`，以实时呈现注册接入；
+浏览器实现位于独立 [RunweaveBrowser](../../browser-ios/README.md) 包，Markdown 渲染与代码高亮位于独立 [RunweaveMarkdown](../../markdown-ios/README.md) 包，终端的选区识别留在
+`TerminalLinkSelection`。宿主将下面的业务来源映射到不透明 `BrowserContext`，以实时呈现注册栈接入；
 共享包不导入 RunweaveIOS，WebView 与页面对象不对宿主暴露。
 
-`AppSession` 持有唯一 `BrowserSession`，来源是 connection scope、AppSession generation 与 terminal ID；
+`AppSession` 持有唯一 `BrowserSession` 与 `BrowserPresentationCoordinator`，来源区分终端级 `browserSource`（connection scope + terminal ID + `browserGeneration`，支持授权电脑本地预览）与连接级 `connectionBrowserSource`（connection scope + `connectionBrowserGeneration`，无终端时仅开放公网 HTTP(S)），统一经 `activeBrowserSource` 管控 `prepareLocalPreview` 与 `browser.invalidate()`。同一电脑换线路恢复传输只递增请求 `generation`，不轮换业务级 `connectionBrowserGeneration` 或 `browserGeneration`，`ScheduledTasksView` 与 `DailyOverviewView` 绑定 `connectionIdentityKey` 并在 `scheduledNavigationState` 保留任务/运行选择与滚动位置，跨传输恢复保留网页与返回现场；切终端、关终端、切电脑或登出时同步失效旧页与延迟回调。
 网页回调额外检查 session identity；确认检查来源、session 与生命周期 token，URL 相关确认及异步外部打开
 另检查导航 revision。关闭/清除不检查 revision，网站不能靠持续改变地址使用户确认失效。过期 URL 操作
 显示明确状态，不重放操作；旧来源已离开则直接丢弃，避免在新来源弹旧错误。

@@ -61,7 +61,7 @@ struct DailyOverviewView: View {
     .background {
       NavigationLink(isActive: $showingTaskDetail) {
         ScheduledTasksView(session: session, manageConnections: manageConnections)
-          .id(session.generation)
+          .id(session.connectionIdentityKey)
       } label: {
         EmptyView()
       }
@@ -117,6 +117,9 @@ struct DailyOverviewView: View {
     }
     .onAppear { visible = true }
     .onDisappear { visible = false }
+    .onChange(of: showingTaskDetail) { active in
+      if !active { session.clearScheduledNavigationState() }
+    }
     .onChange(of: session.generation) { generation in
       model.resetIfGenerationChanged(generation)
     }

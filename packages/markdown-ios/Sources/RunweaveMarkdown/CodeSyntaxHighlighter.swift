@@ -4,7 +4,7 @@ import HighlightSwift
 import SwiftUI
 import UIKit
 
-enum CodeLanguageResolver {
+public enum CodeLanguageResolver {
   private static let plainTextExtensions: Set<String> = ["txt", "log", "csv", "tsv"]
 
   private static let exactFilenameMap: [String: String] = [
@@ -121,7 +121,7 @@ enum CodeLanguageResolver {
   ]
 
   /// 根据文件路径与可选服务端语言返回 highlight.js 语言标识；纯文本或未知类型返回 nil。
-  static func resolve(path: String, serverLanguage: String? = nil) -> String? {
+  public static func resolve(path: String, serverLanguage: String? = nil) -> String? {
     let normalizedPath = path.replacingOccurrences(of: "\\", with: "/")
     let basename = (normalizedPath.split(separator: "/").last.map(String.init) ?? normalizedPath)
       .lowercased()
@@ -150,7 +150,7 @@ enum CodeLanguageResolver {
   }
 
   /// 解析 Markdown 围栏语言字符串（如 "python"、"py"、"tsx"）；mermaid / plain / 空值返回 nil。
-  static func resolveMarkdownFence(_ raw: String?) -> String? {
+  public static func resolveMarkdownFence(_ raw: String?) -> String? {
     guard let raw else { return nil }
     guard let firstToken = raw.split(whereSeparator: { $0.isWhitespace }).first else {
       return nil
@@ -162,6 +162,16 @@ enum CodeLanguageResolver {
     return tokenMap[token]
   }
 
+  /// 提取用于代码块顶部展示的语言标签。
+  public static func displayLabel(for raw: String?) -> String? {
+    guard let raw else { return nil }
+    guard let firstToken = raw.split(whereSeparator: { $0.isWhitespace }).first else {
+      return nil
+    }
+    let trimmed = String(firstToken)
+    return trimmed.isEmpty ? nil : trimmed
+  }
+
   private static func normalizeLanguageToken(_ raw: String) -> String? {
     let token = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     if token.isEmpty || token == "text" || token == "plain" || token == "plaintext" {
@@ -171,14 +181,14 @@ enum CodeLanguageResolver {
   }
 }
 
-final class CodeSyntaxHighlighter: @unchecked Sendable {
-  static let shared = CodeSyntaxHighlighter()
+public final class CodeSyntaxHighlighter: @unchecked Sendable {
+  public static let shared = CodeSyntaxHighlighter()
 
-  static let maxFileBytes = 200 * 1024
-  static let maxFileLines = 4_000
-  static let maxMarkdownBlockBytes = 32 * 1024
-  static let maxDiffSideBytes = 150 * 1024
-  static let maxDiffRenderLines = 800
+  public static let maxFileBytes = 200 * 1024
+  public static let maxFileLines = 4_000
+  public static let maxMarkdownBlockBytes = 32 * 1024
+  public static let maxDiffSideBytes = 150 * 1024
+  public static let maxDiffRenderLines = 800
 
   private let engine = Highlight()
   private let cache: NSCache<NSString, NSAttributedString> = {
@@ -190,16 +200,16 @@ final class CodeSyntaxHighlighter: @unchecked Sendable {
 
   private init() {}
 
-  static func lineHeight(for fontSize: CGFloat) -> CGFloat {
+  public static func lineHeight(for fontSize: CGFloat) -> CGFloat {
     ceil(fontSize * 1.45)
   }
 
-  static func contentDigest(_ code: String) -> String {
+  public static func contentDigest(_ code: String) -> String {
     let digest = SHA256.hash(data: Data(code.utf8))
     return digest.prefix(16).map { String(format: "%02x", $0) }.joined()
   }
 
-  static func exceedsLineLimit(_ code: String, maxLines: Int) -> Bool {
+  public static func exceedsLineLimit(_ code: String, maxLines: Int) -> Bool {
     guard maxLines > 0 else { return true }
     var lines = 1
     for byte in code.utf8 where byte == 0x0A {
@@ -211,7 +221,7 @@ final class CodeSyntaxHighlighter: @unchecked Sendable {
     return false
   }
 
-  static func makeSourceParagraphStyle(lineHeight: CGFloat) -> NSParagraphStyle {
+  public static func makeSourceParagraphStyle(lineHeight: CGFloat) -> NSParagraphStyle {
     let style = NSMutableParagraphStyle()
     style.minimumLineHeight = lineHeight
     style.maximumLineHeight = lineHeight
@@ -222,7 +232,7 @@ final class CodeSyntaxHighlighter: @unchecked Sendable {
     return style
   }
 
-  static func makeBaseSourceAttributedString(
+  public static func makeBaseSourceAttributedString(
     _ code: String,
     fontSize: CGFloat,
     textColor: UIColor = .label
@@ -237,7 +247,7 @@ final class CodeSyntaxHighlighter: @unchecked Sendable {
   }
 
   /// 异步生成等宽字体归一化后的 NSAttributedString；超限、无语言或失败返回 nil（调用方回退纯文本）。
-  func highlightNSAttributed(
+  public func highlightNSAttributed(
     _ code: String,
     language: String,
     colorScheme: ColorScheme,
@@ -257,7 +267,7 @@ final class CodeSyntaxHighlighter: @unchecked Sendable {
   }
 
   /// 异步生成用于 Markdown 代码块的 AttributedString；超限或失败返回 nil。
-  func highlightMarkdown(
+  public func highlightMarkdown(
     _ code: String,
     language: String,
     colorScheme: ColorScheme,
@@ -278,7 +288,7 @@ final class CodeSyntaxHighlighter: @unchecked Sendable {
   }
 
   /// 异步生成整篇高亮并按换行符安全切片为逐行 AttributedString，用于 DiffView 保持多行语法上下文。
-  func highlightLines(
+  public func highlightLines(
     _ code: String,
     language: String,
     colorScheme: ColorScheme,
