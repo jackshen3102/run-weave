@@ -26,4 +26,37 @@ extension AppSession {
     overview = value
     if needsOverviewReload { scheduleReload() }
   }
+
+  func createProject(name: String, path: String?) async throws -> TerminalProject {
+    guard canWrite, let api else { throw APIError.offline }
+    let epoch = generation
+    writing = true
+    defer { if epoch == generation { writing = false } }
+    do {
+      let value = try await api.createProject(name: name, path: path)
+      guard epoch == generation, !Task.isCancelled else { throw CancellationError() }
+      await reload()
+      return value
+    } catch {
+      if epoch == generation { await handle(error, epoch: epoch) }
+      throw error
+    }
+  }
+
+  func createTerminal(projectID: String) async {
+    guard canWrite, let api else {
+      error = APIError.offline.localizedDescription
+      return
+    }
+    let epoch = generation
+    writing = true
+    defer { if epoch == generation { writing = false } }
+    do {
+      let value = try await api.createTerminal(projectID: projectID)
+      guard epoch == generation, !Task.isCancelled else { return }
+      await reload()
+      guard epoch == generation else { return }
+      await openTerminal(value.terminalSessionId)
+    } catch { if epoch == generation { await handle(error, epoch: epoch) } }
+  }
 }

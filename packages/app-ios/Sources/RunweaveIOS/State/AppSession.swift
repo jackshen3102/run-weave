@@ -330,39 +330,6 @@ final class AppSession: ObservableObject {
     if !refreshed { error = "已保存，列表刷新失败，请刷新列表。" }
   }
 
-  func createProject(name: String, path: String?) async throws -> TerminalProject {
-    guard canWrite, let api else { throw APIError.offline }
-    let epoch = generation
-    writing = true
-    defer { if epoch == generation { writing = false } }
-    do {
-      let value = try await api.createProject(name: name, path: path)
-      guard epoch == generation, !Task.isCancelled else { throw CancellationError() }
-      await reload()
-      return value
-    } catch {
-      if epoch == generation { await handle(error, epoch: epoch) }
-      throw error
-    }
-  }
-
-  func createTerminal(projectID: String) async {
-    guard canWrite, let api else {
-      error = APIError.offline.localizedDescription
-      return
-    }
-    let epoch = generation
-    writing = true
-    defer { if epoch == generation { writing = false } }
-    do {
-      let value = try await api.createTerminal(projectID: projectID)
-      guard epoch == generation, !Task.isCancelled else { return }
-      await reload()
-      guard epoch == generation else { return }
-      await openTerminal(value.terminalSessionId)
-    } catch { if epoch == generation { await handle(error, epoch: epoch) } }
-  }
-
   @Published var requestedConversation: TerminalConversation.Target?
 
   func openTerminal(_ id: String, requireUnreadCompletion: Bool = false) async {
