@@ -41,6 +41,21 @@
 统一选择图文、视频或原始录屏。普通测试与提交请求不自动生成材料。
 材料是供用户复核的证据层，不代替真实行为验收；当前合同见[验收材料与录屏证据](./acceptance-materials.md)。
 
+## Harness 故障与修复验证
+
+`pnpm harness-facts:refresh` 从各领域的存储和评测归档收集摘要，写入可重建的派生索引。
+每日大盘仅读取异常摘要。原始记录与含现场数据的回归用例留在各领域的本地存储。
+
+`pnpm harness-evolution -- cycle` 支持 `observe` 与 `pr_only`。前者收集事实和推进可复现候选，
+后者可以在隔离 worktree 修复并创建 Draft PR，由人审阅合并。可用 `--fingerprint` 固定续跑目标。
+提 PR 前，独立 Review 必须覆盖同一候选改动，行为门禁必须在干净 main 上证明回归用例先失败，
+再用候选版本证明通过。确定性门禁可用零模型调用的回放，全真门禁需要匹配的 Judge 校准证据。
+候选 Canary 的 `/health` 必须报告候选提交，合并后还需核对已部署版本与后续运行是否复发。
+
+macOS 的 LaunchAgent 默认绑定主仓库，安装时拒绝临时 `.worktree/` 路径，除非显式指定
+`--allow-worktree`。用 `pnpm harness-evolution -- schedule status` 核对实际调度绑定。
+完整验证见 [Harness 自进化验收](../testing/platform/harness-self-evolution.testplan.yaml)。
+
 ## 行为验收
 
 需要围绕用户目标发现未知问题时，可显式使用
