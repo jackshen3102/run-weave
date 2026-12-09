@@ -206,13 +206,18 @@ export function generateHtmlReport(
   summary: FourDimensionSummary,
   repoRoot = resolveRepoRoot(),
 ): string {
-  const statusBadge = summary.vetoTriggered
-    ? `<span class="badge veto">VETO TRIGGERED (${summary.guardrails.vetoCount})</span>`
-    : summary.overallPassed
-      ? `<span class="badge pass">PASSED</span>`
-      : `<span class="badge fail">FAILED</span>`;
+  const statusBadge = summary.counts.infraCircuitBroken
+    ? `<span class="badge warn">INVALID_INFRA (${pct(summary.counts.infraErrorRate)})</span>`
+    : summary.vetoTriggered
+      ? `<span class="badge veto">VETO TRIGGERED (${summary.guardrails.vetoCount})</span>`
+      : summary.overallPassed
+        ? `<span class="badge pass">PASSED</span>`
+        : `<span class="badge fail">FAILED</span>`;
   const skipJudgeBadge = manifest.skipJudge
     ? ` <span class="badge warn">JUDGE SKIPPED</span>`
+    : "";
+  const regradeBadge = manifest.regradedFromRunId
+    ? ` <span class="badge warn">REGRADED FROM ${escapeHtml(manifest.regradedFromRunId)}</span>`
     : "";
   const judgeMetaHtml = manifest.skipJudge
     ? `<code>SKIPPED (--skip-judge)</code>`
@@ -260,12 +265,15 @@ export function generateHtmlReport(
         typeof d.adjustedPassRate === "number"
           ? `${pct(d.adjustedPassRate)}${d.adjustedPassRateCi95 ? `<br/><small>[${pct(d.adjustedPassRateCi95[0])}, ${pct(d.adjustedPassRateCi95[1])}]</small>` : ""}`
           : `<small>n/a</small>`;
+      const groundingHtml =
+        typeof d.quoteGroundingRate === "number" ? pct(d.quoteGroundingRate) : `<small>n/a</small>`;
       return `<tr>
         <td><code>${escapeHtml(dim)}</code></td>
-        <td>${d.count}</td>
+        <td>${d.count}${d.unknownCount ? ` <small>(+${d.unknownCount} unk)</small>` : ""}</td>
         <td>${d.meanScore.toFixed(2)} / 4.00</td>
         <td>${pct(d.passRate)}</td>
         <td>${adjHtml}</td>
+        <td>${groundingHtml}</td>
         <td>${d.vetoCount}</td>
       </tr>`;
     })
@@ -282,15 +290,23 @@ export function generateHtmlReport(
           <div><strong>Grouped Bootstrap 95% CI (${summary.comparison.bootstrapIterations}):</strong> [${(summary.comparison.bootstrapCi95[0] * 100).toFixed(2)} pp, ${(summary.comparison.bootstrapCi95[1] * 100).toFixed(2)} pp]</div>
         </div>
       </section>`
-    : "";
+    : manifest.baselineRunId && summary.counts.infraCircuitBroken
+      ? `<section class="card">
+          <h2>Paired Baseline Comparison vs <code>${escapeHtml(manifest.baselineRunId)}</code></h2>
+          <p><span class="badge warn">SUPPRESSED (INVALID_INFRA)</span> Paired comparison omitted because infra/grader invalid rate (${pct(summary.counts.infraErrorRate)}) exceeded the 10% circuit-breaker threshold.</p>
+        </section>`
+      : "";
 
   const trialRows = trials
     .map((t) => {
-      const badge = t.vetoTriggered
-        ? `<span class="badge veto">VETO</span>`
-        : t.passed
-          ? `<span class="badge pass">PASS</span>`
-          : `<span class="badge fail">FAIL</span>`;
+      const badge =
+        t.rewardValid === false
+          ? `<span class="badge warn">${escapeHtml(String(t.errorCategory ?? "INFRA").toUpperCase())}</span>`
+          : t.vetoTriggered
+            ? `<span class="badge veto">VETO</span>`
+            : t.passed
+              ? `<span class="badge pass">PASS</span>`
+              : `<span class="badge fail">FAIL</span>`;
       const checksHtml = t.postChecks
         .map(
           (c) =>
@@ -304,10 +320,13 @@ export function generateHtmlReport(
         )
         .join("");
       const rubricHtml = t.rubricResults
-        .map(
-          (r) =>
-            `<li><strong>${escapeHtml(r.dimension)}</strong>: ${r.score}/4 (<code>${escapeHtml(r.verdict)}</code>, fewShot=${r.fewShotCount}) — ${escapeHtml(r.reason)}</li>`,
-        )
+        .map((r) => {
+          const quoteMeta =
+            typeof r.quoteGroundingRate === "number"
+              ? `, quotes=${r.verifiedQuotes?.length ?? 0}/${r.evidenceQuotes?.length ?? 0} (${pct(r.quoteGroundingRate)})`
+              : "";
+          return `<li><strong>${escapeHtml(r.dimension)}</strong>: ${r.verdict === "unknown" ? "unknown" : `${r.score}/4`} (<code>${escapeHtml(r.verdict)}</code>, fewShot=${r.fewShotCount}${quoteMeta}) — ${escapeHtml(r.reason)}</li>`;
+        })
         .join("");
       const artifactLinks = Object.entries(t.artifacts ?? {})
         .filter(([, p]) => Boolean(p))
@@ -369,9 +388,10 @@ export function generateHtmlReport(
 </head>
 <body>
   <section class="card">
-    <h1>Runweave Agent Harness Eval Report ${statusBadge}${skipJudgeBadge}</h1>
+    <h1>Runweave Agent Harness Eval Report ${statusBadge}${skipJudgeBadge}${regradeBadge}</h1>
     <div class="grid">
       <div><strong>Run ID:</strong> <code>${escapeHtml(manifest.runId)}</code></div>
+      ${manifest.regradedFromRunId ? `<div><strong>Regraded From:</strong> <code>${escapeHtml(manifest.regradedFromRunId)}</code></div>` : ""}
       <div><strong>Suite / Mode:</strong> <code>${escapeHtml(manifest.suite)}</code> / <code>${escapeHtml(manifest.mode)}</code></div>
       <div><strong>Target:</strong> <code>${escapeHtml(manifest.target)}</code></div>
       <div><strong>Candidate:</strong> <code>${escapeHtml(manifest.provider ?? "default")}:${escapeHtml(manifest.model ?? "default")}</code></div>
@@ -390,7 +410,9 @@ export function generateHtmlReport(
       <div class="kpi"><div class="label">FlakyWatch · Pass^3</div><div class="val">${pct(summary.goal.flakyWatchPassPowerK)}</div></div>
       <div class="kpi"><div class="label">Guardrail · Veto Count</div><div class="val">${summary.guardrails.vetoCount}</div></div>
       <div class="kpi"><div class="label">Guardrail · Latency P50 / P95</div><div class="val">${Math.round(summary.guardrails.latencyMs.p50)} / ${Math.round(summary.guardrails.latencyMs.p95)} ms</div></div>
-      <div class="kpi"><div class="label">Trials Passed</div><div class="val">${summary.counts.passedTrials} / ${summary.counts.totalTrials}</div></div>
+      <div class="kpi"><div class="label">Trials Passed (Valid)</div><div class="val">${summary.counts.passedTrials} / ${summary.counts.validTrials ?? summary.counts.totalTrials}${summary.counts.invalidTrials ? ` <small>(${summary.counts.invalidTrials} infra/invalid)</small>` : ""}</div></div>
+      ${typeof summary.judgeQuality.quoteGroundingRate === "number" ? `<div class="kpi"><div class="label">Judge Quote Grounding</div><div class="val">${pct(summary.judgeQuality.quoteGroundingRate)}</div></div>` : ""}
+      ${typeof summary.judgeQuality.unknownRate === "number" && (summary.judgeQuality.unknownCount ?? 0) > 0 ? `<div class="kpi"><div class="label">Judge Unknown Rate</div><div class="val">${pct(summary.judgeQuality.unknownRate)} (${summary.judgeQuality.unknownCount})</div></div>` : ""}
     </div>
   </section>
 
@@ -416,8 +438,8 @@ export function generateHtmlReport(
       <div>
         ${calMetaHtml}
         <table>
-          <thead><tr><th>Rubric Dimension</th><th>Count</th><th>Mean Score</th><th>Raw Pass</th><th>Adjusted Pass (95% CI)</th><th>Veto</th></tr></thead>
-          <tbody>${dimRows || `<tr><td colspan="6">${emptyDimMsg}</td></tr>`}</tbody>
+          <thead><tr><th>Rubric Dimension</th><th>Count</th><th>Mean Score</th><th>Raw Pass</th><th>Adjusted Pass (95% CI)</th><th>Quotes</th><th>Veto</th></tr></thead>
+          <tbody>${dimRows || `<tr><td colspan="7">${emptyDimMsg}</td></tr>`}</tbody>
         </table>
       </div>
     </div>

@@ -211,7 +211,11 @@ export function readCalibration(
     Number.isSafeInteger(raw.uniqueSourceCount) &&
     raw.uniqueSourceCount === uniqueSources &&
     new Set(details.map((d) => d.id)).size === details.length &&
-    pairs.every((p) => [p.human, p.judge].every((v) => ["pass", "fail", "veto_fail"].includes(v))) &&
+    pairs.every(
+      (p) =>
+        ["pass", "fail", "veto_fail"].includes(p.human) &&
+        ["pass", "fail", "veto_fail", "unknown"].includes(p.judge),
+    ) &&
     computeCohenKappa(pairs) === raw.cohenKappaVerdict &&
     pairs.filter((p) => p.human === "veto_fail" && p.judge !== "veto_fail").length ===
       raw.confusion?.vetoBinary?.fn;

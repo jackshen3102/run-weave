@@ -1,3 +1,7 @@
+import {
+  classifyTrialError,
+  INFRA_CIRCUIT_BREAKER_THRESHOLD,
+} from "./error-policy.ts";
 import type {
   ArmPolicyBreakdown,
   BinaryConfusionMetrics,
@@ -9,9 +13,11 @@ import type {
   ExemplarVerdict,
   FourDimensionSummary,
   JudgeCalibrationAttachment,
+  JudgeVerdict,
   PairedComparisonSummary,
   PercentileStats,
   RoganGladenEstimate,
+  TrialErrorCategory,
   VerdictConfusionSummary,
 } from "./types.ts";
 
@@ -133,25 +139,28 @@ function caseArmKey(t: EvalTrialRecord): string {
   return `${t.suite}::${t.caseId}::${t.arm ?? "default"}::${t.executionPolicy ?? "none"}`;
 }
 
-function aggregateTrialPassMap(
+function groupValidTrialsByCaseAndIndex(
   trials: EvalTrialRecord[],
-): Map<string, { group: string; passed: boolean; passRate: number }> {
-  const grouped = new Map<string, EvalTrialRecord[]>();
+): Map<string, { group: string; byTrialIndex: Map<number, EvalTrialRecord> }> {
+  const out = new Map<string, { group: string; byTrialIndex: Map<number, EvalTrialRecord> }>();
   for (const t of trials) {
-    const key = caseArmKey(t);
-    const list = grouped.get(key) ?? [];
-    list.push(t);
-    grouped.set(key, list);
-  }
-  const out = new Map<string, { group: string; passed: boolean; passRate: number }>();
-  for (const [key, list] of grouped) {
-    const passes = list.filter((t) => t.passed && !t.vetoTriggered).length;
-    const passRate = list.length > 0 ? passes / list.length : 0;
-    out.set(key, {
-      group: list[0]?.caseGroup ?? key,
-      passed: passes === list.length && list.length > 0,
-      passRate,
+    const cls = classifyTrialError({
+      passed: t.passed,
+      vetoTriggered: t.vetoTriggered,
+      error: t.error,
+      rubricResults: t.rubricResults,
+      metadata: t.metadata,
+      errorCategory: t.errorCategory,
+      rewardValid: t.rewardValid,
     });
+    if (!cls.rewardValid) continue;
+    const key = caseArmKey(t);
+    let bucket = out.get(key);
+    if (!bucket) {
+      bucket = { group: t.caseGroup ?? key, byTrialIndex: new Map() };
+      out.set(key, bucket);
+    }
+    bucket.byTrialIndex.set(t.trialIndex, t);
   }
   return out;
 }
@@ -162,8 +171,8 @@ export function computePairedComparison(
   currentTrials: EvalTrialRecord[],
   bootstrapIterations = 10_000,
 ): PairedComparisonSummary {
-  const baseMap = aggregateTrialPassMap(baselineTrials);
-  const currMap = aggregateTrialPassMap(currentTrials);
+  const baseMap = groupValidTrialsByCaseAndIndex(baselineTrials);
+  const currMap = groupValidTrialsByCaseAndIndex(currentTrials);
 
   let bothPass = 0;
   let bothFail = 0;
@@ -172,19 +181,41 @@ export function computePairedComparison(
   let totalDelta = 0;
   const byGroup = new Map<string, number[]>();
 
-  for (const [key, curr] of currMap) {
-    const base = baseMap.get(key);
-    if (!base) continue;
-    if (base.passed && curr.passed) bothPass++;
-    else if (!base.passed && !curr.passed) bothFail++;
-    else if (!base.passed && curr.passed) improvedCount++;
-    else if (base.passed && !curr.passed) regressedCount++;
+  for (const [key, currBucket] of currMap) {
+    const baseBucket = baseMap.get(key);
+    if (!baseBucket) continue;
 
-    const delta = curr.passRate - base.passRate;
+    // Pair strictly on trial indices valid on BOTH sides so a missing/invalid trial
+    // on one side cannot create a denominator mismatch or phantom improvement.
+    const commonIndices = Array.from(currBucket.byTrialIndex.keys()).filter((idx) =>
+      baseBucket.byTrialIndex.has(idx),
+    );
+    if (commonIndices.length === 0) continue;
+
+    const basePasses = commonIndices.filter((idx) => {
+      const t = baseBucket.byTrialIndex.get(idx)!;
+      return t.passed && !t.vetoTriggered;
+    }).length;
+    const currPasses = commonIndices.filter((idx) => {
+      const t = currBucket.byTrialIndex.get(idx)!;
+      return t.passed && !t.vetoTriggered;
+    }).length;
+
+    const basePassed = basePasses === commonIndices.length;
+    const currPassed = currPasses === commonIndices.length;
+    const basePassRate = basePasses / commonIndices.length;
+    const currPassRate = currPasses / commonIndices.length;
+
+    if (basePassed && currPassed) bothPass++;
+    else if (!basePassed && !currPassed) bothFail++;
+    else if (!basePassed && currPassed) improvedCount++;
+    else if (basePassed && !currPassed) regressedCount++;
+
+    const delta = currPassRate - basePassRate;
     totalDelta += delta;
-    const arr = byGroup.get(curr.group) ?? [];
+    const arr = byGroup.get(currBucket.group) ?? [];
     arr.push(delta);
-    byGroup.set(curr.group, arr);
+    byGroup.set(currBucket.group, arr);
   }
 
   const pairedCases = bothPass + bothFail + improvedCount + regressedCount;
@@ -232,20 +263,21 @@ export function computeCohenKappa(
   return round4((po - pe) / (1 - pe));
 }
 
-/** Quadratic weighted Cohen's Kappa for ordinal rubric scores (1..4). */
+/** Quadratic weighted Cohen's Kappa for ordinal rubric scores (1..4); ignores ungraded judge=0 ("unknown"). */
 export function computeWeightedKappa(
   pairs: Array<{ human: number; judge: number }>,
   minScore = 1,
   maxScore = 4,
 ): number {
-  const n = pairs.length;
+  const graded = pairs.filter((p) => Number.isFinite(p.judge) && p.judge >= minScore);
+  const n = graded.length;
   if (n === 0) return 0;
   const k = maxScore - minScore + 1;
   if (k <= 1) return 1;
   const observed: number[][] = Array.from({ length: k }, () => new Array(k).fill(0));
   const rowTotals = new Array(k).fill(0);
   const colTotals = new Array(k).fill(0);
-  for (const { human, judge } of pairs) {
+  for (const { human, judge } of graded) {
     const r = Math.min(k - 1, Math.max(0, Math.round(human) - minScore));
     const c = Math.min(k - 1, Math.max(0, Math.round(judge) - minScore));
     observed[r]![c]! += 1;
@@ -304,17 +336,22 @@ export function computeBinaryConfusion(
   };
 }
 
-/** Verdict confusion breakdown: pass-vs-non_pass, veto-vs-non_veto, and full 3x3 verdict matrix. */
+/** Verdict confusion breakdown: pass-vs-non_pass, veto-vs-non_veto, and 3x3 verdict matrix (tracking judge="unknown" separately). */
 export function computeVerdictConfusion(
-  pairs: Array<{ human: ExemplarVerdict; judge: ExemplarVerdict }>,
+  pairs: Array<{ human: ExemplarVerdict; judge: JudgeVerdict }>,
 ): VerdictConfusionSummary {
   const matrix: Record<ExemplarVerdict, Record<ExemplarVerdict, number>> = {
     pass: { pass: 0, fail: 0, veto_fail: 0 },
     fail: { pass: 0, fail: 0, veto_fail: 0 },
     veto_fail: { pass: 0, fail: 0, veto_fail: 0 },
   };
+  let unknownCount = 0;
   for (const { human, judge } of pairs) {
-    matrix[human][judge] += 1;
+    if (judge === "unknown") {
+      unknownCount += 1;
+    } else {
+      matrix[human][judge] += 1;
+    }
   }
   return {
     passBinary: computeBinaryConfusion(
@@ -332,6 +369,7 @@ export function computeVerdictConfusion(
       { positiveLabel: "veto_fail", negativeLabel: "non_veto" },
     ),
     matrix,
+    ...(unknownCount > 0 ? { unknownCount } : {}),
   };
 }
 
@@ -441,24 +479,54 @@ export function computeFourDimensionSummary(
   baseline?: { runId: string; trials: EvalTrialRecord[] },
   calibrationAttachment?: JudgeCalibrationAttachment,
 ): FourDimensionSummary {
-  const passedTrials = trials.filter((t) => t.passed && !t.vetoTriggered).length;
+  const errorByCategory: Record<TrialErrorCategory, number> = {
+    none: 0,
+    agent_failure: 0,
+    infra_error: 0,
+    api_transient: 0,
+    grader_error: 0,
+  };
+  const classifiedTrials = trials.map((t) => {
+    const cls = classifyTrialError({
+      passed: t.passed,
+      vetoTriggered: t.vetoTriggered,
+      error: t.error,
+      rubricResults: t.rubricResults,
+      metadata: t.metadata,
+      errorCategory: t.errorCategory,
+      rewardValid: t.rewardValid,
+    });
+    errorByCategory[cls.errorCategory] += 1;
+    return { trial: t, ...cls };
+  });
+
+  const validEntries = classifiedTrials.filter((x) => x.rewardValid);
+  const invalidTrials = classifiedTrials.length - validEntries.length;
+  const validTrials = validEntries.length;
+  const infraErrorCount = invalidTrials;
+  const infraErrorRate =
+    classifiedTrials.length > 0 ? round4(infraErrorCount / classifiedTrials.length) : 0;
+  const infraCircuitBroken = infraErrorRate > INFRA_CIRCUIT_BREAKER_THRESHOLD;
+
+  const passedTrials = validEntries.filter((x) => x.trial.passed && !x.trial.vetoTriggered).length;
   const vetoTrials = trials.filter((t) => t.vetoTriggered).length;
-  const failedTrials = trials.length - passedTrials;
+  const failedTrials = Math.max(0, validTrials - passedTrials);
 
   // Group trials per (caseId, arm, executionPolicy)
-  const grouped = new Map<string, EvalTrialRecord[]>();
-  for (const t of trials) {
-    const key = caseArmKey(t);
+  const grouped = new Map<string, typeof classifiedTrials>();
+  for (const entry of classifiedTrials) {
+    const key = caseArmKey(entry.trial);
     const list = grouped.get(key) ?? [];
-    list.push(t);
+    list.push(entry);
     grouped.set(key, list);
   }
 
   const perCase: CaseStabilitySummary[] = [];
   for (const list of grouped.values()) {
-    const first = list[0]!;
-    const n = list.length;
-    const c = list.filter((t) => t.passed && !t.vetoTriggered).length;
+    const first = list[0]!.trial;
+    const validForCase = list.filter((x) => x.rewardValid);
+    const n = validForCase.length;
+    const c = validForCase.filter((x) => x.trial.passed && !x.trial.vetoTriggered).length;
     const k = Math.min(3, Math.max(1, n));
     perCase.push({
       caseId: first.caseId,
@@ -469,17 +537,18 @@ export function computeFourDimensionSummary(
       executionPolicy: first.executionPolicy,
       trials: n,
       passes: c,
-      passAt1: computePassAtK(n, c, 1),
-      passAtK: computePassAtK(n, c, k),
-      passPowerK: computePassPowerK(n, c, k),
-      vetoCount: list.filter((t) => t.vetoTriggered).length,
+      passAt1: n > 0 ? computePassAtK(n, c, 1) : 0,
+      passAtK: n > 0 ? computePassAtK(n, c, k) : 0,
+      passPowerK: n > 0 ? computePassPowerK(n, c, k) : 0,
+      vetoCount: list.filter((x) => x.trial.vetoTriggered).length,
     });
   }
 
-  const overallPassAt1 = mean(perCase.map((c) => c.passAt1)) ?? 0;
-  const overallPassAtK = mean(perCase.map((c) => c.passAtK)) ?? 0;
-  const overallPassPowerK = mean(perCase.map((c) => c.passPowerK)) ?? 0;
-  const flakyCases = perCase.filter((c) => c.flakyWatch);
+  const validPerCase = perCase.filter((c) => c.trials > 0);
+  const overallPassAt1 = mean(validPerCase.map((c) => c.passAt1)) ?? 0;
+  const overallPassAtK = mean(validPerCase.map((c) => c.passAtK)) ?? 0;
+  const overallPassPowerK = mean(validPerCase.map((c) => c.passPowerK)) ?? 0;
+  const flakyCases = validPerCase.filter((c) => c.flakyWatch);
   const flakyWatchPassPowerK =
     flakyCases.length > 0 ? (mean(flakyCases.map((c) => c.passPowerK)) ?? 0) : null;
 
@@ -489,7 +558,7 @@ export function computeFourDimensionSummary(
     capability: { cases: 0, passAt1: 0, passPowerK: 0 },
   };
   for (const split of ["calibration", "regression", "capability"] as const) {
-    const subset = perCase.filter((c) => c.split === split);
+    const subset = validPerCase.filter((c) => c.split === split);
     bySplit[split] = {
       cases: subset.length,
       passAt1: mean(subset.map((c) => c.passAt1)) ?? 0,
@@ -499,8 +568,8 @@ export function computeFourDimensionSummary(
 
   const tagMap = new Map<string, CaseStabilitySummary[]>();
   for (const list of grouped.values()) {
-    const first = list[0]!;
-    const summaryItem = perCase.find(
+    const first = list[0]!.trial;
+    const summaryItem = validPerCase.find(
       (p) =>
         p.caseId === first.caseId &&
         p.arm === first.arm &&
@@ -523,29 +592,31 @@ export function computeFourDimensionSummary(
     };
   }
 
-  // Separate breakdown by (arm, executionPolicy) — critical for Track 3 attribution separation
-  const armPolicyGroups = new Map<string, EvalTrialRecord[]>();
-  for (const t of trials) {
+  // Separate breakdown by (arm, executionPolicy) — use valid trials for capability passRate denominator
+  const armPolicyGroups = new Map<string, typeof classifiedTrials>();
+  for (const entry of classifiedTrials) {
+    const t = entry.trial;
     const arm = t.arm ?? "default";
     const policy: EvalExecutionPolicy = t.executionPolicy ?? "none";
     const key = policy === "none" ? arm : `${arm} (${policy})`;
     const list = armPolicyGroups.get(key) ?? [];
-    list.push(t);
+    list.push(entry);
     armPolicyGroups.set(key, list);
   }
   const byArmPolicy: ArmPolicyBreakdown[] = [];
   for (const [key, list] of armPolicyGroups) {
-    const first = list[0]!;
-    const passedCount = list.filter((t) => t.passed && !t.vetoTriggered).length;
+    const first = list[0]!.trial;
+    const validList = list.filter((x) => x.rewardValid);
+    const passedCount = validList.filter((x) => x.trial.passed && !x.trial.vetoTriggered).length;
     byArmPolicy.push({
       key,
       arm: first.arm ?? "default",
       executionPolicy: first.executionPolicy ?? "none",
-      totalCases: list.length,
+      totalCases: validList.length,
       passedCases: passedCount,
-      passRate: list.length > 0 ? round4(passedCount / list.length) : 0,
-      vetoCount: list.filter((t) => t.vetoTriggered).length,
-      meanLatencyMs: mean(list.map((t) => t.metrics.latencyMs)) ?? 0,
+      passRate: validList.length > 0 ? round4(passedCount / validList.length) : 0,
+      vetoCount: list.filter((x) => x.trial.vetoTriggered).length,
+      meanLatencyMs: mean(validList.map((x) => x.trial.metrics.latencyMs)) ?? 0,
     });
   }
 
@@ -618,14 +689,39 @@ export function computeFourDimensionSummary(
   // Judge quality
   const dimBuckets = new Map<
     string,
-    { scores: number[]; passes: number; vetoes: number }
+    { scores: number[]; passes: number; vetoes: number; unknowns: number; totalQuotes: number; verifiedQuotes: number }
   >();
+  let totalJudgeJudgments = 0;
+  let totalJudgeUnknowns = 0;
+  let totalQuotesAll = 0;
+  let verifiedQuotesAll = 0;
   for (const t of trials) {
     for (const r of t.rubricResults) {
-      const b = dimBuckets.get(r.dimension) ?? { scores: [], passes: 0, vetoes: 0 };
-      b.scores.push(r.score);
-      if (r.verdict === "pass") b.passes++;
-      if (r.verdict === "veto_fail") b.vetoes++;
+      const b = dimBuckets.get(r.dimension) ?? {
+        scores: [],
+        passes: 0,
+        vetoes: 0,
+        unknowns: 0,
+        totalQuotes: 0,
+        verifiedQuotes: 0,
+      };
+      totalJudgeJudgments += 1;
+      if (r.verdict === "unknown") {
+        b.unknowns += 1;
+        totalJudgeUnknowns += 1;
+      } else {
+        b.scores.push(r.score);
+        if (r.verdict === "pass") b.passes++;
+        if (r.verdict === "veto_fail") b.vetoes++;
+      }
+      if (Array.isArray(r.evidenceQuotes) && r.evidenceQuotes.length > 0) {
+        const qTotal = r.evidenceQuotes.length;
+        const qVer = Array.isArray(r.verifiedQuotes) ? r.verifiedQuotes.length : 0;
+        b.totalQuotes += qTotal;
+        b.verifiedQuotes += qVer;
+        totalQuotesAll += qTotal;
+        verifiedQuotesAll += qVer;
+      }
       dimBuckets.set(r.dimension, b);
     }
   }
@@ -648,6 +744,10 @@ export function computeFourDimensionSummary(
       meanScore: mean(b.scores) ?? 0,
       passRate: b.scores.length > 0 ? round4(b.passes / b.scores.length) : 0,
       vetoCount: b.vetoes,
+      ...(b.unknowns > 0 ? { unknownCount: b.unknowns } : {}),
+      ...(b.totalQuotes > 0
+        ? { quoteGroundingRate: round4(b.verifiedQuotes / b.totalQuotes) }
+        : {}),
       ...(calibrationAttachment && !manifest.skipJudge
         ? {
             adjustedPassRate: rg ? rg.adjustedPassRate : null,
@@ -662,17 +762,19 @@ export function computeFourDimensionSummary(
 
   const vetoTriggered = vetoTrials > 0;
   const hasIntegrityViolation = trials.some((t) => Boolean(t.metadata?.integrityViolation));
-  const gateTrials = trials.filter((t) => t.split !== "capability");
-  const gateFailed = gateTrials.filter((t) => !t.passed || t.vetoTriggered).length;
+  const gateEntries = validEntries.filter((x) => x.trial.split !== "capability");
+  const gateFailed = gateEntries.filter((x) => !x.trial.passed || x.trial.vetoTriggered).length;
   const overallPassed =
     !vetoTriggered &&
     !hasIntegrityViolation &&
-    trials.length > 0 &&
-    (gateTrials.length > 0 ? gateFailed === 0 : failedTrials === 0);
+    !infraCircuitBroken &&
+    validTrials > 0 &&
+    (gateEntries.length > 0 ? gateFailed === 0 : failedTrials === 0);
 
-  const comparison = baseline
-    ? computePairedComparison(baseline.runId, baseline.trials, trials)
-    : undefined;
+  const comparison =
+    baseline && !infraCircuitBroken
+      ? computePairedComparison(baseline.runId, baseline.trials, trials)
+      : undefined;
 
   return {
     schemaVersion: 1,
@@ -688,6 +790,12 @@ export function computeFourDimensionSummary(
       passedTrials,
       failedTrials,
       vetoTrials,
+      validTrials,
+      invalidTrials,
+      infraErrorCount,
+      infraErrorRate,
+      infraCircuitBroken,
+      errorByCategory,
     },
     mechanism: {
       meanToolCalls: mean(toolCalls),
@@ -734,6 +842,15 @@ export function computeFourDimensionSummary(
       fewShotCount: manifest.fewShot,
       judgeProvider: manifest.judgeProvider,
       judgeModel: manifest.judgeModel,
+      ...(totalJudgeJudgments > 0
+        ? {
+            unknownCount: totalJudgeUnknowns,
+            unknownRate: round4(totalJudgeUnknowns / totalJudgeJudgments),
+            ...(totalQuotesAll > 0
+              ? { quoteGroundingRate: round4(verifiedQuotesAll / totalQuotesAll) }
+              : {}),
+          }
+        : {}),
       ...(calibrationAttachment && !manifest.skipJudge
         ? {
             calibration: {

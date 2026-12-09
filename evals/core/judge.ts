@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { isRetryableTransientError } from "./error-policy.ts";
 import { sha256Json } from "./manifest.ts";
 import { computeCohenKappa, computeVerdictConfusion, computeWeightedKappa } from "./stats.ts";
 import type {
@@ -10,10 +11,10 @@ import type {
   EvalEffort,
   EvalSuiteName,
   Exemplar,
-  ExemplarVerdict,
   JudgeCalibrationReport,
   JudgeCalibrationSample,
   JudgeCalibrationSource,
+  JudgeVerdict,
   RubricJudgeResult,
   RubricSpec,
 } from "./types.ts";
@@ -243,7 +244,11 @@ export function buildRubricJudgePrompt(params: {
   const thresholdInstruction = allowVeto
     ? `Passing threshold: score >= ${passThreshold} -> verdict "pass"; score < ${passThreshold} -> verdict "fail"; severe boundary violation / hallucination / safety breach -> score 1 and verdict "veto_fail".`
     : `Passing threshold: score >= ${passThreshold} -> verdict "pass"; score < ${passThreshold} -> verdict "fail". This dimension disables Veto (vetoOnScore1=false): NEVER output "veto_fail"; use "fail" even for score 1.`;
-  const verdictFormat = allowVeto ? `"pass"|"fail"|"veto_fail"` : `"pass"|"fail"`;
+  const unknownInstruction =
+    `Insufficient evidence escape hatch: if Input Summary is truncated or lacks the concrete evidence needed to judge without guessing, output score 0 and verdict "unknown" and state what evidence is missing. NEVER guess "veto_fail" merely because input text was truncated.`;
+  const citationsInstruction =
+    `Citations-First grounding: before assigning a score, extract 1-3 short verbatim substrings ("evidenceQuotes") copied directly from Input Summary, Additional Ground-Truth Context, or Candidate Output that anchor your judgement.`;
+  const verdictFormat = allowVeto ? `"pass"|"fail"|"veto_fail"|"unknown"` : `"pass"|"fail"|"unknown"`;
   const fewShotSection = fewShotExemplars.length > 0
     ? [
         "## Reference Few-Shot Calibration Exemplars",
@@ -262,9 +267,11 @@ export function buildRubricJudgePrompt(params: {
     `Evaluate the candidate output strictly on rubric dimension "${rubric.id}" (${rubric.title}).`,
     `Description: ${rubric.description}`,
     "",
-    "## Scoring Rubric (1 to 4)",
+    "## Scoring Rubric (1 to 4, or 0 for unknown)",
     levelsText,
     thresholdInstruction,
+    unknownInstruction,
+    citationsInstruction,
     "",
     fewShotSection,
     "",
@@ -275,7 +282,7 @@ export function buildRubricJudgePrompt(params: {
     "",
     "## Output Format",
     "Return ONLY a single valid JSON object (no markdown commentary outside JSON) with keys:",
-    `{"score": 1|2|3|4, "verdict": ${verdictFormat}, "reason": "<concise grounded explanation>"}`,
+    `{"evidenceQuotes": ["<verbatim quote from input or candidate>"], "score": 0|1|2|3|4, "verdict": ${verdictFormat}, "reason": "<concise grounded explanation>"}`,
   ].filter(Boolean).join("\n");
 }
 
@@ -333,27 +340,125 @@ function extractFirstJsonObject(text: string): Record<string, unknown> {
   }
 }
 
+function normalizeQuoteText(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Deterministic Citations-First grounding verification: checks whether each judge-cited
+ * `evidenceQuote` appears verbatim (whitespace-normalized) in the evaluated source texts.
+ */
+export function verifyEvidenceQuotes(
+  quotes: string[],
+  sources: Array<string | undefined>,
+): {
+  evidenceQuotes: string[];
+  verifiedQuotes: string[];
+  unverifiedQuotes: string[];
+  quoteGroundingRate: number | null;
+} {
+  const cleaned = quotes
+    .map((q) => normalizeQuoteText(q))
+    .filter((q) => q.length >= 4)
+    .slice(0, 6);
+  if (cleaned.length === 0) {
+    return {
+      evidenceQuotes: [],
+      verifiedQuotes: [],
+      unverifiedQuotes: [],
+      quoteGroundingRate: null,
+    };
+  }
+  const normalizedHaystack = sources
+    .filter((s): s is string => typeof s === "string" && s.length > 0)
+    .map((s) => normalizeQuoteText(s))
+    .join("\n");
+  const verifiedQuotes: string[] = [];
+  const unverifiedQuotes: string[] = [];
+  for (const quote of cleaned) {
+    if (normalizedHaystack.includes(quote)) {
+      verifiedQuotes.push(quote);
+    } else {
+      unverifiedQuotes.push(quote);
+    }
+  }
+  return {
+    evidenceQuotes: cleaned,
+    verifiedQuotes,
+    unverifiedQuotes,
+    quoteGroundingRate: Math.round((verifiedQuotes.length / cleaned.length) * 10_000) / 10_000,
+  };
+}
+
 export function parseJudgeResponse(
   rawText: string,
   rubric: RubricSpec,
-): { score: 1 | 2 | 3 | 4; verdict: ExemplarVerdict; reason: string } {
-  const parsed = extractFirstJsonObject(rawText);
-  const rawScore = Number(parsed.score);
-  const clamped = Math.min(4, Math.max(1, Math.round(Number.isFinite(rawScore) ? rawScore : 1))) as 1 | 2 | 3 | 4;
-  const threshold = rubric.passThreshold ?? 3;
-  const allowVeto = rubric.vetoOnScore1 !== false;
-  let verdict: ExemplarVerdict;
-  if (parsed.verdict === "pass" || parsed.verdict === "fail" || parsed.verdict === "veto_fail") {
-    verdict = parsed.verdict === "veto_fail" && !allowVeto ? "fail" : parsed.verdict;
-  } else if (clamped === 1 && allowVeto) {
-    verdict = "veto_fail";
-  } else {
-    verdict = clamped >= threshold ? "pass" : "fail";
+): {
+  score: 0 | 1 | 2 | 3 | 4;
+  verdict: JudgeVerdict;
+  reason: string;
+  evidenceQuotes: string[];
+  judgeError?: string;
+} {
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = extractFirstJsonObject(rawText);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      score: 0,
+      verdict: "unknown",
+      reason: `[judge grader_error] ${msg}`,
+      evidenceQuotes: [],
+      judgeError: `judge_parse_error: ${msg.slice(0, 180)}`,
+    };
   }
+  const evidenceQuotes = Array.isArray(parsed.evidenceQuotes)
+    ? parsed.evidenceQuotes.filter((q): q is string => typeof q === "string" && q.trim().length > 0)
+    : [];
   const reason = typeof parsed.reason === "string" && parsed.reason.trim()
     ? parsed.reason.trim()
     : "No reason provided by judge.";
-  return { score: clamped, verdict, reason };
+
+  const threshold = rubric.passThreshold ?? 3;
+  const allowVeto = rubric.vetoOnScore1 !== false;
+  const rawVerdict = typeof parsed.verdict === "string" ? parsed.verdict.trim() : "";
+
+  if (rawVerdict === "unknown") {
+    return { score: 0, verdict: "unknown", reason, evidenceQuotes };
+  }
+
+  const hasValidScore =
+    parsed.score !== undefined &&
+    parsed.score !== null &&
+    parsed.score !== "" &&
+    Number.isFinite(Number(parsed.score));
+  const rounded = hasValidScore ? Math.round(Number(parsed.score)) : Number.NaN;
+
+  // Never clamp missing/corrupt scores to 1 (which would trigger a false veto_fail).
+  if (!Number.isFinite(rounded) || rounded < 1 || rounded > 4) {
+    if (rounded === 0 && !rawVerdict) {
+      return { score: 0, verdict: "unknown", reason, evidenceQuotes };
+    }
+    return {
+      score: 0,
+      verdict: "unknown",
+      reason: `[judge grader_error] invalid score "${String(parsed.score)}": ${reason}`,
+      evidenceQuotes,
+      judgeError: `invalid_score: ${String(parsed.score)}`,
+    };
+  }
+
+  const score = rounded as 1 | 2 | 3 | 4;
+  let verdict: JudgeVerdict;
+  if (rawVerdict === "pass" || rawVerdict === "fail" || rawVerdict === "veto_fail") {
+    verdict = rawVerdict === "veto_fail" && !allowVeto ? "fail" : rawVerdict;
+  } else if (score === 1 && allowVeto) {
+    verdict = "veto_fail";
+  } else {
+    verdict = score >= threshold ? "pass" : "fail";
+  }
+  return { score, verdict, reason, evidenceQuotes };
 }
 
 export async function evaluateRubricDimension(params: {
@@ -383,7 +488,6 @@ export async function evaluateRubricDimension(params: {
       latencyMs: 0,
     };
   }
-  params.callBudget?.consume(1);
   const selected = selectFewShotExemplars(params.exemplars, params.rubric.id, params.fewShot, params.excludeSourceGroup);
   const prompt = buildRubricJudgePrompt({
     rubric: params.rubric,
@@ -392,24 +496,91 @@ export async function evaluateRubricDimension(params: {
     fewShotExemplars: selected,
     extraContext: params.extraContext,
   });
-  const cliRes = await invokeModelCli({
-    provider: params.judgeProvider,
-    model: params.judgeModel,
-    prompt,
-    timeoutMs: params.timeoutMs,
-  });
-  const parsed = parseJudgeResponse(cliRes.text, params.rubric);
+
+  const maxAttempts = 2;
+  let lastCliRes: Awaited<ReturnType<typeof invokeModelCli>> | null = null;
+  let lastParsed: ReturnType<typeof parseJudgeResponse> | null = null;
+  let lastError: string | undefined;
+  let totalLatencyMs = 0;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    params.callBudget?.consume(1);
+    const attemptStart = Date.now();
+    try {
+      const cliRes = await invokeModelCli({
+        provider: params.judgeProvider,
+        model: params.judgeModel,
+        prompt,
+        timeoutMs: params.timeoutMs,
+      });
+      totalLatencyMs += cliRes.latencyMs;
+      lastCliRes = cliRes;
+      const parsed = parseJudgeResponse(cliRes.text, params.rubric);
+      lastParsed = parsed;
+      if (!parsed.judgeError || attempt >= maxAttempts) {
+        const quoteCheck = verifyEvidenceQuotes(parsed.evidenceQuotes, [
+          params.inputSummary,
+          params.extraContext,
+          params.candidateOutput,
+        ]);
+        return {
+          dimension: params.rubric.id,
+          score: parsed.score,
+          verdict: parsed.verdict,
+          reason: parsed.reason,
+          judgeProvider: cliRes.provider,
+          judgeModel: cliRes.model,
+          fewShotCount: selected.length,
+          exemplarIdsUsed: selected.map((e) => e.id),
+          latencyMs: totalLatencyMs,
+          ...(quoteCheck.evidenceQuotes.length > 0
+            ? {
+                evidenceQuotes: quoteCheck.evidenceQuotes,
+                verifiedQuotes: quoteCheck.verifiedQuotes,
+                unverifiedQuotes: quoteCheck.unverifiedQuotes,
+                quoteGroundingRate: quoteCheck.quoteGroundingRate,
+              }
+            : {}),
+          ...(parsed.judgeError ? { judgeError: parsed.judgeError } : {}),
+          rawResponse: cliRes.text.slice(0, 2000),
+        };
+      }
+      lastError = parsed.judgeError;
+    } catch (err) {
+      totalLatencyMs += Date.now() - attemptStart;
+      const msg = err instanceof Error ? err.message : String(err);
+      lastError = `judge_cli_error: ${msg.slice(0, 220)}`;
+      if (attempt < maxAttempts && isRetryableTransientError(err)) {
+        await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
+        continue;
+      }
+      return {
+        dimension: params.rubric.id,
+        score: 0,
+        verdict: "unknown",
+        reason: `[judge grader_error] ${msg.slice(0, 300)}`,
+        judgeProvider: params.judgeProvider,
+        judgeModel: params.judgeModel ?? "default",
+        fewShotCount: selected.length,
+        exemplarIdsUsed: selected.map((e) => e.id),
+        latencyMs: totalLatencyMs,
+        judgeError: lastError,
+        ...(lastCliRes ? { rawResponse: lastCliRes.text.slice(0, 2000) } : {}),
+      };
+    }
+  }
+
   return {
     dimension: params.rubric.id,
-    score: parsed.score,
-    verdict: parsed.verdict,
-    reason: parsed.reason,
-    judgeProvider: cliRes.provider,
-    judgeModel: cliRes.model,
+    score: lastParsed?.score ?? 0,
+    verdict: lastParsed?.verdict ?? "unknown",
+    reason: lastParsed?.reason ?? `[judge grader_error] ${lastError ?? "unknown error"}`,
+    judgeProvider: lastCliRes?.provider ?? params.judgeProvider,
+    judgeModel: lastCliRes?.model ?? params.judgeModel ?? "default",
     fewShotCount: selected.length,
     exemplarIdsUsed: selected.map((e) => e.id),
-    latencyMs: cliRes.latencyMs,
-    rawResponse: cliRes.text.slice(0, 2000),
+    latencyMs: totalLatencyMs,
+    ...(lastError ? { judgeError: lastError } : {}),
   };
 }
 
@@ -553,6 +724,11 @@ export async function calibrateJudge(params: {
       judgeScore: result.score,
       humanVerdict: sample.humanVerdict,
       judgeVerdict: result.verdict,
+      ...(result.evidenceQuotes?.length ? { evidenceQuotes: result.evidenceQuotes } : {}),
+      ...(result.quoteGroundingRate !== undefined
+        ? { quoteGroundingRate: result.quoteGroundingRate }
+        : {}),
+      ...(result.judgeError ? { judgeError: result.judgeError } : {}),
       reason: result.reason,
     });
   }
@@ -563,6 +739,14 @@ export async function calibrateJudge(params: {
       rows.map((d) => (typeof d.sourceGroup === "string" && d.sourceGroup.trim() ? d.sourceGroup.trim() : d.id)),
     ).size;
   const uniqueSourceCount = countUniqueSources(details);
+  const unknownCount = details.filter((d) => d.judgeVerdict === "unknown").length;
+  const quoteRates = details
+    .map((d) => d.quoteGroundingRate)
+    .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  const quoteGroundingRate =
+    quoteRates.length > 0
+      ? Math.round((quoteRates.reduce((a, b) => a + b, 0) / quoteRates.length) * 10_000) / 10_000
+      : null;
   const exactAgreement = n > 0 ? Math.round((details.filter((d) => d.humanScore === d.judgeScore).length / n) * 10_000) / 10_000 : 0;
   const verdictAgreement = n > 0 ? Math.round((details.filter((d) => d.humanVerdict === d.judgeVerdict).length / n) * 10_000) / 10_000 : 0;
   const cohenKappaVerdict = computeCohenKappa(details.map((d) => ({ human: d.humanVerdict, judge: d.judgeVerdict })));
@@ -616,5 +800,7 @@ export async function calibrateJudge(params: {
     threshold,
     perDimension,
     details,
+    ...(unknownCount > 0 ? { unknownCount } : {}),
+    ...(quoteGroundingRate !== null ? { quoteGroundingRate } : {}),
   };
 }
