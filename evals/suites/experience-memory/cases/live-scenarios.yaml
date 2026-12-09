@@ -692,3 +692,19 @@ cases:
     input: { extra: { replayKind: gitdiff_revalidation_batch } }
     expected:
       { postChecks: [{ kind: experience_check, maxHookLatencyMs: 150 }] }
+
+  - id: EM-REPLAY-COLD-PERF-01
+    suite: experience-memory
+    title: Un-warmed cold-path latency & queue status on full cloned production DBs
+    executionKind: snapshot_replay
+    group: em-replay-cold-perf-01
+    split: regression
+    origin: production_harvest
+    gold: true
+    difficulty: L2
+    capabilityTags: [hook_latency_guardrail, cold_store_perf]
+    rationale: Measures un-warmed countRevisionsByRecordId, cold SessionStart hot-index, ExperienceLearningRuntime.status(), and main-thread event loop lag directly against full cloned production repo and queue SQLite DBs without synthetic mocks.
+    setup: { experienceStoreMode: cloned_prod }
+    input: { extra: { replayKind: cold_store_perf } }
+    expected:
+      { postChecks: [{ kind: experience_check, maxHookLatencyMs: 250 }] }

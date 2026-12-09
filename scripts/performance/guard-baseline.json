@@ -28,6 +28,8 @@
       "frontend/src/components/terminal/surface/surface.tsx": 1,
       "frontend/src/components/terminal/surface/use-output-stream.ts": 6,
       "frontend/src/features/terminal/connection/use-connection.ts": 3
-    }
+    },
+    "no-unguarded-event-loop-delay": {},
+    "no-unbounded-store-list-slice": {}
   }
 }

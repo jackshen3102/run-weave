@@ -8,6 +8,7 @@ import {
   runGitDiffRevalidationBatch,
   runReconciliationBatch,
 } from "./replay-lifecycle.ts";
+import { runColdStorePerfCase } from "./replay-cold-perf.ts";
 import {
   runOrdinaryNegativesBatch,
   runPoisonSampleCase,
@@ -20,13 +21,14 @@ export async function executeReplayCase(
   totalTrials: number,
   ctx: SuiteExecutionContext,
 ): Promise<EvalTrialRecord[]> {
+  const extra = evalCase.input.extra ?? {};
+  const replayKind = String(extra.replayKind ?? "");
   const clone = await prepareExperienceStoreClone(ctx.repoRoot, {
     liveExperienceStore: ctx.options.liveExperienceStore,
+    includeQueueStore: replayKind === "cold_store_perf",
     label: evalCase.id,
   });
   try {
-    const extra = evalCase.input.extra ?? {};
-    const replayKind = String(extra.replayKind ?? "");
     let trials: EvalTrialRecord[];
 
     if (replayKind === "symptom_positives") {
@@ -60,6 +62,8 @@ export async function executeReplayCase(
       trials = await runReconciliationBatch(evalCase, trialIndex, totalTrials, ctx, clone);
     } else if (replayKind === "gitdiff_revalidation_batch") {
       trials = await runGitDiffRevalidationBatch(evalCase, trialIndex, totalTrials, ctx, clone);
+    } else if (replayKind === "cold_store_perf") {
+      trials = await runColdStorePerfCase(evalCase, trialIndex, totalTrials, ctx, clone);
     } else {
       throw new Error(`Unsupported experience-memory replayKind: ${replayKind}`);
     }

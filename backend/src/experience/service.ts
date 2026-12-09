@@ -378,6 +378,10 @@ export class ExperienceService {
     const scope = await this.scope(cwd);
     return withExperienceStore(scope.directory, (s) => s.list<ExperienceCandidate>("candidates")).map((c) => ({ ...c, record: withoutLegacyCodeHashes(c.record) }));
   }
+  async recentCandidates(cwd: string, limit: number): Promise<{ total: number; items: ExperienceCandidate[] }> {
+    const scope = await this.scope(cwd);
+    return withExperienceStore(scope.directory, (s) => ({ total: s.countBucket("candidates"), items: s.listRecentCandidates<ExperienceCandidate>(limit).map((c) => ({ ...c, record: withoutLegacyCodeHashes(c.record) })) }));
+  }
 
   async stage(cwd: string, candidate: ExperienceCandidate): Promise<ExperienceCandidate> {
     const scope = await this.scope(cwd);

@@ -107,10 +107,12 @@ export async function runSymptomPositivesBatch(
   const service = new ExperienceService(clone.storage);
   const injector = new ExperienceProactiveInjector(service);
 
+  const tWarm0 = performance.now();
   await injector.resolve(
     { terminalSessionId: `eval-warmup-${ctx.runId}`, agent: "codex", hookEvent: "SessionStart" },
     ctx.repoRoot,
   );
+  const coldSessionStartMs = Math.round((performance.now() - tWarm0) * 100) / 100;
 
   const trials: EvalTrialRecord[] = [];
   for (const item of items) {
@@ -216,6 +218,7 @@ export async function runSymptomPositivesBatch(
           injectedBlockBytes: injection?.formattedBlock
             ? Buffer.byteLength(injection.formattedBlock, "utf8")
             : 0,
+          coldSessionStartMs,
           prodRecordCount: clone.recordCount,
         },
       },
@@ -246,10 +249,12 @@ export async function runOrdinaryNegativesBatch(
   const service = new ExperienceService(clone.storage);
   const injector = new ExperienceProactiveInjector(service);
 
+  const tWarm0 = performance.now();
   await injector.resolve(
     { terminalSessionId: `eval-neg-warmup-${ctx.runId}`, agent: "codex", hookEvent: "SessionStart" },
     ctx.repoRoot,
   );
+  const coldSessionStartMs = Math.round((performance.now() - tWarm0) * 100) / 100;
 
   const trials: EvalTrialRecord[] = [];
   for (const item of items) {
@@ -314,7 +319,7 @@ export async function runOrdinaryNegativesBatch(
         injectedCount: injectedIds.length,
         falseInjection,
         inputTokens: estimateTokens(item.query),
-        extra: { prodRecordCount: clone.recordCount },
+        extra: { coldSessionStartMs, prodRecordCount: clone.recordCount },
       },
     });
   }

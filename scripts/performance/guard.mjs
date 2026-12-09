@@ -32,6 +32,8 @@ const RULE_IDS = [
   "no-background-polling-without-optout",
   "no-per-frame-text-encoder",
   "no-eager-perf-chunk-summary",
+  "no-unguarded-event-loop-delay",
+  "no-unbounded-store-list-slice",
 ];
 
 const SYNC_SUBPROCESS_CALLEES = new Set([
@@ -186,6 +188,33 @@ function containsCallTo(node, targetName) {
   return found;
 }
 
+function receiverChainCallsStoreList(expression) {
+  let current = expression;
+  while (current) {
+    if (ts.isParenthesizedExpression(current) || ts.isAwaitExpression(current)) {
+      current = current.expression;
+      continue;
+    }
+    if (ts.isCallExpression(current)) {
+      const callee = getCalleeName(current.expression);
+      if (callee === "list" || callee === "candidates") {
+        return callee;
+      }
+      if (ts.isPropertyAccessExpression(current.expression)) {
+        current = current.expression.expression;
+        continue;
+      }
+      return null;
+    }
+    if (ts.isPropertyAccessExpression(current)) {
+      current = current.expression;
+      continue;
+    }
+    return null;
+  }
+  return null;
+}
+
 async function analyzeFile(filePath, rules) {
   const sourceText = await readFile(path.join(REPO_ROOT, filePath), "utf8");
   const sourceFile = ts.createSourceFile(
@@ -196,6 +225,9 @@ async function analyzeFile(filePath, rules) {
     scriptKindFor(filePath),
   );
   const findings = [];
+  const hasCpuUsageGuard = rules.eventLoopDelayGuard
+    ? containsCallTo(sourceFile, "cpuUsage")
+    : false;
 
   function visit(node, functionDepth) {
     const nextDepth = isFunctionLike(node) ? functionDepth + 1 : functionDepth;
@@ -272,6 +304,38 @@ async function analyzeFile(filePath, rules) {
       }
     }
 
+    if (rules.eventLoopDelayGuard && ts.isCallExpression(node)) {
+      const callee = getCalleeName(node.expression);
+      if (callee === "monitorEventLoopDelay" && !hasCpuUsageGuard) {
+        findings.push({
+          rule: "no-unguarded-event-loop-delay",
+          file: filePath,
+          line: lineOf(sourceFile, node),
+          detail:
+            "monitorEventLoopDelay() without process.cpuUsage() OS sleep/suspend gap guard",
+        });
+      }
+    }
+
+    if (
+      rules.unboundedStoreListSlice &&
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "slice"
+    ) {
+      const sourceListCall = receiverChainCallsStoreList(
+        node.expression.expression,
+      );
+      if (sourceListCall) {
+        findings.push({
+          rule: "no-unbounded-store-list-slice",
+          file: filePath,
+          line: lineOf(sourceFile, node),
+          detail: `Unbounded .${sourceListCall}() chained into .slice() on main thread (use indexed SQLite LIMIT query)`,
+        });
+      }
+    }
+
     ts.forEachChild(node, (child) => visit(child, nextDepth));
   }
 
@@ -296,6 +360,11 @@ export async function runPerfGuard() {
   };
 
   assign([...backendFiles, ...ptyHostFiles], { syncSubprocess: true });
+  assign(backendFiles, { eventLoopDelayGuard: true });
+  assign(
+    backendFiles.filter((f) => f.startsWith("backend/src/experience/")),
+    { unboundedStoreListSlice: true },
+  );
   assign([...feTerminalComponents, ...feTerminalFeatures], {
     backgroundPolling: true,
     eagerPerfSummary: true,

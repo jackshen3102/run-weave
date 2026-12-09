@@ -71,6 +71,11 @@ export class ExperienceLearningQueue {
         : store.list<LearningJob>("jobs"),
     );
   }
+  listRecent(repositoryId: string, limit: number): LearningJob[] {
+    return this.withStore((store) =>
+      store.listRecentJobsByRepository<LearningJob>(repositoryId, limit),
+    );
+  }
   hasDuplicateSourceDigest(
     repositoryId: string,
     sourceDigest: string,
