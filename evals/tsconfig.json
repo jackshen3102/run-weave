@@ -5,6 +5,7 @@
     "allowImportingTsExtensions": true,
     "baseUrl": ".",
     "paths": {
+      "@runweave/config-node": ["../packages/config-node/src/index.ts"],
       "@runweave/shared": ["../packages/shared/src/index.ts"],
       "@runweave/shared/*": [
         "../packages/shared/src/*.ts",
