@@ -432,7 +432,7 @@ export async function runIsolatedRwJsonAsync<T = unknown>(params: {
   delete childEnv.RUNWEAVE_TERMINAL_PANEL_ID;
   delete childEnv.TMUX_PANE;
   Object.assign(childEnv, params.env ?? {});
-  if (!childEnv.RUNWEAVE_ACCESS_TOKEN?.trim()) {
+  if (!params.env?.RUNWEAVE_ACCESS_TOKEN?.trim()) {
     const fallbackToken = await resolveIsolatedDevAccessToken(
       params.verifiedTarget.origin,
       params.verifiedTarget.configRoot,

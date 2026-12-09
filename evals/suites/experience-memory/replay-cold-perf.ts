@@ -80,7 +80,7 @@ export async function runColdStorePerfCase(
     const boundsOk =
       status.jobs.length <= 50 &&
       status.candidates.length <= 50 &&
-      status.candidateTotal >= status.candidates.length;
+      (status.candidateTotal ?? 0) >= status.candidates.length;
 
     const postChecks: EvalPostCheckResult[] = [
       {
@@ -154,7 +154,7 @@ export async function runColdStorePerfCase(
             learningStatusMs,
             eventLoopMaxMs,
             prodRecordCount: clone.recordCount,
-            prodCandidateTotal: status.candidateTotal,
+            prodCandidateTotal: status.candidateTotal ?? 0,
             prodQueueJobCount: clone.queueJobCount,
           },
         },

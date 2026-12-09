@@ -245,16 +245,30 @@ export function generateHtmlReport(
     })
     .join("\n");
 
+  const calSummary = summary.judgeQuality.calibration;
+  const calMetaHtml = !calSummary
+    ? ""
+    : calSummary.status === "fresh"
+      ? `<p><small>Calibration: <span class="badge pass">FRESH</span> source=<code>${escapeHtml(calSummary.calibrationSource ?? "exemplar_logo")}</code> n=${calSummary.sampleCount ?? 0} κ=${calSummary.cohenKappaVerdict ?? "n/a"}</small></p>`
+      : calSummary.status === "stale"
+        ? `<p><small>Calibration: <span class="badge warn">STALE</span> (rubrics/exemplars changed since ${escapeHtml(calSummary.createdAt ?? "unknown")}; re-run <code>rw eval calibrate-judge</code> for Rogan-Gladen adjustment)</small></p>`
+        : `<p><small>Calibration: <span class="badge warn">MISSING</span> (run <code>rw eval calibrate-judge</code> to enable Rogan-Gladen adjusted pass rates)</small></p>`;
+
   const dimRows = Object.entries(summary.judgeQuality.byDimension)
-    .map(
-      ([dim, d]) => `<tr>
+    .map(([dim, d]) => {
+      const adjHtml =
+        typeof d.adjustedPassRate === "number"
+          ? `${pct(d.adjustedPassRate)}${d.adjustedPassRateCi95 ? `<br/><small>[${pct(d.adjustedPassRateCi95[0])}, ${pct(d.adjustedPassRateCi95[1])}]</small>` : ""}`
+          : `<small>n/a</small>`;
+      return `<tr>
         <td><code>${escapeHtml(dim)}</code></td>
         <td>${d.count}</td>
         <td>${d.meanScore.toFixed(2)} / 4.00</td>
         <td>${pct(d.passRate)}</td>
+        <td>${adjHtml}</td>
         <td>${d.vetoCount}</td>
-      </tr>`,
-    )
+      </tr>`;
+    })
     .join("\n");
 
   const comparisonHtml = summary.comparison
@@ -400,9 +414,10 @@ export function generateHtmlReport(
         </table>
       </div>
       <div>
+        ${calMetaHtml}
         <table>
-          <thead><tr><th>Rubric Dimension</th><th>Count</th><th>Mean Score</th><th>Pass Rate</th><th>Veto</th></tr></thead>
-          <tbody>${dimRows || `<tr><td colspan="5">${emptyDimMsg}</td></tr>`}</tbody>
+          <thead><tr><th>Rubric Dimension</th><th>Count</th><th>Mean Score</th><th>Raw Pass</th><th>Adjusted Pass (95% CI)</th><th>Veto</th></tr></thead>
+          <tbody>${dimRows || `<tr><td colspan="6">${emptyDimMsg}</td></tr>`}</tbody>
         </table>
       </div>
     </div>

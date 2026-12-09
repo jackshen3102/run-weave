@@ -45,7 +45,6 @@ function makeCodeSnapshot(rootPath: string): CodeReviewSnapshot {
   const entries: CodeReviewSnapshot["entries"] = [
     {
       path: "src/sample.ts",
-      oldPath: null,
       status: "modified",
       changeKind: "working",
       omission: null,
@@ -584,8 +583,7 @@ export function buildSleepAndBlockClassificationScenarios(): SleepBlockScenarioS
         const recTimeout = makeReviewRecord(dirtyRepo, idTimeout, t0 - 120_000);
         recTimeout.snapshotId = null;
         recTimeout.run.phase = "reviewing";
-        recTimeout.phaseStartedAt = t0 - 120_000;
-        recTimeout.lastClockTickAt = t0;
+        recTimeout.lastProgressTickAt = t0;
         recTimeout.activeElapsedMs = 70_000;
 
         const recHumanControl = makeReviewRecord(dirtyRepo, idHumanControl, t0);
@@ -804,7 +802,6 @@ export function buildSleepAndBlockClassificationScenarios(): SleepBlockScenarioS
         recPlan.run.kind = "plan";
         recPlan.run.phase = "completed";
         recPlan.run.caseStatus = "passed";
-        recPlan.run.error = null;
         store.records.set(recPlan.run.reviewId, recPlan);
         applyStalePlanReviewUpdates(store.records.values(), [{ record: recPlan, downgradePassed: true }]);
 

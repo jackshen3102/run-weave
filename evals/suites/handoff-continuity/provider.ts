@@ -59,8 +59,6 @@ function makeLargeTurns(turnCount: number, assistantBodySize: number): Conversat
             : `第 ${i + 1} 轮跟进：确认模块 ${i + 1} 行为`;
     turns.push({
       id: `turn-${i + 1}`,
-      status: "completed",
-      itemsView: "full",
       messages: [
         { id: `u-${i + 1}`, role: "user", text: userText },
         { id: `a-${i + 1}`, role: "assistant", phase: "final", text: `第 ${i + 1} 轮回复：${filler.slice(0, assistantBodySize)}` },
@@ -195,7 +193,7 @@ function buildHandoffScenarios(repoRoot: string): HandoffScenarioSpec[] {
         const turns = makeLargeTurns(3, 100);
         const goalDefinition = "- Objective: 完成 Phase 2 交付\n- Completion Criteria: 全部评测套件通过";
         const direct = handoffSnapshot(
-          { threadId: "t1", provider: "codex", availability: "available", readAt: new Date().toISOString(), partial: false, turns },
+          { threadId: "t1", provider: "codex", availability: "available", readAt: new Date().toISOString(), partial: false, turns } as unknown as Parameters<typeof handoffSnapshot>[0],
           "codex",
           "t1",
           tmpDir,
@@ -203,7 +201,7 @@ function buildHandoffScenarios(repoRoot: string): HandoffScenarioSpec[] {
         );
         const prebuilt = budgetHandoff(turns, "codex", "t1", tmpDir);
         const fromAppServer = handoffSnapshot(
-          { threadId: "t1", provider: "codex", availability: "available", readAt: new Date().toISOString(), partial: false, turns: [], handoff: { revision: "rev-1", ...prebuilt } },
+          { threadId: "t1", provider: "codex", availability: "available", readAt: new Date().toISOString(), partial: false, turns: [], handoff: { revision: "rev-1", ...prebuilt } } as unknown as Parameters<typeof handoffSnapshot>[0],
           "codex",
           "t1",
           tmpDir,
@@ -260,7 +258,7 @@ function buildHandoffScenarios(repoRoot: string): HandoffScenarioSpec[] {
         };
         const doc = buildQualityHandoffDocument(
           1,
-          issue as Parameters<typeof buildQualityHandoffDocument>[1],
+          issue as unknown as Parameters<typeof buildQualityHandoffDocument>[1],
           events as unknown as Parameters<typeof buildQualityHandoffDocument>[2],
           0,
         );

@@ -249,8 +249,10 @@ function verifyCertificate(caseId: string) {
     fewShot: 2,
     passed: true,
     sampleCount: 30,
+    uniqueSourceCount: 30,
     details: Array.from({ length: 30 }, (_, i) => ({
       id: String(i),
+      sourceGroup: `fixture-source-${i}`,
       humanVerdict: i % 2 ? "pass" : "veto_fail",
       judgeVerdict: i % 2 ? "pass" : "veto_fail",
     })),
@@ -260,6 +262,26 @@ function verifyCertificate(caseId: string) {
   const save = (data: object) => file(path.join(evalHome, "calibrations", name), JSON.stringify(data));
   save({ ...report, rubricsSha256: "old" });
   assert.equal(readCalibration(name, suite, afterArchive).freshness, "stale");
+  save({
+    ...report,
+    uniqueSourceCount: undefined,
+    details: report.details.map(({ id, humanVerdict, judgeVerdict }) => ({
+      id,
+      humanVerdict,
+      judgeVerdict,
+    })),
+  });
+  const legacyCal = readCalibration(name, suite, afterArchive);
+  assert.equal(legacyCal.passed, false);
+  assert.equal(legacyCal.sampleCount, 0);
+  save({
+    ...report,
+    uniqueSourceCount: 15,
+    details: report.details.map((d, i) => ({ ...d, sourceGroup: `fixture-source-${Math.floor(i / 2)}` })),
+  });
+  const sharedSourceCal = readCalibration(name, suite, afterArchive);
+  assert.equal(sharedSourceCal.passed, true);
+  assert.equal(sharedSourceCal.sampleCount, 15);
   save(report);
   const calibration = readCalibration(name, suite, afterArchive);
   const input: GateInput = {

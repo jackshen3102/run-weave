@@ -305,10 +305,12 @@ export async function collectEvalFacts(
       judgeModel: text(report.judgeModel),
       rubricsSha256,
       exemplarsSha256,
+      calibrationSource: text(report.calibrationSource) ?? "exemplar_logo",
       freshness,
       cohenKappaVerdict: number(report.cohenKappaVerdict),
       weightedKappaScore: number(report.weightedKappaScore),
       sampleCount: number(report.sampleCount),
+      uniqueSourceCount: number(report.uniqueSourceCount),
       passed: bool(report.passed),
     });
   }

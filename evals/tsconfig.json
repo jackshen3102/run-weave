@@ -1,0 +1,31 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "baseUrl": ".",
+    "paths": {
+      "@runweave/config-node": ["../packages/config-node/src/index.ts"],
+      "@runweave/shared": ["../packages/shared/src/index.ts"],
+      "@runweave/shared/*": [
+        "../packages/shared/src/*.ts",
+        "../packages/shared/src/*/index.ts"
+      ],
+      "better-sqlite3": ["../backend/node_modules/@types/better-sqlite3"],
+      "zod-to-json-schema": ["../backend/node_modules/zod-to-json-schema"],
+      "zod": ["../backend/node_modules/zod"],
+      "yaml": ["../backend/node_modules/yaml"],
+      "express": ["../backend/node_modules/@types/express"]
+    },
+    "typeRoots": ["../backend/node_modules/@types", "../node_modules/@types"],
+    "types": ["node"]
+  },
+  "include": [
+    "core/**/*.ts",
+    "core/**/*.mts",
+    "tools/**/*.ts",
+    "tools/**/*.mts",
+    "suites/**/*.ts",
+    "suites/**/*.mts"
+  ]
+}

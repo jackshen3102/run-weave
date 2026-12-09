@@ -513,11 +513,25 @@ export interface FourDimensionSummary {
         meanScore: number;
         passRate: number;
         vetoCount: number;
+        adjustedPassRate?: number | null;
+        adjustedPassRateCi95?: [number, number] | null;
+        calibrationTpr?: number | null;
+        calibrationTnr?: number | null;
+        calibrationSampleCount?: number;
       }
     >;
     fewShotCount: number;
     judgeProvider?: string;
     judgeModel?: string;
+    calibration?: {
+      status: "fresh" | "stale" | "missing";
+      reportPath?: string;
+      createdAt?: string;
+      calibrationSource?: JudgeCalibrationSource;
+      sampleCount?: number;
+      cohenKappaVerdict?: number;
+      passed?: boolean;
+    };
   };
   comparison?: PairedComparisonSummary;
 }
@@ -585,6 +599,8 @@ export interface EvalSuiteModule {
   }) => Promise<Array<Record<string, unknown>>>;
 }
 
+export type JudgeCalibrationSource = "holdout" | "exemplar_logo";
+
 export interface JudgeCalibrationSample {
   id: string;
   dimension: string;
@@ -593,6 +609,33 @@ export interface JudgeCalibrationSample {
   humanScore: 1 | 2 | 3 | 4;
   humanVerdict: ExemplarVerdict;
   sourceGroup?: string;
+  extraContext?: string;
+}
+
+export interface HoldoutAntiLeakageViolation {
+  sampleId: string;
+  sourceGroup: string;
+  conflictingExemplarIds: string[];
+  reason?: "source_group_overlap" | "id_overlap" | "content_overlap";
+}
+
+export interface RoganGladenEstimate {
+  adjustedPassRate: number | null;
+  ci95: [number, number] | null;
+  tpr: number | null;
+  tnr: number | null;
+  bootstrapIterations: number;
+}
+
+export interface JudgeCalibrationAttachment {
+  status: "fresh" | "stale" | "missing";
+  reportPath?: string;
+  createdAt?: string;
+  calibrationSource?: JudgeCalibrationSource;
+  sampleCount?: number;
+  cohenKappaVerdict?: number;
+  passed?: boolean;
+  report?: JudgeCalibrationReport;
 }
 
 export interface BinaryConfusionMetrics {
@@ -635,11 +678,16 @@ export interface JudgeCalibrationReport {
   repoHead: string;
   rubricsSha256: string;
   exemplarsSha256: string;
+  calibrationSource?: JudgeCalibrationSource;
+  holdoutPath?: string;
+  holdoutSha256?: string;
   suite: EvalSuiteName;
   judgeProvider: string;
   judgeModel: string;
   fewShot: number;
   sampleCount: number;
+  /** Distinct independent source groups represented in `details` (prevents multi-dimension expansion from inflating Tier 2 sample count). */
+  uniqueSourceCount?: number;
   exactAgreement: number;
   verdictAgreement: number;
   cohenKappaVerdict: number;
@@ -651,6 +699,7 @@ export interface JudgeCalibrationReport {
     string,
     {
       sampleCount: number;
+      uniqueSourceCount?: number;
       verdictAgreement: number;
       cohenKappaVerdict: number;
       weightedKappaScore: number;
@@ -660,6 +709,7 @@ export interface JudgeCalibrationReport {
   details: Array<{
     id: string;
     dimension: string;
+    sourceGroup?: string;
     humanScore: number;
     judgeScore: number;
     humanVerdict: ExemplarVerdict;

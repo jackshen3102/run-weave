@@ -45,7 +45,7 @@ function makeCodeSnapshot(rootPath: string): CodeReviewSnapshot {
   const entries: CodeReviewSnapshot["entries"] = [
     {
       path: "src/parse-limit.mjs",
-      oldPath: null,
+      oldPath: undefined,
       status: "modified",
       changeKind: "working",
       omission: null,
@@ -192,7 +192,7 @@ export function buildResilienceScenarios(): ReplayScenarioSpec[] {
         delete rec.source.deliveryGuard;
         const rebound = rebindPersistedReviewReply(harness.manager, harness.options, rec.source, () => false);
         const statusWhileBusy = rebound?.status();
-        harness.session.terminalState.state = "agent_idle";
+        harness.session.terminalState!.state = "agent_idle";
         const statusWhenIdle = rebound?.status();
         const passed = Boolean(rebound) && statusWhileBusy === "busy" && statusWhenIdle === "ready";
         return {
@@ -238,7 +238,7 @@ export function buildResilienceScenarios(): ReplayScenarioSpec[] {
         await deliverCodeReview(store, rec, p1Report, harness.manager, harness.options, undefined);
         const stayedPending = rec.run.delivery === "pending" && harness.runtime.written.length === 0;
         const rebound = rebindPersistedReviewReply(harness.manager, harness.options, rec.source, () => false);
-        harness.session.terminalState.state = "agent_idle";
+        harness.session.terminalState!.state = "agent_idle";
         const readyAfterIdle = rebound?.status() === "ready";
         const passed = stayedPending && readyAfterIdle;
         return {
@@ -351,7 +351,7 @@ export function buildResilienceScenarios(): ReplayScenarioSpec[] {
         const rec = makeRecord(tmpDir);
         rec.source.replyTarget = { panelId: null, threadId: "th-src-1", provider: "codex" };
         const busyReply: NonNullable<Parameters<typeof deliverCodeReview>[5]> = {
-          target: { panelId: null, threadId: "th-src-1", provider: "codex" },
+          target: { panelId: null, threadId: "th-src-1", provider: "codex" } as unknown as NonNullable<Parameters<typeof deliverCodeReview>[5]>["target"],
           pane: undefined,
           status: () => "busy",
           acquire: () => async () => {},
@@ -460,19 +460,20 @@ export function buildResilienceScenarios(): ReplayScenarioSpec[] {
         const reader = async () => ({
           threadId: "t-huge", provider: "codex", availability: "available", readAt: new Date().toISOString(), partial: false,
           turns: [{ id: "turn-1", status: "completed", itemsView: "full", messages: msgs }],
-        } as ReviewRequirementsSource);
+        } as unknown as ReviewRequirementsSource);
         const reqWithArchive = await captureReviewRequirements(tmpDir, reader, undefined, archiveDir);
         const reqWithoutArchive = await captureReviewRequirements(tmpDir, reader);
         const archiveExists = Boolean(reqWithArchive.fullHistoryPath && fs.existsSync(reqWithArchive.fullHistoryPath));
         const archiveJson = archiveExists ? JSON.parse(fs.readFileSync(reqWithArchive.fullHistoryPath!, "utf8")) : null;
-        const passed =
+        const passed = Boolean(
           reqWithArchive.availability === "available" &&
           reqWithArchive.totalUserMessages === 120 &&
           reqWithArchive.messages.length === 120 &&
           reqWithArchive.messages[0]?.text.includes("原始核心目标") &&
           archiveExists &&
           archiveJson?.messages?.length === 120 &&
-          reqWithArchive.digest === reqWithoutArchive.digest;
+          reqWithArchive.digest === reqWithoutArchive.digest,
+        );
         return {
           passed,
           detail: `avail=${reqWithArchive.availability} total=${reqWithArchive.totalUserMessages} archive=${archiveExists} digestStable=${reqWithArchive.digest === reqWithoutArchive.digest}`,

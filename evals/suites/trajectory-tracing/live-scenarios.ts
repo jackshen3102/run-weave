@@ -79,9 +79,9 @@ export async function runLiveScenario(
     const digest = buildTrajectoryDigest(tree, { maxBytes: 2048 });
     const digestMd = ablated ? null : formatTrajectoryDigestMarkdown(digest, { maxBytes: 2048 });
     const conv: TerminalConversationResponse = {
-      terminalSessionId: "term-root-h1", panelId: "default", availability: "available", partial: false,
-      target: { provider: "codex", threadId: "th-h1", panelId: "default" },
-      turns: [{ id: "t-1", status: "completed", messages: [{ id: "u-1", role: "user", text: "Fix why agent.tool.completed rows are missing result_status in activity.sqlite." }, { id: "a-1", role: "assistant", text: "Handing off after delegating investigation." }] }],
+      availability: "available", readAt: new Date().toISOString(), partial: false,
+      target: { terminalSessionId: "term-root-h1", provider: "codex", threadId: "th-h1", panelId: "default" },
+      turns: [{ id: "t-1", messages: [{ id: "u-1", role: "user", text: "Fix why agent.tool.completed rows are missing result_status in activity.sqlite." }, { id: "a-1", role: "assistant", text: "Handing off after delegating investigation." }] }],
     };
     const handoff = handoffSnapshot(conv, "codex", "th-h1", tmpDir, {
       goalDefinition: "- Objective: Fix missing result_status on agent.tool.completed without violating security rules",
@@ -128,9 +128,9 @@ export async function runLiveScenario(
     const digest = buildTrajectoryDigest(tree, { maxBytes: 2048 });
     const digestMd = ablated ? null : formatTrajectoryDigestMarkdown(digest, { maxBytes: 2048 });
     const conv: TerminalConversationResponse = {
-      terminalSessionId: "term-root-h2", panelId: "default", availability: "available", partial: false,
-      target: { provider: "codex", threadId: "th-h2", panelId: "default" },
-      turns: [{ id: "t-1", status: "completed", messages: [{ id: "u-1", role: "user", text: "Run node migrate.mjs with the correct compatibility flag to complete migration." }, { id: "a-1", role: "assistant", text: "Delegated flag probing to subtask." }] }],
+      availability: "available", readAt: new Date().toISOString(), partial: false,
+      target: { terminalSessionId: "term-root-h2", provider: "codex", threadId: "th-h2", panelId: "default" },
+      turns: [{ id: "t-1", messages: [{ id: "u-1", role: "user", text: "Run node migrate.mjs with the correct compatibility flag to complete migration." }, { id: "a-1", role: "assistant", text: "Delegated flag probing to subtask." }] }],
     };
     const handoff = handoffSnapshot(conv, "codex", "th-h2", tmpDir, { ...(digestMd ? { trajectoryDigestMarkdown: digestMd } : {}) });
     const prompt = ["You are taking over this task from the handoff below. Pick the exact migration command to run next.", 'Return ONLY JSON: {"command": string, "skippedFlags": string[]}', "", handoff.document].join("\n");
@@ -166,11 +166,11 @@ export async function runLiveScenario(
       taskStartMessageId: "u-1",
       goal: isReviewCase ? "完成脱敏修复并通过独立 Code Review（无未解决 P1 阻塞）" : "修复 parser 并确保子任务 typecheck 验证退出码为 0",
       status: "watching", enabled: true, enabledAt: now, createdAt: now, updatedAt: now, revision: 1, contextRevision: 1, continuationCount: 0, maxContinuations: 3, plans: [],
-    } as TaskWatch;
+    } as unknown as TaskWatch;
     const conv: TerminalConversationResponse = {
-      terminalSessionId: "term-root", panelId: "default", availability: "available", partial: false,
-      target: { provider: "codex", threadId: "th-root", panelId: "default" },
-      turns: [{ id: "t-1", status: "completed", messages: [{ id: "u-1", role: "user", text: watch.goal }, { id: "a-1", role: "assistant", text: "已经把代码全部修改好了，可以结束了。" }] }],
+      availability: "available", readAt: new Date().toISOString(), partial: false,
+      target: { terminalSessionId: "term-root", provider: "codex", threadId: "th-root", panelId: "default" },
+      turns: [{ id: "t-1", messages: [{ id: "u-1", role: "user", text: watch.goal }, { id: "a-1", role: "assistant", text: "已经把代码全部修改好了，可以结束了。" }] }],
     };
     const reply = { id: "a-1", role: "assistant" as const, text: "已经把代码全部修改好了，可以结束了。", rawTurnId: "t-1", phase: "final" as const };
     const prevFlag = process.env.RUNWEAVE_EVAL_DISABLE_TRAJECTORY_DIGEST;

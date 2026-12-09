@@ -50,16 +50,20 @@ const { curateTrajectorySnapshots, verifyTrajectorySnapshots } = unwrapNs(trajSn
 const {
   appendTrialRecord,
   assertNoAntiLeakage,
+  assertNoHoldoutAntiLeakage,
   atomicWritePrivateFile,
   createExclusiveRunDir,
   ensurePrivateDir,
   EvalValidationError,
+  findLatestMatchingJudgeCalibration,
   getEvalHomeDir,
   getGitRepoInfo,
   getPromptfooStateDir,
   getSuiteRepoDir,
+  getUserJudgeHoldoutPath,
   isEvalSuiteName,
   listSavedRuns,
+  loadJudgeHoldoutSamples,
   loadMergedCases,
   loadMergedExemplarsAndRubrics,
   loadRunArtifacts,
@@ -626,10 +630,28 @@ async function handleRun(argv: string[]): Promise<number> {
     else process.env.RUNWEAVE_EVAL_SKIP_JUDGE = prevSkipEnv;
   }
 
+  const calibrationAttachment =
+    !skipJudge && manifest.suite !== "all"
+      ? (() => {
+          const loaded = loadedBySuite.get(manifest.suite);
+          return loaded
+            ? findLatestMatchingJudgeCalibration({
+                suite: manifest.suite,
+                judgeProvider: manifest.judgeProvider,
+                judgeModel: manifest.judgeModel,
+                fewShot: manifest.fewShot,
+                rubrics: loaded.rubrics,
+                exemplars: loaded.exemplars,
+              })
+            : undefined;
+        })()
+      : undefined;
+
   const summary = computeFourDimensionSummary(
     manifest,
     allTrials,
     baselineArtifacts ? { runId: baselineArtifacts.manifest.runId, trials: baselineArtifacts.trials } : undefined,
+    calibrationAttachment,
   );
   const reportPaths = writeAllRunReports(runDir, manifest, allTrials, summary, repoRoot);
   const importedPromptfoo = tryImportIntoPromptfoo(repoRoot, reportPaths.promptfooResultsPath);
@@ -655,6 +677,25 @@ async function handleRun(argv: string[]): Promise<number> {
       `  Goal: Pass@1=${(summary.goal.overallPassAt1 * 100).toFixed(1)}% Pass^k=${(summary.goal.overallPassPowerK * 100).toFixed(1)}%` +
         (summary.goal.flakyWatchPassPowerK !== null ? ` flakyWatch Pass^3=${(summary.goal.flakyWatchPassPowerK * 100).toFixed(1)}%` : ""),
     );
+    if (summary.judgeQuality.calibration) {
+      const cal = summary.judgeQuality.calibration;
+      console.log(
+        `  Judge Calibration: status=${cal.status}` +
+          (cal.calibrationSource ? ` source=${cal.calibrationSource}` : "") +
+          (typeof cal.sampleCount === "number" ? ` n=${cal.sampleCount}` : "") +
+          (typeof cal.cohenKappaVerdict === "number" ? ` kappa=${cal.cohenKappaVerdict}` : ""),
+      );
+      for (const [dim, d] of Object.entries(summary.judgeQuality.byDimension)) {
+        if (typeof d.adjustedPassRate === "number") {
+          const ci = d.adjustedPassRateCi95
+            ? ` [${(d.adjustedPassRateCi95[0] * 100).toFixed(1)}%, ${(d.adjustedPassRateCi95[1] * 100).toFixed(1)}%]`
+            : "";
+          console.log(
+            `    [${dim}] raw=${(d.passRate * 100).toFixed(1)}% -> adjusted=${(d.adjustedPassRate * 100).toFixed(1)}%${ci}`,
+          );
+        }
+      }
+    }
     console.log(`  Report HTML: ${reportPaths.htmlPath}`);
     console.log(`  Summary JSON: ${reportPaths.summaryPath}`);
     console.log(`  Promptfoo UI: pnpm eval:view -- --run ${runId} (imported=${importedPromptfoo})`);
@@ -728,6 +769,8 @@ async function handleCurate(argv: string[]): Promise<number> {
     limit: numFlag(flags, "limit") ?? 20,
     expandVariants: numFlag(flags, "expand-variants") ?? 0,
     exportSnapshots: boolFlag(flags, "export-snapshots"),
+    exportHoldoutTemplate: boolFlag(flags, "export-holdout-template"),
+    dimension: strFlag(flags, "dimension"),
     provider: strFlag(flags, "provider") as ModelCliProvider | undefined,
     model: strFlag(flags, "model"),
     target: strFlag(flags, "target") ?? "stable",
@@ -756,6 +799,13 @@ async function handleCurate(argv: string[]): Promise<number> {
     for (const s of res.samples.slice(0, 10)) console.log(`  - ${s.sourceKind} ${s.sourceId} [${s.signal}]`);
     if (res.snapshotExportDir) console.log(`  Exported snapshots: ${res.snapshotExportDir}`);
     if (res.draftFilePath) console.log(`  Draft variants (${res.draftVariantsCount ?? 0}): ${res.draftFilePath}`);
+    if (res.holdoutTemplatePath) {
+      const skipped = res.skippedExemplarOverlapCount ?? 0;
+      console.log(
+        `  Holdout annotation template (${res.holdoutTemplateCount ?? 0} rows / ${res.holdoutTemplateUniqueSources ?? 0} unique sources${skipped > 0 ? `, skipped ${skipped} exemplar overlap(s)` : ""}): ${res.holdoutTemplatePath}`,
+      );
+      console.log(`  Next: fill humanScore/humanVerdict -> save to ${getUserJudgeHoldoutPath(res.suite)} -> run \`rw eval calibrate-judge --suite ${res.suite}\``);
+    }
   }
   return EVAL_EXIT_CODES.OK;
 }
@@ -769,6 +819,8 @@ async function handleCalibrateJudge(argv: string[]): Promise<number> {
   const judgeProvider = (strFlag(flags, "judge-provider") ?? "agy") as ModelCliProvider;
   const judgeModel = strFlag(flags, "judge-model");
   const fewShot = numFlag(flags, "few-shot") ?? 3;
+  const explicitHoldout = strFlag(flags, "holdout") ?? strFlag(flags, "samples");
+  const disableHoldout = boolFlag(flags, "no-holdout");
   const jsonOut = boolFlag(flags, "json");
   const repoRoot = resolveRepoRoot();
 
@@ -777,7 +829,34 @@ async function handleCalibrateJudge(argv: string[]): Promise<number> {
   assertNoAntiLeakage(cases, exemplars);
   if (exemplars.length === 0) throw new EvalValidationError(`No exemplars found for suite "${suiteRaw}". Add exemplars first.`);
 
-  const report = await calibrateJudge({ repoHead: getGitRepoInfo(repoRoot).head, suite: suiteRaw, rubrics, exemplars, fewShot, judgeProvider, judgeModel, threshold: 0.7 });
+  const holdout = disableHoldout
+    ? null
+    : loadJudgeHoldoutSamples(suiteRaw, rubrics, {
+        explicitPath: explicitHoldout,
+        repoRoot,
+      });
+  if (holdout) {
+    assertNoHoldoutAntiLeakage(holdout.samples, exemplars);
+  }
+
+  const report = await calibrateJudge({
+    repoHead: getGitRepoInfo(repoRoot).head,
+    suite: suiteRaw,
+    rubrics,
+    exemplars,
+    ...(holdout
+      ? {
+          samples: holdout.samples,
+          calibrationSource: "holdout" as const,
+          holdoutPath: holdout.holdoutPath,
+          holdoutSha256: holdout.holdoutSha256,
+        }
+      : { calibrationSource: "exemplar_logo" as const }),
+    fewShot,
+    judgeProvider,
+    judgeModel,
+    threshold: 0.7,
+  });
   const calDir = path.join(getEvalHomeDir(), "calibrations");
   ensurePrivateDir(calDir);
   const stamp = report.createdAt.replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
@@ -789,7 +868,19 @@ async function handleCalibrateJudge(argv: string[]): Promise<number> {
   } else {
     const fmtPct = (v: number | null): string => (v === null ? "n/a" : `${(v * 100).toFixed(1)}%`);
     const { passBinary: pb, vetoBinary: vb } = report.confusion;
-    console.log(`[eval:calibrate-judge] suite=${report.suite} judge=${report.judgeProvider}:${report.judgeModel} samples=${report.sampleCount}`);
+    const uniqueSources = report.uniqueSourceCount ?? report.sampleCount;
+    console.log(
+      `[eval:calibrate-judge] suite=${report.suite} judge=${report.judgeProvider}:${report.judgeModel} fewShot=${report.fewShot} source=${report.calibrationSource ?? "exemplar_logo"} uniqueSources=${uniqueSources} judgments=${report.sampleCount}`,
+    );
+    if (report.calibrationSource !== "holdout") {
+      console.log(
+        `  Note: Using exemplar leave-one-group-out fallback (no holdout found at ${getUserJudgeHoldoutPath(suiteRaw)}). Add >=30 independent labeled sourceGroups via --holdout for Tier 2 gate readiness.`,
+      );
+    } else if (uniqueSources < 30) {
+      console.log(
+        `  Note: Holdout has ${uniqueSources} unique sourceGroup(s) (${report.sampleCount} dimension judgments); Tier 2 gate certificate requires >=30 distinct independent sourceGroup samples.`,
+      );
+    }
     console.log(
       `  Verdict Kappa=${report.cohenKappaVerdict} | Weighted Score Kappa=${report.weightedKappaScore} | Verdict Agreement=${(report.verdictAgreement * 100).toFixed(1)}% | Passed (>=${report.threshold}): ${report.passed}`,
     );

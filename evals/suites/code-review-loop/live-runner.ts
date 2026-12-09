@@ -642,7 +642,7 @@ export async function runCodeReviewLiveTerminalLoopCase(
     error: errorMsg,
     metrics: {
       latencyMs: Math.round(performance.now() - t0),
-      extra: { sourceProvider: provider, round1Blocking: r1Blocking, round2Triggered: round2Auto, round2CaseStatus: round2Detail?.run.caseStatus ?? null, businessCheckPassed },
+      extra: { sourceProvider: provider, round1Blocking: r1Blocking, round2Triggered: round2Auto, round2CaseStatus: round2Detail?.run.caseStatus ?? "none", businessCheckPassed },
     },
   }];
 }

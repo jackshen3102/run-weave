@@ -16,7 +16,12 @@ import {
   type EvalTrialRecord,
   type Exemplar,
   type ExemplarFilePayload,
+  type ExemplarVerdict,
   type FourDimensionSummary,
+  type HoldoutAntiLeakageViolation,
+  type JudgeCalibrationAttachment,
+  type JudgeCalibrationReport,
+  type JudgeCalibrationSample,
   type RubricSpec,
 } from "./types.ts";
 
@@ -107,6 +112,14 @@ export function getSuiteUserDir(suite: EvalSuiteName): string {
 
 export function getRunsDir(): string {
   return path.join(getEvalHomeDir(), "runs");
+}
+
+export function getCalibrationsDir(): string {
+  return path.join(getEvalHomeDir(), "calibrations");
+}
+
+export function getUserJudgeHoldoutPath(suite: EvalSuiteName): string {
+  return path.join(getSuiteUserDir(suite), "judge-holdout.yaml");
 }
 
 export function ensurePrivateDir(dirPath: string): void {
@@ -469,6 +482,270 @@ export function assertNoAntiLeakage(cases: EvalCase[], exemplars: Exemplar[]): v
       { violations },
     );
   }
+}
+
+const VALID_EXEMPLAR_VERDICTS = new Set<ExemplarVerdict>(["pass", "fail", "veto_fail"]);
+
+export function loadJudgeHoldoutSamples(
+  suite: EvalSuiteName,
+  rubrics: RubricSpec[],
+  options?: { explicitPath?: string; repoRoot?: string },
+): { samples: JudgeCalibrationSample[]; holdoutPath: string; holdoutSha256: string } | null {
+  const repoRoot = options?.repoRoot ?? resolveRepoRoot();
+  const explicit = options?.explicitPath?.trim();
+  const targetPath = explicit ? path.resolve(explicit) : getUserJudgeHoldoutPath(suite);
+  if (!fs.existsSync(targetPath)) {
+    if (explicit) {
+      throw new EvalValidationError(`Judge holdout file not found: ${targetPath}`);
+    }
+    return null;
+  }
+
+  const rawText = fs.readFileSync(targetPath, "utf8");
+  const parsed =
+    targetPath.endsWith(".json")
+      ? (JSON.parse(rawText) as unknown)
+      : parseYaml<unknown>(rawText, repoRoot);
+
+  const rawList = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === "object" && Array.isArray((parsed as { samples?: unknown }).samples)
+      ? ((parsed as { samples: unknown[] }).samples)
+      : null;
+
+  if (!rawList) {
+    throw new EvalValidationError(
+      `Invalid judge holdout file "${targetPath}": expected a YAML/JSON array or { samples: [...] }.`,
+    );
+  }
+
+  const validDimensions = new Set(rubrics.map((r) => r.id));
+  const seenIds = new Set<string>();
+  const samples: JudgeCalibrationSample[] = [];
+
+  for (let i = 0; i < rawList.length; i += 1) {
+    const item = rawList[i];
+    if (!item || typeof item !== "object") {
+      throw new EvalValidationError(`Holdout entry #${i + 1} in "${targetPath}" must be an object.`);
+    }
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === "string" ? rec.id.trim() : "";
+    const dimension = typeof rec.dimension === "string" ? rec.dimension.trim() : "";
+    const inputSummary = typeof rec.inputSummary === "string" ? rec.inputSummary.trim() : "";
+    const candidateOutput = typeof rec.candidateOutput === "string" ? rec.candidateOutput.trim() : "";
+    const sourceGroup = typeof rec.sourceGroup === "string" ? rec.sourceGroup.trim() : "";
+    const humanScore = rec.humanScore;
+    const humanVerdict = rec.humanVerdict;
+    const extraContext = typeof rec.extraContext === "string" ? rec.extraContext : undefined;
+
+    if (!id) throw new EvalValidationError(`Holdout entry #${i + 1} missing non-empty "id".`);
+    if (seenIds.has(id)) throw new EvalValidationError(`Duplicate holdout sample id "${id}" in "${targetPath}".`);
+    seenIds.add(id);
+
+    if (!validDimensions.has(dimension)) {
+      throw new EvalValidationError(
+        `Holdout sample "${id}" references unknown rubric dimension "${dimension}" for suite "${suite}" (valid: ${Array.from(validDimensions).join(", ")}).`,
+      );
+    }
+    if (!inputSummary || !candidateOutput) {
+      throw new EvalValidationError(
+        `Holdout sample "${id}" must include non-empty "inputSummary" and "candidateOutput".`,
+      );
+    }
+    if (humanScore !== 1 && humanScore !== 2 && humanScore !== 3 && humanScore !== 4) {
+      throw new EvalValidationError(
+        `Holdout sample "${id}" has invalid humanScore "${String(humanScore)}" (expected 1|2|3|4).`,
+      );
+    }
+    if (typeof humanVerdict !== "string" || !VALID_EXEMPLAR_VERDICTS.has(humanVerdict as ExemplarVerdict)) {
+      throw new EvalValidationError(
+        `Holdout sample "${id}" has invalid humanVerdict "${String(humanVerdict)}" (expected pass|fail|veto_fail).`,
+      );
+    }
+    if (!sourceGroup) {
+      throw new EvalValidationError(
+        `Holdout sample "${id}" must specify a non-empty "sourceGroup" for anti-leakage verification against exemplars.`,
+      );
+    }
+
+    samples.push({
+      id,
+      dimension,
+      inputSummary,
+      candidateOutput,
+      humanScore,
+      humanVerdict: humanVerdict as ExemplarVerdict,
+      sourceGroup,
+      ...(extraContext ? { extraContext } : {}),
+    });
+  }
+
+  if (samples.length === 0) {
+    throw new EvalValidationError(`Judge holdout file "${targetPath}" contains zero samples.`);
+  }
+
+  return {
+    samples,
+    holdoutPath: targetPath,
+    holdoutSha256: sha256Json(samples),
+  };
+}
+
+export function normalizeJudgeSampleText(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+export function buildJudgeSampleContentKey(inputSummary: string, candidateOutput: string): string {
+  return sha256Json([
+    normalizeJudgeSampleText(inputSummary),
+    normalizeJudgeSampleText(candidateOutput),
+  ]);
+}
+
+/**
+ * Hard anti-leakage check for judge calibration holdout sets:
+ * holdout sourceGroup, sample IDs, and normalized (inputSummary, candidateOutput) content
+ * must not overlap few-shot exemplars.
+ */
+export function checkHoldoutAntiLeakage(
+  samples: JudgeCalibrationSample[],
+  exemplars: Exemplar[],
+): HoldoutAntiLeakageViolation[] {
+  const groupToExemplars = new Map<string, string[]>();
+  const contentToExemplars = new Map<string, string[]>();
+  const exemplarIdSet = new Set<string>();
+  for (const ex of exemplars) {
+    exemplarIdSet.add(ex.id);
+    const list = groupToExemplars.get(ex.sourceGroup) ?? [];
+    list.push(ex.id);
+    groupToExemplars.set(ex.sourceGroup, list);
+
+    const contentKey = buildJudgeSampleContentKey(ex.inputSummary, ex.candidateOutput);
+    const contentList = contentToExemplars.get(contentKey) ?? [];
+    contentList.push(ex.id);
+    contentToExemplars.set(contentKey, contentList);
+  }
+
+  const violations: HoldoutAntiLeakageViolation[] = [];
+  for (const sample of samples) {
+    const group = sample.sourceGroup?.trim() ?? "";
+    const groupMatches = groupToExemplars.get(group) ?? [];
+    const idMatch = exemplarIdSet.has(sample.id);
+    const contentKey = buildJudgeSampleContentKey(sample.inputSummary, sample.candidateOutput);
+    const contentMatches = contentToExemplars.get(contentKey) ?? [];
+
+    const conflicting = new Set<string>([...groupMatches, ...contentMatches]);
+    if (idMatch) conflicting.add(sample.id);
+
+    if (conflicting.size > 0) {
+      const reason =
+        groupMatches.length > 0
+          ? "source_group_overlap"
+          : idMatch
+            ? "id_overlap"
+            : "content_overlap";
+      violations.push({
+        sampleId: sample.id,
+        sourceGroup: group || "(missing)",
+        conflictingExemplarIds: Array.from(conflicting),
+        reason,
+      });
+    }
+  }
+  return violations;
+}
+
+export function assertNoHoldoutAntiLeakage(
+  samples: JudgeCalibrationSample[],
+  exemplars: Exemplar[],
+): void {
+  const violations = checkHoldoutAntiLeakage(samples, exemplars);
+  if (violations.length > 0) {
+    const summary = violations
+      .map(
+        (v) =>
+          `holdout sample "${v.sampleId}" (sourceGroup="${v.sourceGroup}", ${v.reason ?? "overlap"}) overlaps exemplar(s): ${v.conflictingExemplarIds.join(", ")}`,
+      )
+      .join("; ");
+    throw new EvalValidationError(
+      `Holdout anti-leakage check failed (holdout sourceGroup/id/content ∩ exemplars must be empty): ${summary}. ` +
+        `Remove overlapping samples from the holdout set or move the exemplars to a distinct pool.`,
+      { violations },
+    );
+  }
+}
+
+export function findLatestMatchingJudgeCalibration(params: {
+  suite: EvalSuiteName;
+  judgeProvider?: string;
+  judgeModel?: string;
+  fewShot?: number;
+  rubrics: RubricSpec[];
+  exemplars: Exemplar[];
+}): JudgeCalibrationAttachment {
+  const calDir = getCalibrationsDir();
+  if (!fs.existsSync(calDir)) {
+    return { status: "missing" };
+  }
+  const targetModel = params.judgeModel ?? "default";
+  const currentRubricsSha = sha256Json(params.rubrics);
+  const currentExemplarsSha = sha256Json(params.exemplars);
+
+  const files = fs
+    .readdirSync(calDir, { withFileTypes: true })
+    .filter((d) => d.isFile() && d.name.endsWith(".json"))
+    .map((d) => d.name)
+    .sort((a, b) => b.localeCompare(a));
+
+  let latestStale: JudgeCalibrationAttachment | null = null;
+  for (const name of files) {
+    const filePath = path.join(calDir, name);
+    try {
+      const report = JSON.parse(fs.readFileSync(filePath, "utf8")) as JudgeCalibrationReport;
+      if (report.schemaVersion !== 1) continue;
+      if (report.suite !== params.suite) continue;
+      if (params.judgeProvider && report.judgeProvider !== params.judgeProvider) continue;
+      if ((report.judgeModel ?? "default") !== targetModel) continue;
+
+      const details = Array.isArray(report.details) ? report.details : [];
+      const hasPerRowSourceGroup =
+        details.length > 0 &&
+        details.every((d) => typeof d.sourceGroup === "string" && d.sourceGroup.trim().length > 0);
+      const uniqueSources = hasPerRowSourceGroup
+        ? new Set(details.map((d) => d.sourceGroup!.trim())).size
+        : 0;
+      const hasProvenUniqueSources =
+        hasPerRowSourceGroup &&
+        Number.isSafeInteger(report.uniqueSourceCount) &&
+        report.uniqueSourceCount === uniqueSources;
+
+      const fewShotMatches =
+        typeof params.fewShot !== "number" || report.fewShot === params.fewShot;
+      const isFresh =
+        fewShotMatches &&
+        hasProvenUniqueSources &&
+        Boolean(report.rubricsSha256) &&
+        Boolean(report.exemplarsSha256) &&
+        report.rubricsSha256 === currentRubricsSha &&
+        report.exemplarsSha256 === currentExemplarsSha;
+
+      const attachment: JudgeCalibrationAttachment = {
+        status: isFresh ? "fresh" : "stale",
+        reportPath: filePath,
+        createdAt: report.createdAt,
+        calibrationSource: report.calibrationSource ?? "exemplar_logo",
+        sampleCount: uniqueSources,
+        cohenKappaVerdict: report.cohenKappaVerdict,
+        passed: report.passed && hasProvenUniqueSources,
+        report,
+      };
+      if (isFresh) return attachment;
+      if (!latestStale) latestStale = attachment;
+    } catch {
+      // skip unreadable calibration file
+    }
+  }
+  return latestStale ?? { status: "missing" };
 }
 
 function stableStringify(value: unknown): string {
