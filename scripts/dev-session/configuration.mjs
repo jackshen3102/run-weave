@@ -12,7 +12,6 @@ function stableAllowsUntrustedReviewerHooks() {
   try {
     const stableContext = config.resolveConfigurationContext({
       args: ["--instance", "stable"],
-      env: { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE },
     });
     const stableStore = new config.ConfigurationStore(stableContext);
     if (!existsSync(stableStore.file)) return false;

@@ -578,7 +578,6 @@ export async function ensureDevInstanceCliAuth(params: {
   try {
     const context = resolveConfigurationContext({
       args: ["--instance", params.instanceId, "--config-dir", params.configRoot],
-      env: { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE },
     });
     const store = new ConfigurationStore(context);
     const current = store.read();
