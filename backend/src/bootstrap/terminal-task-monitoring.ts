@@ -162,7 +162,7 @@ export async function createTerminalTaskServices(
     (target, offer, valid) => deliver(target, offer.reason, offer.decisionId, valid),
     (target) =>
       terminalTaskSourceDeliveryService.hasPendingAutoSubtask(target) ||
-      codeReviews.hasActiveCodeReview(target.terminalSessionId),
+      codeReviews.hasActiveCodeReview(target.terminalSessionId, target.threadId),
   );
   const trajectoryService = new TrajectoryService({
     terminalSessionManager: manager,

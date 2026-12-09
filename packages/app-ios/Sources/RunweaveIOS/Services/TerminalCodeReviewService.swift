@@ -31,11 +31,12 @@ struct TerminalCodeReviewStartOptions: Equatable {
 
 struct TerminalCodeReviewService {
   let api: APIClient
-  func list(terminalID: String, before: String? = nil, kind: TerminalCodeReviewKind? = nil) async throws -> TerminalCodeReviewPage {
+  func list(terminalID: String, before: String? = nil, kind: TerminalCodeReviewKind? = nil, panelID: String? = nil) async throws -> TerminalCodeReviewPage {
     var query = URLComponents()
     var items: [URLQueryItem] = []
     if let before { items.append(URLQueryItem(name: "before", value: before)) }
     if let kind { items.append(URLQueryItem(name: "kind", value: kind.rawValue)) }
+    if let panelID, !panelID.isEmpty, panelID != "default" { items.append(URLQueryItem(name: "panelId", value: panelID)) }
     if !items.isEmpty { query.queryItems = items }
     let suffix = query.percentEncodedQuery.map { "?\($0)" } ?? ""
     return try await api.authorized(
@@ -54,10 +55,10 @@ struct TerminalCodeReviewService {
   }
   func start(terminalID: String, requestID: String, options: TerminalCodeReviewStartOptions) async throws -> TerminalCodeReviewRun {
     var body: [String: Any] = ["requestId": requestID]
+    if let panelID = options.panelID, !panelID.isEmpty { body["panelId"] = panelID }
     if options.kind == .plan {
       body["kind"] = TerminalCodeReviewKind.plan.rawValue
       body["planFilePaths"] = options.planFilePaths
-      if let panelID = options.panelID, !panelID.isEmpty { body["panelId"] = panelID }
     }
     if let profileID = options.profileID, !profileID.isEmpty { body["profileId"] = profileID }
     if let provider = options.provider, !provider.isEmpty { body["provider"] = provider }

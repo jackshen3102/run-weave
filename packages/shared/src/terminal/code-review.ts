@@ -141,6 +141,8 @@ export interface CodeReviewRun {
   kind?: CodeReviewKind;
   /** Canonical workspace-relative Markdown paths frozen for plan review runs. */
   planFilePaths?: string[];
+  /** Source conversation thread ID active when this review was created (`null` when no thread was active). */
+  sourceThreadId?: string | null;
   scope?: CodeReviewScope;
   resultDelivery?: "source_conversation";
   reviewId: string;
@@ -213,4 +215,11 @@ export function deriveCodeReviewBlockKind(
     return "runtime_fault";
   }
   return undefined;
+}
+
+export function matchesCodeReviewSourceThread(
+  run: Pick<CodeReviewRun, "sourceThreadId">,
+  currentThreadId: string | null | undefined,
+): boolean {
+  return (run.sourceThreadId ?? null) === (currentThreadId ?? null);
 }

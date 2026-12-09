@@ -4,6 +4,7 @@ import type { CodeReviewRun } from "@runweave/shared/terminal/code-review";
 import type { TerminalSessionListItem } from "@runweave/shared/terminal/session";
 import { useAgentProfiles } from "../../../features/terminal/queries/agent-profiles";
 import {
+  selectCodeReviewsForCurrentThread,
   useCodeReviewActionState,
   useCodeReviews,
   useStartCodeReview,
@@ -41,12 +42,13 @@ export function useHeaderReviewController({
   const codeReviewAction = useCodeReviewActionState(activeSessionId, "code");
   const planReviewAction = useCodeReviewActionState(activeSessionId, "plan");
   const codeReviews = useCodeReviews(activeSessionId);
-  const allReviewRuns = codeReviews.data?.runs ?? [];
-  const latestReview = allReviewRuns[0];
-  const latestCodeReview = allReviewRuns.find(
+  const { allRuns: allReviewRuns, threadRuns: threadReviewRuns } =
+    selectCodeReviewsForCurrentThread(codeReviews.data);
+  const latestReview = threadReviewRuns[0] ?? allReviewRuns[0];
+  const latestCodeReview = threadReviewRuns.find(
     (run) => (run.kind ?? "code") === "code",
   );
-  const latestPlanReview = allReviewRuns.find((run) => run.kind === "plan");
+  const latestPlanReview = threadReviewRuns.find((run) => run.kind === "plan");
   const reviewAgain =
     latestCodeReview?.caseStatus === "open" && Boolean(latestCodeReview.reportId);
   const planReviewAgain =

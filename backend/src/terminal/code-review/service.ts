@@ -22,6 +22,7 @@ import {
   atomicJson,
   CodeReviewError,
   CodeReviewStore,
+  getReviewRecordSourceThreadId,
   readOwnedFile,
   resetReviewPhaseClock,
   type ReviewRecord,
@@ -39,7 +40,7 @@ import {
 } from "./plan-snapshot";
 import { saveReviewReport } from "./report";
 import { buildCodeReviewPrompt } from "./prompt";
-import { bindOptionalDeliveryGuard, bindReviewReply, deliverCodeReview, readSourceBinding, rebindPersistedReviewReply, type DeliverCodeReviewTimeouts, type ReviewReply } from "./delivery";
+import { bindOptionalDeliveryGuard, bindReviewReply, deliverCodeReview, readSourceBinding, rebindPersistedReviewReply, resolveCodeReviewListTarget, resolveCodeReviewSourceThread, type DeliverCodeReviewTimeouts, type ReviewReply } from "./delivery";
 import { finalizeReviewOutcome, handleReviewerTimeout, launchOrReuseReviewer, prepareReviewInputs, tryRepairInvalidReport } from "./outcome";
 import { resolveReviewerSelection } from "./selection";
 import { summarizeCaseReviewBudget, syncCaseReviewBudgetFields } from "./limits";
@@ -106,10 +107,12 @@ export class CodeReviewService {
     syncBlockKind(clone);
     return clone;
   }
-  /** True while this source terminal has an active review run or pending/writing feedback delivery. */
-  hasActiveCodeReview(terminalId: string): boolean {
+  /** True while this source terminal (and optional thread) has an active review run or pending/writing feedback delivery. */
+  hasActiveCodeReview(terminalId: string, threadId?: string | null): boolean {
+    const expectedThreadId = threadId === undefined ? undefined : (threadId?.trim() || null);
     for (const record of this.store.records.values()) {
       if (record.source.terminalId !== terminalId || record.run.caseStatus === "closed") continue;
+      if (expectedThreadId !== undefined && getReviewRecordSourceThreadId(record) !== expectedThreadId) continue;
       if (active(record.run) || record.run.delivery === "pending" || record.run.delivery === "writing") return true;
     }
     return false;
@@ -270,12 +273,13 @@ export class CodeReviewService {
       if (!reply) {
         source.deliveryGuard = deliveryGuardReply ? { bound: true, ...deliveryGuardReply.target } : { bound: false };
       }
-      const previous = [...this.store.records.values()]
-        .reverse()
-        .find((record) =>
-          record.source.terminalId === terminalId &&
-          sameReviewLane(record, kind, canonicalPlanPaths),
-        );
+      const sourceThreadId = reply?.target.threadId ?? deliveryGuardReply?.target.threadId ??
+        resolveCodeReviewSourceThread(this.manager, terminalId, request.panelId ?? request.replyTo?.panelId).threadId;
+      const previous = [...this.store.records.values()].reverse().find((record) =>
+        record.source.terminalId === terminalId &&
+        sameReviewLane(record, kind, canonicalPlanPaths) &&
+        getReviewRecordSourceThreadId(record) === sourceThreadId,
+      );
       const continuing = previous?.run.caseStatus === "open" && previous.source.projectId === source.projectId && previous.source.rootPath === source.rootPath;
       const previousActive = Boolean(previous && active(previous.run));
       const hasExplicitOverride = Boolean(
@@ -384,6 +388,7 @@ export class CodeReviewService {
         run: {
           kind,
           ...(canonicalPlanPaths ? { planFilePaths: canonicalPlanPaths } : {}),
+          sourceThreadId,
           reviewId: id,
           ...(inheritedTrajectoryId ? { trajectoryId: inheritedTrajectoryId } : {}),
           ...(reviewSpanId ? { parentSpanId: reviewSpanId } : {}),
@@ -432,7 +437,7 @@ export class CodeReviewService {
       }
     }).catch(() => undefined);
   }
-  async list(terminalId: string, before?: string, kind?: CodeReviewKind): Promise<CodeReviewPage> {
+  async list(terminalId: string, before?: string, kind?: CodeReviewKind, panelId?: string | null): Promise<CodeReviewPage> {
     const records = [...this.store.records.values()]
       .filter((record) => record.source.terminalId === terminalId && (!kind || (record.run.kind ?? "code") === kind))
       .reverse();
@@ -440,12 +445,7 @@ export class CodeReviewService {
     if (before && start === 0) throw new CodeReviewError(400, "cursor_invalid", "Review 游标无效");
     const page = records.slice(start, start + 20);
     await this.refreshPlanStaleness(page);
-    let target: CodeReviewPage["target"] = null;
-    try {
-      const source = readSourceBinding(this.manager, terminalId);
-      // Compatibility for older clients. New clients address only the terminal URL.
-      target = { panelId: null, expectedTarget: { projectId: source.projectId, provider: null, threadId: null } };
-    } catch { /* Saved records remain readable after the source is closed. */ }
+    const target = resolveCodeReviewListTarget(this.manager, terminalId, panelId);
     return { target, runs: page.map((record) => this.toPublicRun(record.run)), before: records.length > start + 20 ? page.at(-1)!.run.reviewId : null };
   }
   async detail(id: string): Promise<CodeReviewDetail> {

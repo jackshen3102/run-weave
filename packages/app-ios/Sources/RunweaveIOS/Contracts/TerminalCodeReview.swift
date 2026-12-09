@@ -17,6 +17,7 @@ struct TerminalCodeReviewRun: Decodable, Identifiable {
   struct Failure: Decodable { let code: String; let message: String }
   let kind: String?
   let planFilePaths: [String]?
+  let sourceThreadId: String?
   let reviewId: String
   let scope: String?
   let caseId: String?
@@ -47,6 +48,9 @@ struct TerminalCodeReviewRun: Decodable, Identifiable {
   var active: Bool { ["preparing", "starting", "reviewing"].contains(phase) }
   var busy: Bool { active || ["pending", "writing"].contains(delivery) }
   var caseEnded: Bool { ["passed", "closed"].contains(caseStatus ?? "") }
+  func matchesSourceThread(_ currentThreadID: String?) -> Bool {
+    sourceThreadId == currentThreadID
+  }
   var planTag: String {
     let files = planFilePaths ?? []
     guard let first = files.first else { return "计划 Review" }
@@ -98,9 +102,19 @@ struct TerminalCodeReviewRun: Decodable, Identifiable {
     return phaseLabel + limitSuffix
   }
 }
+struct TerminalCodeReviewExpectedTarget: Decodable {
+  let projectId: String
+  let threadId: String?
+  let provider: String?
+}
+struct TerminalCodeReviewTarget: Decodable {
+  let panelId: String?
+  let expectedTarget: TerminalCodeReviewExpectedTarget
+}
 struct TerminalCodeReviewPage: Decodable {
   let runs: [TerminalCodeReviewRun]
   let before: String?
+  let target: TerminalCodeReviewTarget?
 }
 struct TerminalCodeReviewReport: Decodable {
   let scope: String?

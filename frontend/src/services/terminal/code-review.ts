@@ -4,10 +4,11 @@ const sessionPath = (id: string) => `/api/terminal/session/${encodeURIComponent(
 export function createCodeReview(apiBase: string, token: string, id: string, request: CreateCodeReviewRequest): Promise<CodeReviewRun> {
   return requestJson(apiBase, sessionPath(id), { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(request) });
 }
-export function listCodeReviews(apiBase: string, token: string, id: string, signal?: AbortSignal, before?: string, kind?: CodeReviewKind): Promise<CodeReviewPage> {
+export function listCodeReviews(apiBase: string, token: string, id: string, signal?: AbortSignal, before?: string, kind?: CodeReviewKind, panelId?: string | null): Promise<CodeReviewPage> {
   const params = new URLSearchParams();
   if (before) params.set("before", before);
   if (kind) params.set("kind", kind);
+  if (panelId && panelId !== "default") params.set("panelId", panelId);
   const suffix = params.size > 0 ? `?${params.toString()}` : "";
   return requestJson(apiBase, `${sessionPath(id)}${suffix}`, { headers: { Authorization: `Bearer ${token}` }, signal });
 }

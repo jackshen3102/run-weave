@@ -71,6 +71,15 @@ export interface ReviewRecord {
 export const REVIEW_REPORT_FILENAME = "report.json";
 export const MAX_REVIEW_REPORT_BYTES = 2 * 1024 * 1024;
 
+export function getReviewRecordSourceThreadId(record: ReviewRecord): string | null {
+  if (record.run.sourceThreadId !== undefined) return record.run.sourceThreadId;
+  if (record.source.replyTarget?.threadId) return record.source.replyTarget.threadId;
+  if (record.source.deliveryGuard?.bound && record.source.deliveryGuard.threadId) {
+    return record.source.deliveryGuard.threadId;
+  }
+  return null;
+}
+
 export function resetReviewPhaseClock(record: ReviewRecord, now: number): void {
   record.startedAt = now;
   record.activeElapsedMs = 0;
@@ -140,6 +149,7 @@ export class CodeReviewStore {
       for (const record of ledger.records as ReviewRecord[]) {
         if (!/^[a-f0-9-]{36}$/.test(record.run.reviewId) || this.records.has(record.run.reviewId)) throw new Error("Invalid code review ID");
         record.run.kind ??= "code";
+        record.run.sourceThreadId = getReviewRecordSourceThreadId(record);
         record.run.caseId ??= record.run.reviewId;
         record.run.round ??= 1;
         record.run.caseStatus ??= record.run.phase === "completed" && record.run.findingCount === 0 ? "passed" : "open";

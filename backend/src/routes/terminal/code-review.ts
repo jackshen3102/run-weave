@@ -45,7 +45,8 @@ export function registerTerminalCodeReviewRoutes(router: Router, service?: CodeR
     try {
       const before = z.string().uuid().optional().parse(req.query.before);
       const kind = z.enum(["code", "plan"]).optional().parse(req.query.kind);
-      res.json(await ready().list(req.params.id, before, kind));
+      const panelId = z.string().min(1).max(100).optional().parse(req.query.panelId);
+      res.json(await ready().list(req.params.id, before, kind, panelId));
     } catch (caught) { error(res, caught); }
   });
   router.get("/code-reviews/:reviewId", async (req, res) => {
