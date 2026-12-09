@@ -9,6 +9,30 @@ extension TerminalScreen {
         programStatus: currentTerminal?.programStatus?.label)
     }
     ToolbarItemGroup(placement: .navigationBarTrailing) {
+      if subtaskState.value.liveChildCount > 0 || !subtaskState.value.receipts.isEmpty {
+        Button {
+          controller.surface.view.window?.endEditing(true)
+          showingSubtaskList = true
+        } label: {
+          Text(
+            subtaskState.value.liveChildCount > 0
+              ? "子 \(subtaskState.value.liveChildCount)"
+              : "子回执"
+          )
+          .font(.caption2.weight(.semibold))
+          .padding(.horizontal, 7)
+          .padding(.vertical, 4)
+          .background(subtaskState.value.badgeTone.color.opacity(0.18))
+          .foregroundColor(subtaskState.value.badgeTone.color)
+          .cornerRadius(7)
+        }
+        .accessibilityLabel(
+          subtaskState.value.liveChildCount > 0
+            ? "查看 \(subtaskState.value.liveChildCount) 个子任务"
+            : "查看子任务回执"
+        )
+        .accessibilityIdentifier("terminal-subtask-list-open")
+      }
       Button { tab = "Files" } label: { Image(systemName: "folder") }
         .accessibilityLabel("终端文件").accessibilityIdentifier("terminal-files-open")
       if let title = browser.pageTitle {
@@ -51,8 +75,16 @@ extension TerminalScreen {
         isDone: presentation.value.doneAt != nil,
         canFork: session.canWrite && session.agentProviders.canFork(currentTerminal?.terminalState.agent)
           && currentTerminal?.terminalState.state == "agent_idle",
+        subtaskLaunchDisabledReason: session.subtasks.launchDisabledReason(
+          terminalID: details.id,
+          details: details,
+          homeTerminal: currentTerminal,
+          canWrite: session.canWrite
+        ),
+        openSubtaskLaunch: openSubtaskLaunch,
+        requestDelete: requestDeleteCurrentTerminal,
         showingBranchUpdates: $showingBranchUpdates, showingSupervision: $showingSupervision,
-        deleting: $deleting, showingHistory: $showingHistory,
+        showingHistory: $showingHistory,
         showingInfo: $showingInfo, showingDiagnostics: $showingDiagnostics
       ).equatable()
     }
@@ -68,6 +100,10 @@ extension TerminalScreen {
     let reply = $replyContext
     let diagnostics = $showingDiagnostics
     let deletion = $deleting
+    let subtaskList = $showingSubtaskList
+    let subtaskReceipt = $activeReceiptTarget
+    let subtaskLaunch = $showingSubtaskLaunch
+    let subtaskClose = $closingParentTarget
     let share = $snapshotShare
     let sharePending = $sharing
     let browser = browser
@@ -83,7 +119,10 @@ extension TerminalScreen {
       let systemBusy = window.rootViewController?.presentedViewController != nil
       return !composer.wrappedValue && !history.wrappedValue && !conversation.wrappedValue && !info.wrappedValue
         && sessionMetrics?.isPresentingSheet != true
-        && !diagnostics.wrappedValue && !deletion.wrappedValue && reply.wrappedValue == nil && !systemBusy
+        && !diagnostics.wrappedValue && !deletion.wrappedValue
+        && !subtaskList.wrappedValue && subtaskReceipt.wrappedValue == nil
+        && !subtaskLaunch.wrappedValue && subtaskClose.wrappedValue == nil
+        && reply.wrappedValue == nil && !systemBusy
         && share.wrappedValue == nil && !sharePending.wrappedValue
         && browser.state != .presented && !browser.hasPrompt
     }

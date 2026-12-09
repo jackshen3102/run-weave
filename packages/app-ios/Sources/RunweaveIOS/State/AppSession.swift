@@ -1,3 +1,4 @@
+import Combine
 import RunweaveBrowser
 import Foundation
 import SwiftUI
@@ -16,6 +17,7 @@ final class AppSession: ObservableObject {
   }
   @Published var checking = false
   let home = HomeState()
+  let subtasks = TerminalSubtaskStore()
   let drafts = TerminalDraftStore()
   @Published var writing = false
   var attentionRetention: AttentionRetentionStore { home.attentionRetention }
@@ -55,12 +57,15 @@ final class AppSession: ObservableObject {
   let agentSettingsCache = TerminalAgentSettingsStore(); let panelWorkspaces = TerminalPanelWorkspaceStore(); @Published var agentProviders: AgentProvidersCatalog = .fallback; var agentProvidersTask: Task<Void, Never>?
   let draftArchive = ConnectionDraftArchive()
   var draftSaveTask: Task<Void, Never>?
+  var subtaskAttentionSubscription: AnyCancellable?
   var changingDraftScope = false
   var unreadableDraftScopes = Set<String>()
 
   init() {
     MobileAnalytics.observeBrowser(browser)
     attachmentDrafts.onChange = { [weak self] in self?.scheduleDraftSave() }
+    subtaskAttentionSubscription = Publishers.Merge(subtasks.changes, home.changes)
+      .sink { [weak self] in self?.syncSubtaskAttentionIDs() }
     configureBrowser()
     startNetworkMonitoring()
   }
@@ -151,6 +156,7 @@ final class AppSession: ObservableObject {
     overview = nil; attentionSnapshot = nil
     attentionRetention.activate(scope: connection?.scope)
     attentionRetention.setForeground(foreground)
+    subtasks.activate(scope: connection?.scope)
     checking = true
     loading = false
     writing = false
@@ -206,6 +212,7 @@ final class AppSession: ObservableObject {
     stopResources()
     forgetDrafts(connection)
     attentionRetention.forget()
+    subtasks.forget()
     changingDraftScope = true
     suppressedQuickInputDrafts.removeAll()
     unconfirmedInputDrafts.removeAll()
@@ -268,6 +275,7 @@ final class AppSession: ObservableObject {
       if health.status != .online { health.status = .online }
       if error != nil { error = nil }
       startEvents()
+      subtasks.scheduleRefresh(session: self, immediate: !subtasks.hasLoaded)
       loading = false
       return true
     } catch {
@@ -389,6 +397,12 @@ final class AppSession: ObservableObject {
     } catch { if epoch == generation { await handle(error, epoch: epoch) } }
   }
 
+  func invalidateOverviewForReload() {
+    overviewRevision += 1
+    loadingRequest += 1
+    loading = false
+  }
+
   func deleteTerminal(_ id: String) async {
     guard canEditTerminal(id), let api else {
       error = APIError.offline.localizedDescription
@@ -459,6 +473,7 @@ final class AppSession: ObservableObject {
       cancelRouteRecovery()
       saveDraftsNow()
       deviceStatus.suspend()
+      subtasks.suspend()
       clearBellMarkers()
       Task { await DiagnosticStore.shared.flush() }
       resumeTask?.cancel()
@@ -501,6 +516,7 @@ final class AppSession: ObservableObject {
       stream.onResync = { [weak self] in
         guard let self, self.generation == epoch else { return }
         self.scheduleReload()
+        self.subtasks.scheduleRefresh(session: self)
       }
       stream.onEvents = { [weak self] batch, live in
         guard let self, self.generation == epoch else { return }
@@ -530,6 +546,19 @@ final class AppSession: ObservableObject {
           || ($0.kind == "project_deleted" && $0.payload.terminalSessionIds?.contains(id) == true)
       }) {
       closeTerminal()
+    }
+    if batch.contains(where: {
+      $0.kind == "terminal_task_changed"
+        || $0.kind == "terminal_session_deleted"
+        || $0.kind == "project_deleted"
+    }) {
+      subtasks.scheduleRefresh(session: self)
+    }
+    if batch.contains(where: {
+      $0.kind == "terminal_task_changed" && $0.payload.reason == "detached"
+    }) {
+      overviewRevision += 1
+      scheduleReload()
     }
     let structural = TerminalOverviewEvents.structural
     if batch.contains(where: { structural.contains($0.kind) }) {
@@ -581,6 +610,7 @@ final class AppSession: ObservableObject {
     attentionRetention.setForeground(false)
     showingDailyOverview = false; showingDevelopmentResources = false; showingScheduledTasks = false; scheduledSource = nil
     deviceStatus.suspend()
+    subtasks.suspend()
     clearBellMarkers()
     acknowledgementWrites.removeAll()
     pendingOverviewEvents.removeAll()

@@ -16,6 +16,9 @@ struct TerminalEvent: Decodable {
     let next: Change?
     let previous: Change?
     let reason: String?
+    let taskId: String?
+    let sourceTerminalSessionId: String?
+    let terminalSessionId: String?
     let sessionProjection: TerminalSessionStateProjection?
     let completionRevision: Int?
     let acknowledgedCompletionRevision: Int?
@@ -25,7 +28,9 @@ struct TerminalEvent: Decodable {
     let workspace: TerminalPanelWorkspace?
 
     private enum CodingKeys: String, CodingKey {
-      case next, previous, reason, sessionProjection, completionRevision, acknowledgedCompletionRevision, doneAt, terminalSessionIds, workspace
+      case next, previous, reason, taskId, sourceTerminalSessionId, terminalSessionId,
+        sessionProjection, completionRevision, acknowledgedCompletionRevision, doneAt,
+        terminalSessionIds, workspace
     }
 
     init(from decoder: Decoder) throws {
@@ -33,6 +38,9 @@ struct TerminalEvent: Decodable {
       next = try values.decodeIfPresent(Change.self, forKey: .next)
       previous = try values.decodeIfPresent(Change.self, forKey: .previous)
       reason = try values.decodeIfPresent(String.self, forKey: .reason)
+      taskId = try values.decodeIfPresent(String.self, forKey: .taskId)
+      sourceTerminalSessionId = try values.decodeIfPresent(String.self, forKey: .sourceTerminalSessionId)
+      terminalSessionId = try values.decodeIfPresent(String.self, forKey: .terminalSessionId)
       sessionProjection = try values.decodeIfPresent(TerminalSessionStateProjection.self, forKey: .sessionProjection)
       completionRevision = try values.decodeIfPresent(Int.self, forKey: .completionRevision)
       acknowledgedCompletionRevision = try values.decodeIfPresent(Int.self, forKey: .acknowledgedCompletionRevision)

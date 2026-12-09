@@ -5,7 +5,20 @@ struct TerminalSourceBanner: View {
   let source: TerminalSessionSource
   let sourceIsParent: Bool
   let scheduledSourceName: String?
+  var childTask: TerminalTask? = nil
   let dismiss: DismissAction
+
+  private func originLabel(origin: TerminalOriginSource, parentTitle: String?) -> String {
+    if origin.isTask || childTask != nil {
+      let role = childTask?.isHumanControlled == true ? "子任务（人工接管）" : "子任务（托管中）"
+      if let parentTitle {
+        return "\(role) · 返回父终端：\(parentTitle)"
+      }
+      return "\(role) · 返回父终端"
+    }
+    if let parentTitle { return "来源：\(parentTitle)" }
+    return "来源：原终端"
+  }
 
   var body: some View {
     switch source {
@@ -20,24 +33,45 @@ struct TerminalSourceBanner: View {
           .font(.caption).lineLimit(1)
       }.padding(.vertical, 5).accessibilityIdentifier("scheduled-task-source")
     case .terminal(let origin):
+      let isSubtask = origin.isTask || childTask != nil
       if let originTerminal = session.home.terminal(origin.terminalSessionId) {
         Button {
           Task { await session.openTerminal(origin.terminalSessionId) }
         } label: {
-          Label("来源：\(originTerminal.title)", systemImage: "arrow.uturn.backward.circle")
-            .font(.caption).lineLimit(1)
-        }.padding(.vertical, 5).accessibilityIdentifier("terminal-source")
+          Label(
+            originLabel(origin: origin, parentTitle: originTerminal.title),
+            systemImage: isSubtask ? "arrow.uturn.backward.circle.fill" : "arrow.uturn.backward.circle"
+          )
+          .font(.caption)
+          .foregroundColor(isSubtask && childTask?.isHumanControlled == true ? .orange : nil)
+          .lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .accessibilityIdentifier(isSubtask ? "terminal-subtask-source-banner" : "terminal-source")
       } else if session.overview != nil {
-        Label("来源：原终端已关闭", systemImage: "arrow.uturn.backward.circle")
-          .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-          .padding(.vertical, 5).accessibilityIdentifier("terminal-source-closed")
+        Label(
+          isSubtask
+            ? "\(childTask?.isHumanControlled == true ? "子任务（人工接管）" : "子任务（托管中）") · 父终端已关闭"
+            : "来源：原终端已关闭",
+          systemImage: "arrow.uturn.backward.circle"
+        )
+        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5).accessibilityIdentifier("terminal-source-closed")
       } else {
         Button {
           Task { await session.openTerminal(origin.terminalSessionId) }
         } label: {
-          Label("来源：原终端", systemImage: "arrow.uturn.backward.circle")
-            .font(.caption).lineLimit(1)
-        }.padding(.vertical, 5).accessibilityIdentifier("terminal-source")
+          Label(
+            originLabel(origin: origin, parentTitle: nil),
+            systemImage: isSubtask ? "arrow.uturn.backward.circle.fill" : "arrow.uturn.backward.circle"
+          )
+          .font(.caption).lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .accessibilityIdentifier(isSubtask ? "terminal-subtask-source-banner" : "terminal-source")
       }
     case .unknown:
       EmptyView()

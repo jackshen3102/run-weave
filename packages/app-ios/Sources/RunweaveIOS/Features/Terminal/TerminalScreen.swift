@@ -1,6 +1,15 @@
 import Clarity
+import Combine
 import RunweaveBrowser
 import SwiftUI
+
+struct TerminalSubtaskScreenSnapshot: Equatable {
+  let liveChildCount: Int
+  let activeChildCount: Int
+  let badgeTone: SubtaskBadgeTone
+  let receipts: [TerminalSubtaskReceiptItem]
+  let currentChildTask: TerminalTask?
+}
 
 struct TerminalScreen: View {
   @Environment(\.dismiss) private var dismiss
@@ -34,6 +43,11 @@ struct TerminalScreen: View {
   @State private var shareFailure: String?
   @State var showingComposer = false
   @State private var composerViewportCovered = false
+  @State var showingSubtaskList = false
+  @State var activeReceiptTarget: SubtaskReceiptSheetTarget?
+  @State var showingSubtaskLaunch = false
+  @State private var subtaskViewportCovered = false
+  @State var closingParentTarget: PendingTerminalCloseTarget?
   @AppStorage(DevicePreferences.terminalQuickActionModeKey, store: DevicePreferences.store) private var quickActionMode: TerminalQuickActionMode = .shortcuts
   @AppStorage(DevicePreferences.terminalQuickActionsVisibleKey, store: DevicePreferences.store) private var quickActionsVisible = true
   @State private var sendingInstantReply = false
@@ -46,6 +60,7 @@ struct TerminalScreen: View {
   @StateObject private var changes: ProjectChangesModel
   @StateObject private var hasAttachments: StateProjection<Bool>
   @StateObject var presentation: StateProjection<TerminalPresentationSnapshot>
+  @StateObject var subtaskState: StateProjection<TerminalSubtaskScreenSnapshot>
   private let connectionScope: String?
   @AppStorage(DevicePreferences.themeKey, store: DevicePreferences.store) private var theme = "dark"
 
@@ -68,6 +83,54 @@ struct TerminalScreen: View {
     })
     connectionScope = session.connection?.scope
     _presentation = StateObject(wrappedValue: terminalPresentationState(session: session, terminalID: details.id))
+    let terminalID = details.id
+    _subtaskState = StateObject(
+      wrappedValue: StateProjection(
+        changes: Publishers.Merge(session.subtasks.changes, session.home.changes).eraseToAnyPublisher()
+      ) {
+        Self.readSubtaskSnapshot(session: session, terminalID: terminalID)
+      }
+    )
+  }
+
+  private static func readSubtaskSnapshot(
+    session: AppSession,
+    terminalID: String
+  ) -> TerminalSubtaskScreenSnapshot {
+    let parentTasks = session.subtasks.tasks(forParent: terminalID)
+    let liveChildren: [(TerminalTask, HomeTerminal)] = parentTasks.compactMap { task in
+      guard let childID = task.terminalSessionId, let terminal = session.home.terminal(childID)
+      else { return nil }
+      return (task, terminal)
+    }
+    let receipts = session.subtasks.receiptItems(forParent: terminalID)
+    let activeCount = liveChildren.filter { $0.0.isRunning(terminal: $0.1) }.count
+    let hasFailure = liveChildren.contains { session.subtasks.hasUndismissedFailedReceipt(for: $0.0) }
+      || receipts.contains(where: \.isFailed)
+    let hasNeedsDecision = liveChildren.contains {
+      $0.0.latestDispatch?.sourceDelivery?.receipt?.needsDecision == true
+    }
+    let hasManual = receipts.contains(where: \.isManualOnly)
+    let hasPending = receipts.contains(where: \.isPending)
+    let tone: SubtaskBadgeTone
+    if hasFailure {
+      tone = .failure
+    } else if hasNeedsDecision || hasManual {
+      tone = .warning
+    } else if hasPending {
+      tone = .pending
+    } else if activeCount > 0 {
+      tone = .active
+    } else {
+      tone = .idle
+    }
+    return TerminalSubtaskScreenSnapshot(
+      liveChildCount: liveChildren.count,
+      activeChildCount: activeCount,
+      badgeTone: tone,
+      receipts: receipts,
+      currentChildTask: session.subtasks.task(forChildSession: terminalID)
+    )
   }
 
   private var canReadChanges: Bool {
@@ -81,11 +144,15 @@ struct TerminalScreen: View {
   private var isActiveBrowserHost: Bool {
     browserPresentation.activeHostID == browserPresentationID
   }
+  private var subtaskOverlayCovered: Bool {
+    showingSubtaskList || activeReceiptTarget != nil || showingSubtaskLaunch || closingParentTarget != nil
+  }
   private var presentationCovered: Bool {
     showingConversation || showingComposer || browser.state == .presented || fileTap != nil
       || sideChat.visible || showingBranchUpdates || showingHistory || codeReview.isPresentingSheet
       || showingInfo || showingSupervision || sessionMetrics.isPresentingSheet
       || showingDiagnostics || replyContext != nil || snapshotShare != nil
+      || subtaskViewportCovered || subtaskOverlayCovered
   }
   private func resumePresentation() {
     let active = !presentationCovered && session.foreground
@@ -101,6 +168,7 @@ struct TerminalScreen: View {
       && !codeReview.isPresentingSheet && !showingInfo && !showingSupervision && !sessionMetrics.isPresentingSheet
       && !showingDiagnostics && !showingComposer && fileTap == nil
       && replyContext == nil && snapshotShare == nil && !deleting
+      && !subtaskViewportCovered && !subtaskOverlayCovered
   }
   private var metricsActive: Bool {
     session.foreground && session.authenticated && session.health.status == .online
@@ -145,6 +213,7 @@ struct TerminalScreen: View {
           source: source,
           sourceIsParent: sourceIsParent,
           scheduledSourceName: scheduledSourceName,
+          childTask: subtaskState.value.currentChildTask,
           dismiss: dismiss
         )
       }
@@ -154,7 +223,13 @@ struct TerminalScreen: View {
         terminalID: details.id, title: title, snapshot: presentation.value, active: metricsActive,
         onDismissSheet: resumePresentation)
       TerminalMonitoringStrips(codeReview: codeReview, supervision: supervision, session: session,
-        controller: controller, projectID: projectID, showingSupervision: $showingSupervision,
+        controller: controller, terminalID: details.id, projectID: projectID,
+        subtaskReceipts: subtaskState.value.receipts,
+        onOpenSubtaskReceipt: { target in
+          controller.surface.view.window?.endEditing(true)
+          activeReceiptTarget = target
+        },
+        showingSupervision: $showingSupervision,
         onDismissReviewSheet: resumePresentation)
       ZStack {
         chat.opacity(tab == "Chat" ? 1 : 0).allowsHitTesting(tab == "Chat").accessibilityHidden(
@@ -188,6 +263,10 @@ struct TerminalScreen: View {
     }
     .onAppear {
       resumePresentation()
+      subtaskState.setActive(true)
+      if !session.subtasks.hasLoaded {
+        session.subtasks.scheduleRefresh(session: session, immediate: true)
+      }
       if let target = session.requestedConversation, target.terminalSessionId == details.id {
         expectedConversation = target; session.requestedConversation = nil; showingConversation = true
       }
@@ -224,6 +303,7 @@ struct TerminalScreen: View {
     .onDisappear {
       presentation.setActive(false)
       hasAttachments.setActive(false)
+      subtaskState.setActive(false)
       if !sideChat.visible { sideChat.suspend() }
       supervision.suspend()
       sessionMetrics.suspend()
@@ -357,8 +437,49 @@ struct TerminalScreen: View {
           composerTriggerFocused = true
         })
     }
+    .background {
+      TerminalSubtaskSheetsHost(
+        session: session,
+        controller: controller,
+        terminalID: details.id,
+        projectID: projectID,
+        cwd: cwd,
+        showingList: $showingSubtaskList,
+        activeReceiptTarget: $activeReceiptTarget,
+        showingLaunch: $showingSubtaskLaunch,
+        closingParentTarget: $closingParentTarget,
+        onDismissStandard: resumePresentation,
+        onDismissLaunch: {
+          subtaskViewportCovered = false
+          resumePresentation()
+        }
+      )
+    }
     .confirmationDialog("删除终端？", isPresented: $deleting, titleVisibility: .visible) {
-      Button("删除", role: .destructive) { Task { await session.deleteTerminal(details.id) } }
+      Button("删除", role: .destructive) {
+        Task { @MainActor in
+          do {
+            let outcome = try await session.closeTerminalWithSubtasks(
+              id: details.id,
+              action: "unbind",
+              expectedChildren: []
+            )
+            if case .childrenChanged(let latestChildren) = outcome {
+              controller.surface.view.window?.endEditing(true)
+              closingParentTarget = PendingTerminalCloseTarget(
+                terminalSessionId: details.id,
+                title: title,
+                children: latestChildren,
+                changeNotice: "检测到父终端名下新增了子任务，请核对最新清单后再选择处置方式。"
+              )
+            }
+          } catch {
+            if !(error is CancellationError) {
+              session.error = displayError(error)
+            }
+          }
+        }
+      }
       Button("取消", role: .cancel) {}
     } message: {
       Text("删除后将结束该远端终端会话及其活跃旁聊，旁聊记录保留。")
@@ -436,7 +557,8 @@ struct TerminalScreen: View {
       TerminalHostView(
         surface: controller.surface,
         localHistory: controller.localHistory,
-        covered: composerViewportCovered || sideChat.visible || showingConversation
+        covered: composerViewportCovered || subtaskViewportCovered || subtaskOverlayCovered
+          || sideChat.visible || showingConversation
       ).frame(minHeight: 24)
         .padding(.horizontal, 12).padding(.top, 8)
         .ignoresSafeArea(.container, edges: .bottom)
@@ -502,6 +624,30 @@ struct TerminalScreen: View {
     // Full-screen content can receive transient safe-area sizes until UIKit finishes dismissing.
     composerViewportCovered = true
     showingComposer = true
+  }
+
+  func openSubtaskLaunch() {
+    controller.surface.view.window?.endEditing(true)
+    // Reserve PTY size before the form sheet and software keyboard animate in.
+    subtaskViewportCovered = true
+    showingSubtaskLaunch = true
+  }
+
+  func requestDeleteCurrentTerminal() {
+    Task { @MainActor in
+      let children = await session.prepareCloseChildren(forParent: details.id)
+      if children.isEmpty {
+        deleting = true
+      } else {
+        controller.surface.view.window?.endEditing(true)
+        closingParentTarget = PendingTerminalCloseTarget(
+          terminalSessionId: details.id,
+          title: title,
+          children: children,
+          changeNotice: nil
+        )
+      }
+    }
   }
 
   func openReplyAssistant() {
@@ -577,4 +723,48 @@ struct TerminalScreen: View {
     }
   }
 
+}
+
+private struct TerminalSubtaskSheetsHost: View {
+  @ObservedObject var session: AppSession
+  let controller: SessionController
+  let terminalID: String
+  let projectID: String
+  let cwd: String
+  @Binding var showingList: Bool
+  @Binding var activeReceiptTarget: SubtaskReceiptSheetTarget?
+  @Binding var showingLaunch: Bool
+  @Binding var closingParentTarget: PendingTerminalCloseTarget?
+  let onDismissStandard: () -> Void
+  let onDismissLaunch: () -> Void
+
+  var body: some View {
+    Color.clear
+      .sheet(isPresented: $showingList, onDismiss: onDismissStandard) {
+        TerminalSubtaskListSheet(session: session, parentTerminalID: terminalID) { target in
+          controller.surface.view.window?.endEditing(true)
+          activeReceiptTarget = target
+        }
+      }
+      .background {
+        Color.clear.sheet(item: $activeReceiptTarget, onDismiss: onDismissStandard) { target in
+          TerminalSubtaskReceiptSheet(session: session, target: target)
+        }
+      }
+      .background {
+        Color.clear.sheet(isPresented: $showingLaunch, onDismiss: onDismissLaunch) {
+          TerminalSubtaskLaunchSheet(
+            session: session,
+            parentTerminalID: terminalID,
+            projectID: projectID,
+            cwd: cwd
+          )
+        }
+      }
+      .background {
+        Color.clear.sheet(item: $closingParentTarget, onDismiss: onDismissStandard) { target in
+          TerminalSubtaskCloseSheet(session: session, target: target)
+        }
+      }
+  }
 }
