@@ -10,6 +10,29 @@ import { staticGates, type GateEvidence } from "./diff-guard.mts";
 import type { Lease } from "./lease.mts";
 import type { EvolutionIncident } from "./incidents.mts";
 
+async function verifyDevSessionCanary(origin: string, sha: string, sessionId: string) {
+  if (!/^[a-zA-Z0-9._-]{1,80}$/.test(sessionId)) return false;
+  try {
+    const m = JSON.parse(
+      await command(
+        manifest.resolveRepoRoot(),
+        "pnpm",
+        ["--silent", "dev:status", "--session", sessionId, "--json"],
+        { timeout: 30_000 },
+      ),
+    );
+    return (
+      m?.state === "ready" &&
+      m?.devSessionId === sessionId &&
+      m?.source?.revision === sha &&
+      m?.source?.dirty === false &&
+      m?.services?.backend?.ownership === "dedicated" &&
+      String(m?.services?.backend?.url ?? "").replace(/\/$/, "") === origin
+    );
+  } catch {
+    return false;
+  }
+}
 export async function validateCanary(url: string, sha: string, instance?: string) {
   const endpoint = healthUrl(url, true),
     h = await readHealth(endpoint);
@@ -19,10 +42,13 @@ export async function validateCanary(url: string, sha: string, instance?: string
     !h.instance ||
     (instance && h.instance !== instance) ||
     h.sourceRevision !== sha ||
-    h.sourceDirty === true ||
-    (!instance && h.sourceDirty !== false)
+    h.sourceDirty === true
   )
     throw new Error("Canary identity or candidate revision mismatch");
+  if (!instance && h.sourceDirty !== false) {
+    if (!(await verifyDevSessionCanary(endpoint.origin, sha, h.instance)))
+      throw new Error("Canary identity or candidate revision mismatch");
+  }
   return endpoint.origin;
 }
 export async function validateCandidate(
