@@ -13,6 +13,7 @@ import type {
   ExemplarVerdict,
   JudgeCalibrationReport,
   JudgeCalibrationSample,
+  JudgeCalibrationSource,
   RubricJudgeResult,
   RubricSpec,
 } from "./types.ts";
@@ -502,6 +503,9 @@ export async function calibrateJudge(params: {
   rubrics: RubricSpec[];
   exemplars: Exemplar[];
   samples?: JudgeCalibrationSample[];
+  calibrationSource?: JudgeCalibrationSource;
+  holdoutPath?: string;
+  holdoutSha256?: string;
   fewShot: number;
   judgeProvider: ModelCliProvider;
   judgeModel?: string;
@@ -509,8 +513,11 @@ export async function calibrateJudge(params: {
 }): Promise<JudgeCalibrationReport> {
   const threshold = params.threshold ?? 0.7;
   const rubricById = new Map(params.rubrics.map((r) => [r.id, r]));
-  const samples: JudgeCalibrationSample[] = params.samples?.length
-    ? params.samples
+  const usingExternalSamples = Boolean(params.samples?.length);
+  const calibrationSource: JudgeCalibrationSource =
+    params.calibrationSource ?? (usingExternalSamples ? "holdout" : "exemplar_logo");
+  const samples: JudgeCalibrationSample[] = usingExternalSamples
+    ? params.samples!
     : params.exemplars.map((ex) => ({
         id: ex.id,
         dimension: ex.dimension,
@@ -527,10 +534,13 @@ export async function calibrateJudge(params: {
     if (!rubric) continue;
     const result = await evaluateRubricDimension({
       rubric,
-      exemplars: params.exemplars.filter((e) => e.id !== sample.id),
+      exemplars: usingExternalSamples
+        ? params.exemplars
+        : params.exemplars.filter((e) => e.id !== sample.id),
       fewShot: params.fewShot,
       inputSummary: sample.inputSummary,
       candidateOutput: sample.candidateOutput,
+      extraContext: sample.extraContext,
       excludeSourceGroup: sample.sourceGroup,
       judgeProvider: params.judgeProvider,
       judgeModel: params.judgeModel,
@@ -538,6 +548,7 @@ export async function calibrateJudge(params: {
     details.push({
       id: sample.id,
       dimension: sample.dimension,
+      ...(sample.sourceGroup?.trim() ? { sourceGroup: sample.sourceGroup.trim() } : {}),
       humanScore: sample.humanScore,
       judgeScore: result.score,
       humanVerdict: sample.humanVerdict,
@@ -547,6 +558,11 @@ export async function calibrateJudge(params: {
   }
 
   const n = details.length;
+  const countUniqueSources = (rows: JudgeCalibrationReport["details"]): number =>
+    new Set(
+      rows.map((d) => (typeof d.sourceGroup === "string" && d.sourceGroup.trim() ? d.sourceGroup.trim() : d.id)),
+    ).size;
+  const uniqueSourceCount = countUniqueSources(details);
   const exactAgreement = n > 0 ? Math.round((details.filter((d) => d.humanScore === d.judgeScore).length / n) * 10_000) / 10_000 : 0;
   const verdictAgreement = n > 0 ? Math.round((details.filter((d) => d.humanVerdict === d.judgeVerdict).length / n) * 10_000) / 10_000 : 0;
   const cohenKappaVerdict = computeCohenKappa(details.map((d) => ({ human: d.humanVerdict, judge: d.judgeVerdict })));
@@ -558,6 +574,7 @@ export async function calibrateJudge(params: {
     const sub = details.filter((d) => d.dimension === dim);
     perDimension[dim] = {
       sampleCount: sub.length,
+      uniqueSourceCount: countUniqueSources(sub),
       verdictAgreement: sub.length > 0 ? Math.round((sub.filter((d) => d.humanVerdict === d.judgeVerdict).length / sub.length) * 10_000) / 10_000 : 0,
       cohenKappaVerdict: computeCohenKappa(sub.map((d) => ({ human: d.humanVerdict, judge: d.judgeVerdict }))),
       weightedKappaScore: computeWeightedKappa(sub.map((d) => ({ human: d.humanScore, judge: d.judgeScore }))),
@@ -577,11 +594,15 @@ export async function calibrateJudge(params: {
     repoHead: params.repoHead,
     rubricsSha256: sha256Json(params.rubrics),
     exemplarsSha256: sha256Json(params.exemplars),
+    calibrationSource,
+    ...(params.holdoutPath ? { holdoutPath: params.holdoutPath } : {}),
+    ...(params.holdoutSha256 ? { holdoutSha256: params.holdoutSha256 } : {}),
     suite: params.suite,
     judgeProvider: params.judgeProvider,
     judgeModel: params.judgeModel ?? "default",
     fewShot: params.fewShot,
     sampleCount: n,
+    uniqueSourceCount,
     exactAgreement,
     verdictAgreement,
     cohenKappaVerdict,

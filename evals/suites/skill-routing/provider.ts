@@ -34,7 +34,7 @@ function unwrapNs<T extends object>(mod: T): T {
   return mod;
 }
 
-const { invokeModelCli, judgeWithFewShot } = unwrapNs(judgeNs);
+const { invokeModelCli, evaluateRubricDimension } = unwrapNs(judgeNs);
 const SUITE_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 interface RoutingQueryItem {
@@ -262,7 +262,7 @@ async function runReplayBatch(
           ) {
             continue;
           }
-          const jr = await judgeWithFewShot({
+          const jr = await evaluateRubricDimension({
             rubric,
             exemplars: ctx.exemplars,
             fewShot: ctx.options.fewShot,

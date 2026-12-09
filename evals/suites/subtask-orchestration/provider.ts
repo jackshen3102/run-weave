@@ -216,7 +216,7 @@ function buildScenarios(): SubtaskScenarioSpec[] {
           dispatches: [],
           reviews: [],
         } as unknown as TaskReceiptInput["task"];
-        const dispatch = { dispatchId: "d-ok", text: "Fix", wireText: "Fix", turnId: "turn-1" };
+        const dispatch = { dispatchId: "d-ok", text: "Fix", wireText: "Fix", turnId: "turn-1" } as unknown as TaskReceiptInput["dispatch"];
         const { summary, deliveryText } = await buildAndPersistTaskReceipt({
           baseDirectory: tmpDir,
           history: okHistory,
@@ -232,7 +232,7 @@ function buildScenarios(): SubtaskScenarioSpec[] {
           passed,
           detail: `actionsStatus=${summary.actionsStatus} hasTail=${deliveryText.includes("12 checks passed")}`,
           candidateOutput: deliveryText.slice(0, 500),
-        } as unknown as TaskReceiptInput["dispatch"];
+        };
       },
     },
     {
@@ -279,20 +279,20 @@ function buildScenarios(): SubtaskScenarioSpec[] {
         const endEdit = beginTerminalInput(harness.parentSession, null, { kind: "edit", source: "ws" });
         endEdit();
         svc.reconcileTaskBoundRepliesSync(task, { persist: false });
-        const keptOnStrayKey = task.dispatches[0].sourceDelivery.state === "not_ready";
+        const keptOnStrayKey = task.dispatches[0]?.sourceDelivery?.state === "not_ready";
 
         // Draft cleared -> stays not_ready and reply becomes ready
         clearTerminalDraft(harness.parentSession, null, "cleared");
         svc.reconcileTaskBoundRepliesSync(task, { persist: false });
-        const recoveredOnClear = task.dispatches[0].sourceDelivery.state === "not_ready" && reply.status() === "ready";
+        const recoveredOnClear = task.dispatches[0]?.sourceDelivery?.state === "not_ready" && reply.status() === "ready";
 
         // Submitted new user prompt -> immediately transitions to manual_only (parent_had_input)
         const endSubmit = beginTerminalInput(harness.parentSession, null, { kind: "edit", source: "ws", submit: true });
         endSubmit();
         svc.reconcileTaskBoundRepliesSync(task, { persist: false });
         const collapsedOnSubmit =
-          task.dispatches[0].sourceDelivery.state === "manual_only" &&
-          task.dispatches[0].sourceDelivery.manualReason === "parent_had_input";
+          task.dispatches[0]?.sourceDelivery?.state === "manual_only" &&
+          task.dispatches[0]?.sourceDelivery?.manualReason === "parent_had_input";
 
         const passed = keptOnStrayKey && recoveredOnClear && collapsedOnSubmit;
         return {
@@ -345,7 +345,7 @@ function buildScenarios(): SubtaskScenarioSpec[] {
 
         const target = { terminalSessionId: "term-parent-1", panelId: null, threadId: "th-parent-1" };
         const exemptWhileRunning = svc.hasPendingAutoSubtask(target);
-        harness.childSession.terminalState.state = "agent_idle";
+        harness.childSession.terminalState!.state = "agent_idle";
         const releasedWhenStalledIdle = !svc.hasPendingAutoSubtask(target);
         const passed = exemptWhileRunning && releasedWhenStalledIdle;
         return {
@@ -805,11 +805,12 @@ async function runCustomSubtaskCase(
     details.push(`windowedTurns=${windowed.turns.length} missingRequired=${missingRequired.length}`);
   }
   if (hasVerdictDecision) {
+    const promptText = evalCase.input.userPrompt ?? evalCase.title ?? evalCase.id;
     const turns = [
       {
         id: "turn-1",
         messages: [
-          { id: "u1", role: "user" as const, text: evalCase.input.userPrompt ?? evalCase.title },
+          { id: "u1", role: "user" as const, text: promptText },
           { id: "a1", role: "assistant" as const, phase: "final" as const, text: "已执行当前步骤" },
         ],
       },
@@ -819,10 +820,10 @@ async function runCustomSubtaskCase(
         extra.verdictDecision as Awaited<ReturnType<Parameters<typeof evaluateQuickInputTurn>[0]["classify"]>>,
       request: {
         runId: `custom-${evalCase.id}`,
-        prompt: evalCase.input.userPrompt ?? evalCase.title,
+        prompt: promptText,
         workingDirectory: ctx.repoRoot,
-        continuationPolicy: { mode: "auto" },
-      } as Parameters<typeof evaluateQuickInputTurn>[0]["request"],
+        continuationPolicy: { mode: "bounded" },
+      } as unknown as Parameters<typeof evaluateQuickInputTurn>[0]["request"],
       threadId: `custom-${evalCase.id}`,
       turns,
       finalMessage: turns[0]!.messages[1]!,

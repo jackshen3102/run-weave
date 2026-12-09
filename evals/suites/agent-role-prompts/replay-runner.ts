@@ -52,6 +52,7 @@ interface RoleContractScenario {
 }
 
 function makeCodeSnapshot(rootPath: string, kind: "code" | "plan" = "code") {
+  const now = new Date().toISOString();
   return {
     schemaVersion: 1 as const,
     snapshotId: "snap-arp-1",
@@ -59,7 +60,8 @@ function makeCodeSnapshot(rootPath: string, kind: "code" | "plan" = "code") {
     projectId: "proj-arp",
     rootPath,
     head: "deadbeef",
-    createdAt: new Date().toISOString(),
+    createdAt: now,
+    capturedAt: now,
     fingerprint: "a".repeat(64),
     omissions: [],
     entries: [
@@ -70,7 +72,7 @@ function makeCodeSnapshot(rootPath: string, kind: "code" | "plan" = "code") {
         new: { state: "present" as const, content: "export const a = 2;\n", sha256: "c".repeat(64) },
       },
     ],
-  };
+  } as unknown as Parameters<typeof buildCodeReviewPrompt>[0]["snapshot"];
 }
 
 function buildRoleContractScenarios(): RoleContractScenario[] {
@@ -210,7 +212,7 @@ function buildRoleContractScenarios(): RoleContractScenario[] {
         const goalStd = buildGoalOrganizerPrompt({ regenerate: false, messages: [] } as unknown as Parameters<typeof buildGoalOrganizerPrompt>[0]);
         const triageRo = buildRuntimeStatusTriagePrompt({
           nodeId: "stable",
-          incident: { itemId: "x.process", label: "X", capabilityId: "x", sourceId: "x", attention: "warning", firstUnhealthyAt: 0, attempts: 0, maxAttempts: 3, lastSummary: "down" } as Parameters<typeof buildRuntimeStatusTriagePrompt>[0]["incident"],
+          incident: { itemId: "x.process", label: "X", capabilityId: "x", sourceId: "x", attention: "warning", firstUnhealthyAt: 0, attempts: 0, maxAttempts: 3, lastSummary: "down" } as unknown as Parameters<typeof buildRuntimeStatusTriagePrompt>[0]["incident"],
           primaryItem: null,
           relatedItems: [],
           diagnostics: [],
@@ -219,7 +221,7 @@ function buildRoleContractScenarios(): RoleContractScenario[] {
         });
         const triageRem = buildRuntimeStatusTriagePrompt({
           nodeId: "stable",
-          incident: { itemId: "x.process", label: "X", capabilityId: "x", sourceId: "x", attention: "warning", firstUnhealthyAt: 0, attempts: 0, maxAttempts: 3, lastSummary: "down" } as Parameters<typeof buildRuntimeStatusTriagePrompt>[0]["incident"],
+          incident: { itemId: "x.process", label: "X", capabilityId: "x", sourceId: "x", attention: "warning", firstUnhealthyAt: 0, attempts: 0, maxAttempts: 3, lastSummary: "down" } as unknown as Parameters<typeof buildRuntimeStatusTriagePrompt>[0]["incident"],
           primaryItem: null,
           relatedItems: [],
           diagnostics: [],

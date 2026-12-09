@@ -121,13 +121,14 @@ pnpm eval:view -- --run <runId> --port 15500 --no-open
 ### 4. 只读生产库采样扩题与异构 Judge 校准
 
 ```bash
-# 只读扫描本机生产库采样高信号案例（绝不修改生产库）
+# 只读扫描本机生产库采样高信号案例（绝不修改生产库）；加 --export-holdout-template 可直接导出独立 Judge Holdout 标注模板
 rw eval curate --suite task-supervision --from-logs --since-days 30 --limit 20
+pnpm eval:curate -- --suite task-supervision --from-logs --since-days 30 --limit 40 --export-holdout-template
 pnpm eval:curate -- --suite task-supervision --from-logs --since-days 30 --limit 20 --expand-variants 3
 
-# 异构 Judge 校准（Cohen's Kappa >= 0.70 通过，同时输出整体与分维度 Pass/Veto TP/FP/TN/FN、TPR/TNR 与 3x3 混淆矩阵）
-rw eval calibrate-judge --suite task-supervision --judge-provider agy
-pnpm eval:calibrate-judge -- --suite task-supervision --judge-provider agy
+# 异构 Judge 校准（Cohen's Kappa >= 0.70 通过，优先使用独立留出集 ~/.runweave/evals/suites/<suite>/judge-holdout.yaml 或 --holdout，强校验零判例泄漏；输出整体与分维度 Pass/Veto TPR/TNR 与 3x3 混淆矩阵，并在后续 eval run 中自动计算 Rogan-Gladen 校正通过率及 95% CI）
+rw eval calibrate-judge --suite task-supervision --judge-provider agy [--holdout <path>]
+pnpm eval:calibrate-judge -- --suite task-supervision --judge-provider agy [--holdout <path>]
 ```
 
 ### 5. 模型升级时的脚手架消融验证规程（Model-Upgrade Scaffold Ablation SOP）

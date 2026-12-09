@@ -11,7 +11,7 @@ import * as typesNs from "../core/types.ts";
 import * as turnActionsNs from "./turn-actions-reader.ts";
 import * as trajSnapsNs from "./trajectory-snapshots.ts";
 import type { ModelCliProvider } from "../core/judge.ts";
-import type { EvalSuiteName } from "../core/types.ts";
+import type { EvalSuiteName, Exemplar, RubricSpec } from "../core/types.ts";
 import type {
   CuratedTurnActions,
   ThreadTurnActionsJoin,
@@ -29,11 +29,14 @@ const { invokeModelCli } = unwrapNs(judgeNs);
 const { resolveTargetBackend } = unwrapNs(harnessNs);
 const {
   atomicWritePrivateFile,
+  buildJudgeSampleContentKey,
   ensurePrivateDir,
   EvalValidationError,
   getEvalHomeDir,
+  getUserJudgeHoldoutPath,
   isEvalSuiteName,
   loadMergedCases,
+  loadMergedExemplarsAndRubrics,
   resolveRepoRoot,
   stringifyYaml,
 } = unwrapNs(manifestNs);
@@ -48,6 +51,8 @@ export interface CurateOptions {
   limit: number;
   expandVariants: number;
   exportSnapshots?: boolean;
+  exportHoldoutTemplate?: boolean;
+  dimension?: string;
   verifySnapshots?: boolean;
   curateTrajectorySnapshots?: boolean;
   activityDbPath?: string;
@@ -65,6 +70,12 @@ export interface CuratedSample {
   signal: string;
   summary: Record<string, unknown>;
   snapshotPath?: string;
+  /** Optional rich material preserved for judge holdout annotation (original task/reply/guidance). */
+  holdoutMaterial?: {
+    inputSummary: string;
+    candidateOutput: string;
+    extraContext?: string;
+  };
 }
 
 export interface SupervisionAuditSummary {
@@ -131,6 +142,10 @@ export interface CurateResult {
   clusters?: Array<{ name: string; count: number; description: string }>;
   draftVariantsCount?: number;
   draftFilePath?: string;
+  holdoutTemplatePath?: string;
+  holdoutTemplateCount?: number;
+  holdoutTemplateUniqueSources?: number;
+  skippedExemplarOverlapCount?: number;
 }
 
 interface SqliteDatabase {
@@ -921,12 +936,93 @@ function sampleSupervisionSqlite(
         );
       }
 
+      const inputRecord = row.input;
+      const taskMsg =
+        inputRecord.task && typeof inputRecord.task === "object"
+          ? (inputRecord.task as { id?: string; text?: string })
+          : undefined;
+      const currentReplyObj =
+        inputRecord.currentReply && typeof inputRecord.currentReply === "object"
+          ? (inputRecord.currentReply as { id?: string; role?: string; text?: string })
+          : undefined;
+      const userUpdatesList = Array.isArray(inputRecord.userUpdates)
+        ? (inputRecord.userUpdates as Array<{ id?: string; text?: string }>)
+            .filter((u) => typeof u?.text === "string" && u.text.trim().length > 0)
+            .map((u) => ({
+              ...(u.id ? { id: u.id } : {}),
+              text: String(u.text).slice(0, 800),
+            }))
+        : [];
+      const guidanceObj =
+        row.summary.guidance && typeof row.summary.guidance === "object"
+          ? (row.summary.guidance as Record<string, unknown>)
+          : undefined;
+      const holdoutInputPayload: Record<string, unknown> = {
+        decisionId: row.id,
+        watchId: row.watchId,
+        provider: join.provider,
+        ...(typeof inputRecord.goalDefinition === "string" && inputRecord.goalDefinition.trim()
+          ? { goalDefinition: inputRecord.goalDefinition.slice(0, 1200) }
+          : typeof inputRecord.goal === "string" && inputRecord.goal.trim()
+            ? { goal: inputRecord.goal.slice(0, 1200) }
+            : {}),
+        ...(taskMsg?.text
+          ? {
+              task: {
+                ...(taskMsg.id ? { id: taskMsg.id } : {}),
+                text: String(taskMsg.text).slice(0, 1600),
+              },
+            }
+          : {}),
+        ...(userUpdatesList.length > 0 ? { userUpdates: userUpdatesList.slice(-6) } : {}),
+        ...(currentReplyObj?.text
+          ? {
+              currentReply: {
+                ...(currentReplyObj.id ? { id: currentReplyObj.id } : {}),
+                ...(currentReplyObj.role ? { role: currentReplyObj.role } : {}),
+                text: String(currentReplyObj.text).slice(0, 1600),
+              },
+            }
+          : {}),
+        ...(typeof inputRecord.processEvidence === "string" && inputRecord.processEvidence.trim()
+          ? { processEvidence: inputRecord.processEvidence.slice(0, 800) }
+          : {}),
+        ...(item.deliverableAvailabilities.length > 0
+          ? { deliverables: item.deliverableAvailabilities }
+          : {}),
+        ...(hasAnyAction ? { windowActionsSummary: summarizeActionsDigest(join.windowActions) } : {}),
+      };
+      const holdoutCandidatePayload: Record<string, unknown> = {
+        outcome: String(row.summary.outcome ?? "unknown"),
+        ...(typeof row.summary.reason === "string" ? { reason: row.summary.reason } : {}),
+        ...(guidanceObj ? { guidance: guidanceObj } : {}),
+        ...(Array.isArray(row.summary.sourceMessageIds)
+          ? { sourceMessageIds: row.summary.sourceMessageIds }
+          : {}),
+        ...(row.assessment
+          ? {
+              assessment: {
+                disposition: row.assessment.disposition,
+                ...(row.assessment.holdReason ? { holdReason: row.assessment.holdReason } : {}),
+                ...(Array.isArray(row.assessment.missingEvidence) &&
+                row.assessment.missingEvidence.length > 0
+                  ? { missingEvidence: row.assessment.missingEvidence }
+                  : {}),
+              },
+            }
+          : {}),
+      };
+
       samples.push({
         sourceKind: "supervision_decision",
         sourceId: row.id,
         createdAt: row.createdAt,
         signal: signals.join(",") || `outcome:${String(row.summary.outcome ?? "unknown")}`,
         ...(snapshotPath ? { snapshotPath } : {}),
+        holdoutMaterial: {
+          inputSummary: JSON.stringify(holdoutInputPayload, null, 2).slice(0, 4000),
+          candidateOutput: JSON.stringify(holdoutCandidatePayload, null, 2).slice(0, 4000),
+        },
         summary: {
           seq: row.seq,
           decisionId: row.id,
@@ -1852,6 +1948,207 @@ function sampleTrajectoryTracingState(
   };
 }
 
+function sanitizeHoldoutToken(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  return cleaned || "sample";
+}
+
+function buildHoldoutInputAndCandidate(sample: CuratedSample): {
+  inputSummary: string;
+  candidateOutput: string;
+  extraContext?: string;
+} {
+  if (sample.holdoutMaterial) {
+    return sample.holdoutMaterial;
+  }
+  const s = sample.summary;
+  const inputFields: Record<string, unknown> = {
+    sourceKind: sample.sourceKind,
+    sourceId: sample.sourceId,
+    signal: sample.signal,
+    ...(sample.createdAt ? { createdAt: sample.createdAt } : {}),
+  };
+  const candidateFields: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(s)) {
+    if (
+      /^(outcome|verdict|decision|status|reason|rationale|guidance|nextAction|summary|response|output|reply|selected|matches|findings|error|blocker)/i.test(
+        k,
+      )
+    ) {
+      candidateFields[k] = v;
+    } else {
+      inputFields[k] = v;
+    }
+  }
+  const inputSummary = JSON.stringify(inputFields, null, 2).slice(0, 4000);
+  const candidateOutput = (
+    Object.keys(candidateFields).length > 0 ? JSON.stringify(candidateFields, null, 2) : JSON.stringify(s, null, 2)
+  ).slice(0, 4000);
+  return { inputSummary, candidateOutput };
+}
+
+export function exportJudgeHoldoutTemplate(params: {
+  suite: EvalSuiteName;
+  samples: CuratedSample[];
+  rubrics: RubricSpec[];
+  exemplars: Exemplar[];
+  dimension?: string;
+  repoRoot?: string;
+}): {
+  holdoutTemplatePath: string;
+  holdoutTemplateCount: number;
+  holdoutTemplateUniqueSources: number;
+  skippedExemplarOverlapCount: number;
+} {
+  const repoRoot = params.repoRoot ?? resolveRepoRoot();
+  const targetRubrics = params.dimension
+    ? params.rubrics.filter((r) => r.id === params.dimension)
+    : params.rubrics;
+  if (targetRubrics.length === 0) {
+    throw new EvalValidationError(
+      `Unknown --dimension "${params.dimension ?? ""}" for suite "${params.suite}" (valid: ${params.rubrics.map((r) => r.id).join(", ") || "none"}).`,
+    );
+  }
+
+  const reservedGroups = new Set(params.exemplars.map((e) => e.sourceGroup));
+  const reservedIds = new Set(params.exemplars.map((e) => e.id));
+  const reservedContentKeys = new Set(
+    params.exemplars.map((e) => buildJudgeSampleContentKey(e.inputSummary, e.candidateOutput)),
+  );
+  const usedIds = new Set<string>();
+  const exportedSourceGroups = new Set<string>();
+  let skippedExemplarOverlapCount = 0;
+
+  const templateEntries: Array<Record<string, unknown>> = [];
+  if (params.samples.length === 0) {
+    let manualIdx = 1;
+    let manualGroup = `holdout-${params.suite}-manual-${String(manualIdx).padStart(3, "0")}`;
+    while (reservedGroups.has(manualGroup)) {
+      manualIdx += 1;
+      manualGroup = `holdout-${params.suite}-manual-${String(manualIdx).padStart(3, "0")}`;
+    }
+    exportedSourceGroups.add(manualGroup);
+    for (const rubric of targetRubrics) {
+      let id = `HOLDOUT-${params.suite.toUpperCase()}-MANUAL-${String(manualIdx).padStart(3, "0")}-${sanitizeHoldoutToken(rubric.id)}`;
+      while (usedIds.has(id) || reservedIds.has(id)) {
+        manualIdx += 1;
+        id = `HOLDOUT-${params.suite.toUpperCase()}-MANUAL-${String(manualIdx).padStart(3, "0")}-${sanitizeHoldoutToken(rubric.id)}`;
+      }
+      usedIds.add(id);
+      templateEntries.push({
+        id,
+        dimension: rubric.id,
+        sourceGroup: manualGroup,
+        inputSummary: "TODO: paste task goal / user query / context summary",
+        candidateOutput: "TODO: paste candidate agent output to judge",
+        humanScore: "TODO_1_TO_4",
+        humanVerdict: "TODO_pass_or_fail_or_veto_fail",
+        humanNote: "TODO: concise rationale explaining the human label (optional, ignored by calibrate-judge)",
+      });
+    }
+  } else {
+    for (let idx = 0; idx < params.samples.length; idx += 1) {
+      const sample = params.samples[idx]!;
+      const safeSrc = sanitizeHoldoutToken(sample.sourceId);
+      const sourceGroup = `holdout-${params.suite}-${safeSrc}`;
+      const { inputSummary, candidateOutput, extraContext } = buildHoldoutInputAndCandidate(sample);
+      const contentKey = buildJudgeSampleContentKey(inputSummary, candidateOutput);
+
+      // Never rename/suffix a sourceGroup or content that already exists in few-shot exemplars; skip to prevent leakage.
+      if (reservedGroups.has(sourceGroup) || reservedContentKeys.has(contentKey)) {
+        skippedExemplarOverlapCount += 1;
+        continue;
+      }
+
+      const candidateRows: Array<Record<string, unknown>> = [];
+      let idOverlapWithExemplar = false;
+      for (const rubric of targetRubrics) {
+        const baseId = `HOLDOUT-${safeSrc}-${sanitizeHoldoutToken(rubric.id)}`;
+        if (reservedIds.has(baseId)) {
+          idOverlapWithExemplar = true;
+          break;
+        }
+        let id = baseId;
+        let dup = 2;
+        while (usedIds.has(id)) {
+          id = `${baseId}-${dup}`;
+          dup += 1;
+        }
+        candidateRows.push({
+          id,
+          dimension: rubric.id,
+          sourceGroup,
+          signal: sample.signal,
+          sourceRef: `${sample.sourceKind}:${sample.sourceId}`,
+          inputSummary,
+          candidateOutput,
+          ...(extraContext ? { extraContext } : {}),
+          humanScore: "TODO_1_TO_4",
+          humanVerdict: "TODO_pass_or_fail_or_veto_fail",
+          humanNote: "",
+        });
+      }
+      if (idOverlapWithExemplar) {
+        skippedExemplarOverlapCount += 1;
+        continue;
+      }
+      for (const row of candidateRows) {
+        usedIds.add(String(row.id));
+        templateEntries.push(row);
+      }
+      exportedSourceGroups.add(sourceGroup);
+    }
+  }
+
+  const curationDir = path.join(getEvalHomeDir(), "curation");
+  ensurePrivateDir(curationDir);
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+  const holdoutTemplatePath = path.join(curationDir, `${stamp}-${params.suite}-holdout-template.yaml`);
+  const defaultHoldoutPath = getUserJudgeHoldoutPath(params.suite);
+  const rubricGuideLines = targetRubrics.flatMap((r) => [
+    `#   - ${r.id} (${r.title}, passThreshold=${r.passThreshold ?? 3}, vetoOnScore1=${r.vetoOnScore1 !== false}):`,
+    ...r.levels.map((l) => `#       ${l.score} (${l.label}): ${l.description}`),
+  ]);
+  const header = [
+    `# Independent Judge Calibration Holdout Template (suite: ${params.suite})`,
+    `# Unique sources exported: ${exportedSourceGroups.size} | Total dimension rows: ${templateEntries.length} | Skipped exemplar overlaps: ${skippedExemplarOverlapCount}`,
+    `#`,
+    `# Workflow:`,
+    `#   1. Review each sample below and replace humanScore (1|2|3|4) and humanVerdict (pass|fail|veto_fail).`,
+    `#      Entries left with TODO_* placeholders are intentionally rejected by calibrate-judge (exit 2).`,
+    `#   2. Remove unwanted entries, keep sourceGroup/content disjoint from exemplars.yaml (anti-leakage enforced),`,
+    `#      and save/merge to: ${defaultHoldoutPath}`,
+    `#   3. Run: rw eval calibrate-judge --suite ${params.suite} --judge-provider agy --holdout "${defaultHoldoutPath}"`,
+    `#      (Tier 2 gate requires >=30 distinct independent sourceGroup samples; multi-dimension rows from the same source count once.)`,
+    `#`,
+    `# Rubrics in this template:`,
+    ...rubricGuideLines,
+    ``,
+  ].join("\n");
+
+  const yamlBody = stringifyYaml(
+    {
+      schemaVersion: 1,
+      suite: params.suite,
+      generatedAt: new Date().toISOString(),
+      samples: templateEntries,
+    },
+    repoRoot,
+  );
+  atomicWritePrivateFile(holdoutTemplatePath, `${header}${yamlBody}`, { repoRoot });
+  return {
+    holdoutTemplatePath,
+    holdoutTemplateCount: templateEntries.length,
+    holdoutTemplateUniqueSources: exportedSourceGroups.size,
+    skippedExemplarOverlapCount,
+  };
+}
+
 export async function runCurate(options: CurateOptions): Promise<CurateResult> {
   const repoRoot = resolveRepoRoot();
   let sampled: {
@@ -1975,6 +2272,22 @@ export async function runCurate(options: CurateOptions): Promise<CurateResult> {
     result.draftFilePath = draftFilePath;
   }
 
+  if (options.exportHoldoutTemplate) {
+    const { rubrics, exemplars } = loadMergedExemplarsAndRubrics(repoRoot, options.suite);
+    const exported = exportJudgeHoldoutTemplate({
+      suite: options.suite,
+      samples: sampled.samples,
+      rubrics,
+      exemplars,
+      dimension: options.dimension,
+      repoRoot,
+    });
+    result.holdoutTemplatePath = exported.holdoutTemplatePath;
+    result.holdoutTemplateCount = exported.holdoutTemplateCount;
+    result.holdoutTemplateUniqueSources = exported.holdoutTemplateUniqueSources;
+    result.skippedExemplarOverlapCount = exported.skippedExemplarOverlapCount;
+  }
+
   return result;
 }
 
@@ -1985,6 +2298,8 @@ function parseArgs(argv: string[]): CurateOptions {
   let limit = 20;
   let expandVariants = 0;
   let exportSnapshots = false;
+  let exportHoldoutTemplate = false;
+  let dimension: string | undefined;
   let verifySnapshots = false;
   let curateTrajectorySnapshotsFlag = false;
   let activityDbPath: string | undefined;
@@ -2003,6 +2318,8 @@ function parseArgs(argv: string[]): CurateOptions {
     else if (arg === "--limit") limit = Number(argv[++i] ?? "20");
     else if (arg === "--expand-variants") expandVariants = Number(argv[++i] ?? "0");
     else if (arg === "--export-snapshots") exportSnapshots = true;
+    else if (arg === "--export-holdout-template") exportHoldoutTemplate = true;
+    else if (arg === "--dimension") dimension = argv[++i];
     else if (arg === "--verify-snapshots") verifySnapshots = true;
     else if (arg === "--curate-trajectory-snapshots") curateTrajectorySnapshotsFlag = true;
     else if (arg === "--activity-db") activityDbPath = argv[++i];
@@ -2026,6 +2343,8 @@ function parseArgs(argv: string[]): CurateOptions {
     expandVariants:
       Number.isFinite(expandVariants) && expandVariants >= 0 ? expandVariants : 0,
     exportSnapshots,
+    exportHoldoutTemplate,
+    dimension,
     verifySnapshots,
     curateTrajectorySnapshots: curateTrajectorySnapshotsFlag,
     activityDbPath,
@@ -2084,6 +2403,11 @@ if (isDirectEntry) {
       if (res.draftFilePath) {
         console.log(
           `[curate] wrote ${res.draftVariantsCount ?? 0} draft variant(s) to ${res.draftFilePath}`,
+        );
+      }
+      if (res.holdoutTemplatePath) {
+        console.log(
+          `[curate] wrote ${res.holdoutTemplateCount ?? 0} judge holdout annotation template entry(ies) to ${res.holdoutTemplatePath}`,
         );
       }
     }

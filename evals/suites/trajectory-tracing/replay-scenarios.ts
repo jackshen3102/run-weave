@@ -309,13 +309,17 @@ export async function runReplayScenario(
       schemaVersion: 1,
       occurredAt: new Date().toISOString(),
       ingestedAt: new Date().toISOString(),
-      producer: { name: "runweave-backend", version: "1", instanceId: "replay" },
+      producer: { name: "runweave-backend", version: "1", instanceId: "replay", bootId: "boot-replay", sequence: 1 },
       actor: { type: "agent", agent: actorAgent },
       runtime: { channel: "dev", surface: "backend" },
       scope: { terminalSessionId: "term-claude", operationId: extracted.toolUseId ?? undefined },
       result: { status: extracted.toolExecution?.isError ? "failed" : "succeeded" },
       payload: { toolName: extracted.toolName ?? "Bash" },
+      privacyClassification: "metadata",
+      retentionClass: "fact_30d",
+      expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
       contentDescriptors: [],
+      externalRefDescriptors: [],
     };
     const spans = buildActivityFactSpans({
       trajectoryId: "traj_manual_claude",
@@ -468,7 +472,7 @@ export async function runReplayScenario(
         enabledAt: new Date(nowDate.getTime() - 120_000).toISOString(),
         createdAt: new Date(nowDate.getTime() - 120_000).toISOString(),
         updatedAt: now, revision: 1, contextRevision: 1, continuationCount: 0, maxContinuations: 3, plans: [],
-      } as TaskWatch,
+      } as unknown as TaskWatch,
     ];
     const svc = new TrajectoryService({
       terminalSessionManager: manager,
@@ -682,11 +686,11 @@ export async function runReplayScenario(
       watchId: "w-sup-1", target: { terminalSessionId: "term-root", panelId: "default", threadId: "th-root" },
       taskStartMessageId: "u-1", goal: "Ship feature", status: "watching", enabled: true,
       enabledAt: now, createdAt: now, updatedAt: now, revision: 1, contextRevision: 1, continuationCount: 0, maxContinuations: 3, plans: [],
-    } as TaskWatch;
+    } as unknown as TaskWatch;
     const conv: TerminalConversationResponse = {
-      terminalSessionId: "term-root", panelId: "default", availability: "available", partial: false,
-      target: { provider: "codex", threadId: "th-root", panelId: "default" },
-      turns: [{ id: "turn-1", status: "completed", messages: [{ id: "u-1", role: "user", text: "Fix bug and pass review" }, { id: "a-1", role: "assistant", text: "All done" }] }],
+      availability: "available", readAt: new Date().toISOString(), partial: false,
+      target: { terminalSessionId: "term-root", provider: "codex", threadId: "th-root", panelId: "default" },
+      turns: [{ id: "turn-1", messages: [{ id: "u-1", role: "user", text: "Fix bug and pass review" }, { id: "a-1", role: "assistant", text: "All done" }] }],
     };
     const reply = { id: "a-1", role: "assistant" as const, text: "All done", rawTurnId: "turn-1", phase: "final" as const };
     const prevFlag = process.env.RUNWEAVE_EVAL_DISABLE_TRAJECTORY_DIGEST;
@@ -723,9 +727,9 @@ export async function runReplayScenario(
     const digest = buildTrajectoryDigest(tree, { maxBytes: 2048 });
     const digestMd = formatTrajectoryDigestMarkdown(digest, { maxBytes: 2048 });
     const conv: TerminalConversationResponse = {
-      terminalSessionId: "term-root", panelId: "default", availability: "available", partial: false,
-      target: { provider: "codex", threadId: "th-root", panelId: "default" },
-      turns: [{ id: "turn-1", status: "completed", messages: [{ id: "u-1", role: "user", text: "Fix parser bug" }, { id: "a-1", role: "assistant", text: "Working on it" }] }],
+      availability: "available", readAt: new Date().toISOString(), partial: false,
+      target: { terminalSessionId: "term-root", provider: "codex", threadId: "th-root", panelId: "default" },
+      turns: [{ id: "turn-1", messages: [{ id: "u-1", role: "user", text: "Fix parser bug" }, { id: "a-1", role: "assistant", text: "Working on it" }] }],
     };
     const res = handoffSnapshot(conv, "codex", "th-root", tmpDir, {
       goalDefinition: "- Objective: Fix parser bug",

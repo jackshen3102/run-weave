@@ -152,11 +152,15 @@ rw eval runs show <runId> [--json]
 # 打开本地 Promptfoo 逐题对比 Web UI（只读不耗模型）
 rw eval view [--run <runId>] [--port <N>] [--no-open]
 
-# 只读采样生产日志并扩题
-rw eval curate --suite <suite> [--from-logs --since-days 14 --limit 20] [--expand-variants 3] [--json]
+# 只读采样生产日志并扩题 / 导出独立 Judge Holdout 标注模板（写入 ~/.runweave/evals/curation/，绝不改生产库）
+rw eval curate --suite <suite> [--from-logs --since-days 14 --limit 20] [--expand-variants 3] [--export-holdout-template [--dimension <dimId>]] [--json]
 
-# 校准异构 Judge（计算 Cohen's Kappa 阈值 >= 0.70，同时输出整体与分维度 Pass/Veto TP/FP/TN/FN、TPR/TNR 与 3x3 混淆矩阵）
-rw eval calibrate-judge --suite <suite> --judge-provider <agy|codex> --judge-model <model-id> [--few-shot 0|3] [--json]
+# 校准异构 Judge（默认自动加载私有留出集 ~/.runweave/evals/suites/<suite>/judge-holdout.yaml，也可用 --holdout 指定或 --no-holdout 回退判例留一交叉验证；强制校验 holdout.sourceGroup ∩ exemplars.sourceGroup === ∅；计算 Cohen's Kappa >= 0.70 与 Pass/Veto TPR/TNR，并由 rw eval run 自动用于 Rogan-Gladen 联合 Bootstrap 95% CI 修正）
+# 推荐三步留出集标注流：
+#   1) rw eval curate --suite <suite> --from-logs --since-days 30 --limit 40 --export-holdout-template
+#   2) 人工将导出的 TODO_1_TO_4 / TODO_pass_or_fail_or_veto_fail 替换为真实标注并保存到 ~/.runweave/evals/suites/<suite>/judge-holdout.yaml（Tier 2 门禁建议 >=30 条）
+#   3) rw eval calibrate-judge --suite <suite> --judge-provider <agy|codex>
+rw eval calibrate-judge --suite <suite> --judge-provider <agy|codex> --judge-model <model-id> [--few-shot 0|3] [--holdout <path> | --no-holdout] [--json]
 
 # 同实例 Trajectory 真实数据巡检（校验实例身份与 7 项数据不变量）
 rw eval audit-reality [--target stable|<url>] [--activity-db <path>] \

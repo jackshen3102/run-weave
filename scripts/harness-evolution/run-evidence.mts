@@ -199,8 +199,17 @@ export function readCalibration(
     raw.exemplarsSha256 === run.manifest.hashes.exemplarsSha256;
   const details = Array.isArray(raw.details) ? raw.details : [];
   const pairs = details.map((d) => ({ human: d.humanVerdict, judge: d.judgeVerdict }));
+  const hasPerRowSourceGroup =
+    details.length > 0 &&
+    details.every((d) => typeof d.sourceGroup === "string" && d.sourceGroup.trim().length > 0);
+  const uniqueSources = hasPerRowSourceGroup
+    ? new Set(details.map((d) => d.sourceGroup!.trim())).size
+    : 0;
   const consistent =
     details.length === raw.sampleCount &&
+    hasPerRowSourceGroup &&
+    Number.isSafeInteger(raw.uniqueSourceCount) &&
+    raw.uniqueSourceCount === uniqueSources &&
     new Set(details.map((d) => d.id)).size === details.length &&
     pairs.every((p) => [p.human, p.judge].every((v) => ["pass", "fail", "veto_fail"].includes(v))) &&
     computeCohenKappa(pairs) === raw.cohenKappaVerdict &&
@@ -209,7 +218,7 @@ export function readCalibration(
   return {
     freshness: fresh ? "fresh" : "stale",
     passed: raw.passed === true && consistent,
-    sampleCount: raw.sampleCount,
+    sampleCount: uniqueSources,
     cohenKappaVerdict: raw.cohenKappaVerdict,
     vetoBinary: { fn: raw.confusion?.vetoBinary?.fn ?? -1 },
     reportSha256: manifest.sha256Json(raw),

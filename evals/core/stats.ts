@@ -8,8 +8,10 @@ import type {
   EvalTrialRecord,
   ExemplarVerdict,
   FourDimensionSummary,
+  JudgeCalibrationAttachment,
   PairedComparisonSummary,
   PercentileStats,
+  RoganGladenEstimate,
   VerdictConfusionSummary,
 } from "./types.ts";
 
@@ -349,6 +351,85 @@ export function computeRoganGladenAdjustedRate(
   return round4(Math.max(0, Math.min(1, raw)));
 }
 
+function sampleBinomialCount(n: number, p: number, rand: () => number): number {
+  let hits = 0;
+  for (let i = 0; i < n; i += 1) {
+    if (rand() < p) hits += 1;
+  }
+  return hits;
+}
+
+/**
+ * Joint bootstrap Rogan-Gladen estimator: resamples both the calibration set
+ * (positive & negative strata) and the observed evaluation run trials to avoid
+ * underestimating uncertainty on small-to-medium evaluation suites.
+ */
+export function computeRoganGladenWithCi(params: {
+  observedPasses: number;
+  observedTotal: number;
+  calibration: BinaryConfusionMetrics;
+  iterations?: number;
+  seed?: number;
+}): RoganGladenEstimate {
+  const { observedPasses, observedTotal, calibration } = params;
+  const tpr = calibration.tpr;
+  const tnr = calibration.tnr;
+  const posTotal = calibration.tp + calibration.fn;
+  const negTotal = calibration.tn + calibration.fp;
+  if (
+    observedTotal <= 0 ||
+    posTotal <= 0 ||
+    negTotal <= 0 ||
+    tpr === null ||
+    tnr === null ||
+    tpr + tnr - 1 <= 1e-12
+  ) {
+    return {
+      adjustedPassRate: null,
+      ci95: null,
+      tpr,
+      tnr,
+      bootstrapIterations: 0,
+    };
+  }
+
+  const obsRate = observedPasses / observedTotal;
+  const adjustedPassRate = computeRoganGladenAdjustedRate(obsRate, tpr, tnr);
+  const iterations = params.iterations ?? 10_000;
+  const rand = mulberry32(params.seed ?? 20261209);
+  const samples: number[] = [];
+
+  for (let iter = 0; iter < iterations; iter += 1) {
+    const tprBoot = sampleBinomialCount(posTotal, tpr, rand) / posTotal;
+    const tnrBoot = sampleBinomialCount(negTotal, tnr, rand) / negTotal;
+    const denom = tprBoot + tnrBoot - 1;
+    if (denom <= 1e-12) continue;
+    const obsBoot = sampleBinomialCount(observedTotal, obsRate, rand) / observedTotal;
+    const raw = (obsBoot + tnrBoot - 1) / denom;
+    samples.push(Math.max(0, Math.min(1, raw)));
+  }
+
+  if (samples.length === 0) {
+    return {
+      adjustedPassRate,
+      ci95: null,
+      tpr,
+      tnr,
+      bootstrapIterations: 0,
+    };
+  }
+  samples.sort((a, b) => a - b);
+  const lo = samples[Math.floor(0.025 * samples.length)] ?? 0;
+  const hi = samples[Math.min(samples.length - 1, Math.floor(0.975 * samples.length))] ?? 1;
+  return {
+    adjustedPassRate,
+    ci95: [round4(lo), round4(hi)],
+    tpr,
+    tnr,
+    bootstrapIterations: samples.length,
+  };
+}
+
 function mean(values: number[]): number | undefined {
   if (values.length === 0) return undefined;
   return round4(values.reduce((acc, v) => acc + v, 0) / values.length);
@@ -358,6 +439,7 @@ export function computeFourDimensionSummary(
   manifest: EvalRunManifest,
   trials: EvalTrialRecord[],
   baseline?: { runId: string; trials: EvalTrialRecord[] },
+  calibrationAttachment?: JudgeCalibrationAttachment,
 ): FourDimensionSummary {
   const passedTrials = trials.filter((t) => t.passed && !t.vetoTriggered).length;
   const vetoTrials = trials.filter((t) => t.vetoTriggered).length;
@@ -548,12 +630,33 @@ export function computeFourDimensionSummary(
     }
   }
   const byDimension: FourDimensionSummary["judgeQuality"]["byDimension"] = {};
+  const freshCalReport =
+    !manifest.skipJudge && calibrationAttachment?.status === "fresh"
+      ? calibrationAttachment.report
+      : undefined;
   for (const [dim, b] of dimBuckets) {
+    const dimCal = freshCalReport?.perDimension[dim];
+    const rg = dimCal
+      ? computeRoganGladenWithCi({
+          observedPasses: b.passes,
+          observedTotal: b.scores.length,
+          calibration: dimCal.confusion.passBinary,
+        })
+      : null;
     byDimension[dim] = {
       count: b.scores.length,
       meanScore: mean(b.scores) ?? 0,
       passRate: b.scores.length > 0 ? round4(b.passes / b.scores.length) : 0,
       vetoCount: b.vetoes,
+      ...(calibrationAttachment && !manifest.skipJudge
+        ? {
+            adjustedPassRate: rg ? rg.adjustedPassRate : null,
+            adjustedPassRateCi95: rg ? rg.ci95 : null,
+            calibrationTpr: rg ? rg.tpr : null,
+            calibrationTnr: rg ? rg.tnr : null,
+            calibrationSampleCount: dimCal?.sampleCount ?? 0,
+          }
+        : {}),
     };
   }
 
@@ -631,6 +734,27 @@ export function computeFourDimensionSummary(
       fewShotCount: manifest.fewShot,
       judgeProvider: manifest.judgeProvider,
       judgeModel: manifest.judgeModel,
+      ...(calibrationAttachment && !manifest.skipJudge
+        ? {
+            calibration: {
+              status: calibrationAttachment.status,
+              ...(calibrationAttachment.reportPath ? { reportPath: calibrationAttachment.reportPath } : {}),
+              ...(calibrationAttachment.createdAt ? { createdAt: calibrationAttachment.createdAt } : {}),
+              ...(calibrationAttachment.calibrationSource
+                ? { calibrationSource: calibrationAttachment.calibrationSource }
+                : {}),
+              ...(typeof calibrationAttachment.sampleCount === "number"
+                ? { sampleCount: calibrationAttachment.sampleCount }
+                : {}),
+              ...(typeof calibrationAttachment.cohenKappaVerdict === "number"
+                ? { cohenKappaVerdict: calibrationAttachment.cohenKappaVerdict }
+                : {}),
+              ...(typeof calibrationAttachment.passed === "boolean"
+                ? { passed: calibrationAttachment.passed }
+                : {}),
+            },
+          }
+        : {}),
     },
     comparison,
   };

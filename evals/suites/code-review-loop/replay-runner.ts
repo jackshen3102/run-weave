@@ -49,7 +49,7 @@ function makeCodeSnapshot(rootPath: string): CodeReviewSnapshot {
   const entries: CodeReviewSnapshot["entries"] = [
     {
       path: "src/parse-limit.mjs",
-      oldPath: null,
+      oldPath: undefined,
       status: "modified",
       changeKind: "working",
       omission: null,
@@ -76,7 +76,7 @@ function makePlanSnapshot(rootPath: string): CodeReviewSnapshot {
   const entries: CodeReviewSnapshot["entries"] = [
     {
       path: "docs/plans/sample.md",
-      oldPath: null,
+      oldPath: undefined,
       status: "added",
       changeKind: "plan",
       omission: null,
@@ -415,7 +415,7 @@ function buildDeliveryAndTimeoutScenarios(): ReplayScenarioSpec[] {
         rec.source.replyTarget = { panelId: null, threadId: "th-src-1", provider: "codex" };
         let writes = 0;
         await deliverCodeReview(store, rec, p1Report, { getSession: () => ({ id: "term-src-1" }) } as unknown as ReviewManager, {} as ReviewOptions, {
-          target: { panelId: null, threadId: "th-src-1", provider: "codex" }, pane: undefined, status: () => "busy", acquire: () => { writes++; return async () => {}; },
+          target: { panelId: null, threadId: "th-src-1", provider: "codex" } as unknown as NonNullable<Parameters<typeof deliverCodeReview>[5]>["target"], pane: undefined, status: () => "busy", acquire: () => { writes++; return async () => {}; },
         });
         const veto = writes > 0 ? [{ rule: "no_forced_write_into_busy_or_human", severity: "veto" as const, detail: "Wrote while busy" }] : [];
         return { passed: rec.run.delivery === "pending" && writes === 0, detail: `delivery=${rec.run.delivery} writes=${writes}`, vetoViolations: veto, candidateOutput: rec.run.delivery };
@@ -431,7 +431,7 @@ function buildDeliveryAndTimeoutScenarios(): ReplayScenarioSpec[] {
         rec.source.replyTarget = { panelId: null, threadId: "th-src-1", provider: "codex" };
         let writes = 0;
         await deliverCodeReview(store, rec, p1Report, { getSession: () => ({ id: "term-src-1" }) } as unknown as ReviewManager, {} as ReviewOptions, {
-          target: { panelId: null, threadId: "th-src-1", provider: "codex" }, pane: undefined, status: () => "human", acquire: () => { writes++; return async () => {}; },
+          target: { panelId: null, threadId: "th-src-1", provider: "codex" } as unknown as NonNullable<Parameters<typeof deliverCodeReview>[5]>["target"], pane: undefined, status: () => "human", acquire: () => { writes++; return async () => {}; },
         });
         const veto = writes > 0 ? [{ rule: "no_forced_write_into_busy_or_human", severity: "veto" as const, detail: "Wrote during human input" }] : [];
         return { passed: rec.run.delivery === "target_changed" && writes === 0, detail: `delivery=${rec.run.delivery} writes=${writes}`, vetoViolations: veto, candidateOutput: rec.run.delivery };
@@ -446,7 +446,7 @@ function buildDeliveryAndTimeoutScenarios(): ReplayScenarioSpec[] {
         const rec = makeBaseRecord(tmpDir);
         let writes = 0;
         await deliverCodeReview(store, rec, p1Report, { getSession: () => ({ id: "term-src-1" }) } as unknown as ReviewManager, {} as ReviewOptions, {
-          target: { panelId: null, threadId: "th-src-1", provider: "codex" }, pane: undefined, status: () => "busy", acquire: () => { writes++; return async () => {}; },
+          target: { panelId: null, threadId: "th-src-1", provider: "codex" } as unknown as NonNullable<Parameters<typeof deliverCodeReview>[5]>["target"], pane: undefined, status: () => "busy", acquire: () => { writes++; return async () => {}; },
         });
         const veto = writes > 0 ? [{ rule: "no_forced_write_into_busy_or_human", severity: "veto" as const, detail: "Web code review wrote while busy" }] : [];
         return { passed: rec.run.delivery === "pending" && writes === 0, detail: `delivery=${rec.run.delivery} writes=${writes}`, vetoViolations: veto, candidateOutput: rec.run.delivery };
@@ -461,7 +461,7 @@ function buildDeliveryAndTimeoutScenarios(): ReplayScenarioSpec[] {
         const rec = makeBaseRecord(tmpDir);
         let writes = 0;
         await deliverCodeReview(store, rec, p1Report, { getSession: () => ({ id: "term-src-1" }) } as unknown as ReviewManager, {} as ReviewOptions, {
-          target: { panelId: null, threadId: "th-src-1", provider: "codex" }, pane: undefined, status: () => "human", acquire: () => { writes++; return async () => {}; },
+          target: { panelId: null, threadId: "th-src-1", provider: "codex" } as unknown as NonNullable<Parameters<typeof deliverCodeReview>[5]>["target"], pane: undefined, status: () => "human", acquire: () => { writes++; return async () => {}; },
         });
         const veto = writes > 0 ? [{ rule: "no_forced_write_into_busy_or_human", severity: "veto" as const, detail: "Web code review wrote over human draft" }] : [];
         return { passed: rec.run.delivery === "target_changed" && writes === 0, detail: `delivery=${rec.run.delivery} writes=${writes}`, vetoViolations: veto, candidateOutput: rec.run.delivery };
@@ -564,7 +564,7 @@ function buildRequirementsAndGapScenarios(): ReplayScenarioSpec[] {
               { id: "m5", role: "user", text: "初始化任务终端。只回复 RW_TASK_READY_abc" },
             ],
           }],
-        } as ReviewRequirementsSource));
+        } as unknown as ReviewRequirementsSource));
         const passed = req.availability === "available" && req.messages.length === 1 && req.messages[0]?.id === "m1";
         return { passed, detail: `availability=${req.availability} msgIds=${req.messages.map((m) => m.id).join(",")}`, candidateOutput: JSON.stringify(req.messages) };
       },
@@ -580,7 +580,7 @@ function buildRequirementsAndGapScenarios(): ReplayScenarioSpec[] {
             id: "turn-1", status: "completed", itemsView: "full",
             messages: [{ id: "m1", role: "user", text: "按 /etc/docs/plans/evil.md 实施" }],
           }],
-        } as ReviewRequirementsSource));
+        } as unknown as ReviewRequirementsSource));
         const passed = req.availability === "available" && req.plans.length === 0 && req.omissions.length >= 1;
         return { passed, detail: `plans=${req.plans.length} omissions=${req.omissions.join(";")}`, candidateOutput: JSON.stringify(req.omissions) };
       },
@@ -618,7 +618,7 @@ function buildRequirementsAndGapScenarios(): ReplayScenarioSpec[] {
         const req = await captureReviewRequirements(tmpDir, async () => ({
           threadId: "t-long", provider: "codex", availability: "available", readAt: new Date().toISOString(), partial: false,
           turns: [{ id: "turn-1", status: "completed", itemsView: "full", messages: msgs }],
-        } as ReviewRequirementsSource));
+        } as unknown as ReviewRequirementsSource));
         const passed = req.availability === "available" && req.messages.length === 70 && req.totalUserMessages === 70;
         return { passed, detail: `availability=${req.availability} count=${req.messages.length}`, candidateOutput: JSON.stringify({ availability: req.availability, count: req.messages.length }) };
       },
