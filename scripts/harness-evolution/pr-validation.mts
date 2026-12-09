@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import path from "node:path";
 import type { EvalSuiteName } from "../../evals/core/types.ts";
@@ -169,6 +170,9 @@ export async function withCanary<T>(
   try {
     if (!endpoint) {
       lease.check();
+      if (!existsSync(path.join(work, "packages", "runweave-cli", "dist", "index.js"))) {
+        await command(work, "pnpm", ["--filter", "@runweave/cli", "build"], { timeout: 180_000 });
+      }
       const m = JSON.parse(
         await command(
           work,

@@ -14,6 +14,7 @@ import { command, fullSha, git, openPrs, type OpenPr } from "./commands.mts";
 import { proposeRepair } from "./repair-patch.mts";
 import { guardDiff, inspectDiff, inspectIndex } from "./diff-guard.mts";
 import { prepareDependencies } from "./worktree-dependencies.mts";
+import { healthUrl, readHealth } from "./post-merge-verifier.mts";
 import { currentBaseline, validateCandidate } from "./pr-validation.mts";
 
 export interface RepairOptions {
@@ -410,10 +411,20 @@ export async function advanceRepair(
   try {
     const diffBlocked = await inspectDiff(work, base, head);
     if (diffBlocked.length) throw new Error("Diff guard failed: " + diffBlocked.join(","));
-    // Candidate validation always uses candidate-SHA dedicated canary rather than reusing any baseline main-SHA URL.
+    // Never reuse a baseline main-SHA canary URL for candidate validation; only keep an explicit
+    // canary URL when its live /health sourceRevision already matches the candidate commit SHA.
+    let candidateCanaryUrl: string | undefined;
+    if (options.canaryUrl) {
+      try {
+        const h = await readHealth(healthUrl(options.canaryUrl, true));
+        if (h.sourceRevision === head) candidateCanaryUrl = options.canaryUrl;
+      } catch {
+        candidateCanaryUrl = undefined;
+      }
+    }
     const { certificate, checks } = await validateCandidate(work, row, base, head, lease, {
       ...options,
-      canaryUrl: undefined,
+      canaryUrl: candidateCanaryUrl,
     });
     const receipt = await guardDiff(work, base, head, {
       certificate,

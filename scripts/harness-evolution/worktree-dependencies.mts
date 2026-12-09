@@ -43,4 +43,31 @@ export async function prepareDependencies(repo: string, work: string) {
       await rm(temporary, { recursive: true, force: true });
     }
   }
+  // Dev Sessions started inside candidate worktrees require a built CLI bundle for bound-cli installation.
+  const cliDistRel = path.join("packages", "runweave-cli", "dist");
+  const cliDistSource = path.join(repo, cliDistRel);
+  const cliDistDest = path.join(work, cliDistRel);
+  const cliDistInfo = await lstat(cliDistSource).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === "ENOENT") return null;
+    throw err;
+  });
+  if (cliDistInfo?.isDirectory()) {
+    const destExists = await lstat(cliDistDest)
+      .then(() => true)
+      .catch((err: NodeJS.ErrnoException) => {
+        if (err.code === "ENOENT") return false;
+        throw err;
+      });
+    if (!destExists) {
+      await mkdir(path.dirname(cliDistDest), { recursive: true });
+      const temporary = await mkdtemp(path.join(path.dirname(cliDistDest), ".evolution-cli-dist-"));
+      try {
+        const copy = path.join(temporary, "dist");
+        await cp(cliDistSource, copy, { recursive: true, verbatimSymlinks: true });
+        await rename(copy, cliDistDest);
+      } finally {
+        await rm(temporary, { recursive: true, force: true });
+      }
+    }
+  }
 }
