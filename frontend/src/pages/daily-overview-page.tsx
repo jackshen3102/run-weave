@@ -22,6 +22,7 @@ import { useSuijiDrawer } from "../features/suiji/drawer-state";
 import {
   AbnormalTasksSection,
   AiAnomaliesSection,
+  HarnessAnomaliesSection,
   OtherAnomaliesSection,
 } from "../features/daily-overview/overview-sections";
 import { QualityHandoffDialog } from "../features/daily-overview/quality-handoff-dialog";
@@ -169,6 +170,8 @@ function DailyOverviewContent(
     ? data.aiAnalysis.anomalies.length +
       data.abnormalTasks.length +
       data.qualityAnomalies.openIssues.length +
+      (data.qualityAnomalies.overdueObservingCount ?? 0) +
+      (data.harnessAnomalies ? Math.max(1, data.harnessAnomalies.items.length) : 0) +
       (data.qualityAnomalies.storageFull ? 1 : 0) +
       suiji.anomalies.length
     : 0;
@@ -428,7 +431,10 @@ function DailyOverviewContent(
               onOpenTask={openTaskDetail}
             />
 
+            {data.harnessAnomalies && <HarnessAnomaliesSection anomalies={data.harnessAnomalies} />}
+
             <OtherAnomaliesSection
+              overdueObservingCount={data.qualityAnomalies.overdueObservingCount ?? 0}
               storageFull={data.qualityAnomalies.storageFull}
               suijiAnomalies={suiji.anomalies}
               openQualityIssues={data.qualityAnomalies.openIssues}

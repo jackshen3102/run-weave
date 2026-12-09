@@ -1,4 +1,4 @@
-import type { ActivityFactRecord } from "@runweave/shared/activity";
+import type { ActivityFactDto } from "@runweave/shared/activity";
 import type {
   AtifTrajectoryExport,
   TrajectoryDigest,
@@ -127,7 +127,7 @@ function applyIntegrityFailureToTrial(
   };
 }
 
-function extractHookBundleSha256(facts: readonly ActivityFactRecord[]): string | undefined {
+function extractHookBundleSha256(facts: readonly ActivityFactDto[]): string | undefined {
   for (const fact of facts) {
     const payload = fact.payload as Record<string, unknown> | undefined;
     if (typeof payload?.hookBundleSha256 === "string" && payload.hookBundleSha256.trim()) {
@@ -186,7 +186,7 @@ export async function evaluateRunnerTrajectoryContract(params: {
   client: LiveBackendClient;
   evalCase: EvalCase;
   entry: LiveTerminalLedgerEntry;
-  facts: readonly ActivityFactRecord[];
+  facts: readonly ActivityFactDto[];
   trajectoryId?: string;
 }): Promise<{
   passed: boolean;
@@ -465,7 +465,7 @@ export async function verifyScheduledTaskTrialsBeforePersist(params: {
       ) - 2000;
       const windowStartIso = new Date(windowStartMs).toISOString();
 
-      let facts: ActivityFactRecord[] = [];
+      let facts: ActivityFactDto[] = [];
       let queryError: string | undefined;
       let client: LiveBackendClient | null = null;
       try {

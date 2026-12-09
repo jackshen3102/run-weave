@@ -104,6 +104,21 @@ export async function runTerminalStateSuite(
   );
   const createdAt = new Date().toISOString();
 
+  const manifest = {
+    runnerPid: process.pid,
+    schemaVersion: 1,
+    runId,
+    suite: "terminal-state",
+    suitesIncluded: ["terminal-state"],
+    mode: modeArg,
+    target: modeArg === "replay" ? "local-replay" : target ?? instance,
+    createdAt,
+    repoHead: gitInfo.head,
+    repoBranch: gitInfo.branch,
+    ...(holdoutPath ? { holdoutPath } : {}),
+  };
+  atomicWritePrivateFile(path.join(runDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, { repoRoot });
+
   if (modeArg === "replay") {
     const tsArgs = ["terminal:verify-state", "--", "--require-zero-expected-fail"];
     if (holdoutPath) tsArgs.push("--holdout", holdoutPath);
@@ -137,17 +152,6 @@ export async function runTerminalStateSuite(
       iosConsistencyRate: iosSummary?.ios_consistency_rate ?? null,
     };
 
-    const manifest = {
-      runId,
-      suite: "terminal-state",
-      suitesIncluded: ["terminal-state"],
-      mode: "replay",
-      target: "local-replay",
-      createdAt,
-      gitCommit: gitInfo.commit,
-      gitDirty: gitInfo.dirty,
-      ...(holdoutPath ? { holdoutPath } : {}),
-    };
     const summary = {
       runId,
       suite: "terminal-state",
@@ -170,11 +174,6 @@ export async function runTerminalStateSuite(
         : { skipped: true, reason: skipIos ? "--skip-ios" : `platform=${process.platform}` },
     };
 
-    atomicWritePrivateFile(
-      path.join(runDir, "manifest.json"),
-      `${JSON.stringify(manifest, null, 2)}\n`,
-      { repoRoot },
-    );
     atomicWritePrivateFile(
       path.join(runDir, "summary.json"),
       `${JSON.stringify(summary, null, 2)}\n`,
@@ -246,16 +245,10 @@ export async function runTerminalStateSuite(
     Number(vetoCounts.crossSurfaceDriftCount ?? 0) > 0;
   const overallPassed = liveRun.exitCode === 0 && !vetoTriggered && liveSummary !== null;
 
-  const manifest = {
-    runId,
-    suite: "terminal-state",
-    suitesIncluded: ["terminal-state"],
-    mode: modeArg,
-    target: (liveSummary?.target as string | undefined) ?? target ?? instance ?? "unspecified",
-    createdAt,
-    gitCommit: gitInfo.commit,
-    gitDirty: gitInfo.dirty,
-  };
+  if (typeof liveSummary?.target === "string" && liveSummary.target !== manifest.target) {
+    manifest.target = liveSummary.target;
+    atomicWritePrivateFile(path.join(runDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, { repoRoot });
+  }
   const summary = {
     runId,
     suite: "terminal-state",
@@ -271,11 +264,6 @@ export async function runTerminalStateSuite(
     ...(liveRun.exitCode !== 0 && liveRun.stderr.trim() ? { error: liveRun.stderr.trim() } : {}),
   };
 
-  atomicWritePrivateFile(
-    path.join(runDir, "manifest.json"),
-    `${JSON.stringify(manifest, null, 2)}\n`,
-    { repoRoot },
-  );
   atomicWritePrivateFile(
     path.join(runDir, "summary.json"),
     `${JSON.stringify(summary, null, 2)}\n`,

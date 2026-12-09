@@ -78,6 +78,7 @@ export interface EvalTurnActions {
 }
 
 export interface EvalSnapshotObjectiveContext {
+  windowTurnCount?: number;
   /** Aggregated objective actions across the task window (taskStart..currentReply). */
   turnActions?: EvalTurnActions;
   /** Optional single last-turn actions (for cross-turn / follow-up Q&A regression). */
@@ -376,6 +377,7 @@ export interface EvalTrialRecord {
 }
 
 export interface EvalRunManifest {
+  runnerPid?: number;
   schemaVersion: 1;
   runId: string;
   suite: EvalSuiteName | "all";
@@ -628,6 +630,11 @@ export interface VerdictConfusionSummary {
 }
 
 export interface JudgeCalibrationReport {
+  schemaVersion: 1;
+  createdAt: string;
+  repoHead: string;
+  rubricsSha256: string;
+  exemplarsSha256: string;
   suite: EvalSuiteName;
   judgeProvider: string;
   judgeModel: string;

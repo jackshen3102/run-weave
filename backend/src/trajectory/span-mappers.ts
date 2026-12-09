@@ -338,7 +338,11 @@ export function buildReviewAndSupervisionSpans(params: {
 
 const TURN_FACT_DEDUP_WINDOW_MS = 2_000;
 
-function scoreToolCompletedFact(fact: ActivityFactDto): number {
+export type ActivitySpanFact = Pick<ActivityFactDto,
+  "activityOffset" | "scope" | "occurredAt" | "actor" | "eventId" | "eventName" |
+  "correlationId" | "parentEventId" | "payload" | "result" | "contentDescriptors">;
+
+function scoreToolCompletedFact(fact: ActivitySpanFact): number {
   let score = 0;
   const resolved = mapResultStatus(fact.result?.status);
   // Authoritative non-unknown completion status always outranks an earlier unknown/NULL row.
@@ -354,7 +358,7 @@ function scoreToolCompletedFact(fact: ActivityFactDto): number {
 export function buildActivityFactSpans(params: {
   trajectoryId: TrajectoryId;
   rootTerminalSessionId: string;
-  facts: readonly ActivityFactDto[];
+  facts: readonly ActivitySpanFact[];
   terminalParentSpanMap: ReadonlyMap<string, string>;
   terminalIdByBrowserGroup?: ReadonlyMap<string, string>;
 }): TrajectorySpan[] {
@@ -368,7 +372,7 @@ export function buildActivityFactSpans(params: {
   const sorted = [...facts].sort(
     (a, b) => a.occurredAt.localeCompare(b.occurredAt) || a.activityOffset - b.activityOffset,
   );
-  const resolveFactTermId = (fact: ActivityFactDto): string =>
+  const resolveFactTermId = (fact: ActivitySpanFact): string =>
     fact.scope.terminalSessionId ??
     (fact.scope.browserGroupId
       ? terminalIdByBrowserGroup?.get(fact.scope.browserGroupId)
@@ -379,7 +383,7 @@ export function buildActivityFactSpans(params: {
     string,
     { startedAt: string; command?: string; filePath?: string }
   >();
-  const bestCompletedFactByKey = new Map<string, ActivityFactDto>();
+  const bestCompletedFactByKey = new Map<string, ActivitySpanFact>();
   const completedToolKeys = new Set<string>();
   const seenRequestedToolKeys = new Set<string>();
 

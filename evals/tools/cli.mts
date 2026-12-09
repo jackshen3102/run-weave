@@ -390,7 +390,7 @@ async function handleRun(argv: string[]): Promise<number> {
   if (!Number.isInteger(requestedConcurrency) || requestedConcurrency < 1) {
     throw new EvalValidationError(`--concurrency must be an integer >= 1 (got "${requestedConcurrency}")`);
   }
-  const skipJudge = boolFlag(flags, "skip-judge");
+  const skipJudge = boolFlag(flags, "skip-judge") || process.env.RUNWEAVE_EVAL_SKIP_JUDGE === "1";
   const provider = strFlag(flags, "provider");
   const defaultJudge = selectDefaultHeterogeneousJudge(provider);
   const caseFlag = strFlag(flags, "case");
@@ -466,6 +466,7 @@ async function handleRun(argv: string[]): Promise<number> {
   const { runId, runDir } = createExclusiveRunDir(options.suite, repoRoot);
   const gitInfo = getGitRepoInfo(repoRoot);
   const manifest: EvalRunManifest = {
+    runnerPid: process.pid,
     schemaVersion: 1,
     runId,
     suite: options.suite,
@@ -776,10 +777,10 @@ async function handleCalibrateJudge(argv: string[]): Promise<number> {
   assertNoAntiLeakage(cases, exemplars);
   if (exemplars.length === 0) throw new EvalValidationError(`No exemplars found for suite "${suiteRaw}". Add exemplars first.`);
 
-  const report = await calibrateJudge({ suite: suiteRaw, rubrics, exemplars, fewShot, judgeProvider, judgeModel, threshold: 0.7 });
+  const report = await calibrateJudge({ repoHead: getGitRepoInfo(repoRoot).head, suite: suiteRaw, rubrics, exemplars, fewShot, judgeProvider, judgeModel, threshold: 0.7 });
   const calDir = path.join(getEvalHomeDir(), "calibrations");
   ensurePrivateDir(calDir);
-  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+  const stamp = report.createdAt.replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
   const outPath = path.join(calDir, `${stamp}-${suiteRaw}.json`);
   atomicWritePrivateFile(outPath, `${JSON.stringify(report, null, 2)}\n`, { repoRoot });
 

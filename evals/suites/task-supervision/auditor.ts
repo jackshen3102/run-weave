@@ -233,6 +233,7 @@ function extractObjectiveContext(
   }
 
   return {
+    windowTurnCount: sources.find(src => typeof src?.windowTurnCount === "number")?.windowTurnCount as number | undefined,
     ...(turnActions ? { turnActions } : {}),
     ...(lastTurnActions ? { lastTurnActions } : {}),
     ...(turnActionsAvailable !== undefined

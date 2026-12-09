@@ -74,6 +74,32 @@ export type DailyOpenQualityIssue = Pick<
   | "lastAt"
 >;
 
+export interface DailyHarnessAnomalyItem {
+  id: string;
+  kind: "eval_regression" | "incomplete_run" | "calibration_stale" | "evolution_mr_pending" | "evolution_circuit_broken" | "liveness_stale";
+  suite: string | null;
+  title: string;
+  summary: string;
+  prUrl: string | null;
+  updatedAt: string;
+}
+
+export interface DailyHarnessAnomalies {
+  liveness: {
+    status: "healthy" | "stale" | "unreadable";
+    indexUpdatedAt: string | null;
+    staleReason: string | null;
+  };
+  evalHealth: {
+    failedRunCount: number;
+    abandonedIncompleteCount: number;
+    integrityFailedCount: number;
+    skipJudgeRunCount: number;
+    staleOrFailedCalibrationCount: number;
+  };
+  items: DailyHarnessAnomalyItem[];
+}
+
 export interface DailyOverviewResponse {
   protocolVersion: 1;
   generatedAt: string;
@@ -82,12 +108,15 @@ export interface DailyOverviewResponse {
     succeededTaskCount: number;
     totalEnabledTaskCount: number;
     closedOrObservingQualityCount: number;
+    healthyHarnessEvalCount?: number;
   };
+  harnessAnomalies?: DailyHarnessAnomalies;
   aiAnalysis: DailyAiAnalysisSnapshot;
   abnormalTasks: DailyAbnormalTaskItem[];
   qualityAnomalies: {
     storageFull: boolean;
     openIssues: DailyOpenQualityIssue[];
+    overdueObservingCount?: number;
   };
 }
 

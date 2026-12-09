@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { sha256Json } from "./manifest.ts";
 import { computeCohenKappa, computeVerdictConfusion, computeWeightedKappa } from "./stats.ts";
 import type {
   EvalCallBudget,
@@ -496,6 +497,7 @@ export async function evaluatePairwiseAB(params: {
 
 /** Calibrate judge against human-labeled samples (or leave-one-group-out on exemplars), Cohen's Kappa >= 0.70. */
 export async function calibrateJudge(params: {
+  repoHead: string;
   suite: EvalSuiteName;
   rubrics: RubricSpec[];
   exemplars: Exemplar[];
@@ -570,6 +572,11 @@ export async function calibrateJudge(params: {
     );
 
   return {
+    schemaVersion: 1,
+    createdAt: new Date().toISOString(),
+    repoHead: params.repoHead,
+    rubricsSha256: sha256Json(params.rubrics),
+    exemplarsSha256: sha256Json(params.exemplars),
     suite: params.suite,
     judgeProvider: params.judgeProvider,
     judgeModel: params.judgeModel ?? "default",

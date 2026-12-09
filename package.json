@@ -121,6 +121,8 @@
     "configuration:docs:check": "pnpm configuration:docs --check",
     "daily-record": "node packages/daily-record/dist/cli.cjs",
     "browser-history": "node packages/browser-history/dist/cli.cjs",
+    "harness-evolution": "pnpm --dir backend exec tsx ../scripts/harness-evolution/cli.mts",
+    "harness-facts:refresh": "pnpm --dir backend exec tsx ../scripts/harness-facts/refresh.mts",
     "eval:integrity": "node ./scripts/quality/eval-integrity.mjs",
     "eval:run": "PROMPTFOO_DISABLE_TELEMETRY=1 pnpm --dir backend exec tsx ../evals/tools/cli.mts run",
     "eval:view": "PROMPTFOO_DISABLE_TELEMETRY=1 pnpm --dir backend exec tsx ../evals/tools/cli.mts view",

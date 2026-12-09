@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile, chmod } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import Database from "better-sqlite3";
+import { archiveSupervisionFailures } from "./failure-history";
 import { journalSchema } from "./journal-schema";
 import {
   supervisionDecisionSummary,
@@ -248,6 +249,10 @@ export class TaskSupervisionStore {
   }
   async save(journal: SupervisionJournal, additions: ArchiveChange[] = []) {
     const db = this.database();
+    for (const [index, change] of additions.entries()) {
+      if ("remove" in change)
+        await archiveSupervisionFailures(db, this.directory, change.watchId, additions.slice(0, index));
+    }
     db.transaction(() => {
       for (const change of additions) {
         if ("remove" in change) {
