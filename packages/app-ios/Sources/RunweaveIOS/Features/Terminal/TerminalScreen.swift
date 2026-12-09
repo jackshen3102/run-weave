@@ -1,4 +1,5 @@
 import Clarity
+import Combine
 import RunweaveBrowser
 import SwiftUI
 
@@ -34,6 +35,11 @@ struct TerminalScreen: View {
   @State private var shareFailure: String?
   @State var showingComposer = false
   @State private var composerViewportCovered = false
+  @State var showingSubtaskList = false
+  @State var activeReceiptTarget: SubtaskReceiptSheetTarget?
+  @State var showingSubtaskLaunch = false
+  @State var subtaskViewportCovered = false
+  @State var closingParentTarget: PendingTerminalCloseTarget?
   @AppStorage(DevicePreferences.terminalQuickActionModeKey, store: DevicePreferences.store) private var quickActionMode: TerminalQuickActionMode = .shortcuts
   @AppStorage(DevicePreferences.terminalQuickActionsVisibleKey, store: DevicePreferences.store) private var quickActionsVisible = true
   @State private var sendingInstantReply = false
@@ -46,6 +52,7 @@ struct TerminalScreen: View {
   @StateObject private var changes: ProjectChangesModel
   @StateObject private var hasAttachments: StateProjection<Bool>
   @StateObject var presentation: StateProjection<TerminalPresentationSnapshot>
+  @StateObject var subtaskState: StateProjection<TerminalSubtaskScreenSnapshot>
   private let connectionScope: String?
   @AppStorage(DevicePreferences.themeKey, store: DevicePreferences.store) private var theme = "dark"
 
@@ -68,6 +75,7 @@ struct TerminalScreen: View {
     })
     connectionScope = session.connection?.scope
     _presentation = StateObject(wrappedValue: terminalPresentationState(session: session, terminalID: details.id))
+    _subtaskState = StateObject(wrappedValue: terminalSubtaskState(session: session, terminalID: details.id))
   }
 
   private var canReadChanges: Bool {
@@ -86,6 +94,7 @@ struct TerminalScreen: View {
       || sideChat.visible || showingBranchUpdates || showingHistory || codeReview.isPresentingSheet
       || showingInfo || showingSupervision || sessionMetrics.isPresentingSheet
       || showingDiagnostics || replyContext != nil || snapshotShare != nil
+      || subtaskViewportCovered || subtaskOverlayCovered
   }
   private func resumePresentation() {
     let active = !presentationCovered && session.foreground
@@ -101,6 +110,7 @@ struct TerminalScreen: View {
       && !codeReview.isPresentingSheet && !showingInfo && !showingSupervision && !sessionMetrics.isPresentingSheet
       && !showingDiagnostics && !showingComposer && fileTap == nil
       && replyContext == nil && snapshotShare == nil && !deleting
+      && !subtaskViewportCovered && !subtaskOverlayCovered
   }
   private var metricsActive: Bool {
     session.foreground && session.authenticated && session.health.status == .online
@@ -145,6 +155,7 @@ struct TerminalScreen: View {
           source: source,
           sourceIsParent: sourceIsParent,
           scheduledSourceName: scheduledSourceName,
+          childTask: subtaskState.value.currentChildTask,
           dismiss: dismiss
         )
       }
@@ -154,7 +165,13 @@ struct TerminalScreen: View {
         terminalID: details.id, title: title, snapshot: presentation.value, active: metricsActive,
         onDismissSheet: resumePresentation)
       TerminalMonitoringStrips(codeReview: codeReview, supervision: supervision, session: session,
-        controller: controller, projectID: projectID, showingSupervision: $showingSupervision,
+        controller: controller, terminalID: details.id, projectID: projectID,
+        subtaskReceipts: subtaskState.value.receipts,
+        onOpenSubtaskReceipt: { target in
+          controller.surface.view.window?.endEditing(true)
+          activeReceiptTarget = target
+        },
+        showingSupervision: $showingSupervision,
         onDismissReviewSheet: resumePresentation)
       ZStack {
         chat.opacity(tab == "Chat" ? 1 : 0).allowsHitTesting(tab == "Chat").accessibilityHidden(
@@ -188,6 +205,7 @@ struct TerminalScreen: View {
     }
     .onAppear {
       resumePresentation()
+      activateSubtaskState()
       if let target = session.requestedConversation, target.terminalSessionId == details.id {
         expectedConversation = target; session.requestedConversation = nil; showingConversation = true
       }
@@ -224,6 +242,7 @@ struct TerminalScreen: View {
     .onDisappear {
       presentation.setActive(false)
       hasAttachments.setActive(false)
+      subtaskState.setActive(false)
       if !sideChat.visible { sideChat.suspend() }
       supervision.suspend()
       sessionMetrics.suspend()
@@ -357,8 +376,9 @@ struct TerminalScreen: View {
           composerTriggerFocused = true
         })
     }
+    .background { subtaskSheets(projectID: projectID, onDismiss: resumePresentation) }
     .confirmationDialog("删除终端？", isPresented: $deleting, titleVisibility: .visible) {
-      Button("删除", role: .destructive) { Task { await session.deleteTerminal(details.id) } }
+      Button("删除", role: .destructive, action: confirmTerminalDeletion)
       Button("取消", role: .cancel) {}
     } message: {
       Text("删除后将结束该远端终端会话及其活跃旁聊，旁聊记录保留。")
@@ -436,7 +456,8 @@ struct TerminalScreen: View {
       TerminalHostView(
         surface: controller.surface,
         localHistory: controller.localHistory,
-        covered: composerViewportCovered || sideChat.visible || showingConversation
+        covered: composerViewportCovered || subtaskViewportCovered || subtaskOverlayCovered
+          || sideChat.visible || showingConversation
       ).frame(minHeight: 24)
         .padding(.horizontal, 12).padding(.top, 8)
         .ignoresSafeArea(.container, edges: .bottom)
@@ -576,5 +597,4 @@ struct TerminalScreen: View {
       }
     }
   }
-
 }

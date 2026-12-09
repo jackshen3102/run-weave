@@ -29,9 +29,11 @@ struct TerminalActionsMenu: View, Equatable {
   let supervisionEnabled: Bool
   let isDone: Bool
   let canFork: Bool
+  let subtaskLaunchDisabledReason: String?
+  let openSubtaskLaunch: () -> Void
+  let requestDelete: () -> Void
   @Binding var showingBranchUpdates: Bool
   @Binding var showingSupervision: Bool
-  @Binding var deleting: Bool
   @Binding var showingHistory: Bool
   @Binding var showingInfo: Bool
   @Binding var showingDiagnostics: Bool
@@ -52,6 +54,7 @@ struct TerminalActionsMenu: View, Equatable {
       && lhs.planReviewAgain == rhs.planReviewAgain
       && lhs.hasReview == rhs.hasReview
       && lhs.canFork == rhs.canFork && lhs.canReply == rhs.canReply
+      && lhs.subtaskLaunchDisabledReason == rhs.subtaskLaunchDisabledReason
   }
 
   var body: some View {
@@ -69,6 +72,17 @@ struct TerminalActionsMenu: View, Equatable {
       Button { handoff = true } label: { Label("换 Agent / 交接…", systemImage: "arrow.left.arrow.right") }
         .disabled(!session.canEditTerminal(terminalID))
         .accessibilityIdentifier("terminal-menu-handoff")
+      Button(action: openSubtaskLaunch) {
+        if let reason = subtaskLaunchDisabledReason {
+          Label("派发子任务…", systemImage: "arrow.triangle.branch")
+          Text(reason)
+        } else {
+          Label("派发子任务…", systemImage: "arrow.triangle.branch")
+        }
+      }
+      .disabled(subtaskLaunchDisabledReason != nil)
+      .accessibilityHint(subtaskLaunchDisabledReason ?? "")
+      .accessibilityIdentifier("terminal-menu-dispatch-subtask")
       Text(cwd)
       if reviewProfiles.isEmpty {
         Button { review(nil) } label: { Label(reviewAgain ? "重新代码 Review" : "代码 Review", systemImage: "checkmark.bubble") }
@@ -136,7 +150,7 @@ struct TerminalActionsMenu: View, Equatable {
       Button("诊断") { showingDiagnostics = true }
       Button("回到底部") { controller.returnToBottom() }.disabled(!canReturnToBottom)
       Button("重连") { Task { await session.reconnectTerminal() } }.disabled(!canReconnect)
-      Button("删除终端", role: .destructive) { deleting = true }.disabled(!canDelete)
+      Button("删除终端", role: .destructive, action: requestDelete).disabled(!canDelete)
     } label: {
       Image(systemName: "ellipsis")
     }.accessibilityLabel("终端操作")

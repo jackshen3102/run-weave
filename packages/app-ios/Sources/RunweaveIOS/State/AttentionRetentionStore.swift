@@ -14,6 +14,7 @@ final class AttentionRetentionStore: ObservableObject {
   private var entries: [String: Entry] = [:]
   private var overview: HomeOverview?
   private var attentionSlotIDs = Set<String>()
+  private var subtaskAttentionIDs = Set<String>()
   private var key: String?
   private var orderKey: String?
   private var readable = true
@@ -26,6 +27,7 @@ final class AttentionRetentionStore: ObservableObject {
     entries = [:]
     overview = nil
     attentionSlotIDs = []
+    subtaskAttentionIDs = []
     orderedIDs = []
     readable = true
     orderReadable = true
@@ -85,6 +87,12 @@ final class AttentionRetentionStore: ObservableObject {
     reconcileOrder()
   }
 
+  func observeSubtaskAttentionIDs(_ ids: Set<String>) {
+    guard ids != subtaskAttentionIDs else { return }
+    subtaskAttentionIDs = ids
+    reconcileOrder()
+  }
+
   func setForeground(_ value: Bool) {
     foreground = value
     expire()
@@ -96,6 +104,7 @@ final class AttentionRetentionStore: ObservableObject {
     entries = [:]
     overview = nil
     attentionSlotIDs = []
+    subtaskAttentionIDs = []
     orderedIDs = []
     readable = true
     orderReadable = true
@@ -134,7 +143,8 @@ final class AttentionRetentionStore: ObservableObject {
     // Preserve an active terminal's position while offline; HomeView only hides it.
     // Reconcile against the full overview so search never changes stored order.
     let candidates = overview.groups(matching: "").flatMap(\.sessions).filter {
-      attentionSlotIDs.contains($0.id) || $0.hasUnreadCompletion || $0.isAgentActive
+      attentionSlotIDs.contains($0.id) || subtaskAttentionIDs.contains($0.id)
+        || $0.hasUnreadCompletion || $0.isAgentActive
         || $0.pinnedAt != nil || retainedUntil[$0.id] != nil
     }
     let terminals = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, $0) })

@@ -7,6 +7,7 @@ final class HomeViewState: ObservableObject {
   private struct Member: Equatable {
     let id: String
     let projectID: String
+    let source: TerminalSessionSource?
     let cwd: String
     let conversationKey: String?
     let state: TerminalState
@@ -29,6 +30,9 @@ final class HomeViewState: ObservableObject {
     let order: [String]
     let retainedIDs: [String]
     let bells: [String]
+    let tasks: [TerminalTask]
+    let expandedParentIDs: [String]
+    let dismissedReceiptKeys: [String]
     let hasOverview: Bool
     let loading: Bool
   }
@@ -44,8 +48,11 @@ final class HomeViewState: ObservableObject {
   init(session: AppSession) {
     self.session = session
     snapshot = Self.read(session, query: "")
-    subscription = Publishers.Merge(session.home.changes,
-      session.attentionRetention.objectWillChange).sink { [weak self] in self?.invalidate() }
+    subscription = Publishers.Merge3(
+      session.home.changes,
+      session.attentionRetention.objectWillChange,
+      session.subtasks.changes
+    ).sink { [weak self] in self?.invalidate() }
   }
 
   func setQuery(_ next: String) {
@@ -73,11 +80,12 @@ final class HomeViewState: ObservableObject {
   private static func read(_ session: AppSession, query: String) -> Snapshot {
     let overview = session.overview
     return Snapshot(
-      groups: (overview?.groups(matching: query) ?? []).map {
+      groups: HomeSubtaskGrouping.projectGroups(overview: overview, query: query, store: session.subtasks).map {
         Group(project: $0.project, ids: $0.sessions.map(\.id), total: $0.terminalCount)
       },
       members: (overview?.sessions ?? []).map {
-        Member(id: $0.id, projectID: $0.projectId, cwd: $0.cwd, conversationKey: $0.conversationKey,
+        Member(id: $0.id, projectID: $0.projectId, source: $0.source, cwd: $0.cwd,
+          conversationKey: $0.conversationKey,
           state: $0.terminalState, programStatus: $0.programStatus, status: $0.status,
           displayStatus: $0.displayStatus, unread: $0.hasUnreadCompletion, pinnedAt: $0.pinnedAt,
           doneAt: $0.doneAt)
@@ -85,6 +93,10 @@ final class HomeViewState: ObservableObject {
       attentionSlots: session.attentionSnapshot?.slots ?? [],
       order: session.attentionRetention.orderedIDs,
       retainedIDs: session.attentionRetention.retainedUntil.keys.sorted(),
-      bells: session.bellMarkers.sorted(), hasOverview: overview != nil, loading: session.loading)
+      bells: session.bellMarkers.sorted(),
+      tasks: session.subtasks.tasks,
+      expandedParentIDs: session.subtasks.expandedParentIDs.sorted(),
+      dismissedReceiptKeys: session.subtasks.dismissedReceiptKeys.sorted(),
+      hasOverview: overview != nil, loading: session.loading)
   }
 }

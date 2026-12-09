@@ -80,11 +80,20 @@ struct TerminalMonitoringStrips: View {
   @ObservedObject var supervision: TaskSupervisionModel
   @ObservedObject var session: AppSession
   let controller: SessionController
+  let terminalID: String
   let projectID: String
+  let subtaskReceipts: [TerminalSubtaskReceiptItem]
+  let onOpenSubtaskReceipt: (SubtaskReceiptSheetTarget) -> Void
   @Binding var showingSupervision: Bool
   var onDismissReviewSheet: () -> Void = {}
   var body: some View {
     TerminalCodeReviewStrip(model: codeReview, session: session, projectID: projectID, onDismissSheet: onDismissReviewSheet)
+    TerminalSubtaskReceiptStrip(
+      session: session,
+      parentTerminalID: terminalID,
+      receipts: subtaskReceipts,
+      onOpenReceipt: onOpenSubtaskReceipt
+    )
     if let watch = supervision.watch, watch.enabled {
       TaskSupervisionStrip(watch: watch, stale: !supervision.canRead || supervision.failure != nil) {
         controller.surface.view.window?.endEditing(true)

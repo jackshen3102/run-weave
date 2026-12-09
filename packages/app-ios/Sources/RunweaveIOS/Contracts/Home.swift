@@ -58,6 +58,7 @@ struct TerminalProgramStatus: Codable, Equatable {
 struct HomeTerminal: Codable, Identifiable, Equatable {
   let terminalSessionId: String
   var projectId: String
+  var source: TerminalSessionSource? = nil
   var alias: String?
   var pinnedAt: String?
   var doneAt: String? = nil
@@ -136,6 +137,9 @@ struct HomeConversationPreviewsResponse: Decodable {
 struct TerminalOriginSource: Codable, Equatable, Hashable {
   let terminalSessionId: String
   let relation: String?
+
+  var isTask: Bool { relation == "task" }
+  var isCodeReview: Bool { relation == "code-review" }
 }
 
 enum TerminalSessionSource: Codable, Equatable, Hashable {
@@ -145,6 +149,11 @@ enum TerminalSessionSource: Codable, Equatable, Hashable {
 
   var scheduledTask: ScheduledTaskSource? {
     if case .scheduledTask(let value) = self { return value }
+    return nil
+  }
+
+  var terminalOrigin: TerminalOriginSource? {
+    if case .terminal(let value) = self { return value }
     return nil
   }
 

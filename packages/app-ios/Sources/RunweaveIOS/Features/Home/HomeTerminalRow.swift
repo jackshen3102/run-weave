@@ -19,6 +19,13 @@ struct HomeTerminalRow: View, Equatable {
   let inAttentionSection: Bool
   let attentionSlot: AttentionSlot?
   var branchStatus: HomeBranchStatus? = nil
+  var parentSubtaskBadge: HomeParentSubtaskBadge? = nil
+  var toggleSubtasksExpanded: (() -> Void)? = nil
+  var isIndentedChild: Bool = false
+  var childTask: TerminalTask? = nil
+  var parentSourceTitle: String? = nil
+  var pendingReceiptCount: Int = 0
+  var manualReceiptCount: Int = 0
   let showBranchUpdates: () -> Void
   let rename: () -> Void
   let move: () -> Void
@@ -30,12 +37,27 @@ struct HomeTerminalRow: View, Equatable {
 
   init(session: AppSession, terminal: HomeTerminal, projectName: String?, inAttentionSection: Bool = false, attentionSlot: AttentionSlot? = nil,
     branchStatus: HomeBranchStatus? = nil,
+    parentSubtaskBadge: HomeParentSubtaskBadge? = nil,
+    toggleSubtasksExpanded: (() -> Void)? = nil,
+    isIndentedChild: Bool = false,
+    childTask: TerminalTask? = nil,
+    parentSourceTitle: String? = nil,
+    pendingReceiptCount: Int = 0,
+    manualReceiptCount: Int = 0,
     showBranchUpdates: @escaping () -> Void, rename: @escaping () -> Void,
     move: @escaping () -> Void, delete: @escaping () -> Void) {
     self.session = session; initialTerminal = terminal; self.projectName = projectName
     self.inAttentionSection = inAttentionSection
     self.attentionSlot = attentionSlot
-    self.branchStatus = branchStatus; self.showBranchUpdates = showBranchUpdates
+    self.branchStatus = branchStatus
+    self.parentSubtaskBadge = parentSubtaskBadge
+    self.toggleSubtasksExpanded = toggleSubtasksExpanded
+    self.isIndentedChild = isIndentedChild
+    self.childTask = childTask
+    self.parentSourceTitle = parentSourceTitle
+    self.pendingReceiptCount = pendingReceiptCount
+    self.manualReceiptCount = manualReceiptCount
+    self.showBranchUpdates = showBranchUpdates
     self.rename = rename; self.move = move; self.delete = delete
     connectionScope = session.connection?.scope
     let record = session.home.record(terminal.id)
@@ -57,6 +79,12 @@ struct HomeTerminalRow: View, Equatable {
       && lhs.projectName == rhs.projectName && lhs.inAttentionSection == rhs.inAttentionSection
       && lhs.branchStatus == rhs.branchStatus
       && lhs.attentionSlot == rhs.attentionSlot
+      && lhs.parentSubtaskBadge == rhs.parentSubtaskBadge
+      && lhs.isIndentedChild == rhs.isIndentedChild
+      && lhs.childTask == rhs.childTask
+      && lhs.parentSourceTitle == rhs.parentSourceTitle
+      && lhs.pendingReceiptCount == rhs.pendingReceiptCount
+      && lhs.manualReceiptCount == rhs.manualReceiptCount
       && lhs.connectionScope == rhs.connectionScope
   }
   private var pinned: Bool { terminal.pinnedAt != nil }
@@ -93,73 +121,155 @@ struct HomeTerminalRow: View, Equatable {
 
   var body: some View {
     ZStack {
-      Button {
-        Task {
-          guard session.connection?.scope == connectionScope, let current = record.snapshot.terminal else { return }
-          if let attentionSlot { await session.openAttentionSlot(attentionSlot) }
-          else { await session.openTerminal(current.id) }
+      HStack(alignment: .center, spacing: 8) {
+        if isIndentedChild {
+          Image(systemName: "arrow.turn.down.right")
+            .font(.caption2)
+            .foregroundColor(.secondary)
+            .padding(.leading, 10)
+            .accessibilityHidden(true)
         }
-      } label: {
-        VStack(alignment: .leading, spacing: 4) {
-          HStack {
-            if isDone {
-              Image(systemName: "checkmark.circle.fill")
-                .font(.caption)
-                .foregroundColor(.green)
-                .accessibilityLabel("已标记完成")
-            }
-            Text(terminal.title).font(.headline)
-              .foregroundColor(isDone ? .secondary : .primary)
-              .lineLimit(1)
-              .layoutPriority(1)
-            TerminalAttentionBadge(
-              unread: terminal.hasUnreadCompletion, bell: state.value.bell,
-              showLabel: false)
-            if let actionLabel = attentionSlot?.actionLabel {
-              Text(actionLabel).font(.caption2).fontWeight(.semibold)
-                .foregroundColor(.orange)
-                .accessibilityIdentifier(
-                  inAttentionSection
-                    ? "home-attention-\(attentionSlot?.actionKind ?? "pending")-\(terminal.id)"
-                    : "home-project-attention-\(attentionSlot?.actionKind ?? "pending")-\(terminal.id)"
-                )
-            }
-            if pinned {
-              Image(systemName: "pin.fill").font(.caption).foregroundColor(.secondary)
-                .accessibilityLabel("已置顶")
-            }
-            Spacer()
-            if state.value.metadataWriting { ProgressView() }
-            TerminalStatusBadge(terminal: terminal).fixedSize()
+        Button {
+          Task {
+            guard session.connection?.scope == connectionScope, let current = record.snapshot.terminal else { return }
+            if let attentionSlot { await session.openAttentionSlot(attentionSlot) }
+            else { await session.openTerminal(current.id) }
           }
-          if let projectName {
+        } label: {
+          VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 5) {
-              Text(projectName).lineLimit(1).truncationMode(.middle)
-              if let branchStatus, branchStatus.state != "not-repository" {
-                Text("·")
-                HomeBranchStatusLabel(status: branchStatus)
-                  .frame(maxWidth: 160, alignment: .leading)
-                  .fixedSize(horizontal: true, vertical: false).layoutPriority(1)
-                  .hidden()
-                  .anchorPreference(key: HomeBranchBadgeBounds.self, value: .bounds) { $0 }
+              if isDone {
+                Image(systemName: "checkmark.circle.fill")
+                  .font(.caption)
+                  .foregroundColor(.green)
+                  .accessibilityLabel("已标记完成")
               }
-            }.font(.caption).foregroundColor(.secondary).lineLimit(1)
-          }
-          if hasConversation {
-            if let preview = terminal.conversationPreview, preview.available {
-              Text("最近输入：\(preview.userText ?? "暂无输入记录")").lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                .font(.caption).foregroundColor(.secondary)
-              Text("最近回复：\(preview.agentText ?? "尚无回复")").lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                .font(.caption).foregroundColor(.secondary)
-            } else {
-              Text(previewStatus).lineLimit(1).font(.caption).foregroundColor(.secondary)
+              Text(terminal.title).font(isIndentedChild ? .subheadline.weight(.medium) : .headline)
+                .foregroundColor(isDone ? .secondary : .primary)
+                .lineLimit(1)
+                .layoutPriority(1)
+              if let childTask {
+                Text(childTask.isHumanControlled ? "人工接管" : "子任务")
+                  .font(.caption2.weight(.semibold))
+                  .padding(.horizontal, 5)
+                  .padding(.vertical, 1)
+                  .background((childTask.isHumanControlled ? Color.orange : Color.blue).opacity(0.15))
+                  .foregroundColor(childTask.isHumanControlled ? .orange : .blue)
+                  .cornerRadius(4)
+                  .fixedSize()
+              }
+              TerminalAttentionBadge(
+                unread: terminal.hasUnreadCompletion, bell: state.value.bell,
+                showLabel: false)
+              if let actionLabel = attentionSlot?.actionLabel {
+                Text(actionLabel).font(.caption2).fontWeight(.semibold)
+                  .foregroundColor(.orange)
+                  .accessibilityIdentifier(
+                    inAttentionSection
+                      ? "home-attention-\(attentionSlot?.actionKind ?? "pending")-\(terminal.id)"
+                      : "home-project-attention-\(attentionSlot?.actionKind ?? "pending")-\(terminal.id)"
+                  )
+              }
+              if manualReceiptCount > 0 {
+                Text("待看回执 \(manualReceiptCount)")
+                  .font(.caption2.weight(.semibold))
+                  .padding(.horizontal, 5)
+                  .padding(.vertical, 1)
+                  .background(Color.orange.opacity(0.16))
+                  .foregroundColor(.orange)
+                  .cornerRadius(4)
+                  .fixedSize()
+                  .accessibilityIdentifier("home-receipt-manual-\(terminal.id)")
+              } else if pendingReceiptCount > 0 {
+                Text("待送 \(pendingReceiptCount)")
+                  .font(.caption2.weight(.semibold))
+                  .padding(.horizontal, 5)
+                  .padding(.vertical, 1)
+                  .background(Color.blue.opacity(0.16))
+                  .foregroundColor(.blue)
+                  .cornerRadius(4)
+                  .fixedSize()
+                  .accessibilityIdentifier("home-receipt-pending-\(terminal.id)")
+              }
+              if pinned {
+                Image(systemName: "pin.fill").font(.caption).foregroundColor(.secondary)
+                  .accessibilityLabel("已置顶")
+              }
+              Spacer(minLength: 4)
+              if state.value.metadataWriting { ProgressView() }
+              TerminalStatusBadge(terminal: terminal).fixedSize()
             }
-          } else {
-            Text(terminal.subtitle).lineLimit(1).font(.caption).foregroundColor(.secondary)
+            if projectName != nil || parentSourceTitle != nil {
+              HStack(spacing: 5) {
+                if let projectName {
+                  Text(projectName).lineLimit(1).truncationMode(.middle)
+                }
+                if let parentSourceTitle {
+                  if projectName != nil { Text("·") }
+                  Text("来自 \(parentSourceTitle)")
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .foregroundColor(.blue)
+                    .accessibilityIdentifier("home-subtask-parent-\(terminal.id)")
+                }
+                if let branchStatus, branchStatus.state != "not-repository" {
+                  Text("·")
+                  HomeBranchStatusLabel(status: branchStatus)
+                    .frame(maxWidth: 160, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false).layoutPriority(1)
+                    .hidden()
+                    .anchorPreference(key: HomeBranchBadgeBounds.self, value: .bounds) { $0 }
+                }
+              }.font(.caption).foregroundColor(.secondary).lineLimit(1)
+            }
+            if isIndentedChild, let goal = childTask?.goal, !goal.isEmpty {
+              Text("目标：\(goal)")
+                .lineLimit(1)
+                .font(.caption)
+                .foregroundColor(.secondary)
+            }
+            if hasConversation {
+              if let preview = terminal.conversationPreview, preview.available {
+                Text("最近输入：\(preview.userText ?? "暂无输入记录")").lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                  .font(.caption).foregroundColor(.secondary)
+                Text("最近回复：\(preview.agentText ?? "尚无回复")").lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                  .font(.caption).foregroundColor(.secondary)
+              } else {
+                Text(previewStatus).lineLimit(1).font(.caption).foregroundColor(.secondary)
+              }
+            } else {
+              Text(terminal.subtitle).lineLimit(1).font(.caption).foregroundColor(.secondary)
+            }
+          }.padding(.vertical, 4).opacity(isDone ? 0.68 : 1.0).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(
+          isIndentedChild
+            ? "home-subtask-child-row-\(terminal.id)"
+            : (inAttentionSection ? "home-attention-row-\(terminal.id)" : "home-project-row-\(terminal.id)")
+        )
+
+        if let badge = parentSubtaskBadge, let toggle = toggleSubtasksExpanded {
+          Button(action: toggle) {
+            HStack(spacing: 3) {
+              Text(badge.label)
+              Image(systemName: badge.isExpanded ? "chevron.up" : "chevron.down")
+                .font(.system(size: 9, weight: .semibold))
+            }
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(badge.tone.color.opacity(0.16))
+            .foregroundColor(badge.tone.color)
+            .cornerRadius(8)
+            .frame(minHeight: 32)
+            .contentShape(Rectangle())
           }
-        }.padding(.vertical, 4).opacity(isDone ? 0.68 : 1.0).contentShape(Rectangle())
+          .buttonStyle(.borderless)
+          .accessibilityLabel("\(badge.label)，\(badge.isExpanded ? "收起" : "展开")子任务")
+          .accessibilityIdentifier("home-subtask-badge-\(terminal.id)")
+        }
       }
-      .buttonStyle(.plain)
     }
     .overlayPreferenceValue(HomeBranchBadgeBounds.self) { anchor in
       GeometryReader { geometry in

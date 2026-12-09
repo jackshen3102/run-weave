@@ -19,6 +19,7 @@ struct HomeView: View {
   @State private var newProject = false
   @State private var newTerminalProject: TerminalProject?
   @State private var deleting: HomeTerminal?
+  @State private var closingParentTarget: PendingTerminalCloseTarget?
   @State private var showingDiagnostics = false
   @State private var showingScreenRecording = false
   @State private var showingKnowledgeInbox = false
@@ -36,7 +37,9 @@ struct HomeView: View {
     _state = StateObject(wrappedValue: HomeViewState(session: session))
   }
 
-  var groups: [HomeGroup] { session.overview?.groups(matching: query) ?? [] }
+  var groups: [HomeGroup] {
+    HomeSubtaskGrouping.projectGroups(overview: session.overview, query: query, store: session.subtasks)
+  }
 
   private var searching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
   private var attentionSlots: [String: AttentionSlot] {
@@ -44,17 +47,18 @@ struct HomeView: View {
       ($0.terminalSessionId, $0)
     }, uniquingKeysWith: { first, _ in first })
   }
-  private var attention: [HomeTerminal] {
-    let online = session.health.status == .online
-    let slots = attentionSlots
-    let visible = groups.flatMap(\.sessions).filter {
-      (slots[$0.id].map { online || $0.state != "working" } ?? false)
-        || $0.hasUnreadCompletion || (online && $0.isAgentActive) || $0.pinnedAt != nil
-        || (attentionRetention.retainedUntil[$0.id].map { $0 > Date() } ?? false)
-    }
-    let byID = Dictionary(uniqueKeysWithValues: visible.map { ($0.id, $0) })
-    return attentionRetention.orderedIDs.compactMap { byID[$0] }
+  private var attentionEntries: [HomeAttentionEntry] {
+    HomeSubtaskGrouping.attentionEntries(
+      groups: groups,
+      allSessions: session.overview?.sessions ?? [],
+      orderedIDs: attentionRetention.orderedIDs,
+      attentionSlots: attentionSlots,
+      retainedUntil: attentionRetention.retainedUntil,
+      online: session.health.status == .online,
+      store: session.subtasks
+    )
   }
+  private var attention: [HomeTerminal] { attentionEntries.map(\.terminal) }
 
   private func initializeExpansion() {
     guard session.overview != nil, initializedGeneration != session.generation else { return }
@@ -62,18 +66,57 @@ struct HomeView: View {
     initializedGeneration = session.generation
   }
 
-  private func row(_ terminal: HomeTerminal, projectName: String? = nil, inAttentionSection: Bool = false) -> some View {
+  private func requestDeleteTerminal(_ terminal: HomeTerminal) {
+    Task { @MainActor in
+      let children = await session.prepareCloseChildren(forParent: terminal.id)
+      if children.isEmpty {
+        deleting = terminal
+      } else {
+        closingParentTarget = PendingTerminalCloseTarget(
+          terminalSessionId: terminal.id,
+          title: terminal.title,
+          children: children,
+          changeNotice: nil
+        )
+      }
+    }
+  }
+
+  private func row(
+    _ terminal: HomeTerminal,
+    projectName: String? = nil,
+    inAttentionSection: Bool = false,
+    parentSubtaskBadge: HomeParentSubtaskBadge? = nil,
+    isIndentedChild: Bool = false,
+    childTask: TerminalTask? = nil,
+    parentSourceTitle: String? = nil,
+    pendingReceiptCount: Int = 0,
+    manualReceiptCount: Int = 0
+  ) -> some View {
     let record = session.home.record(terminal.id)
+    let parentID = terminal.id
     return HomeTerminalRow(session: session, terminal: terminal, projectName: projectName,
       inAttentionSection: inAttentionSection,
       attentionSlot: attentionSlots[terminal.id],
       branchStatus: projectName == nil ? nil : branchStatuses.status(for: terminal, generation: session.generation, online: session.health.status == .online),
+      parentSubtaskBadge: parentSubtaskBadge,
+      toggleSubtasksExpanded: parentSubtaskBadge == nil ? nil : {
+        session.subtasks.toggleParentExpanded(parentID)
+      },
+      isIndentedChild: isIndentedChild,
+      childTask: childTask,
+      parentSourceTitle: parentSourceTitle,
+      pendingReceiptCount: pendingReceiptCount,
+      manualReceiptCount: manualReceiptCount,
       showBranchUpdates: {
         guard let value = record.snapshot.terminal else { return }
         branchUpdatesTarget = BranchUpdatesTarget(id: value.id, cwd: value.cwd, title: value.title)
       },
       rename: { renaming = record.snapshot.terminal }, move: { moving = record.snapshot.terminal },
-      delete: { deleting = record.snapshot.terminal })
+      delete: {
+        guard let value = record.snapshot.terminal else { return }
+        requestDeleteTerminal(value)
+      })
       .equatable()
       .id(ObjectIdentifier(record))
       .onAppear { visibleConversationCounts[terminal.id, default: 0] += 1 }
@@ -100,6 +143,7 @@ struct HomeView: View {
   private func refreshHome() async {
     await session.refresh()
     await session.refreshAttention()
+    await session.subtasks.refreshNow(session: session)
     await branchStatuses.refresh(session: session, terminals: attention, force: true)
   }
 
@@ -117,21 +161,41 @@ struct HomeView: View {
       if !session.loading, session.overview != nil, searching, groups.isEmpty {
         Text("没有找到匹配的项目或终端")
       } else if !session.loading, session.overview?.projects.isEmpty == true { Text("暂无项目") }
-      if !attention.isEmpty {
+      if !attentionEntries.isEmpty {
         Section("关注") {
-          ForEach(attention) { terminal in
-            row(terminal, projectName: session.overview?.projects.first {
-              $0.id == HomeOverview.parentProjectID(terminal.projectId)
-            }?.name, inAttentionSection: true)
+          ForEach(attentionEntries) { entry in
+            row(
+              entry.terminal,
+              projectName: session.overview?.projects.first {
+                $0.id == HomeOverview.parentProjectID(entry.terminal.projectId)
+              }?.name,
+              inAttentionSection: true,
+              childTask: entry.childTask,
+              parentSourceTitle: entry.parentSourceTitle,
+              pendingReceiptCount: entry.pendingReceiptCount,
+              manualReceiptCount: entry.manualReceiptCount
+            )
           }
         }
       }
       ForEach(groups) { group in
         Section {
           if searching || expanded.contains(group.id) {
-            if group.sessions.isEmpty { Text("暂无终端").foregroundColor(.secondary) }
-            ForEach(group.sessions) { terminal in
-              row(terminal)
+            let projectRows = HomeSubtaskGrouping.projectRows(
+              in: group,
+              store: session.subtasks,
+              searching: searching
+            )
+            if projectRows.isEmpty { Text("暂无终端").foregroundColor(.secondary) }
+            ForEach(projectRows) { item in
+              row(
+                item.terminal,
+                parentSubtaskBadge: item.parentBadge,
+                isIndentedChild: item.isIndentedChild,
+                childTask: item.childTask,
+                pendingReceiptCount: item.pendingReceiptCount,
+                manualReceiptCount: item.manualReceiptCount
+              )
             }
           }
         } header: {
@@ -227,6 +291,7 @@ struct HomeView: View {
       renaming = nil
       moving = nil
       deleting = nil
+      closingParentTarget = nil
       initializeExpansion()
     }
     .onChange(of: query) { state.setQuery($0) }
@@ -310,14 +375,38 @@ struct HomeView: View {
       else { Text("屏幕记录回放需要 iOS 17 或更新版本").padding() }
     }
     .sheet(isPresented: $showingDiagnostics) { DiagnosticsView(session: session).mobileAnalyticsScreen(.diagnostics) }
+    .sheet(item: $closingParentTarget) { target in
+      TerminalSubtaskCloseSheet(session: session, target: target)
+    }
     .confirmationDialog(
       "删除终端？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
       titleVisibility: .visible
     ) {
       if let terminal = deleting {
         Button("删除 \(terminal.title)", role: .destructive) {
-          Task { await session.deleteTerminal(terminal.id) }
+          let target = terminal
           deleting = nil
+          Task { @MainActor in
+            do {
+              let outcome = try await session.closeTerminalWithSubtasks(
+                id: target.id,
+                action: "unbind",
+                expectedChildren: []
+              )
+              if case .childrenChanged(let latestChildren) = outcome {
+                closingParentTarget = PendingTerminalCloseTarget(
+                  terminalSessionId: target.id,
+                  title: target.title,
+                  children: latestChildren,
+                  changeNotice: "检测到父终端名下新增了子任务，请核对最新清单后再选择处置方式。"
+                )
+              }
+            } catch {
+              if !(error is CancellationError) {
+                session.error = displayError(error)
+              }
+            }
+          }
         }
       }
       Button("取消", role: .cancel) { deleting = nil }
