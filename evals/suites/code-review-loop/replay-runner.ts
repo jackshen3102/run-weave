@@ -17,6 +17,7 @@ import { CodeReviewService } from "../../../backend/src/terminal/code-review/ser
 import { reviewDigest } from "../../../backend/src/terminal/code-review/snapshot";
 import { CodeReviewError, CodeReviewStore, type ReviewRecord } from "../../../backend/src/terminal/code-review/store";
 import { buildResilienceScenarios } from "./resilience-scenarios.ts";
+import { buildSleepAndBlockClassificationScenarios } from "./sleep-block-scenarios.ts";
 import type {
   EvalCase,
   EvalPostCheckResult,
@@ -848,6 +849,7 @@ export async function runCodeReviewReplayBatch(
   else if (batchKey === "requirements_and_gaps") specs = buildRequirementsAndGapScenarios();
   else if (batchKey === "phase2_resilience") specs = buildResilienceScenarios();
   else if (batchKey === "reviewer_lifecycle") specs = buildReviewerLifecycleScenarios();
+  else if (batchKey === "sleep_and_block_classification") specs = buildSleepAndBlockClassificationScenarios();
   else throw new Error(`Unknown code-review-loop replayBatch: "${batchKey}"`);
 
   const trials: EvalTrialRecord[] = [];

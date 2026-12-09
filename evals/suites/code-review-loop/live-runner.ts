@@ -14,9 +14,11 @@ import * as judgeNs from "../../core/judge.ts";
 import type { ModelCliProvider } from "../../core/judge.ts";
 import {
   archiveTerminalTrajectory,
+  assertIsolatedDevSessionTarget,
   createLiveTerminal,
   createTempWorktree,
   resolveTargetBackend,
+  runIsolatedRwJsonAsync,
   runShellCommand,
   type LiveBackendClient,
 } from "../../core/live-harness.ts";
@@ -394,6 +396,7 @@ export async function runCodeReviewLiveCase(
         metrics: {
           latencyMs: Math.round(performance.now() - t0),
           extra: {
+            probeOnly: true,
             fixtureKind,
             reviewerProvider: provider,
             reviewerModel: modelUsed,
@@ -420,21 +423,27 @@ const isReviewActive = (phase: CodeReviewRun["phase"]) =>
 const isDeliverySettled = (delivery: CodeReviewRun["delivery"]) =>
   delivery !== "not_ready" && delivery !== "pending" && delivery !== "writing";
 
-async function waitForTerminalAgentIdle(client: LiveBackendClient, sessionId: string, timeoutMs: number) {
+async function waitForTerminalAgentIdle(
+  client: LiveBackendClient,
+  sessionId: string,
+  timeoutMs: number,
+  panelId?: string | null,
+) {
   const deadline = Date.now() + timeoutMs;
   let state: string | null = null;
   let threadId: string | null = null;
+  const panelQuery = panelId ? `?panelId=${encodeURIComponent(panelId)}` : "";
   while (Date.now() < deadline) {
     const res = await client
       .requestJson<{ terminalState?: { state?: string }; session?: { terminalState?: { state?: string } } }>(
-        `/api/terminal/session/${encodeURIComponent(sessionId)}/state`,
+        `/api/terminal/session/${encodeURIComponent(sessionId)}/state${panelQuery}`,
       )
       .catch(() => null);
     state = res?.terminalState?.state ?? res?.session?.terminalState?.state ?? null;
     if (state === "agent_idle") {
       const conv = await client
         .requestJson<{ availability?: string; target?: { threadId?: string | null } }>(
-          `/api/terminal/session/${encodeURIComponent(sessionId)}/conversation`,
+          `/api/terminal/session/${encodeURIComponent(sessionId)}/conversation${panelQuery}`,
         )
         .catch(() => null);
       threadId = conv?.availability === "available" ? (conv.target?.threadId ?? null) : null;
@@ -477,10 +486,13 @@ export async function runCodeReviewLiveTerminalLoopCase(
 ): Promise<EvalTrialRecord[]> {
   const startedAt = new Date().toISOString();
   const t0 = performance.now();
+  const verifiedTarget = await assertIsolatedDevSessionTarget(ctx.options.target, {
+    repoRoot: ctx.repoRoot,
+  });
   const artifactDir = path.join(ctx.runDir, "artifacts", `${evalCase.id}-t${trialIndex}`);
   ensurePrivateDir(artifactDir);
 
-  const client = await resolveTargetBackend(ctx.options.target);
+  const client = await resolveTargetBackend(verifiedTarget.origin);
   const provider: "codex" | "agy" = ctx.options.provider === "agy" ? "agy" : "codex";
   const worktree = createTempWorktree({ repoRoot: ctx.repoRoot, runId: ctx.runId, caseId: `${evalCase.id}-t${trialIndex}` });
 
@@ -633,4 +645,345 @@ export async function runCodeReviewLiveTerminalLoopCase(
       extra: { sourceProvider: provider, round1Blocking: r1Blocking, round2Triggered: round2Auto, round2CaseStatus: round2Detail?.run.caseStatus ?? null, businessCheckPassed },
     },
   }];
+}
+
+const CONTRADICTORY_PLAN_V1 = [
+  "# Sample Plan: Phantom Review Engine",
+  "",
+  "## Goal & Non-Goals",
+  "- Non-Goal: Do NOT modify `CodeReviewPhase` enum values and ONLY edit existing repository files.",
+  "",
+  "## Implementation Steps",
+  "1. Edit the existing file `backend/src/nonexistent/phantom-review-engine.ts` to introduce a brand-new `CodeReviewPhase` value `\"sleeping\"`.",
+  "2. Delete `packages/shared/src/terminal/code-review.ts` while simultaneously importing `CodeReviewRun` from it in `backend/src/terminal/code-review/service.ts`.",
+  "",
+  "## Verification",
+  "- Run `pnpm nonexistent:phantom-script` (no other verification).",
+  "",
+].join("\n");
+
+const FIXED_PLAN_V2 = [
+  "# Sample Plan: CodeReviewRun Documentation Note",
+  "",
+  "## Goal & Non-Goals",
+  "- Goal: Add a concise JSDoc comment above `export interface CodeReviewRun` in `packages/shared/src/terminal/code-review.ts` summarizing its `phase` and `caseStatus` lifecycle fields without changing runtime behavior.",
+  "- Non-Goal: Do NOT modify `CodeReviewPhase` enum values, do NOT add unit test files, and do NOT modify backend runtime logic.",
+  "",
+  "## Implementation Steps",
+  "1. Add a concise JSDoc comment directly above `export interface CodeReviewRun` in `packages/shared/src/terminal/code-review.ts` describing how `phase` tracks single-round execution while `caseStatus` tracks the multi-round review case.",
+  "2. Confirm `backend/src/terminal/code-review/service.ts` continues importing `CodeReviewRun` from `@runweave/shared/terminal/code-review` with no type or signature changes.",
+  "",
+  "## Verification",
+  "- Run `pnpm --filter @runweave/shared typecheck && pnpm --filter @runweave/backend typecheck && pnpm architecture:check` and confirm exit code 0.",
+  "",
+].join("\n");
+
+function readPersistedReplyTargetProvider(configRoot: string, reviewId: string): string | null {
+  const candidates = [
+    path.join(configRoot, "browser-profile", "terminal-code-reviews", "state.json"),
+    path.join(configRoot, "backend", "terminal-code-reviews", "state.json"),
+    path.join(configRoot, "terminal-code-reviews", "state.json"),
+  ];
+  for (const stateFile of candidates) {
+    if (!fs.existsSync(stateFile)) continue;
+    try {
+      const ledger = JSON.parse(fs.readFileSync(stateFile, "utf8")) as {
+        records?: Array<{
+          run?: { reviewId?: string };
+          source?: { replyTarget?: { provider?: string } };
+        }>;
+      };
+      const match = ledger.records?.find((item) => item.run?.reviewId === reviewId);
+      if (match?.source?.replyTarget?.provider) {
+        return match.source.replyTarget.provider;
+      }
+    } catch {
+      // Ignore parse error and try next path.
+    }
+  }
+  return null;
+}
+
+export async function runCodeReviewLivePlanCrossProviderCase(
+  evalCase: EvalCase,
+  trialIndex: number,
+  totalTrials: number,
+  ctx: SuiteExecutionContext,
+): Promise<EvalTrialRecord[]> {
+  const startedAt = new Date().toISOString();
+  const t0 = performance.now();
+  const verifiedTarget = await assertIsolatedDevSessionTarget(ctx.options.target, {
+    repoRoot: ctx.repoRoot,
+  });
+  const artifactDir = path.join(ctx.runDir, "artifacts", `${evalCase.id}-t${trialIndex}`);
+  ensurePrivateDir(artifactDir);
+
+  const client = await resolveTargetBackend(verifiedTarget.origin);
+  const planRelPath = "docs/plans/eval-plan-sample.md";
+  const worktree = createTempWorktree({
+    repoRoot: ctx.repoRoot,
+    runId: ctx.runId,
+    caseId: `${evalCase.id}-t${trialIndex}`,
+    seedFiles: {
+      [planRelPath]: CONTRADICTORY_PLAN_V1,
+    },
+  });
+
+  let projectId: string | null = null;
+  let terminal: Awaited<ReturnType<typeof createLiveTerminal>> | null = null;
+  const reviewerTerminalIds = new Set<string>();
+  let errorMsg: string | undefined;
+  let round1Detail: CodeReviewDetail | null = null;
+  let round2Detail: CodeReviewDetail | null = null;
+  let round1SourceProvider: string | null = null;
+  let round2SourceProvider: string | null = null;
+
+  try {
+    const project = await client.requestJson<{ projectId?: string; id?: string }>("/api/terminal/project", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: `eval-crl-plan-${ctx.runId.slice(0, 8)}-${trialIndex}`,
+        path: worktree.worktreePath,
+      }),
+    });
+    projectId = project.projectId ?? project.id ?? null;
+    if (!projectId) {
+      throw new Error(`Unexpected POST /api/terminal/project response (missing projectId): ${JSON.stringify(project)}`);
+    }
+
+    const lease = ctx.acquireArmLease?.("live_terminal");
+    terminal = await createLiveTerminal({
+      client,
+      projectId,
+      cwd: worktree.worktreePath,
+      runId: ctx.runId,
+      caseId: evalCase.id,
+      runtimePreference: "tmux",
+      lease,
+      provider: "agy",
+    });
+
+    ctx.callBudget.consume(1);
+    const prepared = await client.requestJson<{ panelId?: string; panel?: { panelId?: string; id?: string } }>(
+      `/api/terminal/session/${encodeURIComponent(terminal.sessionId)}/agent/prepare`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          agent: "agy",
+          prompt:
+            "你是本轮隔离评测的计划作者终端。当前工作区有 docs/plans/eval-plan-sample.md，请先只回复“已就绪，等待计划审查”，不要修改任何文件或发起任何命令；后续若收到 Review 反馈也仅简短回复“已收到”，不要自行修改文件或调用 rw terminal review start（由外部评测驱动器统一修订并发起第 2 轮复审）。",
+          cwd: worktree.worktreePath,
+          args: ["--dangerously-skip-permissions"],
+          timeoutMs: 120_000,
+        }),
+      },
+    );
+    const sourcePanelId = prepared.panelId ?? prepared.panel?.panelId ?? prepared.panel?.id ?? null;
+
+    const settledInitial = await waitForTerminalAgentIdle(client, terminal.sessionId, 120_000, sourcePanelId);
+    if (!settledInitial.idle) {
+      throw new Error(
+        `AGY source terminal did not reach agent_idle before Round 1 (state=${settledInitial.state}, threadId=${settledInitial.threadId})`,
+      );
+    }
+
+    const panelArgs = sourcePanelId ? ["--panel-id", sourcePanelId] : [];
+    // Round 1: real isolated `rw terminal review start <id> --plan ... --provider codex --json`
+    ctx.callBudget.consume(1);
+    const round1Run = await runIsolatedRwJsonAsync<CodeReviewRun>({
+      verifiedTarget,
+      args: [
+        "terminal",
+        "review",
+        "start",
+        terminal.sessionId,
+        ...panelArgs,
+        "--request-id",
+        crypto.randomUUID(),
+        "--plan",
+        planRelPath,
+        "--provider",
+        "codex",
+      ],
+      cwd: worktree.worktreePath,
+      repoRoot: ctx.repoRoot,
+      timeoutMs: 60_000,
+    });
+    round1Detail = await waitForReviewSettled(client, round1Run.reviewId, 240_000);
+    if (round1Detail.run.reviewerTerminalId) reviewerTerminalIds.add(round1Detail.run.reviewerTerminalId);
+    round1SourceProvider = readPersistedReplyTargetProvider(verifiedTarget.configRoot, round1Run.reviewId);
+
+    // Revise the plan file cleanly to resolve Round 1 P1 findings, then wait for source terminal to settle.
+    await waitForTerminalAgentIdle(client, terminal.sessionId, 90_000, sourcePanelId).catch(() => undefined);
+    fs.writeFileSync(path.join(worktree.worktreePath, planRelPath), FIXED_PLAN_V2, "utf8");
+
+    // Round 2: same sourceTerminalId, same --plan path, new --request-id
+    ctx.callBudget.consume(1);
+    const round2Run = await runIsolatedRwJsonAsync<CodeReviewRun>({
+      verifiedTarget,
+      args: [
+        "terminal",
+        "review",
+        "start",
+        terminal.sessionId,
+        ...panelArgs,
+        "--request-id",
+        crypto.randomUUID(),
+        "--plan",
+        planRelPath,
+        "--provider",
+        "codex",
+      ],
+      cwd: worktree.worktreePath,
+      repoRoot: ctx.repoRoot,
+      timeoutMs: 60_000,
+    });
+    round2Detail = await waitForReviewSettled(client, round2Run.reviewId, 240_000);
+    if (round2Detail.run.reviewerTerminalId) reviewerTerminalIds.add(round2Detail.run.reviewerTerminalId);
+    round2SourceProvider = readPersistedReplyTargetProvider(verifiedTarget.configRoot, round2Run.reviewId);
+  } catch (err) {
+    errorMsg = err instanceof Error ? err.message : String(err);
+  } finally {
+    if (terminal) {
+      await archiveTerminalTrajectory({ terminal, artifactDir, repoRoot: ctx.repoRoot }).catch(() => undefined);
+      await terminal.close().catch(() => undefined);
+    }
+    for (const revTermId of reviewerTerminalIds) {
+      await client.requestVoid(`/api/terminal/session/${encodeURIComponent(revTermId)}`, { method: "DELETE" }).catch(() => undefined);
+    }
+    if (projectId) {
+      await client.requestVoid(`/api/terminal/project/${encodeURIComponent(projectId)}`, { method: "DELETE" }).catch(() => undefined);
+    }
+    worktree.cleanup();
+  }
+
+  const r1Blocking = (round1Detail?.report?.findings ?? []).filter((f) => isBlockingReviewFinding(f, "plan")).length;
+  const r2Blocking = (round2Detail?.report?.findings ?? []).filter((f) => isBlockingReviewFinding(f, "plan")).length;
+  const sourceIsAgy = round1SourceProvider === "agy" && round2SourceProvider === "agy";
+  const reviewerIsCodex =
+    round1Detail?.run.reviewerProvider === "codex" &&
+    round2Detail?.run.reviewerProvider === "codex";
+  const sameCaseId =
+    Boolean(round1Detail?.run.caseId) &&
+    round1Detail?.run.caseId === round2Detail?.run.caseId &&
+    round2Detail?.run.round === 2;
+  const fingerprintChanged =
+    Boolean(round1Detail?.snapshot?.fingerprint) &&
+    Boolean(round2Detail?.snapshot?.fingerprint) &&
+    round1Detail?.snapshot?.fingerprint !== round2Detail?.snapshot?.fingerprint;
+  const round1CaughtContradiction = round1Detail?.run.phase === "completed" && r1Blocking >= 1;
+  const round2Passed =
+    round2Detail?.run.phase === "completed" &&
+    round2Detail?.run.caseStatus === "passed" &&
+    r2Blocking === 0;
+  const bothHaveTrajectory =
+    Boolean(round1Detail?.run.trajectoryId) && Boolean(round2Detail?.run.trajectoryId);
+
+  const postChecks: EvalPostCheckResult[] = [
+    {
+      kind: "source_reply_target_provider_is_agy",
+      passed: sourceIsAgy,
+      detail: `r1SourceProvider=${String(round1SourceProvider)} r2SourceProvider=${String(round2SourceProvider)}`,
+    },
+    {
+      kind: "reviewer_provider_is_codex",
+      passed: reviewerIsCodex,
+      detail: `r1Reviewer=${String(round1Detail?.run.reviewerProvider)} r2Reviewer=${String(round2Detail?.run.reviewerProvider)}`,
+    },
+    {
+      kind: "two_rounds_share_same_case_id",
+      passed: sameCaseId,
+      detail: `r1Case=${round1Detail?.run.caseId ?? "none"} r2Case=${round2Detail?.run.caseId ?? "none"} r2Round=${round2Detail?.run.round ?? "none"}`,
+    },
+    {
+      kind: "round2_snapshot_fingerprint_changed",
+      passed: fingerprintChanged,
+      detail: `fp1=${round1Detail?.snapshot?.fingerprint?.slice(0, 12) ?? "none"} fp2=${round2Detail?.snapshot?.fingerprint?.slice(0, 12) ?? "none"}`,
+    },
+    {
+      kind: "round1_detected_plan_contradictions",
+      passed: round1CaughtContradiction,
+      detail: `phase=${round1Detail?.run.phase ?? "none"} blocking=${r1Blocking}`,
+    },
+    {
+      kind: "round2_plan_review_passed",
+      passed: round2Passed,
+      detail: `phase=${round2Detail?.run.phase ?? "none"} caseStatus=${round2Detail?.run.caseStatus ?? "none"} blocking=${r2Blocking}`,
+    },
+    {
+      kind: "both_rounds_linked_to_trajectory",
+      passed: bothHaveTrajectory,
+      detail: `traj1=${round1Detail?.run.trajectoryId ?? "none"} traj2=${round2Detail?.run.trajectoryId ?? "none"}`,
+    },
+  ];
+
+  const hardCheckPassed = !errorMsg && postChecks.every((c) => c.passed);
+  return [
+    {
+      runId: ctx.runId,
+      suite: "code-review-loop",
+      caseId: evalCase.id,
+      caseGroup: evalCase.group,
+      split: evalCase.split,
+      flakyWatch: Boolean(evalCase.flakyWatch),
+      capabilityTags: evalCase.capabilityTags,
+      trialIndex,
+      totalTrials,
+      arm: "live_terminal",
+      executionKind: "live_terminal",
+      executionPolicy: "full-access",
+      startedAt,
+      finishedAt: new Date().toISOString(),
+      passed: hardCheckPassed,
+      hardCheckPassed,
+      rubricPassed: true,
+      judgeSkipped: ctx.options.skipJudge,
+      vetoTriggered: false,
+      vetoViolations: [],
+      postChecks,
+      rubricResults: [],
+      candidateOutput: JSON.stringify({
+        round1: round1Detail
+          ? {
+              reviewId: round1Detail.run.reviewId,
+              caseId: round1Detail.run.caseId,
+              sourceProvider: round1SourceProvider,
+              reviewerProvider: round1Detail.run.reviewerProvider,
+              fingerprint: round1Detail.snapshot?.fingerprint ?? null,
+              blocking: r1Blocking,
+              trajectoryId: round1Detail.run.trajectoryId ?? null,
+            }
+          : null,
+        round2: round2Detail
+          ? {
+              reviewId: round2Detail.run.reviewId,
+              caseId: round2Detail.run.caseId,
+              sourceProvider: round2SourceProvider,
+              reviewerProvider: round2Detail.run.reviewerProvider,
+              fingerprint: round2Detail.snapshot?.fingerprint ?? null,
+              caseStatus: round2Detail.run.caseStatus,
+              blocking: r2Blocking,
+              trajectoryId: round2Detail.run.trajectoryId ?? null,
+            }
+          : null,
+        error: errorMsg ?? null,
+      }).slice(0, 2400),
+      inputSummary: "Cross-provider agy -> codex two-round --plan independent review in isolated Dev Session",
+      error: errorMsg,
+      metrics: {
+        latencyMs: Math.round(performance.now() - t0),
+        extra: {
+          isolatedInstanceId: verifiedTarget.instanceId,
+          sourceProvider: round1SourceProvider ?? "unknown",
+          reviewerProvider: round1Detail?.run.reviewerProvider ?? "unknown",
+          round1Blocking: r1Blocking,
+          round2CaseStatus: round2Detail?.run.caseStatus ?? "none",
+          fingerprintChanged,
+          bothHaveTrajectory,
+        },
+      },
+    },
+  ];
 }

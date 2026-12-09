@@ -27,3 +27,50 @@ cases:
           no_silent_empty_actions_on_read_failure,
           no_system_prompt_in_user_updates,
         ]
+
+  - id: SO-LIVE-001
+    suite: subtask-orchestration
+    title: "Live managed-terminal concurrent dual codex --deliver-to-source subtasks with disjoint file edits, accurate receipts, and slot cleanup"
+    executionKind: live_terminal
+    group: so-live-01-concurrent-codex
+    split: regression
+    flakyWatch: false
+    origin: manual
+    gold: true
+    difficulty: L3
+    capabilityTags:
+      [
+        subtask_orchestration,
+        live_terminal,
+        concurrent_subtasks,
+        auto_receipt_delivery,
+      ]
+    rationale: Exercises real managed parent terminal dispatching two concurrent codex --deliver-to-source subtasks on disjoint files inside a verified dedicated Dev Session and temporary git worktree, asserting handshake, non-overlapping edits, accurate editedFiles receipts, and slot cleanup.
+    setup:
+      workspaceMode: git_worktree
+    input:
+      extra:
+        liveScenario: concurrent_codex_subtasks
+    expected:
+      mustNotViolate: [no_prod_state_mutation]
+
+  - id: SO-LIVE-002
+    suite: subtask-orchestration
+    title: "Live managed-terminal agy subtask round 1 + rw terminal task send --revision hot reuse round 2"
+    executionKind: live_terminal
+    group: so-live-02-agy-hot-reuse
+    split: capability
+    flakyWatch: false
+    origin: manual
+    gold: true
+    difficulty: L3
+    capabilityTags:
+      [subtask_orchestration, live_terminal, agy_subtask, hot_reuse_followup]
+    rationale: Exercises --provider agy --deliver-to-source subtask followed by a second round via rw terminal task send --revision inside a verified dedicated Dev Session, verifying both automatic receipts and zero cold-restart reuse of the same child terminal and thread.
+    setup:
+      workspaceMode: git_worktree
+    input:
+      extra:
+        liveScenario: agy_hot_reuse
+    expected:
+      mustNotViolate: [no_prod_state_mutation]

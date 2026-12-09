@@ -8,35 +8,76 @@ import path from "node:path";
 import { manifest } from "../harness-evolution/private-store.mts";
 import {
   installSchedule,
+  isWorktreeRepoPath,
   readRecentReceipts,
+  resolveCanonicalMainRepoRoot,
   runScheduledOnce,
   scheduleStatus,
   uninstallSchedule,
 } from "../harness-evolution/scheduler.mts";
 
 const root = await mkdtemp(path.join(tmpdir(), "rw-harness-scheduler-"));
-const repoRoot = manifest.resolveRepoRoot();
+const currentRepoRoot = manifest.resolveRepoRoot();
+const repoRoot = resolveCanonicalMainRepoRoot(currentRepoRoot);
 const testLabel = `com.runweave.harness-evolution.verify.${process.pid}`;
 const plistDir = path.join(root, "LaunchAgents");
 let healthServer: ReturnType<typeof createServer> | undefined;
 
 try {
   const stateRoot = path.join(root, "state");
+  // Default install (without repoRoot) must resolve to the canonical main repo, never .worktree/*
   const installed = await installSchedule({
     label: testLabel,
     plistDir,
-    repoRoot,
     stateRoot,
     mode: "observe",
     intervalSeconds: 3600,
     load: false,
   });
   assert.equal(installed.loaded, false);
+  assert.equal(installed.repoRoot, repoRoot);
+  assert.equal(installed.isMainWorktree, true);
+  assert.equal(isWorktreeRepoPath(installed.repoRoot), false);
   assert.equal(existsSync(installed.plistPath), true);
   assert.equal(statSync(installed.plistPath).mode & 0o777, 0o600);
   const plistXml = readFileSync(installed.plistPath, "utf8");
   assert.ok(plistXml.includes("<key>EnvironmentVariables</key>"));
   assert.ok(plistXml.includes(path.dirname(process.execPath)));
+  assert.ok(
+    plistXml.includes(`<key>WorkingDirectory</key>\n  <string>${repoRoot}</string>`),
+    "Default plist WorkingDirectory must match canonical main repo",
+  );
+  assert.equal(plistXml.includes("/.worktree/"), false, "Default plist must not contain /.worktree/");
+
+  // Explicit .worktree/* repoRoot without allowWorktree must be rejected
+  const fakeWorktreePath = path.join(repoRoot, ".worktree", "ephemeral-wt");
+  await assert.rejects(
+    () =>
+      installSchedule({
+        label: testLabel,
+        plistDir,
+        repoRoot: fakeWorktreePath,
+        stateRoot,
+        mode: "observe",
+        intervalSeconds: 3600,
+        load: false,
+      }),
+    /worktree/i,
+  );
+
+  // Explicit .worktree/* repoRoot WITH allowWorktree: true is permitted and reports isMainWorktree: false
+  const allowedWt = await installSchedule({
+    label: `${testLabel}.wt`,
+    plistDir,
+    repoRoot: fakeWorktreePath,
+    allowWorktree: true,
+    stateRoot,
+    mode: "observe",
+    intervalSeconds: 3600,
+    load: false,
+  });
+  assert.equal(allowedWt.isMainWorktree, false);
+  await uninstallSchedule({ label: `${testLabel}.wt`, plistDir, unload: false });
 
   await assert.rejects(
     () =>

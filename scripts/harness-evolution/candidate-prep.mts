@@ -6,7 +6,7 @@ import { command, git } from "./commands.mts";
 import { classify, failureFingerprint, type EvolutionIncident } from "./incidents.mts";
 import { reproduceOnMain, synthesizeCase, type ReplayInput } from "./case-synthesizer.mts";
 import { EVAL_SUITES, assertPrivateDestination, manifest } from "./private-store.mts";
-import { validateCanary } from "./pr-validation.mts";
+import { validateCanary, withCanary } from "./pr-validation.mts";
 import { behaviorFailed, readRunEvidence } from "./run-evidence.mts";
 import type { Lease } from "./lease.mts";
 import { captureProductionReplay } from "./production-capture.mts";
@@ -24,6 +24,7 @@ type Options = {
   scheduledDb: string;
   supervisionDir: string;
   canaryUrl?: string;
+  fingerprint?: string;
   maxPrepareCandidates?: number;
   maxCalls?: number;
 };
@@ -152,10 +153,23 @@ export async function baselineRun(
     "--json",
     ...(origin ? ["--target", origin] : ["--skip-judge"]),
   ];
+  const isolatedEvalEnv: NodeJS.ProcessEnv | undefined = origin
+    ? (() => {
+        const env: NodeJS.ProcessEnv = { ...process.env };
+        delete env.RUNWEAVE_ACCESS_TOKEN;
+        delete env.RUNWEAVE_CONFIG_FILE;
+        delete env.RUNWEAVE_CONFIG_DIR;
+        delete env.RUNWEAVE_INSTANCE;
+        delete env.RUNWEAVE_BASE_URL;
+        delete env.RUNWEAVE_BACKEND_PORT;
+        return env;
+      })()
+    : undefined;
   const raw = JSON.parse(
     await command(repo, path.join(repo, "backend/node_modules/.bin/tsx"), args, {
       timeout: 1_800_000,
       accepted: [1],
+      env: isolatedEvalEnv,
     }),
   );
   await cleanMain(repo, sha);
@@ -193,14 +207,23 @@ export async function prepareCandidate(
   db.exec(
     "CREATE TABLE IF NOT EXISTS candidatePreparation(fingerprint TEXT PRIMARY KEY, checkedAt INTEGER, reason TEXT)",
   );
-  const rows = db
-    .prepare(
-      `SELECT i.* FROM incidents i LEFT JOIN candidatePreparation p ON p.fingerprint=i.failureFingerprint
-    WHERE i.status IN ('detected','case_synthesized')
-    ORDER BY coalesce(p.checkedAt,0), CASE WHEN i.failureClass='eval' AND i.suite IN (${EVAL_SUITES.map(() => "?").join(",")}) THEN 0 ELSE 1 END,
-    occurrences DESC,lastSeenAt DESC,failureFingerprint LIMIT ?`,
-    )
-    .all(...EVAL_SUITES, limit) as unknown as EvolutionIncident[];
+  const rows = (options.fingerprint
+    ? db
+        .prepare(
+          `SELECT i.* FROM incidents i LEFT JOIN candidatePreparation p ON p.fingerprint=i.failureFingerprint
+        WHERE i.status IN ('detected','case_synthesized') AND i.failureFingerprint = ?
+        ORDER BY coalesce(p.checkedAt,0), CASE WHEN i.failureClass='eval' AND i.suite IN (${EVAL_SUITES.map(() => "?").join(",")}) THEN 0 ELSE 1 END,
+        occurrences DESC,lastSeenAt DESC,failureFingerprint LIMIT ?`,
+        )
+        .all(options.fingerprint, ...EVAL_SUITES, limit)
+    : db
+        .prepare(
+          `SELECT i.* FROM incidents i LEFT JOIN candidatePreparation p ON p.fingerprint=i.failureFingerprint
+        WHERE i.status IN ('detected','case_synthesized')
+        ORDER BY coalesce(p.checkedAt,0), CASE WHEN i.failureClass='eval' AND i.suite IN (${EVAL_SUITES.map(() => "?").join(",")}) THEN 0 ELSE 1 END,
+        occurrences DESC,lastSeenAt DESC,failureFingerprint LIMIT ?`,
+        )
+        .all(...EVAL_SUITES, limit)) as unknown as EvolutionIncident[];
   const record = db.prepare("INSERT OR REPLACE INTO candidatePreparation VALUES(?,?,?)");
   for (const row of rows) {
     lease.check();
@@ -221,11 +244,6 @@ export async function prepareCandidate(
       result.uncapturable++;
       continue;
     }
-    if (item.executionKind !== "snapshot_replay" && !options.canaryUrl) {
-      record.run(fp, Date.now(), "requires_isolated_canary");
-      result.needsCanary++;
-      continue;
-    }
     if (!verifier) {
       record.run(fp, Date.now(), "requires_clean_main");
       blocked.requires_clean_main = (blocked.requires_clean_main ?? 0) + 1;
@@ -234,7 +252,12 @@ export async function prepareCandidate(
     const mainCommit = await cleanMain(verifier);
     let evidence;
     try {
-      evidence = await baselineRun(verifier, mainCommit, item, options);
+      evidence =
+        item.executionKind === "snapshot_replay"
+          ? await baselineRun(verifier, mainCommit, item, options)
+          : await withCanary(verifier, row, mainCommit, lease, options.canaryUrl, (origin) =>
+              baselineRun(verifier, mainCommit, item!, { ...options, canaryUrl: origin }),
+            );
     } catch {
       // A failed runner/identity check cannot establish a behavioral result.
       await cleanMain(verifier, mainCommit);

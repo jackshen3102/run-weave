@@ -2,7 +2,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { ConfigurationStore, resolveConfigurationContext } from "@runweave/config-node";
 import type { ActivityFactDto } from "@runweave/shared/activity";
 import { atomicWritePrivateFile, ensurePrivateDir, parseYaml, resolveRepoRoot } from "./manifest.ts";
 import type {
@@ -116,6 +117,360 @@ export interface LiveBackendClient {
   healthCheck(): Promise<{ ok: boolean; status: number; body: unknown }>;
 }
 
+export interface VerifiedIsolatedDevSessionTarget {
+  origin: string;
+  baseUrl: string;
+  port: number;
+  instanceId: string;
+  configRoot: string;
+  sourceRevision: string | null;
+  sourceDirty: boolean | null;
+}
+
+const INSTANCE_ID_PATTERN = /^[a-zA-Z0-9._-]{1,80}$/;
+
+function resolveRealOrAbsolute(targetPath: string): string {
+  const resolved = path.resolve(targetPath);
+  try {
+    return fs.realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+/**
+ * Mandatory pre-write isolation gate for live_terminal evaluations and harness-evolution drills.
+ * Rejects omitted targets, "stable", non-dev backends, Stable configRoot (~/.runweave),
+ * non-dedicated ownership, or mismatched source revisions BEFORE any write occurs.
+ */
+export async function assertIsolatedDevSessionTarget(
+  target: string | undefined,
+  options?: { expectedRepoHead?: string; requireCleanSource?: boolean; repoRoot?: string },
+): Promise<VerifiedIsolatedDevSessionTarget> {
+  const trimmed = target?.trim() ?? "";
+  if (!trimmed || trimmed.toLowerCase() === "stable") {
+    throw new Error(
+      "ISOLATION_GATE_REJECTED: Refusing write to omitted or 'stable' target; supply a dedicated Dev Session URL via --target.",
+    );
+  }
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`);
+  } catch {
+    throw new Error(`ISOLATION_GATE_REJECTED: Invalid target URL "${trimmed}".`);
+  }
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    throw new Error(`ISOLATION_GATE_REJECTED: Unsupported target protocol "${parsedUrl.protocol}".`);
+  }
+  const origin = parsedUrl.origin;
+  const port = Number(parsedUrl.port || (parsedUrl.protocol === "https:" ? 443 : 80));
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`ISOLATION_GATE_REJECTED: Invalid port in target "${origin}".`);
+  }
+
+  let health: {
+    status?: string;
+    sourceRevision?: string;
+    sourceDirty?: boolean;
+    environment?: { kind?: string; instanceId?: string; configRoot?: string };
+  };
+  try {
+    const res = await fetch(`${origin}/health`, { signal: AbortSignal.timeout(5_000) });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    health = (await res.json()) as typeof health;
+  } catch (err) {
+    throw new Error(
+      `ISOLATION_GATE_REJECTED: Failed to read ${origin}/health: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  if (health.environment?.kind !== "dev") {
+    throw new Error(
+      `ISOLATION_GATE_REJECTED: Target ${origin} reported environment.kind="${String(health.environment?.kind ?? "missing")}", expected "dev".`,
+    );
+  }
+
+  const instanceId = health.environment.instanceId?.trim() ?? "";
+  if (!instanceId || instanceId.toLowerCase() === "stable" || !INSTANCE_ID_PATTERN.test(instanceId)) {
+    throw new Error(
+      `ISOLATION_GATE_REJECTED: Target ${origin} reported invalid environment.instanceId="${instanceId}".`,
+    );
+  }
+
+  const rawConfigRoot = health.environment.configRoot?.trim() ?? "";
+  if (!rawConfigRoot || !fs.existsSync(rawConfigRoot)) {
+    throw new Error(
+      `ISOLATION_GATE_REJECTED: Target ${origin} reported missing or nonexistent configRoot="${rawConfigRoot}".`,
+    );
+  }
+  const realConfigRoot = fs.realpathSync(rawConfigRoot);
+  const stableRoot = resolveRealOrAbsolute(path.join(os.homedir(), ".runweave"));
+  if (realConfigRoot === stableRoot) {
+    throw new Error(
+      `ISOLATION_GATE_REJECTED: Target ${origin} configRoot resolves to Stable root "${stableRoot}".`,
+    );
+  }
+
+  const canonicalDevSessionRoot = path.join(stableRoot, "dev-sessions", instanceId);
+  const tmpRoot = resolveRealOrAbsolute(os.tmpdir());
+  const isCanonicalDevSession = realConfigRoot === canonicalDevSessionRoot;
+  const isOutsideStable =
+    realConfigRoot !== stableRoot && !realConfigRoot.startsWith(`${stableRoot}${path.sep}`);
+  const isIsolatedTempRoot =
+    isOutsideStable &&
+    (realConfigRoot.startsWith(`${tmpRoot}${path.sep}`) ||
+      path.basename(realConfigRoot).includes(instanceId));
+
+  if (!isCanonicalDevSession && !isIsolatedTempRoot) {
+    throw new Error(
+      `ISOLATION_GATE_REJECTED: Target ${origin} configRoot="${realConfigRoot}" is not under ~/.runweave/dev-sessions/${instanceId} or an isolated temporary root.`,
+    );
+  }
+
+  const repoRoot = options?.repoRoot ?? resolveRepoRoot();
+  let devStatusRaw: string;
+  try {
+    devStatusRaw = execFileSync(
+      "pnpm",
+      ["--silent", "dev:status", "--session", instanceId, "--json"],
+      { cwd: repoRoot, encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "pipe"] },
+    );
+  } catch (err) {
+    throw new Error(
+      `ISOLATION_GATE_REJECTED: Failed to verify dev:status for session "${instanceId}": ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  let devStatus: {
+    state?: string;
+    devSessionId?: string;
+    source?: { revision?: string; dirty?: boolean };
+    services?: { backend?: { ownership?: string; url?: string } };
+  };
+  try {
+    devStatus = JSON.parse(devStatusRaw) as typeof devStatus;
+  } catch {
+    throw new Error(
+      `ISOLATION_GATE_REJECTED: Invalid JSON from dev:status for session "${instanceId}".`,
+    );
+  }
+
+  let statusBackendOrigin = "";
+  try {
+    statusBackendOrigin = new URL(String(devStatus.services?.backend?.url ?? "")).origin;
+  } catch {
+    statusBackendOrigin = "";
+  }
+
+  if (
+    devStatus.state !== "ready" ||
+    devStatus.devSessionId !== instanceId ||
+    devStatus.services?.backend?.ownership !== "dedicated" ||
+    statusBackendOrigin !== origin
+  ) {
+    throw new Error(
+      `ISOLATION_GATE_REJECTED: dev:status mismatch for "${instanceId}" (state=${String(devStatus.state)}, ownership=${String(devStatus.services?.backend?.ownership)}, url=${String(devStatus.services?.backend?.url)} vs ${origin}).`,
+    );
+  }
+
+  const sourceRevision =
+    typeof health.sourceRevision === "string" && health.sourceRevision.trim()
+      ? health.sourceRevision.trim()
+      : null;
+  const sourceDirty =
+    typeof health.sourceDirty === "boolean"
+      ? health.sourceDirty
+      : typeof devStatus.source?.dirty === "boolean"
+        ? devStatus.source.dirty
+        : null;
+
+  let expectedHead = options?.expectedRepoHead?.trim() ?? "";
+  if (!expectedHead) {
+    try {
+      expectedHead = execFileSync("git", ["rev-parse", "HEAD"], {
+        cwd: repoRoot,
+        encoding: "utf8",
+        timeout: 10_000,
+        stdio: ["ignore", "pipe", "pipe"],
+      }).trim();
+    } catch (err) {
+      throw new Error(
+        `ISOLATION_GATE_REJECTED: Failed to resolve expected git HEAD for repo "${repoRoot}": ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+  if (!expectedHead) {
+    throw new Error(
+      `ISOLATION_GATE_REJECTED: Could not resolve non-empty git HEAD for repo "${repoRoot}".`,
+    );
+  }
+  if (sourceRevision !== expectedHead) {
+    throw new Error(
+      `ISOLATION_GATE_REJECTED: Target ${origin} sourceRevision="${String(sourceRevision)}" does not match expected HEAD "${expectedHead}".`,
+    );
+  }
+  if (!devStatus.source?.revision || devStatus.source.revision !== expectedHead) {
+    throw new Error(
+      `ISOLATION_GATE_REJECTED: dev:status source.revision="${String(devStatus.source?.revision ?? "missing")}" does not match expected HEAD "${expectedHead}".`,
+    );
+  }
+  if (options?.requireCleanSource && (sourceDirty !== false || devStatus.source?.dirty !== false)) {
+    throw new Error(
+      `ISOLATION_GATE_REJECTED: Target ${origin} is dirty (health.sourceDirty=${String(sourceDirty)}, status.dirty=${String(devStatus.source?.dirty)}).`,
+    );
+  }
+
+  return {
+    origin,
+    baseUrl: origin,
+    port,
+    instanceId,
+    configRoot: realConfigRoot,
+    sourceRevision,
+    sourceDirty,
+  };
+}
+
+/**
+ * Explicit instance-binding CLI flags for `rw` subprocesses targeting a verified dedicated Dev Session.
+ * Never rely on RUNWEAVE_BASE_URL (which standard `rw` CLI does not read for baseUrl selection).
+ */
+export function buildIsolatedRwArgs(
+  verifiedTarget: Pick<VerifiedIsolatedDevSessionTarget, "instanceId" | "configRoot" | "port">,
+): string[] {
+  return [
+    "--instance",
+    verifiedTarget.instanceId,
+    "--config-dir",
+    verifiedTarget.configRoot,
+    "--backend-port",
+    String(verifiedTarget.port),
+  ];
+}
+
+export function resolveRunweaveCliCommand(repoRoot?: string): { bin: string; prefixArgs: string[] } {
+  const root = repoRoot ?? resolveRepoRoot();
+  // Prefer the unbound workspace CLI over ambient RUNWEAVE_CLI_BIN / `rw` shims,
+  // because installed shims (bound-cli.cjs) hardcode `--instance stable` and
+  // trigger CONFIG_ARGUMENT_CONFLICT when passed explicit `--instance <devId>`.
+  const localDist = path.join(root, "packages", "runweave-cli", "dist", "index.js");
+  if (fs.existsSync(localDist)) {
+    return { bin: process.execPath, prefixArgs: [localDist] };
+  }
+  const tsxBin = path.join(root, "backend", "node_modules", ".bin", "tsx");
+  const localSrc = path.join(root, "packages", "runweave-cli", "src", "index.ts");
+  if (fs.existsSync(tsxBin) && fs.existsSync(localSrc)) {
+    return { bin: tsxBin, prefixArgs: [localSrc] };
+  }
+  const envBin = process.env.RUNWEAVE_CLI_BIN?.trim();
+  if (envBin) {
+    return { bin: envBin, prefixArgs: [] };
+  }
+  return { bin: "rw", prefixArgs: [] };
+}
+
+export function runIsolatedRwJson<T = unknown>(params: {
+  verifiedTarget: VerifiedIsolatedDevSessionTarget;
+  args: string[];
+  cwd: string;
+  repoRoot?: string;
+  timeoutMs?: number;
+  env?: NodeJS.ProcessEnv;
+}): T {
+  const { bin, prefixArgs } = resolveRunweaveCliCommand(params.repoRoot);
+  const fullArgs = [
+    ...prefixArgs,
+    ...params.args,
+    ...buildIsolatedRwArgs(params.verifiedTarget),
+  ];
+  if (!fullArgs.includes("--json")) fullArgs.push("--json");
+  const childEnv: NodeJS.ProcessEnv = { ...process.env };
+  delete childEnv.RUNWEAVE_BASE_URL;
+  delete childEnv.RUNWEAVE_CONFIG_FILE;
+  delete childEnv.RUNWEAVE_CONFIG_DIR;
+  delete childEnv.RUNWEAVE_INSTANCE;
+  delete childEnv.RUNWEAVE_ACCESS_TOKEN;
+  delete childEnv.RUNWEAVE_TERMINAL_SESSION_ID;
+  delete childEnv.RUNWEAVE_TERMINAL_PANEL_ID;
+  delete childEnv.TMUX_PANE;
+  Object.assign(childEnv, params.env ?? {});
+  const stdout = execFileSync(bin, fullArgs, {
+    cwd: params.cwd,
+    env: childEnv,
+    encoding: "utf8",
+    timeout: params.timeoutMs ?? 60_000,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  return JSON.parse(stdout) as T;
+}
+
+export async function runIsolatedRwJsonAsync<T = unknown>(params: {
+  verifiedTarget: VerifiedIsolatedDevSessionTarget;
+  args: string[];
+  cwd: string;
+  repoRoot?: string;
+  timeoutMs?: number;
+  env?: NodeJS.ProcessEnv;
+}): Promise<T> {
+  const { bin, prefixArgs } = resolveRunweaveCliCommand(params.repoRoot);
+  const fullArgs = [
+    ...prefixArgs,
+    ...params.args,
+    ...buildIsolatedRwArgs(params.verifiedTarget),
+  ];
+  if (!fullArgs.includes("--json")) fullArgs.push("--json");
+  const childEnv: NodeJS.ProcessEnv = { ...process.env };
+  delete childEnv.RUNWEAVE_BASE_URL;
+  delete childEnv.RUNWEAVE_CONFIG_FILE;
+  delete childEnv.RUNWEAVE_CONFIG_DIR;
+  delete childEnv.RUNWEAVE_INSTANCE;
+  delete childEnv.RUNWEAVE_ACCESS_TOKEN;
+  delete childEnv.RUNWEAVE_TERMINAL_SESSION_ID;
+  delete childEnv.RUNWEAVE_TERMINAL_PANEL_ID;
+  delete childEnv.TMUX_PANE;
+  Object.assign(childEnv, params.env ?? {});
+  if (!childEnv.RUNWEAVE_ACCESS_TOKEN?.trim()) {
+    const fallbackToken = await resolveIsolatedDevAccessToken(
+      params.verifiedTarget.origin,
+      params.verifiedTarget.configRoot,
+    );
+    if (fallbackToken) {
+      childEnv.RUNWEAVE_ACCESS_TOKEN = fallbackToken;
+    }
+  }
+  return new Promise<T>((resolve, reject) => {
+    execFile(
+      bin,
+      fullArgs,
+      {
+        cwd: params.cwd,
+        env: childEnv,
+        encoding: "utf8",
+        timeout: params.timeoutMs ?? 60_000,
+        maxBuffer: 16 * 1024 * 1024,
+      },
+      (err, stdout, stderr) => {
+        if (err) {
+          reject(new Error(`rw ${params.args.slice(0, 3).join(" ")} failed: ${stderr.trim() || err.message}`));
+          return;
+        }
+        try {
+          resolve(JSON.parse(stdout) as T);
+        } catch (parseErr) {
+          reject(
+            new Error(
+              `rw ${params.args.slice(0, 3).join(" ")} returned invalid JSON: ${parseErr instanceof Error ? parseErr.message : String(parseErr)} stdout=${stdout.slice(0, 300)}`,
+            ),
+          );
+        }
+      },
+    );
+  });
+}
+
 interface StoredProfile {
   baseUrl?: string;
   accessToken?: string;
@@ -150,17 +505,159 @@ function readLocalSettingsProfile(profileName?: string): { name: string; profile
   return readSettingsProfileFromFile(settingsPath, profileName) ?? { name: profileName ?? "local", profile: {} };
 }
 
+function readDevBackendAuthCredentials(
+  settingsPath: string,
+): { username: string; password: string } | null {
+  if (!fs.existsSync(settingsPath)) return null;
+  try {
+    const parsed = parseYaml<{
+      backend?: { auth?: { username?: string; password?: string } };
+    }>(fs.readFileSync(settingsPath, "utf8"));
+    const username = parsed?.backend?.auth?.username?.trim() ?? "";
+    const password = parsed?.backend?.auth?.password?.trim() ?? "";
+    if (!username || !password) return null;
+    return { username, password };
+  } catch {
+    return null;
+  }
+}
+
+async function loginDevInstanceWithCredentials(
+  baseUrl: string,
+  configRoot: string,
+): Promise<{ accessToken: string; refreshToken: string; expiresAt: string } | null> {
+  const creds = readDevBackendAuthCredentials(path.join(configRoot, "settings.yaml"));
+  if (!creds) return null;
+  try {
+    const res = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-auth-client": "electron",
+      },
+      body: JSON.stringify(creds),
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { accessToken?: string; refreshToken?: string; expiresIn?: number };
+    if (!body.accessToken) return null;
+    const expiresInSeconds =
+      typeof body.expiresIn === "number" && Number.isFinite(body.expiresIn) && body.expiresIn > 0
+        ? body.expiresIn
+        : 3600;
+    return {
+      accessToken: body.accessToken,
+      refreshToken: body.refreshToken ?? "",
+      expiresAt: new Date(Date.now() + expiresInSeconds * 1_000).toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Ensures an isolated Dev Session's settings.yaml has an authenticated CLI profile
+ * matching `origin` so both HTTP clients (including older verifier checkouts) and
+ * `rw` CLI subprocesses can authenticate on the very first request.
+ */
+export async function ensureDevInstanceCliAuth(params: {
+  origin: string;
+  instanceId: string;
+  configRoot: string;
+  profileName?: string;
+}): Promise<string | null> {
+  const normalizedBaseUrl = params.origin.replace(/\/+$/, "");
+  const settingsPath = path.join(params.configRoot, "settings.yaml");
+  const existing = readSettingsProfileFromFile(settingsPath, params.profileName, normalizedBaseUrl);
+  if (existing?.profile.accessToken) {
+    return existing.profile.accessToken;
+  }
+  const loggedIn = await loginDevInstanceWithCredentials(normalizedBaseUrl, params.configRoot);
+  if (!loggedIn?.accessToken) return null;
+  const profileName = params.profileName ?? "dev";
+  try {
+    const context = resolveConfigurationContext({
+      args: ["--instance", params.instanceId, "--config-dir", params.configRoot],
+    });
+    const store = new ConfigurationStore(context);
+    const current = store.read();
+    store.patch({
+      expectedRevision: current.value.revision,
+      expectedDigest: current.digest,
+      changes: {
+        "cli.activeProfile": profileName,
+        [`cli.profiles.${profileName}`]: {
+          baseUrl: normalizedBaseUrl,
+          accessToken: loggedIn.accessToken,
+          ...(loggedIn.refreshToken ? { refreshToken: loggedIn.refreshToken } : {}),
+          expiresAt: loggedIn.expiresAt,
+        },
+      },
+    });
+  } catch {
+    // Still return the obtained token even if persisting settings.yaml hits a transient lock.
+  }
+  return loggedIn.accessToken;
+}
+
+export async function resolveIsolatedDevAccessToken(
+  baseUrl: string,
+  configRoot: string,
+  profileName?: string,
+): Promise<string | null> {
+  const normalizedBaseUrl = baseUrl.replace(/\/+$/, "");
+  const settingsPath = path.join(configRoot, "settings.yaml");
+  const existing = readSettingsProfileFromFile(settingsPath, profileName, normalizedBaseUrl);
+  if (existing?.profile.accessToken) {
+    return existing.profile.accessToken;
+  }
+  const loggedIn = await loginDevInstanceWithCredentials(normalizedBaseUrl, configRoot);
+  return loggedIn?.accessToken ?? null;
+}
+
 async function resolveDevInstanceProfile(
   baseUrl: string,
   profileName?: string,
-): Promise<{ name: string; profile: StoredProfile } | null> {
+): Promise<{
+  isDev: boolean;
+  configRoot: string | null;
+  name: string;
+  profile: StoredProfile;
+} | null> {
   try {
-    const res = await fetch(`${baseUrl}/health`, { signal: AbortSignal.timeout(2000) });
+    const res = await fetch(`${baseUrl}/health`, { signal: AbortSignal.timeout(2_000) });
     if (!res.ok) return null;
-    const health = (await res.json()) as { environment?: { configRoot?: string } };
-    const configRoot = health?.environment?.configRoot?.trim();
-    if (!configRoot) return null;
-    return readSettingsProfileFromFile(path.join(configRoot, "settings.yaml"), profileName, baseUrl);
+    const health = (await res.json()) as { environment?: { kind?: string; configRoot?: string } };
+    const configRoot = health?.environment?.configRoot?.trim() || null;
+    const isDev = health?.environment?.kind === "dev";
+    if (!configRoot) {
+      return isDev ? { isDev: true, configRoot: null, name: profileName ?? "dev", profile: {} } : null;
+    }
+    const stored = readSettingsProfileFromFile(
+      path.join(configRoot, "settings.yaml"),
+      profileName,
+      baseUrl,
+    );
+    if (stored?.profile.accessToken) {
+      return { isDev, configRoot, name: stored.name, profile: stored.profile };
+    }
+    if (isDev) {
+      const loggedIn = await loginDevInstanceWithCredentials(baseUrl, configRoot);
+      if (loggedIn?.accessToken) {
+        return {
+          isDev: true,
+          configRoot,
+          name: profileName ?? "dev",
+          profile: {
+            baseUrl,
+            accessToken: loggedIn.accessToken,
+            refreshToken: loggedIn.refreshToken,
+          },
+        };
+      }
+      return { isDev: true, configRoot, name: profileName ?? "dev", profile: { baseUrl } };
+    }
+    return stored ? { isDev: false, configRoot, name: stored.name, profile: stored.profile } : null;
   } catch {
     return null;
   }
@@ -179,41 +676,64 @@ export async function resolveTargetBackend(
         : `http://${target}`;
   baseUrl = baseUrl.replace(/\/+$/, "");
 
+  let devConfigRoot: string | null = null;
+  let isIsolatedDevTarget = false;
+
   // When targeting an explicit Backend URL (e.g., an isolated Dev Session), resolve
-  // credentials from that instance's own configRoot/settings.yaml if available.
-  if (
-    target &&
-    target !== "stable" &&
-    !process.env.RUNWEAVE_ACCESS_TOKEN?.trim() &&
-    !process.env.RUNWEAVE_CONFIG_FILE?.trim() &&
-    profile.baseUrl?.replace(/\/+$/, "") !== baseUrl
-  ) {
-    const devProfile = await resolveDevInstanceProfile(baseUrl, options?.profileName);
-    if (devProfile?.profile.accessToken) {
-      name = devProfile.name;
-      profile = devProfile.profile;
+  // credentials from that instance's own configRoot/settings.yaml (or backend.auth login)
+  // rather than leaking Stable's ambient token or profile.
+  if (target && target !== "stable") {
+    const devInfo = await resolveDevInstanceProfile(baseUrl, options?.profileName);
+    if (devInfo?.isDev) {
+      isIsolatedDevTarget = true;
+      devConfigRoot = devInfo.configRoot;
+      name = devInfo.name;
+      profile = devInfo.profile;
+    } else if (
+      devInfo?.profile.accessToken &&
+      !process.env.RUNWEAVE_ACCESS_TOKEN?.trim() &&
+      !process.env.RUNWEAVE_CONFIG_FILE?.trim() &&
+      profile.baseUrl?.replace(/\/+$/, "") !== baseUrl
+    ) {
+      name = devInfo.name;
+      profile = devInfo.profile;
     }
   }
 
-  let accessToken = process.env.RUNWEAVE_ACCESS_TOKEN?.trim() || profile.accessToken || "";
-  const refreshToken = profile.refreshToken || "";
+  let accessToken = isIsolatedDevTarget
+    ? profile.accessToken || ""
+    : process.env.RUNWEAVE_ACCESS_TOKEN?.trim() || profile.accessToken || "";
+  let refreshToken = profile.refreshToken || "";
 
   async function tryRefreshToken(): Promise<boolean> {
-    if (!refreshToken) return false;
-    try {
-      const res = await fetch(`${baseUrl}/api/auth/refresh`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refreshToken }),
-      });
-      if (!res.ok) return false;
-      const body = (await res.json()) as { accessToken?: string };
-      if (!body.accessToken) return false;
-      accessToken = body.accessToken;
-      return true;
-    } catch {
-      return false;
+    if (refreshToken) {
+      try {
+        const res = await fetch(`${baseUrl}/api/auth/refresh`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refreshToken }),
+        });
+        if (res.ok) {
+          const body = (await res.json()) as { accessToken?: string; refreshToken?: string };
+          if (body.accessToken) {
+            accessToken = body.accessToken;
+            if (body.refreshToken) refreshToken = body.refreshToken;
+            return true;
+          }
+        }
+      } catch {
+        // Fall through to dev credential login if available.
+      }
     }
+    if (isIsolatedDevTarget && devConfigRoot) {
+      const loggedIn = await loginDevInstanceWithCredentials(baseUrl, devConfigRoot);
+      if (loggedIn?.accessToken) {
+        accessToken = loggedIn.accessToken;
+        refreshToken = loggedIn.refreshToken;
+        return true;
+      }
+    }
+    return false;
   }
 
   async function doFetch(apiPath: string, init?: RequestInit): Promise<Response> {
@@ -226,7 +746,11 @@ export async function resolveTargetBackend(
       return h;
     };
     let res = await fetch(url, { ...init, headers: makeHeaders() });
-    if (res.status === 401 && !process.env.RUNWEAVE_ACCESS_TOKEN && (await tryRefreshToken())) {
+    if (
+      res.status === 401 &&
+      (isIsolatedDevTarget || !process.env.RUNWEAVE_ACCESS_TOKEN) &&
+      (await tryRefreshToken())
+    ) {
       res = await fetch(url, { ...init, headers: makeHeaders() });
     }
     return res;

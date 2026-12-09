@@ -14,6 +14,7 @@ interface DurationRow { opKey: string; client: "desktop" | "web" | "ios"; action
 export interface LogCheckpoint { key: string; identity: string; offset: number; gap?: string; missing?: boolean; retired?: boolean; fileName?: string; mtimeMs?: number; size?: number }
 export class QualityDatabase {
   private db: Database.Database;
+  private lastPrunedAt = 0;
   constructor(file: string, private backendId: string, private maxBytes: number = QUALITY_LIMITS.storageBytes, private retentionDays: number = QUALITY_LIMITS.retentionDays) {
     mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     this.db = new Database(file);
@@ -24,8 +25,10 @@ export class QualityDatabase {
     this.db.exec(`CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS events (receiveId INTEGER PRIMARY KEY AUTOINCREMENT, sourceId TEXT NOT NULL, streamId TEXT NOT NULL, seq INTEGER NOT NULL, receivedAt TEXT NOT NULL, hash TEXT NOT NULL, bytes INTEGER NOT NULL, body TEXT NOT NULL, UNIQUE(sourceId,streamId,seq));
       CREATE INDEX IF NOT EXISTS events_operation ON events(sourceId, json_extract(body,'$.launchId'), json_extract(body,'$.action'), json_extract(body,'$.operationId'), receiveId);
+      CREATE INDEX IF NOT EXISTS events_received_at ON events(receivedAt);
       CREATE TABLE IF NOT EXISTS commits (key TEXT PRIMARY KEY, hash TEXT NOT NULL, revision INTEGER NOT NULL, at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS fingerprints (key TEXT PRIMARY KEY, hash TEXT NOT NULL, at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS fingerprints_at_key ON fingerprints(at, key);
       CREATE TABLE IF NOT EXISTS operation_durations (opKey TEXT PRIMARY KEY, client TEXT NOT NULL, action TEXT NOT NULL, appVersion TEXT NOT NULL, buildId TEXT NOT NULL, sourceRevision TEXT NOT NULL, sourceState TEXT NOT NULL, elapsedMs INTEGER NOT NULL, receiveId INTEGER NOT NULL, at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS operation_durations_bucket ON operation_durations(client, action, appVersion, buildId, sourceRevision, sourceState, at);
       CREATE TABLE IF NOT EXISTS known_terminals (terminalSessionId TEXT PRIMARY KEY, projectId TEXT, updatedAt TEXT NOT NULL);
@@ -44,9 +47,19 @@ export class QualityDatabase {
   }
   private state(): State { return JSON.parse((this.db.prepare("SELECT body FROM state WHERE id=1").get() as { body: string }).body); }
   private save(state: State) { this.db.prepare("INSERT OR REPLACE INTO state VALUES(1,?)").run(JSON.stringify(state)); }
+  private indexedBytes() {
+    return (this.db.prepare("SELECT (SELECT coalesce(sum(bytes),0) FROM events) + (SELECT coalesce(sum(length(key)+length(hash)+length(at)),0) FROM fingerprints) + (SELECT coalesce(sum(length(key)+length(hash)+length(at)+8),0) FROM commits) + (SELECT coalesce(sum(length(opKey)+length(client)+length(action)+length(appVersion)+length(buildId)+length(sourceRevision)+length(sourceState)+length(at)+16),0) FROM operation_durations) + (SELECT coalesce(sum(length(terminalSessionId)+coalesce(length(projectId),0)+length(updatedAt)),0) FROM known_terminals) AS n").get() as { n: number }).n;
+  }
   private size(state: State = this.state()) {
-    const indexedBytes = (this.db.prepare("SELECT (SELECT coalesce(sum(bytes),0) FROM events) + (SELECT coalesce(sum(length(key)+length(hash)+length(at)),0) FROM fingerprints) + (SELECT coalesce(sum(length(key)+length(hash)+length(at)+8),0) FROM commits) + (SELECT coalesce(sum(length(opKey)+length(client)+length(action)+length(appVersion)+length(buildId)+length(sourceRevision)+length(sourceState)+length(at)+16),0) FROM operation_durations) + (SELECT coalesce(sum(length(terminalSessionId)+coalesce(length(projectId),0)+length(updatedAt)),0) FROM known_terminals) AS n").get() as { n: number }).n;
-    return indexedBytes + Buffer.byteLength(JSON.stringify(state));
+    return this.indexedBytes() + Buffer.byteLength(JSON.stringify(state));
+  }
+  private deleteInBatches(table: "events" | "fingerprints" | "operation_durations" | "known_terminals", column: string, values: readonly (string | number)[]) {
+    const chunkSize = 500;
+    for (let i = 0; i < values.length; i += chunkSize) {
+      const chunk = values.slice(i, i + chunkSize);
+      const placeholders = chunk.map(() => "?").join(",");
+      this.db.prepare(`DELETE FROM ${table} WHERE ${column} IN (${placeholders})`).run(...chunk);
+    }
   }
   private receivedSequences(sourceId: string, streamId: string, after: number): number[] {
     const prefix = `${sourceId}:${streamId}:`;
@@ -56,35 +69,90 @@ export class QualityDatabase {
   }
   private latest() { return (this.db.prepare("SELECT coalesce(max(receiveId),0) AS n FROM events").get() as { n: number }).n; }
   private prune(state: State, reserve = 0) {
+    const nowMs = Date.now();
+    this.lastPrunedAt = nowMs;
     const pinned = new Set([...state.ledger.issues.filter(i => i.status !== "closed").flatMap(i => i.evidenceIds), ...state.ledger.pending.map(e => e.receiveId)]);
-    const cutoff = new Date(Date.now() - this.retentionDays * 86400_000).toISOString();
-    this.db.prepare("DELETE FROM fingerprints WHERE at<? AND key NOT IN (SELECT sourceId||':'||streamId||':'||seq FROM events)").run(cutoff);
+    const cutoff = new Date(nowMs - this.retentionDays * 86400_000).toISOString();
+
+    // Pass 1: delete expired unpinned events first so newly orphaned expired fingerprints can be cleaned in the same cycle.
+    const expiredEventIds: number[] = [];
+    for (const row of this.db.prepare("SELECT receiveId FROM events WHERE receivedAt<? ORDER BY receiveId").iterate(cutoff) as Iterable<{ receiveId: number }>) {
+      if (pinned.has(row.receiveId)) continue;
+      expiredEventIds.push(row.receiveId);
+      state.cleanedThrough = Math.max(state.cleanedThrough, row.receiveId);
+    }
+    if (expiredEventIds.length) this.deleteInBatches("events", "receiveId", expiredEventIds);
+
+    // Clean fingerprints ONLY when BOTH expired (at < cutoff) AND event body no longer exists.
+    // Paginate with stable cursor (at, key) over fingerprints_at_key so pinned expired rows never starve later orphans.
+    const firstFpPage = this.db.prepare("SELECT key, at FROM fingerprints WHERE at < ? ORDER BY at, key LIMIT 1000");
+    const nextFpPage = this.db.prepare("SELECT key, at FROM fingerprints WHERE at < ? AND (at > ? OR (at = ? AND key > ?)) ORDER BY at, key LIMIT 1000");
+    const hasEventBody = this.db.prepare("SELECT 1 FROM events WHERE sourceId=? AND streamId=? AND seq=? LIMIT 1");
+    let cursorAt: string | null = null;
+    let cursorKey: string | null = null;
+    for (;;) {
+      const page = (cursorAt === null
+        ? firstFpPage.all(cutoff)
+        : nextFpPage.all(cutoff, cursorAt, cursorAt, cursorKey)) as { key: string; at: string }[];
+      if (!page.length) break;
+      const orphanKeys: string[] = [];
+      for (const row of page) {
+        const parsed = parseFingerprintKey(row.key);
+        if (!parsed || !hasEventBody.get(parsed.sourceId, parsed.streamId, parsed.seq)) {
+          orphanKeys.push(row.key);
+        }
+      }
+      if (orphanKeys.length) this.deleteInBatches("fingerprints", "key", orphanKeys);
+      const last = page[page.length - 1]!;
+      cursorAt = last.at;
+      cursorKey = last.key;
+      if (page.length < 1000) break;
+    }
+
     this.db.prepare("DELETE FROM commits WHERE at<?").run(cutoff);
     this.db.prepare("DELETE FROM operation_durations WHERE at<?").run(cutoff);
     this.db.prepare("DELETE FROM known_terminals WHERE updatedAt<?").run(cutoff);
-    let size = this.size(state);
-    for (const row of this.db.prepare("SELECT receiveId,bytes,receivedAt FROM events ORDER BY receiveId").all() as { receiveId: number; bytes: number; receivedAt: string }[]) {
-      if (pinned.has(row.receiveId)) continue;
-      if (row.receivedAt >= cutoff && size + reserve <= this.maxBytes) continue;
-      this.db.prepare("DELETE FROM events WHERE receiveId=?").run(row.receiveId);
-      const previousBoundaryBytes = String(state.cleanedThrough).length;
-      state.cleanedThrough = Math.max(state.cleanedThrough, row.receiveId);
-      size -= row.bytes;
-      size += String(state.cleanedThrough).length - previousBoundaryBytes;
-    }
-    if (this.size(state) + reserve > this.maxBytes) {
-      for (const row of this.db.prepare("SELECT opKey FROM operation_durations ORDER BY at, opKey").all() as { opKey: string }[]) {
-        if (this.size(state) + reserve <= this.maxBytes) break;
-        this.db.prepare("DELETE FROM operation_durations WHERE opKey=?").run(row.opKey);
+
+    // Compute stateBytes once and maintain size incrementally across capacity evictions.
+    const stateBytes = Buffer.byteLength(JSON.stringify(state));
+    let size = this.indexedBytes() + stateBytes;
+
+    // Pass 2: capacity eviction of unexpired unpinned events (fingerprints remain authoritative until retention expiry).
+    if (size + reserve > this.maxBytes) {
+      const evictEventIds: number[] = [];
+      for (const row of this.db.prepare("SELECT receiveId, bytes FROM events ORDER BY receiveId").iterate() as Iterable<{ receiveId: number; bytes: number }>) {
+        if (size + reserve <= this.maxBytes) break;
+        if (pinned.has(row.receiveId)) continue;
+        evictEventIds.push(row.receiveId);
+        const previousBoundaryBytes = String(state.cleanedThrough).length;
+        state.cleanedThrough = Math.max(state.cleanedThrough, row.receiveId);
+        size -= row.bytes;
+        size += String(state.cleanedThrough).length - previousBoundaryBytes;
       }
+      if (evictEventIds.length) this.deleteInBatches("events", "receiveId", evictEventIds);
     }
-    if (this.size(state) + reserve > this.maxBytes) {
-      for (const row of this.db.prepare("SELECT terminalSessionId FROM known_terminals ORDER BY updatedAt, terminalSessionId").all() as { terminalSessionId: string }[]) {
-        if (this.size(state) + reserve <= this.maxBytes) break;
-        this.db.prepare("DELETE FROM known_terminals WHERE terminalSessionId=?").run(row.terminalSessionId);
+
+    if (size + reserve > this.maxBytes) {
+      const evictOpKeys: string[] = [];
+      for (const row of this.db.prepare("SELECT opKey, (length(opKey)+length(client)+length(action)+length(appVersion)+length(buildId)+length(sourceRevision)+length(sourceState)+length(at)+16) AS bytes FROM operation_durations ORDER BY at, opKey").iterate() as Iterable<{ opKey: string; bytes: number }>) {
+        if (size + reserve <= this.maxBytes) break;
+        evictOpKeys.push(row.opKey);
+        size -= row.bytes;
       }
+      if (evictOpKeys.length) this.deleteInBatches("operation_durations", "opKey", evictOpKeys);
     }
-    return this.size(state) + reserve <= this.maxBytes;
+
+    if (size + reserve > this.maxBytes) {
+      const evictTerminalIds: string[] = [];
+      for (const row of this.db.prepare("SELECT terminalSessionId, (length(terminalSessionId)+coalesce(length(projectId),0)+length(updatedAt)) AS bytes FROM known_terminals ORDER BY updatedAt, terminalSessionId").iterate() as Iterable<{ terminalSessionId: string; bytes: number }>) {
+        if (size + reserve <= this.maxBytes) break;
+        evictTerminalIds.push(row.terminalSessionId);
+        size -= row.bytes;
+      }
+      if (evictTerminalIds.length) this.deleteInBatches("known_terminals", "terminalSessionId", evictTerminalIds);
+    }
+
+    return size + reserve <= this.maxBytes;
   }
   private syncOperationDurations(sourceId: string, client: QualityBatch["client"], events: QualityBatch["events"]) {
     if (client !== "desktop" && client !== "web" && client !== "ios") return;
@@ -244,12 +312,14 @@ export class QualityDatabase {
     return value;
   }
   events(cursor?: string, limit = 200) {
-    this.db.transaction(() => {
-      const state = this.state();
-      // Reads remain available when pinned evidence exhausts the write budget.
-      // Retention can still clean unpinned data, but capacity is a write boundary.
-      this.prune(state); this.save(state);
-    })();
+    if (Date.now() - this.lastPrunedAt >= 60_000) {
+      this.db.transaction(() => {
+        const state = this.state();
+        // Reads remain available when pinned evidence exhausts the write budget.
+        // Retention can still clean unpinned data, but capacity is a write boundary.
+        this.prune(state); this.save(state);
+      })();
+    }
     return this.db.transaction(() => {
       const state = this.state();
       if (!cursor && state.cleanedThrough) throw new QualityError(409, "cursor_expired", { earliestCursor: this.cursor(state, state.cleanedThrough), cleanedThrough: state.cleanedThrough });
@@ -500,6 +570,21 @@ export class QualityDatabase {
     })();
   }
   close() { this.db.close(); }
+}
+function parseFingerprintKey(key: string): { sourceId: string; streamId: string; seq: number } | null {
+  const lastColon = key.lastIndexOf(":");
+  if (lastColon <= 0) return null;
+  const prevColon = key.lastIndexOf(":", lastColon - 1);
+  if (prevColon <= 0) return null;
+  const seqRaw = key.slice(lastColon + 1);
+  if (!/^\d+$/.test(seqRaw)) return null;
+  const seq = Number(seqRaw);
+  if (!Number.isSafeInteger(seq)) return null;
+  return {
+    sourceId: key.slice(0, prevColon),
+    streamId: key.slice(prevColon + 1, lastColon),
+    seq,
+  };
 }
 function mergeRanges(ranges: QualityRange[]): QualityRange[] {
   const merged: QualityRange[] = [];

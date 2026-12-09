@@ -96,6 +96,7 @@ export async function createTerminalTaskServices(
   trajectoryDeps?: {
     activityQueryService?: ActivityQueryService;
     experienceService?: ExperienceService;
+    terminalCodeReviewsDir?: string;
   },
 ) {
   const agentProfilesService = new AgentProfilesService(modelCatalog);
@@ -152,7 +153,8 @@ export async function createTerminalTaskServices(
   };
   const prWatchService = new PrWatchService(new PrWatchStore(path.join(directory,"pr-watches.sqlite")), manager, deliver);
   resources.defer("pr-watches", () => prWatchService.dispose());
-  const codeReviews = new CodeReviewService(new CodeReviewStore(path.join(directory, "terminal-code-reviews")), manager, tasks, options, agentProfilesService);
+  const codeReviewsDir = trajectoryDeps?.terminalCodeReviewsDir ?? path.join(directory, "terminal-code-reviews");
+  const codeReviews = new CodeReviewService(new CodeReviewStore(codeReviewsDir), manager, tasks, options, agentProfilesService);
   resources.defer("terminal-code-reviews", () => codeReviews.dispose());
   await codeReviews.initialize();
   supervision.attach(

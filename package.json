@@ -79,6 +79,7 @@
     "architecture:check": "node ./scripts/architecture/check.mjs --output=artifacts/architecture-report.json",
     "architecture:verify": "node ./scripts/quality/verify-architecture.mjs",
     "backend:verify-lifecycle": "pnpm --dir backend exec tsx ../scripts/verify/backend/runtime-lifecycle.ts",
+    "verify:quality-store-resilience": "pnpm --dir backend exec tsx ../scripts/verify/quality-store-resilience.mts",
     "task-contract:verify": "pnpm --dir backend exec tsx ../scripts/verify/task-contract/verify-verdict-engine.mts",
     "scheduled-tasks:verify-runtime": "pnpm --dir backend exec tsx ../scripts/verify/scheduled-tasks/runtime.ts",
     "activity:verify": "pnpm --filter @runweave/backend exec tsx ../scripts/verify/activity/foundation.ts",

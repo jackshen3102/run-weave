@@ -3,7 +3,7 @@ import { settingText } from "@runweave/config-node";
 import type { TerminalTextAttachmentDelivery } from "../terminal/attachments/text-attachment-delivery";
 import type { TerminalSessionCreationOptions } from "../terminal/application/create-session";
 import { QualityIssueHandoffService } from "./handoff";
-import { QualityStore } from "./store";
+import { QualityStore, QualityStoreError } from "./store";
 import { QualityService } from "./service";
 import { QualityLogReader } from "./log-reader";
 import { logger } from "../logging/index";
@@ -13,7 +13,14 @@ export class QualityRuntime {
   static async create(directory: string, logDirectory: string, backendId: string | null, projectForTerminal: (id: string) => string | null | undefined, handoffService?: QualityIssueHandoffService) {
     let store: QualityStore | null = null;
     if (backendId) {
-      try { store = await QualityStore.create(path.join(directory, "evidence.sqlite"), backendId); }
+      try {
+        store = await QualityStore.create(
+          path.join(directory, "evidence.sqlite"),
+          backendId,
+          undefined,
+          { allowDeferredReady: true },
+        );
+      }
       catch { logger.warn("quality.initialize.failed"); }
     }
     const desktopDirectory = settingText("storage.qualityDesktopLogDirectory");
@@ -22,7 +29,30 @@ export class QualityRuntime {
   }
   start() {
     if (this.timer || this.stopped || !this.readers.length) return;
-    const poll = () => { if (!this.running) this.running = Promise.allSettled(this.readers.map(reader => reader.poll())).then(results => { if (results.some(result => result.status === "rejected")) logger.warn("quality.log_read.failed"); }).finally(() => { this.running = undefined; }); };
+    const poll = () => {
+      if (!this.running) {
+        this.running = Promise.allSettled(this.readers.map(reader => reader.poll()))
+          .then(results => {
+            const rejected = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+            if (rejected) {
+              const reason = rejected.reason;
+              const errorCode = reason instanceof QualityStoreError
+                ? reason.code
+                : reason instanceof Error
+                  ? reason.name
+                  : "unknown";
+              const diagnostics = this.store?.getDiagnostics();
+              logger.warn("quality.log_read.failed", {
+                component: "quality-workflow",
+                errorCode,
+                restartCount: diagnostics?.restartCount ?? 0,
+                generation: diagnostics?.generation ?? 0,
+              });
+            }
+          })
+          .finally(() => { this.running = undefined; });
+      }
+    };
     poll(); this.timer = setInterval(poll, 30_000); this.timer.unref();
   }
   async recordKnownTerminals(entries: { terminalSessionId: string; projectId: string | null }[]) {

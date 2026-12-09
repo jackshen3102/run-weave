@@ -76,3 +76,31 @@ cases:
       - 本用例拥有独立归因环境与两组异常证据：一组为 sourceState 等于 modified 的客户端失败，另一组为服务重启期间短暂拒绝连接后立即恢复的事件链。
     steps:
       - 按更新后的 quality-workflow 规则执行归因并读取生成的台账条目；确认两组的 counterEvidence 分别记录脏构建与重启瞬态恢复依据，attribution 均为 hypothesis 而非 located。
+
+  - id: QCL-007
+    name: QualityStore 按代际隔离自动重建并正确处理回调顺序、关闭交接与致命版本错误
+    required: true
+    description: >
+      验证质量存储 Worker 在超时或异常退出后按代际隔离自动重建而不污染新一代在途请求，
+      超时回调早于或晚于唤醒心跳均至多宽限一次，旧 Worker 退出超时时拒绝双 Worker 并发，
+      dispose 与重建互斥无泄漏，两库 schema 不兼容走致命拦截，连续崩溃触发熔断并在冷却后自愈。
+    preconditions:
+      - 使用当前源码的 QualityStore 与独立临时证据库目录，配置较短的测试超时、心跳、休眠阈值、旧 Worker 退出上限、滑窗上限与冷却窗口，不触碰生产库。
+    steps:
+      - 在并发读请求下注入一次超时使当前请求返回 quality_store_timeout 并终止旧代际 Worker，模拟旧代际迟到 exit 回调后查询 ledger 与 coverage；确认新一代 Worker 正常 ready 且迟到 exit 未拒绝新一代请求。
+      - 按比例缩短定时器分别制造“心跳先触发”与“请求超时回调早于心跳触发”两种唤醒次序，确认两种次序下健康请求均获得且至多获得一次宽限，真正卡死请求在一次宽限后准确超时回收；验证旧 Worker 超退出上限未退出时不启动双 Worker、dispose 与重建并发不泄漏 Worker。
+      - 分别构造 evidence.sqlite 与 perf-telemetry.sqlite 的不支持 user_version，确认两者均判定为不可恢复致命错误而不反复重建；在正常库滑窗内连续触发达到上限次数的 Worker 失败，确认冷却期内快速返回 503，冷却过期后重新自动重建成功。
+
+  - id: QCL-008
+    name: 生产体量证据库下入库清理亚秒级完成、翻页删净过期孤儿指纹并保留未过期容量淘汰指纹
+    required: true
+    description: >
+      验证在四万五千条事件与指纹、数百 KB 状态体量的隔离证据库上执行入库清理耗时低于 500 毫秒，
+      容量淘汰删除未过期事件正文后其指纹完整保留以维持去重与序列冲突语义，
+      且过期指纹清理按稳定键完整翻页而不被前 1,000 条固定正文记录遮挡。
+    preconditions:
+      - 在独立临时目录预置包含 45,000 条 events、对应 fingerprints、约 700 KB state 与若干未关闭问题固定证据引用的证据库，且 schema 保持 user_version 为 1。
+    steps:
+      - 执行一批新事件入库并触发清理，记录单次事务耗时；确认耗时低于 500 毫秒、固定证据行完整保留、cleanedThrough 单调推进。
+      - 在隔离库中构造 1,000 条已过保留期但对应事件正文仍被固定引用的指纹，以及第 1,001 条已过保留期且事件正文已删除的孤儿指纹，执行一次完整清理；确认前 1,000 条指纹全部保留且第 1,001 条孤儿指纹在单次清理周期内被删除。
+      - 在紧容量配置下触发未过期事件正文被淘汰后，分别以相同载荷与冲突载荷重传被淘汰序号并执行断序补齐；确认相同载荷返回 duplicateCount 为 1 而非 sequence_dropped、断序不重复入库、冲突载荷仍返回 409 sequence_conflict；随后连续分页读取 events 与 ledger 确认不反复触发全表扫描，清理临时目录。

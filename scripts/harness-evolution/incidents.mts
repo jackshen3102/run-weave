@@ -1,4 +1,5 @@
 import { harnessReviewUrl } from "../../backend/src/daily-overview/harness-facts-reader.ts";
+import { deriveCodeReviewBlockKind, type CodeReviewPhase } from "../../packages/shared/src/terminal/code-review.ts";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
@@ -132,6 +133,28 @@ export function classify(source: string, body: Record<string, unknown>) {
       healthy: source === "supervision_success",
       time: body.at,
     };
+  if (source === "code_review") {
+    const phase = typeof body.phase === "string" ? (body.phase as CodeReviewPhase) : undefined;
+    if (!phase) return;
+    const errorCode = typeof body.errorCode === "string" ? body.errorCode : null;
+    const blockKind =
+      typeof body.blockKind === "string"
+        ? body.blockKind
+        : deriveCodeReviewBlockKind({ phase, error: errorCode ? { code: errorCode, message: "" } : null });
+    const isFault = blockKind === "runtime_fault";
+    const isHealthy = phase === "completed" && !blockKind && body.stale !== true;
+    if (!isFault && !isHealthy) return;
+    const kind = body.kind === "plan" ? "plan" : "code";
+    const provider = typeof body.reviewerProvider === "string" ? safeCode(body.reviewerProvider) : "codex";
+    return {
+      suite: "code-review-loop",
+      failureClass: "code_review",
+      targetKey: digest(JSON.stringify(["code_review", kind, provider])),
+      code: isFault ? safeCode(errorCode ?? phase) : null,
+      healthy: isHealthy,
+      time: body.updatedAt ?? body.createdAt,
+    };
+  }
   if (source !== "eval" || body.status === "running") return;
   const suite =
     typeof body.suite === "string" && [...EVAL_SUITES, "all", "terminal-state"].includes(body.suite)
@@ -192,7 +215,7 @@ export function harvestIncidents(
       );
       for (const row of index
         .prepare(
-          "SELECT source,id,body FROM facts WHERE source IN ('scheduled','supervision','supervision_success','eval')",
+          "SELECT source,id,body FROM facts WHERE source IN ('scheduled','supervision','supervision_success','eval','code_review')",
         )
         .iterate()) {
         const signal = classify(String(row.source), JSON.parse(String(row.body)));

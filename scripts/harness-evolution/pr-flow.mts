@@ -6,6 +6,8 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { CodeReviewDetail } from "../../packages/shared/src/terminal/code-review.ts";
 import { captureReviewSnapshot } from "../../backend/src/terminal/code-review/snapshot.ts";
+import type { VerifiedIsolatedDevSessionTarget } from "../../evals/core/live-harness.ts";
+import { liveHarness } from "./private-store.mts";
 import { readIncident, transitionIncident, type EvolutionIncident } from "./incidents.mts";
 import { transaction, type Lease } from "./lease.mts";
 import { command, fullSha, git, openPrs, type OpenPr } from "./commands.mts";
@@ -18,6 +20,8 @@ export interface RepairOptions {
   maxOpenPrs?: number;
   maxAttempts?: number;
   canaryUrl?: string;
+  fingerprint?: string;
+  reviewBackendUrl?: string;
   reviewTerminal?: string;
   calibration?: string;
   maxCalls?: number;
@@ -78,24 +82,58 @@ async function assertWork(work: string, repo: string, branch: string) {
   )
     throw new Error("Repair worktree ownership mismatch");
 }
-async function nativeReviewTerminal(work: string, label: string) {
+function isolatedRwEnv(verified: VerifiedIsolatedDevSessionTarget | null): NodeJS.ProcessEnv | undefined {
+  if (!verified) return undefined;
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env.RUNWEAVE_BASE_URL;
+  delete env.RUNWEAVE_CONFIG_FILE;
+  delete env.RUNWEAVE_CONFIG_DIR;
+  delete env.RUNWEAVE_INSTANCE;
+  delete env.RUNWEAVE_ACCESS_TOKEN;
+  delete env.RUNWEAVE_TERMINAL_SESSION_ID;
+  delete env.RUNWEAVE_TERMINAL_PANEL_ID;
+  delete env.TMUX_PANE;
+  return env;
+}
+
+async function nativeReviewTerminal(
+  repo: string,
+  work: string,
+  label: string,
+  verifiedReviewTarget: VerifiedIsolatedDevSessionTarget | null,
+) {
+  const rwCmd = verifiedReviewTarget ? liveHarness.resolveRunweaveCliCommand(repo) : { bin: "rw", prefixArgs: [] };
+  const rwArgs = verifiedReviewTarget ? liveHarness.buildIsolatedRwArgs(verifiedReviewTarget) : [];
+  const env = isolatedRwEnv(verifiedReviewTarget);
   const project = JSON.parse(
-    await command(work, "rw", ["project", "ensure", "--name", label, "--path", work, "--json"]),
+    await command(
+      work,
+      rwCmd.bin,
+      [...rwCmd.prefixArgs, "project", "ensure", "--name", label, "--path", work, ...rwArgs, "--json"],
+      { env },
+    ),
   );
   if (typeof project.projectId !== "string" || project.path !== work)
     throw new Error("Review project mismatch");
   const session = JSON.parse(
-    await command(work, "rw", [
-      "terminal",
-      "create",
-      "--project-id",
-      project.projectId,
-      "--cwd",
+    await command(
       work,
-      "--command",
-      "codex",
-      "--json",
-    ]),
+      rwCmd.bin,
+      [
+        ...rwCmd.prefixArgs,
+        "terminal",
+        "create",
+        "--project-id",
+        project.projectId,
+        "--cwd",
+        work,
+        "--command",
+        "codex",
+        ...rwArgs,
+        "--json",
+      ],
+      { env },
+    ),
   );
   if (typeof session.terminalSessionId !== "string") throw new Error("Missing review source terminal");
   return session.terminalSessionId as string;
@@ -119,13 +157,29 @@ export async function advanceRepair(
   const max = limit(options.maxOpenPrs ?? 2),
     tries = limit(options.maxAttempts ?? 2);
   if (inventory.length >= max) return { status: "paused_wip_limit" };
-  const row = db
-    .prepare(
-      `SELECT * FROM incidents WHERE status IN ('reproduced','fix_in_progress','active_regression')
-    ORDER BY CASE status WHEN 'fix_in_progress' THEN 0 WHEN 'active_regression' THEN 1 ELSE 2 END,occurrences DESC,lastSeenAt DESC,failureFingerprint LIMIT 1`,
-    )
-    .get() as unknown as EvolutionIncident | undefined;
+  const row = (options.fingerprint
+    ? db
+        .prepare(
+          `SELECT * FROM incidents WHERE status IN ('reproduced','fix_in_progress','active_regression') AND failureFingerprint = ?
+        ORDER BY CASE status WHEN 'fix_in_progress' THEN 0 WHEN 'active_regression' THEN 1 ELSE 2 END,occurrences DESC,lastSeenAt DESC,failureFingerprint LIMIT 1`,
+        )
+        .get(options.fingerprint)
+    : db
+        .prepare(
+          `SELECT * FROM incidents WHERE status IN ('reproduced','fix_in_progress','active_regression')
+        ORDER BY CASE status WHEN 'fix_in_progress' THEN 0 WHEN 'active_regression' THEN 1 ELSE 2 END,occurrences DESC,lastSeenAt DESC,failureFingerprint LIMIT 1`,
+        )
+        .get()) as unknown as EvolutionIncident | undefined;
   if (!row) return { status: "no_candidate" };
+  const verifiedReviewTarget = options.reviewBackendUrl
+    ? await liveHarness.assertIsolatedDevSessionTarget(options.reviewBackendUrl, { repoRoot: repo })
+    : null;
+  if (verifiedReviewTarget) {
+    await liveHarness.ensureDevInstanceCliAuth(verifiedReviewTarget);
+  }
+  const reviewRwCmd = verifiedReviewTarget ? liveHarness.resolveRunweaveCliCommand(repo) : { bin: "rw", prefixArgs: [] };
+  const reviewRwArgs = verifiedReviewTarget ? liveHarness.buildIsolatedRwArgs(verifiedReviewTarget) : [];
+  const reviewEnv = isolatedRwEnv(verifiedReviewTarget);
   const fp = row.failureFingerprint,
     branch = branchFor(row);
   if (
@@ -253,7 +307,7 @@ export async function advanceRepair(
       .prepare("SELECT sourceTerminal FROM repairResources WHERE fingerprint=? AND reviewRequest=?")
       .get(fp, p.reviewRequest!)?.sourceTerminal;
     if (typeof terminal !== "string") {
-      terminal = options.reviewTerminal ?? (await nativeReviewTerminal(work, branch));
+      terminal = options.reviewTerminal ?? (await nativeReviewTerminal(repo, work, branch, verifiedReviewTarget));
       lease.check();
       db.prepare(
         "INSERT INTO repairResources(fingerprint,reviewRequest,sourceTerminal) VALUES(?,?,?) ON CONFLICT(fingerprint) DO UPDATE SET reviewRequest=excluded.reviewRequest,sourceTerminal=excluded.sourceTerminal",
@@ -261,15 +315,22 @@ export async function advanceRepair(
     }
     lease.check();
     const result = JSON.parse(
-      await command(work, "rw", [
-        "terminal",
-        "review",
-        "start",
-        terminal,
-        "--request-id",
-        p.reviewRequest!,
-        "--json",
-      ]),
+      await command(
+        work,
+        reviewRwCmd.bin,
+        [
+          ...reviewRwCmd.prefixArgs,
+          "terminal",
+          "review",
+          "start",
+          terminal,
+          "--request-id",
+          p.reviewRequest!,
+          ...reviewRwArgs,
+          "--json",
+        ],
+        { env: reviewEnv },
+      ),
     );
     if (typeof result.reviewId !== "string") throw new Error("Missing independent review ID");
     lease.check();
@@ -280,7 +341,12 @@ export async function advanceRepair(
     return { status: "awaiting_review", reviewId: result.reviewId };
   }
   const detail = JSON.parse(
-    await command(repo, "rw", ["terminal", "review", "show", p.reviewId!, "--json"]),
+    await command(
+      repo,
+      reviewRwCmd.bin,
+      [...reviewRwCmd.prefixArgs, "terminal", "review", "show", p.reviewId!, ...reviewRwArgs, "--json"],
+      { env: reviewEnv },
+    ),
   ) as CodeReviewDetail;
   if (["preparing", "starting", "reviewing"].includes(detail.run.phase)) return { status: "awaiting_review" };
   const report = detail.report,
@@ -344,7 +410,11 @@ export async function advanceRepair(
   try {
     const diffBlocked = await inspectDiff(work, base, head);
     if (diffBlocked.length) throw new Error("Diff guard failed: " + diffBlocked.join(","));
-    const { certificate, checks } = await validateCandidate(work, row, base, head, lease, options);
+    // Candidate validation always uses candidate-SHA dedicated canary rather than reusing any baseline main-SHA URL.
+    const { certificate, checks } = await validateCandidate(work, row, base, head, lease, {
+      ...options,
+      canaryUrl: undefined,
+    });
     const receipt = await guardDiff(work, base, head, {
       certificate,
       checks,

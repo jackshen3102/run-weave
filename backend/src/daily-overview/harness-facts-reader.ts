@@ -8,6 +8,10 @@ import type {
   DailyHarnessAnomalyItem,
   DailyOverviewWindowHours,
 } from "@runweave/shared/daily-overview";
+import {
+  deriveCodeReviewBlockKind,
+  type CodeReviewPhase,
+} from "@runweave/shared/terminal/code-review";
 
 export interface HarnessFactsOptions {
   harnessIndexPath?: string;
@@ -56,12 +60,13 @@ function emptyHealth(): DailyHarnessAnomalies["evalHealth"] {
     integrityFailedCount: 0,
     skipJudgeRunCount: 0,
     staleOrFailedCalibrationCount: 0,
+    codeReviewRuntimeFaultCount: 0,
   };
 }
 
 interface Row {
   id: string;
-  source: "eval" | "calibration" | "incident";
+  source: "eval" | "calibration" | "incident" | "code_review";
   suite: string | null;
   status: string | null;
   passed: number | null;
@@ -69,6 +74,9 @@ interface Row {
   skipJudge: number | null;
   freshness: string | null;
   prUrl: string | null;
+  blockKind: string | null;
+  errorCode: string | null;
+  phase: string | null;
   at: string | null;
 }
 
@@ -125,8 +133,10 @@ export async function readHarnessFacts(
       json_extract(body,'$.passed') passed, json_extract(body,'$.overallPassed') overallPassed,
       json_extract(body,'$.skipJudge') skipJudge, json_extract(body,'$.freshness') freshness,
       json_extract(body,'$.prUrl') prUrl,
+      json_extract(body,'$.blockKind') blockKind, json_extract(body,'$.errorCode') errorCode,
+      json_extract(body,'$.phase') phase,
       coalesce(json_extract(body,'$.updatedAt'),json_extract(body,'$.createdAt')) at
-      FROM facts WHERE source IN ('eval','calibration','incident')
+      FROM facts WHERE source IN ('eval','calibration','incident','code_review')
       AND ((source='incident' AND status IN ('pr_open','circuit_broken'))
         OR (source<>'incident' AND julianday(at) BETWEEN julianday(?) AND julianday(?)))`);
     const since = new Date(now - windowHours * HOUR).toISOString();
@@ -148,6 +158,19 @@ export async function readHarnessFacts(
       if (row.source === "incident") {
         if (row.status === "pr_open") add(2, "evolution_mr_pending", "修复请求待审", "请审阅待合并的修复。");
         else add(1, "evolution_circuit_broken", "自动修复已暂停", "重试已停止，需要人工检查。");
+      } else if (row.source === "code_review") {
+        const blockKind =
+          row.blockKind ??
+          (row.phase
+            ? deriveCodeReviewBlockKind({
+                phase: row.phase as CodeReviewPhase,
+                error: row.errorCode ? { code: row.errorCode, message: "" } : null,
+              })
+            : undefined);
+        if (blockKind === "runtime_fault") {
+          evalHealth.codeReviewRuntimeFaultCount = (evalHealth.codeReviewRuntimeFaultCount ?? 0) + 1;
+          add(4, "eval_regression", "独立 Review 运行故障", "检测到独立 Review 基础设施运行故障。");
+        }
       } else if (row.source === "calibration") {
         if (row.passed === 0 || row.freshness === "stale") {
           evalHealth.staleOrFailedCalibrationCount++;

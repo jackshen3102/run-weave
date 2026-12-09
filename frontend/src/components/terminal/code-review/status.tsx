@@ -1,4 +1,9 @@
-import type { CodeReviewKind, CodeReviewRun } from "@runweave/shared/terminal/code-review";
+import {
+  deriveCodeReviewBlockKind,
+  type CodeReviewBlockKind,
+  type CodeReviewKind,
+  type CodeReviewRun,
+} from "@runweave/shared/terminal/code-review";
 import { resolveTerminalParentProjectId } from "@runweave/shared/terminal/project-context";
 import { useMemoizedFn } from "ahooks";
 import { codeReviewError, useCloseCodeReview, useCodeReviewActionState, useCodeReviews } from "../../../features/terminal/queries/code-review";
@@ -15,8 +20,16 @@ function formatPlanTag(run: CodeReviewRun): string {
   return files.length > 1 ? `计划 Review · ${firstName} 等 ${files.length} 份` : `计划 Review · ${firstName}`;
 }
 
+function formatBlockKindPrefix(blockKind: CodeReviewBlockKind | undefined): string {
+  if (blockKind === "quality_gate") return "质检拦截";
+  if (blockKind === "human_handoff") return "需人工接管";
+  if (blockKind === "runtime_fault") return "运行故障";
+  return "";
+}
+
 export function codeReviewStatus(run: CodeReviewRun): string {
   const isPlan = run.kind === "plan";
+  const blockKind = run.blockKind ?? deriveCodeReviewBlockKind(run);
   if (run.caseStatus === "closed") return isPlan ? "计划审查已结束 · 用户结束" : "审查已结束 · 用户结束";
   if (run.caseStatus === "passed" && (run.findingCount ?? 0) > 0) {
     return `${isPlan ? "计划审查事项已完成" : "审查事项已完成"} · 本轮发现 ${run.findingCount} 个问题`;
@@ -34,7 +47,9 @@ export function codeReviewStatus(run: CodeReviewRun): string {
         : run.error.code === "review_stale"
           ? "计划已修改，旧报告仅对应发审版本，不能作为当前版本通过"
           : run.error.message;
-    return `${message}${limitSuffix}`;
+    const prefix = formatBlockKindPrefix(blockKind);
+    const tagged = prefix && !message.startsWith(prefix) ? `${prefix} · ${message}` : message;
+    return `${tagged}${limitSuffix}`;
   }
   if (run.phase === "completed") {
     const delivery = { not_ready: "", skipped: "无需回传", pending: "等待回传", writing: "正在回传", written: "已回传", target_changed: "来源已变化", unavailable: "仅展示报告", unknown: "回传未确认" }[run.delivery];
@@ -54,12 +69,17 @@ export function codeReviewStatus(run: CodeReviewRun): string {
       : "";
     return `${headline} · ${delivery}${staleSuffix}${limitSuffix}`;
   }
+  if (run.phase === "blocked" || run.phase === "failed") {
+    const prefix = formatBlockKindPrefix(blockKind);
+    const base = run.phase === "failed"
+      ? (isPlan ? "计划审查失败" : "审查失败")
+      : (isPlan ? "计划审查已阻塞" : "审查已阻塞");
+    return `${prefix ? `${prefix} · ${base}` : base}${limitSuffix}`;
+  }
   return `${{
     preparing: isPlan ? "准备计划审查" : "准备审查",
     starting: isPlan ? "启动计划审查终端" : "启动审查终端",
     reviewing: isPlan ? "正在审查计划" : "正在审查",
-    blocked: isPlan ? "计划审查已阻塞" : "审查已阻塞",
-    failed: isPlan ? "计划审查失败" : "审查失败",
     cancelled: isPlan ? "计划审查已中断" : "审查已中断",
   }[run.phase]}${limitSuffix}`;
 }
@@ -106,10 +126,12 @@ function ReviewStatusRow({
       !["preparing", "starting", "reviewing"].includes(run.phase) &&
       !["pending", "writing"].includes(run.delivery),
   );
+  const blockKind = run ? (run.blockKind ?? deriveCodeReviewBlockKind(run)) : undefined;
   return (
     <div
       role="status"
       data-testid={kind === "plan" ? "plan-review-status" : "code-review-status"}
+      data-block-kind={blockKind}
       className="flex shrink-0 items-center gap-2 border-b border-border bg-muted px-3 py-1 text-xs text-foreground"
     >
       <span className="min-w-0 flex-1 truncate" title={label}>
