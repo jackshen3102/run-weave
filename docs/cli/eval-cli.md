@@ -187,6 +187,9 @@ rw eval audit-reality [--target stable|<url>] [--activity-db <path>] \
 
 ## 全真评测的写入与取证边界
 
+- 独立 Review 和子任务编排的全真终端用例在首次写入前检查目标。用 `--target <dev-session-url>`
+  指向专用 Dev Session，目标 Backend 的源码修订必须与待测提交一致。
+
 - `live_terminal` 试次由评测运行器核对预期试次、分配的终端会话及 Backend 采集的 Hook 事实。
   缺失试次、跨试次复用会话或缺少 Hook 事实会在报告落盘前判为完整性失败。
   `pnpm eval:integrity` 是评测证据的静态门禁。

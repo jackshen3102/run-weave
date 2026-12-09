@@ -181,7 +181,12 @@ rw terminal task send <taskId> --revision <rev> --dispatch-id <roundId> \
 旧版 `DELETE /api/terminal/session/:id` 只删除请求指定的终端。
 
 桌面与 Web 的行为见[子任务交互验收](../testing/terminal/terminal-delegation-web.testplan.yaml)。
-[原生 iOS 子任务验收合同](../testing/app/ios-native-terminal-delegation.testplan.yaml)记录待实现的原生交互。
+
+### 原生 iOS 子任务操作
+
+从父终端「更多 → 派发子任务…」发起，从工具栏子任务角标查看子任务，从回执条打开详情。
+关闭有子终端的父终端时，核对当前清单后选择解绑保留或一并关闭。人工接管的子终端可解绑后继续操作。
+验证路径见 [原生 iOS 子任务验收](../testing/app/ios-native-terminal-delegation.testplan.yaml)。
 
 ## 实现入口
 
@@ -227,8 +232,10 @@ Codex Reviewer 在 Windows 要求能解析到 Codex 的 `.exe`，启动前先完
 
 [共享合同](../../packages/shared/src/terminal/code-review.ts)与
 [Backend owner](../../backend/src/terminal/code-review/service.ts)定义当前协议。
-`POST /api/terminal/session/:id/code-reviews` 按 requestId 去重，同来源同一审查泳道（代码 Review 与计划 Review 严格隔离，计划 Review 再按规范化后的计划文件集合隔离）正在执行的一轮不会重复派发；
-`GET /api/terminal/session/:id/code-reviews` 返回最近 20 条记录和 before 游标，支持可选 `?kind=code|plan` 过滤；
+`POST /api/terminal/session/:id/code-reviews` 按 requestId 去重，按来源终端、原生会话与审查类型隔离进行中的轮次。计划 Review 再按规范化的计划文件集合分组；
+`GET /api/terminal/session/:id/code-reviews` 返回终端范围内最近 20 条记录和 `before` 游标，可选 `kind=code|plan`。
+`panelId` 指定用于解析当前会话的面板，返回的 `target` 与各记录的 `sourceThreadId` 供客户端匹配。
+桌面、Web 与原生 iOS 按当前会话判断进行中 Review 和复审目标，同时保留历史记录入口；
 `GET /api/terminal/session/:id/code-reviews/plan-candidates` 返回当前终端会话提及及最近修改的候选 Markdown 计划文件，供桌面/Web 独立计划 Review 入口复用；
 `GET /api/terminal/code-reviews/:reviewId` 返回状态、快照摘要和独立报告。
 
@@ -290,8 +297,10 @@ CLI 回传绑定发起时的面板、会话和执行环境。原 Agent 忙时由
 写入意图先持久化，投递结果不确定时保留 unknown 和原编号，不重放。written 仅指输入 I/O 接受，
 原 Agent 是否已消费要查原生会话。
 
-启动等待上限为 120 秒，审查观察上限为 60 分钟。原生轮次记录延迟落盘时，如果 Backend
-在作出超时判定前已完整观测到绑定轮次在截止前完成且执行侧空闲，仍进入报告校验。
+启动与审查的活跃时间预算分别为 120 秒与 60 分钟，每阶段另有 24 小时墙钟上限。
+休眠补偿只计入原生轮次完成前可归属的休眠时段。原生记录延迟落盘时，Backend 若在超时判定前
+完整观测到绑定轮次按时完成且执行侧空闲，仍进入报告校验。
+API 的 `blockKind` 区分质量门禁（`quality_gate`）、人工接手（`human_handoff`）与运行故障（`runtime_fault`）。
 超时后 Backend 尝试清理仍由其控制的 Reviewer 终端并保留已有证据。人工接管的终端继续保留。
 
 自动复审预算仍有余量时，含 `P0/P1` 的回传提供复审命令，适用于从界面或 CLI 发起的首轮。

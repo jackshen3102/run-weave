@@ -20,6 +20,13 @@
 - 调度既有语义见 [补跑](../testing/scheduled-tasks/catch-up.testplan.yaml) 与
   [项目独立任务](../testing/scheduled-tasks/project-independent.testplan.yaml)。
 
+## 证据库故障恢复
+
+暂时性故障允许重建 SQLite Worker。旧 Worker 必须先退出，迟到的旧代回调不能影响新代，
+连续故障进入冷却。遇到不支持的库版本或 Backend 身份不匹配时停止自动重试。
+清理容量时仍保留支撑未过期证据去重的指纹。故障注入与清理验收见
+[QCL-007、QCL-008](../testing/quality/closed-loop-and-latency.testplan.yaml)。
+
 ## 启用与回退
 
 1. 实读目标 `rw quality capabilities` 的 enabled、schemaVersion 和 backendId；

@@ -119,6 +119,8 @@ AI 延迟分析只纳入近 24 小时有样本的客户端。失败运行的基�
 `errorMessage`，用于区分服务中断和执行失败。Web 将只读观察、内容不可用或采集预算限制视为
 覆盖状态，仍检查连接错误和超过 36 小时未成功的连接。
 
+Harness 索引、修复 PR 与部署后的验证边界见 [Harness 故障与修复验证](../quality/quality-harness.md#harness-故障与修复验证)。
+
 ### Terminal
 
 默认 Shell 配置、启动回退和输入隔离见 [默认终端 Shell](../cli/configuration.md#默认终端-shell)。
