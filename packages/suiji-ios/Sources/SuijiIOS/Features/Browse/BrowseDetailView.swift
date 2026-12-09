@@ -1,4 +1,5 @@
 import Clarity
+import RunweaveMarkdown
 import SwiftUI
 struct BrowseDetailView: View {
   @ObservedObject var model: BrowseModel; let original: BrowseEntry
@@ -12,7 +13,7 @@ struct BrowseDetailView: View {
         Text(entry.title).font(.title2.bold()); Text(entry.source.displayName + (entry.source.displayName == browseType(entry.contentType) ? "" : " · " + browseType(entry.contentType))).font(.subheadline)
         Text(entry.contentType == "app-usage" ? "统计日期：" + entry.browseDate : (entry.occurredAt == nil ? "保存于 " : "浏览过 ") + browseTime(entry.occurredAt ?? entry.capturedAt)).font(.caption).foregroundStyle(.secondary)
         if entry.contentState.state != "available" { Text("正文范围：" + browseReason(entry.contentState.reason)).foregroundStyle(.orange) }
-        RecordBody(text:entry.body ?? entry.excerpt ?? "")
+        RunweaveMarkdownView(entry.body ?? entry.excerpt ?? "", density: .document, preserveSingleLineBreaks: true, remoteImagePolicy: .blocked)
         ForEach(entry.attachments) { file in Button(file.fileName) { attachment = file } }
         if let source = entry.sourceUrl, let url = URL(string:source) { Button("打开原文") { openLink?(url) }.accessibilityIdentifier("browse-original") }
         if entry.deletedAt == nil {
@@ -42,7 +43,7 @@ struct BrowseDetailView: View {
         } catch { model.message = error.localizedDescription }
       }
       .confirmationDialog("仅删除随记里的浏览条目，不影响远端历史。",isPresented:$confirming) { Button("移到回收站",role:.destructive) { Task { if let value = await model.mutate(entry,fields:["trashed":true],trash:true) { loaded = value } } } }
-      .sheet(item:$attachment) { file in AttachmentReader(title:file.fileName,kind:file.kind) {
+      .sheet(item:$attachment) { file in AttachmentReader(session: model.session, title:file.fileName,kind:file.kind) {
         guard let client = model.session.client else { throw CancellationError() }
         return try await client.bytes(path:"api/suiji/v1/browse/attachments/" + file.id + "/content")
       } }
@@ -54,7 +55,7 @@ struct BrowseDigestView: View {
   var body: some View {
     List {
       Text(digest.title).font(.title2); if digest.state != "current" { Text("来源已变化，此回顾待更新").foregroundStyle(.orange) }
-      Text(digest.body).textSelection(.enabled)
+      RunweaveMarkdownView(digest.body, density: .document, remoteImagePolicy: .blocked)
       Section("原始条目（不额外计数）") { ForEach(Array(digest.entryRefs.enumerated()),id:\.element.id) { index, ref in if let entry = entries.first(where:{ $0.id == ref.id }) { NavigationLink { BrowseDetailView(model:model,original:entry) } label: { Text("[\(index + 1)] " + entry.title + (entry.version == ref.version ? "" : "（版本已更新）")) } } else { Text("[\(index + 1)] 条目暂不可读取") } } }
     }.clarityMask().mobileAnalyticsScreen(.browseDigest).navigationTitle("阅读回顾").task {
       guard let client = model.session.client else { return }

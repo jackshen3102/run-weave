@@ -107,7 +107,7 @@ if (publishing && previous) {
     // configuration, storage, build and dependency changes also retain it.
     fullRegression = files.some(
       (file) =>
-        !/^(?:docs\/|frontend\/(?:src|public)\/|packages\/(?:app-ios|browser-ios|suiji-ios)\/|backend\/src\/routes\/)/.test(
+        !/^(?:docs\/|frontend\/(?:src|public)\/|packages\/(?:app-ios|browser-ios|markdown-ios|suiji-ios)\/|backend\/src\/routes\/)/.test(
           file,
         ) ||
         /^backend\/src\/routes\/(?:auth|terminal|scheduled-tasks|configuration)/.test(

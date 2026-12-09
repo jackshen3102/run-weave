@@ -1,7 +1,8 @@
+import RunweaveMarkdown
 import SwiftUI
-import MarkdownUI
 
 struct ScheduledRunView: View {
+  @Environment(\.markdownLinkHandler) private var parentLinkHandler
   @ObservedObject var session: AppSession
   @ObservedObject var model: ScheduledTasksModel
   let run: ScheduledRun
@@ -29,7 +30,9 @@ struct ScheduledRunView: View {
         : "\(run.trigger == "manual" ? "手动运行" : "定时触发") · 配置版本 \(run.taskRevision)")
         .font(.caption).foregroundColor(.secondary)
       ScheduledContinuationView(session: session, run: run) { await model.refresh() }
-      if let summary = run.summary { Markdown(summary).markdownTheme(.gitHub).font(.subheadline).textSelection(.enabled) }
+      if let summary = run.summary {
+        RunweaveMarkdownView(summary, density: .compact)
+      }
       if run.status == "completed" && run.outcome == nil { Text("此历史记录未记录任务结果，请根据摘要确认。").font(.caption) }
       if let error = run.error { Text(error.code == "missed" ? "超过允许的延迟，已跳过" : error.message).font(.caption).foregroundColor(.orange) }
       if run.trigger == "scheduled" {
@@ -55,7 +58,7 @@ struct ScheduledRunView: View {
             Text(run.snapshot.misfirePolicy.label)
           }
           Text("模型：\(run.snapshot.model ?? "默认") · 推理：\(run.snapshot.effort ?? "默认") · \(run.snapshot.executionPolicyLabel)")
-          Text(run.snapshot.prompt).textSelection(.enabled)
+          RunweaveMarkdownView(run.snapshot.prompt, density: .compact, preserveSingleLineBreaks: true)
         }.font(.caption)
       }
       Button(expanded ? "收起输出" : run.active ? "查看运行进度" : "查看输出") { expanded.toggle() }.buttonStyle(.borderless)
@@ -78,6 +81,10 @@ struct ScheduledRunView: View {
       }
     }
     .padding(.vertical, 8)
+    .environment(\.markdownLinkHandler) { target in
+      model.noteAnchorRun(run.id)
+      return parentLinkHandler?(target) ?? .discarded
+    }
     .listRowBackground(highlighted ? Color.accentColor.opacity(0.08) : Color.clear)
     .onAppear {
       visible = true

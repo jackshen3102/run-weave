@@ -1,5 +1,5 @@
 import Clarity
-import MarkdownUI
+import RunweaveMarkdown
 import SwiftUI
 
 extension ScheduledRun {
@@ -130,17 +130,17 @@ struct QuickCommandRunDetail: View {
   @State private var confirmReplace = false
   @State private var operation: Task<Void, Never>?
   private let onOpenTerminal: () -> Void
-  private let generation: Int
+  private let connectionIdentityKey: String
 
   init(session: AppSession, model: BackendQuickInputModel, initial: ScheduledRun, onOpenTerminal: @escaping () -> Void) {
     self.session = session
     self.model = model
     self.onOpenTerminal = onOpenTerminal
-    generation = session.generation
+    connectionIdentityKey = session.connectionIdentityKey
     _run = State(initialValue: initial)
   }
   private var polling: Bool {
-    generation == session.generation && session.foreground && session.authenticated && session.health.status == .online
+    connectionIdentityKey == session.connectionIdentityKey && session.foreground && session.authenticated && session.health.status == .online
   }
   private var ownerUnresolved: Bool { run.status == "waiting" && run.error?.code == "owner_unresolved" }
 
@@ -159,7 +159,7 @@ struct QuickCommandRunDetail: View {
           }
         }.font(.caption).padding(14).background(TerminalAppearance.panel).cornerRadius(12)
         ScheduledContinuationView(session: session, run: run) { await refresh() }
-        if let summary = run.summary { Markdown(summary).markdownTheme(.gitHub).textSelection(.enabled) }
+        if let summary = run.summary { RunweaveMarkdownView(summary, density: .compact) }
         if let error = run.error { Text(error.message).font(.caption).foregroundColor(.orange) }
         if (run.active && !run.waitingContinuation) || ownerUnresolved {
           Text(ownerUnresolved ? "原执行进程尚未确认退出，暂时不能恢复对话。" : "运行结束后可打开对话；运行期间可在下方查看输出。")
@@ -188,7 +188,7 @@ struct QuickCommandRunDetail: View {
         DisclosureGroup("本次执行配置") {
           VStack(alignment: .leading, spacing: 8) {
             Text("\(run.runtimeLabel) · \(run.snapshot.model ?? "默认模型") · \(TerminalAgentSettingsModel.effortLabel(run.snapshot.effort)) · \(run.snapshot.executionPolicyLabel)")
-            Text(run.snapshot.prompt).textSelection(.enabled)
+            RunweaveMarkdownView(run.snapshot.prompt, density: .compact, preserveSingleLineBreaks: true)
           }.font(.caption).padding(.top, 8)
         }.font(.caption).foregroundColor(.secondary)
         if run.active {
@@ -215,7 +215,7 @@ struct QuickCommandRunDetail: View {
     .background(TerminalAppearance.background)
     .navigationTitle("运行详情").navigationBarTitleDisplayMode(.inline)
     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
-    .task(id: polling) {
+    .task(id: "\(session.generation):\(polling)") {
       guard polling else { return }
       while !Task.isCancelled {
         await refresh()
@@ -233,19 +233,28 @@ struct QuickCommandRunDetail: View {
     } message: { Text("保留原终端，为此历史记录恢复一个新终端。") }
     .onDisappear { operation?.cancel() }
     .onChange(of: polling) { if !$0 { operation?.cancel(); confirmReplace = false } }
+    .onChange(of: session.generation) { _ in operation?.cancel(); confirmReplace = false }
+    .modifier(RunweaveMarkdownBrowserHost(
+      session: session,
+      returnLabel: "返回运行",
+      isUnavailable: confirmStop || confirmReplace,
+      showResumeBar: true,
+      resumeAccessibilityIdentifier: "quick-command-browser-resume"
+    ))
     .clarityMask().mobileAnalyticsScreen(.quickCommandRun)
   }
 
   private func archive() {
     guard polling, session.canWrite, run.canArchive, !opening, !model.archiving.contains(run.id) else { return }
+    let epoch = session.generation
     failure = nil
     operation = Task {
       do {
         try await model.archive(session, run: run)
-        guard polling, !Task.isCancelled else { return }
+        guard polling, session.generation == epoch, !Task.isCancelled else { return }
         dismiss()
       } catch {
-        if polling, !Task.isCancelled, !(error is CancellationError) { failure = displayError(error) }
+        if polling, session.generation == epoch, !Task.isCancelled, !(error is CancellationError) { failure = displayError(error) }
       }
     }
   }
@@ -253,6 +262,7 @@ struct QuickCommandRunDetail: View {
   private func openTerminal(replace: Bool = false) {
     guard polling, session.canWrite, !opening, !model.archiving.contains(run.id), (!run.active || run.waitingContinuation), !ownerUnresolved else { return }
     let selected = run
+    let epoch = session.generation
     opening = true; openFailure = nil
     operation = Task {
       defer { opening = false }
@@ -277,24 +287,25 @@ struct QuickCommandRunDetail: View {
           }
           return created.terminalSessionId
         }
-        guard polling, !Task.isCancelled else { return }
+        guard polling, session.generation == epoch, !Task.isCancelled else { return }
         await session.openTerminal(terminalID)
         // Navigation can dismiss this view and cancel its task after the terminal is selected.
-        guard generation == session.generation else { return }
+        guard session.generation == epoch else { return }
         if session.terminal?.id == terminalID { onOpenTerminal() }
         else if !Task.isCancelled { openFailure = session.error ?? "未能打开终端，请重试。" }
       } catch let error as ScheduledFailure where error.code == "terminal_repurposed" {
-        if polling, !Task.isCancelled { confirmReplace = true }
+        if polling, session.generation == epoch, !Task.isCancelled { confirmReplace = true }
       } catch {
-        if polling, !Task.isCancelled, !(error is CancellationError) { openFailure = displayError(error) }
+        if polling, session.generation == epoch, !Task.isCancelled, !(error is CancellationError) { openFailure = displayError(error) }
       }
     }
   }
 
   private func refresh() async {
+    let epoch = session.generation
     do {
       let updated = try await session.withConnection(reportFailure: false) { try await ScheduledTasksService(api: $0).run(run.id) }
-      guard polling, !Task.isCancelled else { return }
+      guard polling, session.generation == epoch, !Task.isCancelled else { return }
       run = updated
       var more = true
       while more && !Task.isCancelled {
@@ -302,27 +313,28 @@ struct QuickCommandRunDetail: View {
         let page = try await session.withConnection(reportFailure: false) {
           try await ScheduledTasksService(api: $0).output(run.id, cursor: next)
         }
-        guard polling, !Task.isCancelled else { return }
+        guard polling, session.generation == epoch, !Task.isCancelled else { return }
         if page.nextCursor != cursor { output = String((output + page.text).suffix(262144)); cursor = page.nextCursor }
         more = page.hasMore
       }
       failure = nil
     } catch {
-      if polling, !Task.isCancelled, !(error is CancellationError) { failure = displayError(error) }
+      if polling, session.generation == epoch, !Task.isCancelled, !(error is CancellationError) { failure = displayError(error) }
     }
   }
 
   private func stop() {
     guard polling, session.canWrite, !stopping else { return }
+    let epoch = session.generation
     stopping = true; failure = nil
     Task {
       defer { stopping = false }
       do {
         let updated = try await session.withConnection(reportFailure: false) { try await ScheduledTasksService(api: $0).stop(run.id) }
-        guard polling else { return }
+        guard polling, session.generation == epoch else { return }
         run = updated
       } catch {
-        if polling, !(error is CancellationError) { failure = displayError(error) }
+        if polling, session.generation == epoch, !(error is CancellationError) { failure = displayError(error) }
       }
     }
   }

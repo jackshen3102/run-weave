@@ -73,8 +73,8 @@ extension TerminalConversation.SessionMetrics {
     return value
   }
 
-  private var finiteCacheHitRatio: Double? {
-    guard let value = cacheHitRatio, value.isFinite else { return nil }
+  private var validCacheHitRatio: Double? {
+    guard let value = cacheHitRatio, (0...1).contains(value) else { return nil }
     return value
   }
 
@@ -90,7 +90,7 @@ extension TerminalConversation.SessionMetrics {
 
   var hasAnyValue: Bool {
     finiteContextTokens != nil
-      || finiteCacheHitRatio != nil
+      || validCacheHitRatio != nil
       || finiteTotalOutputTokens != nil
       || finiteLastTurnElapsedMs != nil
   }
@@ -110,9 +110,14 @@ extension TerminalConversation.SessionMetrics {
     return ratio >= SessionMetricsFormatting.contextHandoffThreshold
   }
 
-  var cachePercent: Int? {
-    guard let ratio = finiteCacheHitRatio else { return nil }
-    return max(0, min(100, Int((ratio * 100).rounded())))
+  var cachePercentText: String? {
+    guard let ratio = validCacheHitRatio else { return nil }
+    let nearFullCacheRatio = 0.9999
+    let format = FloatingPointFormatStyle<Double>.Percent().precision(.fractionLength(0...2))
+    if ratio > nearFullCacheRatio, ratio < 1 {
+      return ">\(nearFullCacheRatio.formatted(format))"
+    }
+    return ratio.formatted(format)
   }
 
   var contextUsageDetailText: String? {
@@ -148,8 +153,8 @@ extension TerminalConversation.SessionMetrics {
     } else if let tokens = finiteContextTokens {
       parts.append("\(SessionMetricsFormatting.formatCompactTokens(tokens)) ctx")
     }
-    if let cache = cachePercent {
-      parts.append("缓存 \(cache)%")
+    if let cache = cachePercentText {
+      parts.append("缓存 \(cache)")
     }
     if !compact, let elapsed = finiteLastTurnElapsedMs {
       parts.append(SessionMetricsFormatting.formatTurnElapsed(elapsed))

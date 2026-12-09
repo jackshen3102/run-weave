@@ -1,23 +1,60 @@
 import Clarity
+import RunweaveMarkdown
 import SwiftUI
 import UIKit
 struct AttachmentReader: View {
+  @ObservedObject var session: SuijiSession
   let title: String
   let kind: String
   let load: () async throws -> Data
   @State private var data: Data?
   @State private var error = ""
   @Environment(\.dismiss) private var dismiss
+
+  private var isMarkdown: Bool {
+    if kind == "markdown" { return true }
+    let ext = (title as NSString).pathExtension.lowercased()
+    return ext == "md" || ext == "markdown" || ext == "mdown"
+  }
+
   var body: some View {
     NavigationStack {
-      ScrollView {
+      Group {
         if let data {
-          if kind == "image", let image = UIImage(data: data) { Image(uiImage: image).resizable().scaledToFit().accessibilityLabel(title) }
-          else { Text(verbatim: String(data: data, encoding: .utf8) ?? "无法读取 UTF-8 内容").textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding() }
-        } else if !error.isEmpty { Text(error).padding() } else { ProgressView("正在读取附件") }
-      }.clarityMask().mobileAnalyticsScreen(.attachmentPreview).navigationTitle(title).navigationBarTitleDisplayMode(.inline).toolbar { Button("关闭") { dismiss() } }
-        .task { do { data = try await load() } catch { self.error = error.localizedDescription } }
+          if kind == "image", let image = UIImage(data: data) {
+            ScrollView {
+              Image(uiImage: image).resizable().scaledToFit().accessibilityLabel(title)
+            }
+          } else if isMarkdown, let text = String(data: data, encoding: .utf8) {
+            MarkdownStableDocumentView(
+              content: text,
+              density: .document,
+              preserveYAMLFrontMatter: true,
+              remoteImagePolicy: .blocked
+            )
+            .background(SuijiTheme.background)
+          } else {
+            ScrollView {
+              Text(verbatim: String(data: data, encoding: .utf8) ?? "无法读取 UTF-8 内容")
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+            }
+          }
+        } else if !error.isEmpty {
+          ScrollView { Text(error).padding() }
+        } else {
+          ProgressView("正在读取附件")
+        }
+      }
+      .clarityMask()
+      .mobileAnalyticsScreen(.attachmentPreview)
+      .navigationTitle(title)
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar { Button("关闭") { dismiss() } }
+      .task { do { data = try await load() } catch { self.error = error.localizedDescription } }
     }
+    .modifier(SuijiModalBrowserHost(session: session, returnLabel: "返回附件"))
   }
 }
 struct RecordDetail: View {
@@ -53,7 +90,7 @@ struct RecordDetail: View {
         if let citedVersion, citedVersion != record.version { Text("此记录已更新；回答引用的是版本 \(citedVersion)，下方是当前原文。").font(.footnote).foregroundStyle(.secondary) }
         if let status = record.taskStatus { TaskStatusBadge(status: status) }
         if let material = record.material { Text("\(material.materialDate) · \(material.typeLabel) · \(material.status(version: record.version))").font(.subheadline) }
-        RecordBody(text: record.body)
+        RunweaveMarkdownView(record.body, density: .document, preserveSingleLineBreaks: true, remoteImagePolicy: .blocked)
           .frame(maxWidth: .infinity, alignment: .leading)
         tagSection
         ForEach(record.attachments) { item in Button { attachment = item } label: { Label(item.fileName, systemImage: item.kind == "image" ? "photo" : "doc.text") } }
@@ -104,7 +141,7 @@ struct RecordDetail: View {
       }
       .onChange(of: record.deletedAt) { _, _ in dismiss() }
       .sheet(item: $attachment) { item in
-        if let client = session.client { AttachmentReader(title: item.fileName, kind: item.kind) { try await client.bytes(path: "api/suiji/v1/attachments/\(item.id)/content") } }
+        if let client = session.client { AttachmentReader(session: session, title: item.fileName, kind: item.kind) { try await client.bytes(path: "api/suiji/v1/attachments/\(item.id)/content") } }
       }
       .sheet(isPresented: $choosingTag) {
         TagPickerSheet(available: session.availableTags, selected: record.tags ?? [], allowsCreate: true) { tag in
@@ -146,7 +183,9 @@ struct RecordDetail: View {
                 }
               }
             }
-        }.presentationDetents([.medium, .large])
+        }
+        .modifier(SuijiModalBrowserHost(session: session, returnLabel: "返回跟进"))
+        .presentationDetents([.medium, .large])
       }
       .task {
         guard let client = session.client else { return }

@@ -1,5 +1,5 @@
 {
-  "originHash" : "f970e69c7d5f1fb50f541c51ea0afcf405b489beaef21b661577ff0e1cff9657",
+  "originHash" : "4a84150dc8b800014c7d8bb5a05daefce79487643217b228ae5070d6a39927f0",
   "pins" : [
     {
       "identity" : "clarity-apps",
@@ -8,6 +8,51 @@
       "state" : {
         "revision" : "adadaf61b7957baa0a0d6cbb2dcfea6b783f9bb7",
         "version" : "4.1.0"
+      }
+    },
+    {
+      "identity" : "highlightswift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/appstefan/HighlightSwift",
+      "state" : {
+        "revision" : "af38c32bf2625e96e10c2dd5fbc105984e61a2e5",
+        "version" : "1.2.0"
+      }
+    },
+    {
+      "identity" : "mermaidkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/braddschick/MermaidKit.git",
+      "state" : {
+        "revision" : "a6a5c15f3c91ff4061780c235a44716a988dc475",
+        "version" : "26.0.1"
+      }
+    },
+    {
+      "identity" : "networkimage",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/gonzalezreal/NetworkImage",
+      "state" : {
+        "revision" : "2849f5323265386e200484b0d0f896e73c3411b9",
+        "version" : "6.0.1"
+      }
+    },
+    {
+      "identity" : "swift-cmark",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/swiftlang/swift-cmark",
+      "state" : {
+        "revision" : "08ddb528923cc1a6527e02b7a1aee9e516ca749a",
+        "version" : "0.9.0"
+      }
+    },
+    {
+      "identity" : "swift-markdown-ui",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/gonzalezreal/swift-markdown-ui",
+      "state" : {
+        "revision" : "5f613358148239d0292c0cef674a3c2314737f9e",
+        "version" : "2.4.1"
       }
     }
   ],

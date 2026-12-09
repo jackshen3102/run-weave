@@ -34,6 +34,7 @@ enum RecordAction { case status(TaskStatus), trash(Bool), tags([String]) }
   let browser = BrowserSession(configuration: BrowserPresentationConfiguration(
     applicationName: "随记", returnLabel: "回随记",
     clearDataMessage: "清除此 App 全部内置网站的登录与存储数据？网页将关闭，不影响随记账户或草稿。网站登录独立于随记账户。"))
+  let browserPresentation = SuijiBrowserPresentationCoordinator()
   var browserSource: BrowserContext? {
     guard let info, let client else { return nil }
     return BrowserContext(
@@ -67,6 +68,7 @@ enum RecordAction { case status(TaskStatus), trash(Bool), tags([String]) }
   }
   private func resetConnection(preserveShared: Bool = false) async -> (client: APIClient?, generation: UUID) {
     browser.invalidate()
+    browserPresentation.syncSource(nil, browser: browser)
     captureConnection = nil; pendingCaptures = []; materialFrom = ""; materialTo = ""
     let previous = client; generation = UUID(); let resetGeneration = generation; listGeneration = UUID()
     editingModels.values.forEach { $0.cancel() }; editingModels = [:]; editor = nil; lastChangedRecord = nil
@@ -113,6 +115,7 @@ enum RecordAction { case status(TaskStatus), trash(Bool), tags([String]) }
       guard generation == current else { await api.cancel(); return }
       let drafts = try DraftStore(endpoint: url, info: identity, environment: target)
       store = drafts; info = identity; message = ""
+      browserPresentation.syncSource(browserSource, browser: browser)
       do {
         let connection = CaptureConnection(identity: CaptureIdentity(environment: target, endpoint: url.absoluteString,
           serverId: identity.serverId, ownerId: identity.ownerId), materials: identity.features?.materials == true || identity.features?.browse == true, browse: identity.features?.browse == true)

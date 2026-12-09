@@ -1,3 +1,4 @@
+import RunweaveMarkdown
 import SwiftUI
 
 struct DiffLine: Identifiable, Sendable {

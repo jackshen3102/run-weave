@@ -9,8 +9,8 @@ final class AppSession: ObservableObject {
   @Published var connection: BackendConnection?
   @Published var authenticated = false {
     didSet {
-      if oldValue && !authenticated { browserGeneration = UUID() }
-      if oldValue != authenticated { knowledgeInbox.reset(api: authenticated ? api : nil); syncAgentProviders(authenticated: authenticated) }
+      if oldValue && !authenticated { resetConnectionBrowserIdentity() }
+      if oldValue != authenticated { knowledgeInbox.reset(api: authenticated ? api : nil); syncAgentProviders(authenticated: authenticated); syncBrowserSession() }
       if !authenticated { showingDailyOverview = false; showingScheduledTasks = false; showingEnergyMonitor = false; showingDevelopmentResources = false; scheduledSource = nil }
     }
   }
@@ -45,6 +45,9 @@ final class AppSession: ObservableObject {
   let browser = BrowserSession(configuration: BrowserPresentationConfiguration(
     applicationName: "Runweave", returnLabel: "回终端",
     clearDataMessage: "清除此 App 全部内置网站的登录与存储数据？网页将关闭，不影响电脑连接或终端草稿。网站登录独立于电脑连接。"))
+  let browserPresentation = BrowserPresentationCoordinator()
+  var lastActiveBrowserSource: BrowserContext?
+  var scheduledNavigationState = ScheduledNavigationState()
   let terminalQuestions = TerminalQuestionsModel()
   let knowledgeInbox = KnowledgeInboxModel()
   let deviceStatus = DeviceStatusStore()
@@ -79,8 +82,9 @@ final class AppSession: ObservableObject {
   var routeResolver: ConnectionRouteResolver? { connection.map { ConnectionRouteResolver.forComputer($0) } }
   @Published var generation = 0 { didSet { terminalQuestions.reset() } }
   // Read-only browser ownership survives transport recovery. Requests still use
-  // generation; logout and terminal replacement retire the browser identity.
-  @Published private(set) var browserGeneration = UUID()
+  // generation; logout and terminal/connection replacement retire the browser identity.
+  @Published var browserGeneration = UUID()
+  @Published var connectionBrowserGeneration = UUID()
 
   // Mutated by the attention extension; scoped to this connection generation.
 
@@ -141,10 +145,9 @@ final class AppSession: ObservableObject {
     changingDraftScope = false
     metadataWrites.removeAll()
     deviceStatus.reset()
-    self.connection = connection
-    reconnectingTerminal = false
-    openingNextCompletion = false
-    authenticated = false
+    let previousScope = self.connection?.scope; self.connection = connection
+    if previousScope != connection?.scope { resetConnectionBrowserIdentity(rotateTerminal: false) }
+    reconnectingTerminal = false; openingNextCompletion = false; authenticated = false; syncBrowserSession()
     overview = nil; attentionSnapshot = nil
     attentionRetention.activate(scope: connection?.scope)
     attentionRetention.setForeground(foreground)
@@ -209,8 +212,8 @@ final class AppSession: ObservableObject {
     draftRevisions.removeAll()
     terminalDrafts.removeAll()
     attachmentDrafts.clear()
-    changingDraftScope = false
-    authenticated = false
+    changingDraftScope = false; authenticated = false
+    resetConnectionBrowserIdentity(); syncBrowserSession()
     metadataWrites.removeAll()
     overview = nil; attentionSnapshot = nil
     loading = false
@@ -378,6 +381,7 @@ final class AppSession: ObservableObject {
       closeTerminal()
       let controller = SessionController(api: api, terminalID: id)
       terminalController = controller; terminal = details
+      syncBrowserSession()
       showingDailyOverview = false; showingScheduledTasks = false; showingEnergyMonitor = false; showingDevelopmentResources = false; scheduledSource = nil
       if health.status == .online, foreground { controller.connect() }
       clearBellMarker(id)
@@ -410,13 +414,9 @@ final class AppSession: ObservableObject {
   }
 
   func closeTerminal() {
-    browserGeneration = UUID()
-    requestedConversation = nil
-    browser.invalidate()
-    routeRequest += 1
-    terminalController?.dispose()
-    terminalController = nil
-    terminal = nil
+    browserGeneration = UUID(); requestedConversation = nil; routeRequest += 1
+    terminalController?.dispose(); terminalController = nil; terminal = nil
+    browser.invalidate(); syncBrowserSession()
   }
 
   func setDraft(_ text: String, terminalID: String, suppressQuickInputHistory: Bool = false) {

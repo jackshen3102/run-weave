@@ -407,7 +407,7 @@ export class AgyConversationReader {
             latestContextTokens !== undefined &&
             latestContextTokens > 0 &&
             latestCacheReadTokens !== undefined
-              ? Number((latestCacheReadTokens / latestContextTokens).toFixed(4))
+              ? latestCacheReadTokens / latestContextTokens
               : null,
           ...(hasAnyOutputTokens ? { totalOutputTokens } : {}),
           ...(lastTurnElapsedMs !== undefined ? { lastTurnElapsedMs } : {}),
@@ -541,7 +541,7 @@ export class AgyConversationReader {
             latestContextTokens !== undefined &&
             latestContextTokens > 0 &&
             latestCacheReadTokens !== undefined
-              ? Number((latestCacheReadTokens / latestContextTokens).toFixed(4))
+              ? latestCacheReadTokens / latestContextTokens
               : null,
           ...(hasAnyOutputTokens ? { totalOutputTokens } : {}),
           ...(lastTurnElapsedMs !== undefined ? { lastTurnElapsedMs } : {}),

@@ -47,13 +47,21 @@ struct CaptureHome: View {
         NavigationStack { ReviewView(session: session, model: review) }.id(session.returnHomeRequest).tabItem { Label("AI", systemImage: "sparkles") }.tag("ai")
       }
     }.task(id: loadKey) { if tab != "ai" && tab != "work" && tab != "browse" { await session.load(kind: kind, status: status, q: query, tag: session.selectedTag, trash: tab == "trash", hideClosedTasks: tab == "records", category: session.info?.features?.materials == true ? category : nil) } }
-      .sheet(item: $session.editor, onDismiss: { Task { await session.load(kind: kind, status: status, q: query, tag: session.selectedTag, trash: tab == "trash", hideClosedTasks: tab == "records", category: session.info?.features?.materials == true ? category : nil) } }) { RecordEditorSheet(model: $0, availableTags: session.availableTags) }
+      .sheet(item: $session.editor, onDismiss: { Task { await session.load(kind: kind, status: status, q: query, tag: session.selectedTag, trash: tab == "trash", hideClosedTasks: tab == "records", category: session.info?.features?.materials == true ? category : nil) } }) { RecordEditorSheet(session: session, model: $0, availableTags: session.availableTags) }
       .onChange(of: session.returnHomeRequest) { _, _ in
         tab = "records"
       }
       .onReceive(session.$selectedTag.dropFirst()) { _ in if tab == "ai" { tab = "records" } }
       .onDisappear { review.stopWatching() }
-      .sheet(isPresented: $aiPresented) { NavigationStack { ReviewView(session: session, model: review).toolbar { ToolbarItem(placement: .cancellationAction) { Button("返回") { aiPresented = false } } } }.mobileAnalyticsScreen(.aiReview) }
+      .sheet(isPresented: $aiPresented) {
+        NavigationStack {
+          ReviewView(session: session, model: review).toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("返回") { aiPresented = false } }
+          }
+        }
+        .modifier(SuijiModalBrowserHost(session: session, returnLabel: "返回回顾"))
+        .mobileAnalyticsScreen(.aiReview)
+      }
       .onChange(of: tab) { _, value in if value == "work" { Task { await work.load() } } }
       .sheet(isPresented:$trashPresented, onDismiss:{ Task { await session.load(kind:kind,status:status,q:query,tag:session.selectedTag,hideClosedTasks:tab == "records",category:category) } }) {
         NavigationStack { List {
@@ -61,7 +69,9 @@ struct CaptureHome: View {
           Section("记录回收站") { ForEach(session.records.filter { $0.deletedAt != nil }) { record in NavigationLink { RecordDetail(session:session,original:record) } label: { Text(record.body).lineLimit(3) } }
             if session.nextCursor != nil { Button("加载更多") { Task { await session.load(kind:nil,status:nil,q:"",more:true,trash:true) } } }
           }
-        }.clarityMask().navigationTitle("回收站").toolbar { Button("关闭") { trashPresented = false } }.task { await session.load(kind:nil,status:nil,q:"",trash:true) } }.mobileAnalyticsScreen(.trash)
+        }.clarityMask().navigationTitle("回收站").toolbar { Button("关闭") { trashPresented = false } }.task { await session.load(kind:nil,status:nil,q:"",trash:true) } }
+        .modifier(SuijiModalBrowserHost(session: session, returnLabel: "返回回收站"))
+        .mobileAnalyticsScreen(.trash)
       }
       .sheet(isPresented: $settings) { ConnectionSettingsView(session: session) }
       .modifier(SuijiBrowserHost(session: session, settingsPresented: $settings))

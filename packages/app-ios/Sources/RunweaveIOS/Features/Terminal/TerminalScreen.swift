@@ -9,6 +9,7 @@ struct TerminalScreen: View {
   @ObservedObject var session: AppSession
   @ObservedObject var controller: SessionController
   @ObservedObject var browser: BrowserSession
+  @ObservedObject var browserPresentation: BrowserPresentationCoordinator
   let details: TerminalDetails
   let sourceIsParent: Bool
   @State private var scheduledSourceName: String?
@@ -16,7 +17,7 @@ struct TerminalScreen: View {
   @State var deleting = false
   @State var showingBranchUpdates = false
   @State var showingHistory = false
-  @State private var showingConversation = false
+  @State var showingConversation = false
   @State private var expectedConversation: TerminalConversation.Target?
   @State var showingInfo = false
   @State var showingSupervision = false
@@ -24,14 +25,14 @@ struct TerminalScreen: View {
   @StateObject private var composerEditor = CommandTextEditor()
   @StateObject var codeReview: TerminalCodeReviewModel
   @StateObject var supervision: TaskSupervisionModel
-  @StateObject private var sessionMetrics: TerminalSessionMetricsModel
-  @State private var replyContext: CodexReplyContext?
+  @StateObject var sessionMetrics: TerminalSessionMetricsModel
+  @State var replyContext: CodexReplyContext?
   @State var showingDiagnostics = false
-  @State private var snapshotShare: TerminalSnapshotShare?
+  @State var snapshotShare: TerminalSnapshotShare?
   @State private var shareOperation: Task<Void, Never>?
   @State var sharing = false
   @State private var shareFailure: String?
-  @State private var showingComposer = false
+  @State var showingComposer = false
   @State private var composerViewportCovered = false
   @AppStorage(DevicePreferences.terminalQuickActionModeKey, store: DevicePreferences.store) private var quickActionMode: TerminalQuickActionMode = .shortcuts
   @AppStorage(DevicePreferences.terminalQuickActionsVisibleKey, store: DevicePreferences.store) private var quickActionsVisible = true
@@ -53,6 +54,7 @@ struct TerminalScreen: View {
     self.session = session
     self.controller = controller
     self.browser = session.browser
+    self.browserPresentation = session.browserPresentation
     self.details = details
     _sideChat = StateObject(wrappedValue: SideChatModel(session: session, terminalID: details.id))
     _supervision = StateObject(wrappedValue: TaskSupervisionModel(session: session, controller: controller, terminalID: details.id))
@@ -75,6 +77,9 @@ struct TerminalScreen: View {
   var currentTerminal: HomeTerminal? {
     guard session.connection?.scope == connectionScope else { return nil }
     return session.home.terminal(details.id)
+  }
+  private var isActiveBrowserHost: Bool {
+    browserPresentation.activeHostID == browserPresentationID
   }
   private var presentationCovered: Bool {
     showingConversation || showingComposer || browser.state == .presented || fileTap != nil
@@ -225,7 +230,13 @@ struct TerminalScreen: View {
       shareOperation?.cancel()
       controller.openFileRequested = nil
       changes.cancel()
-      browser.unregisterHostPresentation(id: browserPresentationID, hostID: ObjectIdentifier(controller))
+      if browser.state != .presented {
+        browserPresentation.deactivate(
+          id: browserPresentationID,
+          browser: browser,
+          source: session.activeBrowserSource
+        )
+      }
     }
     .task(id: details.source?.scheduledTask?.taskId) {
       guard let source = details.source?.scheduledTask else { return }
@@ -255,7 +266,7 @@ struct TerminalScreen: View {
     .navigationBarTitleDisplayMode(.inline)
     .toolbar { terminalToolbar }
     .overlay(alignment: .top) {
-      if let status = browser.dataStatus {
+      if isActiveBrowserHost, let status = browser.dataStatus {
         HStack(spacing: 12) {
           if browser.openingTarget != nil { ProgressView() }
           VStack(alignment: .leading, spacing: 3) {
@@ -273,10 +284,10 @@ struct TerminalScreen: View {
       }
     }
     .fullScreenCover(isPresented: Binding(
-      get: { browser.state == .presented && !showingConversation },
-      set: { if !$0 && !showingConversation { browser.collapse() } }
+      get: { isActiveBrowserHost && browser.state == .presented },
+      set: { if !$0 && isActiveBrowserHost { browser.collapse() } }
     ), onDismiss: resumePresentation) { BrowserScreen(browser: browser).clarityMask().mobileAnalyticsScreen(.browser) }
-    .modifier(BrowserPromptPresenter(browser: browser, active: browser.state != .presented && !showingConversation))
+    .modifier(BrowserPromptPresenter(browser: browser, active: isActiveBrowserHost && browser.state != .presented))
     .sheet(item: $fileTap, onDismiss: resumePresentation) { tap in
       TerminalFilePreview(session: session, terminalID: details.id, projectID: projectID,
         source: .terminal(tap), close: { fileTap = nil }, model: changes)
@@ -353,37 +364,6 @@ struct TerminalScreen: View {
       Text("删除后将结束该远端终端会话及其活跃旁聊，旁聊记录保留。")
     }
     .mobileAnalyticsScreen(tab == "Commands" ? .quickCommands : tab == "Files" ? .terminalFiles : tab == "Changes" ? .terminalChanges : .terminalChat)
-  }
-
-  private func connectBrowserIntents() {
-    guard let source = session.browserSource, session.terminal?.id == details.id,
-      session.terminalController === controller else { return }
-    let composer = $showingComposer
-    let history = $showingHistory
-    let conversation = $showingConversation
-    let info = $showingInfo
-    let reply = $replyContext
-    let diagnostics = $showingDiagnostics
-    let deletion = $deleting
-    let share = $snapshotShare
-    let sharePending = $sharing
-    let browser = browser
-    let registrationID = browserPresentationID
-    // Bindings read current SwiftUI storage; capturing this View's Bool values would go stale.
-    browser.registerHostPresentation(id: registrationID, source: source, hostID: ObjectIdentifier(controller)) { [weak session, weak controller, weak browser, weak sessionMetrics] in
-      guard let session, let controller, let browser, session.browserSource == source,
-        session.terminalController === controller, let window = controller.surface.view.window else { return false }
-      let systemBusy = window.rootViewController?.presentedViewController != nil
-      return !composer.wrappedValue && !history.wrappedValue && !conversation.wrappedValue && !info.wrappedValue
-        && sessionMetrics?.isPresentingSheet != true
-        && !diagnostics.wrappedValue && !deletion.wrappedValue && reply.wrappedValue == nil && !systemBusy
-        && share.wrappedValue == nil && !sharePending.wrappedValue
-        && browser.state != .presented && !browser.hasPrompt
-    }
-    controller.openLinkRequested = { intent in
-      browser.open(intent, source: source, presentationAvailable:
-        browser.hostPresentationAvailable(source: source, registrationID: registrationID))
-    }
   }
 
   func shareSnapshot() {

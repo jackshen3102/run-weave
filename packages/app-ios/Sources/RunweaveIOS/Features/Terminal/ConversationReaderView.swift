@@ -1,5 +1,6 @@
 import Clarity
 import RunweaveBrowser
+import RunweaveMarkdown
 import SwiftUI
 
 struct ConversationReaderView: View {
@@ -14,8 +15,6 @@ struct ConversationReaderView: View {
   let close: () -> Void
   @StateObject private var model: ConversationReaderModel
   @StateObject private var anchor = ConversationScrollAnchor()
-  @State private var browserPresentationID = UUID()
-  @State private var visible = false
   @State private var fileLink: FileLink?
   @State private var selectionMessage: TerminalConversation.Message?
   @State private var showingMetricsDetail = false
@@ -76,21 +75,7 @@ struct ConversationReaderView: View {
                       }
                       Spacer(minLength: 0)
                     }
-                    MarkdownContent(content: message.text)
-                      .environment(\.openURL, OpenURLAction { url in
-                        if url.isFileURL || (url.scheme == nil && url.absoluteString.hasPrefix("/") && !url.absoluteString.hasPrefix("//")) {
-                          guard session.terminal?.id == terminalID, session.terminal?.projectId == projectID,
-                            session.terminalController === controller, browser.state != .presented, !browser.hasPrompt,
-                            let reference = TerminalFileReference.parse(url.isFileURL ? url.absoluteString : "file://" + url.absoluteString)
-                          else { return .discarded }
-                          anchor.capture(); anchor.persist()
-                          fileLink = FileLink(reference: reference, panelID: model.data?.target?.panelId)
-                          return .handled
-                        }
-                        guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return .discarded }
-                        anchor.capture(); anchor.persist()
-                        return .systemAction
-                      })
+                    RunweaveMarkdownView(message.text, density: .document)
                     ConversationCopyActions(message: message) { selectionMessage = message }
                   }
                   .frame(maxWidth: .infinity, alignment: .leading)
@@ -172,23 +157,31 @@ struct ConversationReaderView: View {
           expectedSource: source
         )
       }
-      .fullScreenCover(isPresented: Binding(
-        get: { browser.state == .presented },
-        set: { if !$0 { browser.collapse() } }
-      )) { BrowserScreen(browser: browser, returnLabel: "返回阅读").clarityMask().mobileAnalyticsScreen(.browser) }
-      .modifier(BrowserPromptPresenter(browser: browser, active: browser.state != .presented))
-      .overlay(alignment: .top) {
-        if let status = browser.dataStatus {
-          Text(status).font(.caption).padding(8).background(.regularMaterial)
-            .allowsHitTesting(false).accessibilityIdentifier("browser-data-status")
+      .modifier(RunweaveMarkdownBrowserHost(
+        session: session,
+        returnLabel: "返回阅读",
+        isUnavailable: fileLink != nil || selectionMessage != nil || showingMetricsDetail || activeHandoffSource != nil,
+        showResumeBar: true,
+        resumeAccessibilityIdentifier: "conversation-browser-resume",
+        onBeforeOpenLink: {
+          anchor.capture()
+          anchor.persist()
+        },
+        onLocalFile: { url in
+          guard session.terminal?.id == terminalID, session.terminal?.projectId == projectID,
+            session.terminalController === controller, browser.state != .presented, !browser.hasPrompt,
+            let reference = TerminalFileReference.parse(url.isFileURL ? url.absoluteString : "file://" + url.absoluteString)
+          else { return .discarded }
+          anchor.capture(); anchor.persist()
+          fileLink = FileLink(reference: reference, panelID: model.data?.target?.panelId)
+          return .handled
         }
-      }
-      .onAppear { visible = true; connectBrowser(); model.open() }
+      ))
+      .onAppear { model.open() }
       .onDisappear {
-        visible = false; anchor.persist()
+        anchor.persist()
         if browser.state != .presented {
           model.cancel()
-          browser.unregisterHostPresentation(id: browserPresentationID, hostID: ObjectIdentifier(controller))
         }
       }
       .onChange(of: model.data?.readAt) { _ in
@@ -201,24 +194,6 @@ struct ConversationReaderView: View {
       .onChange(of: session.terminalController.map(ObjectIdentifier.init)) { identity in
         if identity != ObjectIdentifier(controller) { model.cancel(); close() }
       }
-  }
-  private func connectBrowser() {
-    guard let source = session.browserSource else { return }
-    let visible = $visible
-    let fileLink = $fileLink
-    let selectionMessage = $selectionMessage
-    let metricsDetail = $showingMetricsDetail
-    let handoff = $activeHandoffSource
-    let terminalID = terminalID
-    browser.registerHostPresentation(id: browserPresentationID, source: source, hostID: ObjectIdentifier(controller)) {
-      [weak session, weak controller, weak browser] in
-      guard let session, let controller, let browser else { return false }
-      return visible.wrappedValue && session.browserSource == source
-        && session.terminal?.id == terminalID && session.terminalController === controller
-        && browser.state != .presented && !browser.hasPrompt
-        && fileLink.wrappedValue == nil && selectionMessage.wrappedValue == nil
-        && !metricsDetail.wrappedValue && handoff.wrappedValue == nil
-    }
   }
   private var metricsHandoffSource: ContextHandoffExpectedSource? {
     guard session.canEditTerminal(terminalID),

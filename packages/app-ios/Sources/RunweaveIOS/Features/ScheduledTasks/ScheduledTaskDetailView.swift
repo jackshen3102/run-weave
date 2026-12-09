@@ -1,3 +1,4 @@
+import RunweaveMarkdown
 import SwiftUI
 
 struct ScheduledTaskDetailView: View {
@@ -25,7 +26,9 @@ struct ScheduledTaskDetailView: View {
               Text(task.enabled ? "下次运行：\(scheduledDate(task.nextRunAt, timezone: task.config.schedule.timezone))" : "已暂停后续安排")
             }
             if task.deletedAt != nil { Text("此任务已删除，历史仍可查看和打开。").foregroundColor(.secondary) }
-            DisclosureGroup("任务提示词") { Text(task.config.prompt).textSelection(.enabled) }
+            DisclosureGroup("任务提示词") {
+              RunweaveMarkdownView(task.config.prompt, density: .compact, preserveSingleLineBreaks: true)
+            }
             Text("模型：\(task.config.model ?? "默认") · 推理：\(task.config.effort ?? "默认") · \(task.config.executionPolicyLabel)")
               .font(.caption).foregroundColor(.secondary)
           }
@@ -43,11 +46,19 @@ struct ScheduledTaskDetailView: View {
         }
       }
       .refreshable { await model.refresh() }
+      .onAppear {
+        scrollToAnchorIfNeeded(proxy)
+      }
       .onChange(of: model.runs.map(\.id)) { _ in
-        if let id = model.highlightedRun, positionedRun != id, model.runs.contains(where: { $0.id == id }) {
-          proxy.scrollTo(id, anchor: .center); positionedRun = id
-        }
+        scrollToAnchorIfNeeded(proxy)
       }
     }
+  }
+
+  private func scrollToAnchorIfNeeded(_ proxy: ScrollViewProxy) {
+    let target = model.highlightedRun ?? session.scheduledNavigationState.anchorRunID
+    guard let id = target, positionedRun != id, model.runs.contains(where: { $0.id == id }) else { return }
+    proxy.scrollTo(id, anchor: .center)
+    positionedRun = id
   }
 }

@@ -13,7 +13,8 @@ extension TerminalScreen {
         .accessibilityLabel("终端文件").accessibilityIdentifier("terminal-files-open")
       if let title = browser.pageTitle {
         Button {
-          guard let source = session.browserSource,
+          guard let source = session.activeBrowserSource,
+            browserPresentation.activeHostID == browserPresentationID,
             browser.hostPresentationAvailable(source: source, registrationID: browserPresentationID) else { return }
           browser.resume()
         } label: { Image(systemName: "globe") }
@@ -54,6 +55,43 @@ extension TerminalScreen {
         deleting: $deleting, showingHistory: $showingHistory,
         showingInfo: $showingInfo, showingDiagnostics: $showingDiagnostics
       ).equatable()
+    }
+  }
+
+  func connectBrowserIntents() {
+    guard let source = session.browserSource, session.terminal?.id == details.id,
+      session.terminalController === controller else { return }
+    let composer = $showingComposer
+    let history = $showingHistory
+    let conversation = $showingConversation
+    let info = $showingInfo
+    let reply = $replyContext
+    let diagnostics = $showingDiagnostics
+    let deletion = $deleting
+    let share = $snapshotShare
+    let sharePending = $sharing
+    let browser = browser
+    let registrationID = browserPresentationID
+    // Bindings read current SwiftUI storage; capturing this View's Bool values would go stale.
+    let entry = BrowserPresentationCoordinator.Entry(
+      id: registrationID,
+      hostID: ObjectIdentifier(controller),
+      returnLabel: "回终端"
+    ) { [weak session, weak controller, weak browser, weak sessionMetrics] in
+      guard let session, let controller, let browser, session.activeBrowserSource == source,
+        session.terminalController === controller, let window = controller.surface.view.window else { return false }
+      let systemBusy = window.rootViewController?.presentedViewController != nil
+      return !composer.wrappedValue && !history.wrappedValue && !conversation.wrappedValue && !info.wrappedValue
+        && sessionMetrics?.isPresentingSheet != true
+        && !diagnostics.wrappedValue && !deletion.wrappedValue && reply.wrappedValue == nil && !systemBusy
+        && share.wrappedValue == nil && !sharePending.wrappedValue
+        && browser.state != .presented && !browser.hasPrompt
+    }
+    browserPresentation.activate(entry, browser: browser, source: source)
+    controller.openLinkRequested = { [weak session, weak browser] intent in
+      guard let session, let browser, let activeSource = session.activeBrowserSource else { return }
+      browser.open(intent, source: activeSource, presentationAvailable:
+        browser.hostPresentationAvailable(source: activeSource, registrationID: registrationID))
     }
   }
 }

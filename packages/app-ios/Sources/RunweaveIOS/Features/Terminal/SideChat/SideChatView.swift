@@ -1,5 +1,6 @@
-import SwiftUI
 import Combine
+import RunweaveMarkdown
+import SwiftUI
 
 struct SideChatView: View {
   @ObservedObject var model: SideChatModel
@@ -86,6 +87,13 @@ struct SideChatView: View {
     .navigationViewStyle(.stack)
     .interactiveDismissDisabled()
     .onAppear { model.startPolling() }
+    .modifier(RunweaveMarkdownBrowserHost(
+      session: session,
+      returnLabel: "返回旁聊",
+      isUnavailable: context || ending,
+      showResumeBar: true,
+      resumeAccessibilityIdentifier: "side-chat-browser-resume"
+    ))
     .clarityMask()
   }
   private var messageList: some View {
@@ -102,7 +110,7 @@ struct SideChatView: View {
               HStack(alignment: .top, spacing: 0) {
                 if message.role == "user" { Spacer(minLength: 0) }
                 VStack(alignment: .leading, spacing: 6) {
-                  Text(message.text).textSelection(.enabled)
+                  RunweaveMarkdownView(message.text, density: .compact, preserveSingleLineBreaks: true)
                     .frame(maxWidth: message.role == "user" ? nil : .infinity, alignment: .leading)
                     .padding(message.role == "user" ? 12 : 0)
                     .background(message.role == "user" ? Color.accentColor.opacity(0.18) : Color.clear)

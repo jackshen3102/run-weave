@@ -244,11 +244,11 @@ struct TerminalSessionMetricsDetailSheet: View {
                 }
               }
             }
-            if let cachePercent = metrics.cachePercent {
+            if let cachePercent = metrics.cachePercentText {
               HStack(spacing: 12) {
                 Text("缓存命中率").foregroundColor(.secondary)
                 Spacer(minLength: 8)
-                Text("\(cachePercent)%")
+                Text(cachePercent)
                   .font(.subheadline.weight(.medium).monospacedDigit())
                   .foregroundColor(TerminalAppearance.accent)
               }

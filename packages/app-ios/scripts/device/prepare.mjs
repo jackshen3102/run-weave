@@ -123,6 +123,8 @@ function appInputs(dependencies) {
     resolve(pkg, "Vendor"),
     resolve(pkg, "../browser-ios/Sources"),
     resolve(pkg, "../browser-ios/Package.swift"),
+    resolve(pkg, "../markdown-ios/Sources"),
+    resolve(pkg, "../markdown-ios/Package.swift"),
     resolve(pkg, "../ios-build-identity/Sources"),
     resolve(pkg, "../ios-build-identity/Package.swift"),
     resolve(pkg, "../remote-desktop-ios/Sources"),

@@ -179,7 +179,7 @@ struct HomeView: View {
     .background {
       NavigationLink(isActive: $session.showingDailyOverview) {
         DailyOverviewView(session: session, manageConnections: manageConnections)
-          .id(session.generation)
+          .id(session.connectionIdentityKey)
       } label: { EmptyView() }.hidden()
     }
     .searchable(text: $query, prompt: "Search projects and terminals")

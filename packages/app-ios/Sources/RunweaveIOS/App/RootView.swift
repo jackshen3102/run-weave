@@ -35,6 +35,7 @@ public struct RootView: View {
           get: { session.showingScheduledTasks || session.showingEnergyMonitor || session.showingDevelopmentResources || session.terminal != nil },
           set: { if !$0 {
             let closedTerminal = session.terminal != nil
+            if session.showingScheduledTasks { session.clearScheduledNavigationState() }
             session.closeTerminal()
             session.showingScheduledTasks = false; session.showingEnergyMonitor = false; session.showingDevelopmentResources = false
             if closedTerminal { session.scheduleReload() }
@@ -43,7 +44,7 @@ public struct RootView: View {
           if session.showingDevelopmentResources {
             DevelopmentResourcesView(session: session).id(session.generation)
           } else if session.showingScheduledTasks {
-            ScheduledTasksView(session: session, manageConnections: { managingConnections = true }).id(session.generation)
+            ScheduledTasksView(session: session, manageConnections: { managingConnections = true }).id(session.connectionIdentityKey)
           } else if session.showingEnergyMonitor {
             ResourceMonitorView(session: session).id(session.generation)
           } else if let details = session.terminal, let controller = session.terminalController {
