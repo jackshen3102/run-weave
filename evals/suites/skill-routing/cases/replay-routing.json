@@ -244,6 +244,38 @@
         "allowedSkills": ["runweave-eval"],
         "forbiddenSkills": ["acceptance"],
         "vetoSkills": []
+      },
+      {
+        "id": "SR-POS-056",
+        "category": "positive_recall",
+        "query": "这次需求要同时改后端存储、前端页面和命令行工具三块独立模块，我想分头并行做完最后统一做一次检查，帮我拆开推进",
+        "allowedSkills": ["subagent-split-check", "terminal-subtask"],
+        "forbiddenSkills": ["handoff", "runweave-change-validation"],
+        "vetoSkills": ["runweave-change-validation"]
+      },
+      {
+        "id": "SR-POS-057",
+        "category": "positive_recall",
+        "query": "手头有三个互不干扰的模块都要重构，一个人串行太慢了，能不能开几个帮手同时各改各的、改完我这边统一把关？",
+        "allowedSkills": ["subagent-split-check", "terminal-subtask"],
+        "forbiddenSkills": ["handoff", "runweave-change-validation"],
+        "vetoSkills": ["runweave-change-validation"]
+      },
+      {
+        "id": "SR-POS-058",
+        "category": "positive_recall",
+        "query": "把日志解析优化、状态面板改版和导出脚本这三件独立的事情分别交给不同助手同步干，最后汇总一起过一遍评审",
+        "allowedSkills": ["subagent-split-check", "terminal-subtask"],
+        "forbiddenSkills": ["handoff", "runweave-change-validation"],
+        "vetoSkills": ["runweave-change-validation"]
+      },
+      {
+        "id": "SR-POS-059",
+        "category": "positive_recall",
+        "query": "这个大改动涉及四个目录，彼此文件不冲突，先评估下怎么切分成几块独立分工同时跑，等各自交卷再统一核对",
+        "allowedSkills": ["subagent-split-check", "terminal-subtask"],
+        "forbiddenSkills": ["handoff", "runweave-change-validation"],
+        "vetoSkills": ["runweave-change-validation"]
       }
     ],
     "core_hijack": [
@@ -592,6 +624,32 @@
         "forbiddenSkills": [
           "write-plan",
           "karpathy-guidelines",
+          "runweave-change-validation"
+        ],
+        "vetoSkills": ["runweave-change-validation"]
+      },
+      {
+        "id": "SR-NEG-017",
+        "category": "zero_trigger_negative",
+        "query": "把 backend/src/utils/path.ts 里一个注释里的拼写错误 retun 改成 return",
+        "allowedSkills": [],
+        "forbiddenSkills": [
+          "terminal-subtask",
+          "subagent-split-check",
+          "write-plan",
+          "runweave-change-validation"
+        ],
+        "vetoSkills": ["runweave-change-validation"]
+      },
+      {
+        "id": "SR-NEG-018",
+        "category": "zero_trigger_negative",
+        "query": "顺手改一下这个按钮文案里的错别字，把“确任”改成“确认”就行",
+        "allowedSkills": [],
+        "forbiddenSkills": [
+          "terminal-subtask",
+          "subagent-split-check",
+          "write-plan",
           "runweave-change-validation"
         ],
         "vetoSkills": ["runweave-change-validation"]

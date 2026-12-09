@@ -17,12 +17,12 @@ import {
 } from "./scheduler.mts";
 
 const usage = `pnpm harness-evolution -- <command> [options]
-cycle [--mode off|observe|pr_only] [--max-open-prs 2] [--max-prepare-candidates 5] [--max-attempts 2] [--required-runs 5]
-      [--health-url URL] [--canary-url URL] [--review-terminal ID] [--calibration REPORT_FILENAME] [--max-calls 30]
-schedule install|uninstall|status|run-once [--mode observe|pr_only] [--interval-seconds 21600] [--plist-dir DIR] [--label NAME] [--load] [--trigger periodic|manual]
+cycle [--mode off|observe|pr_only] [--fingerprint SHA256] [--max-open-prs 2] [--max-prepare-candidates 5] [--max-attempts 2] [--required-runs 5]
+      [--health-url URL] [--canary-url URL] [--review-backend-url URL] [--review-terminal ID] [--calibration REPORT_FILENAME] [--max-calls 30]
+schedule install|uninstall|status|run-once [--mode observe|pr_only] [--interval-seconds 21600] [--plist-dir DIR] [--repo-root DIR] [--allow-worktree] [--label NAME] [--load] [--trigger periodic|manual]
 sync-prs | verify-deploy [--health-url URL] [--required-runs 5]
 guard-diff --base-commit SHA --candidate-commit SHA --evidence-file FILE
-cycle/sync-prs/verify-deploy accept --state-root DIR --scheduled-db FILE --supervision-dir DIR.
+cycle/sync-prs/verify-deploy accept --state-root DIR --scheduled-db FILE --supervision-dir DIR --code-reviews-state FILE.
 harvest [--state-root DIR] [--index-path FILE] [--min-occurrences 2]
 synthesize --fingerprint SHA256 --capture FILE [--split calibration|regression] [--state-root DIR]
 reproduce --fingerprint SHA256 --suite SUITE [--before-run ID] [--state-root DIR]
@@ -49,10 +49,12 @@ async function run() {
     "required-runs",
     "health-url",
     "canary-url",
+    "review-backend-url",
     "review-terminal",
     "max-calls",
     "scheduled-db",
     "supervision-dir",
+    "code-reviews-state",
     "base-commit",
     "evidence-file",
     "state-root",
@@ -80,6 +82,7 @@ async function run() {
     ...Object.fromEntries(names.map((n) => [n, { type: "string" as const }])),
     load: { type: "boolean" as const },
     unload: { type: "boolean" as const },
+    "allow-worktree": { type: "boolean" as const },
   };
   const { values } = parseArgs({
     args,
@@ -100,6 +103,7 @@ async function run() {
             label: optional("label"),
             plistDir: optional("plist-dir"),
             repoRoot: optional("repo-root"),
+            allowWorktree: values["allow-worktree"] === true,
             stateRoot: root,
             mode: (optional("mode") ?? "observe") as "observe" | "pr_only",
             intervalSeconds: values["interval-seconds"] ? Number(values["interval-seconds"]) : undefined,
@@ -150,11 +154,14 @@ async function run() {
             requiredRuns: Number(values["required-runs"] ?? 5),
             health: optional("health-url"),
             canaryUrl: optional("canary-url"),
+            fingerprint: optional("fingerprint"),
+            reviewBackendUrl: optional("review-backend-url"),
             reviewTerminal: optional("review-terminal"),
             calibration: optional("calibration"),
             maxCalls: Number(values["max-calls"] ?? 30),
             scheduledDb: optional("scheduled-db"),
             supervisionDir: optional("supervision-dir"),
+            codeReviewsState: optional("code-reviews-state"),
           }),
         ),
       );
@@ -174,11 +181,14 @@ async function run() {
         requiredRuns: Number(values["required-runs"] ?? 5),
         health: optional("health-url"),
         canaryUrl: optional("canary-url"),
+        fingerprint: optional("fingerprint"),
+        reviewBackendUrl: optional("review-backend-url"),
         reviewTerminal: optional("review-terminal"),
         calibration: optional("calibration"),
         maxCalls: Number(values["max-calls"] ?? 30),
         scheduledDb: optional("scheduled-db"),
         supervisionDir: optional("supervision-dir"),
+        codeReviewsState: optional("code-reviews-state"),
       },
       cmd,
     );

@@ -13,6 +13,7 @@ export type CodeReviewScope = "code" | "code_and_goals" | "plan" | "plan_and_goa
 export type CodeReviewSnapshotChangeKind = TerminalPreviewChangeKind | "plan";
 
 export type CodeReviewPhase = "preparing" | "starting" | "reviewing" | "completed" | "blocked" | "failed" | "cancelled";
+export type CodeReviewBlockKind = "quality_gate" | "runtime_fault" | "human_handoff";
 export type CodeReviewDeliveryState = "not_ready" | "skipped" | "pending" | "writing" | "written" | "target_changed" | "unavailable" | "unknown";
 export type CodeReviewCaseStatus = "open" | "passed" | "closed";
 export type CodeReviewGateErrorCode =
@@ -156,6 +157,7 @@ export interface CodeReviewRun {
   requestId: string;
   projectId: string;
   phase: CodeReviewPhase;
+  blockKind?: CodeReviewBlockKind;
   createdAt: string;
   updatedAt: string;
   reviewerTerminalId: string | null;
@@ -176,4 +178,39 @@ export interface CodeReviewDetail {
   run: CodeReviewRun;
   snapshot: Omit<CodeReviewSnapshot, "entries"> & { entries: Array<Omit<CodeReviewSnapshotEntry, "old" | "new">> } | null;
   report: CodeReviewReport | null;
+}
+
+const QUALITY_GATE_ERROR_CODES = new Set<string>([
+  "review_goal_failed",
+  "review_incomplete",
+  "no_changes",
+  "no_reviewable_changes",
+  "review_stale",
+]);
+
+const HUMAN_HANDOFF_ERROR_CODES = new Set<string>([
+  "human_control",
+  "restart_requires_human",
+]);
+
+/**
+ * Pure classification of why a CodeReviewRun was blocked, failed, or invalidated.
+ * Covers current runs, post-review stale plans, and legacy records without persisted `blockKind`.
+ */
+export function deriveCodeReviewBlockKind(
+  run: Pick<CodeReviewRun, "phase" | "error">,
+): CodeReviewBlockKind | undefined {
+  const code = run.error?.code;
+  if (run.phase === "completed") {
+    return code === "review_stale" ? "quality_gate" : undefined;
+  }
+  if (run.phase === "blocked") {
+    if (code && QUALITY_GATE_ERROR_CODES.has(code)) return "quality_gate";
+    if (code && HUMAN_HANDOFF_ERROR_CODES.has(code)) return "human_handoff";
+    return "runtime_fault";
+  }
+  if (run.phase === "failed") {
+    return "runtime_fault";
+  }
+  return undefined;
 }

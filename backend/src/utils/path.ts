@@ -11,6 +11,7 @@ export interface StoragePaths {
   backendLogDir: string;
   qualityWorkflowDir: string;
   dailyOverviewDir: string;
+  terminalCodeReviewsDir: string;
 }
 export interface ActivityStoragePaths { activityHomeDir: string; activityDatabaseFile: string }
 export interface EvolutionStoragePaths { evolutionHomeDir: string; learningDatabaseFile: string; temporaryDir: string }
@@ -38,6 +39,7 @@ export function resolveStoragePaths(): StoragePaths {
     agentModelCatalogStoreFile: path.join(browserProfileDir, "agent-provider-catalogs.json"),
     qualityWorkflowDir: path.join(browserProfileDir, "quality-workflow"),
     dailyOverviewDir: path.join(browserProfileDir, "daily-overview"),
+    terminalCodeReviewsDir: path.join(browserProfileDir, "terminal-code-reviews"),
     backendLogDir: settingText("logging.backendDirectory") ?? path.join(browserProfileDir, "logs", "backend"),
   };
 }

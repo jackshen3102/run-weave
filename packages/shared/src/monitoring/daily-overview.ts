@@ -96,6 +96,7 @@ export interface DailyHarnessAnomalies {
     integrityFailedCount: number;
     skipJudgeRunCount: number;
     staleOrFailedCalibrationCount: number;
+    codeReviewRuntimeFaultCount?: number;
   };
   items: DailyHarnessAnomalyItem[];
 }

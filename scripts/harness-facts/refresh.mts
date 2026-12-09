@@ -1,11 +1,12 @@
 import { createRequire } from "node:module";
-import { createReadStream, statSync } from "node:fs";
+import { createReadStream, readFileSync, statSync } from "node:fs";
 import { chmod, mkdir, open, utimes } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
+import { deriveCodeReviewBlockKind, type CodeReviewRun } from "../../packages/shared/src/terminal/code-review.ts";
 import {
   failureHistoryDirectory,
   historyFilename,
@@ -101,11 +102,55 @@ async function collectSupervision(dir: string, put: Put) {
   }
 }
 
+function collectCodeReviews(file: string, put: Put) {
+  let raw: string;
+  try {
+    raw = readFileSync(file, "utf8");
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
+    throw error;
+  }
+  let ledger: { schemaVersion?: unknown; records?: unknown };
+  try {
+    ledger = JSON.parse(raw) as { schemaVersion?: unknown; records?: unknown };
+  } catch {
+    return;
+  }
+  if (ledger?.schemaVersion !== 1 || !Array.isArray(ledger.records)) return;
+  for (const record of ledger.records) {
+    const run = (record as { run?: CodeReviewRun } | null)?.run;
+    if (!run || typeof run.reviewId !== "string" || !run.reviewId) continue;
+    const blockKind = run.blockKind ?? deriveCodeReviewBlockKind(run) ?? null;
+    const errorCode =
+      run.error?.code && /^[\w.-]{1,96}$/.test(run.error.code)
+        ? run.error.code
+        : run.error?.code
+          ? "unknown"
+          : null;
+    put("code_review", run.reviewId, {
+      reviewId: run.reviewId,
+      caseId: run.caseId ?? run.reviewId,
+      kind: run.kind ?? "code",
+      phase: run.phase,
+      caseStatus: run.caseStatus ?? "open",
+      round: typeof run.round === "number" ? run.round : 1,
+      reviewerProvider: run.reviewerProvider ?? "codex",
+      errorCode,
+      blockKind,
+      stale: Boolean(run.stale),
+      findingCount: typeof run.findingCount === "number" ? run.findingCount : null,
+      createdAt: run.createdAt ?? null,
+      updatedAt: run.updatedAt ?? run.createdAt ?? null,
+    });
+  }
+}
+
 export async function refreshHarnessFacts(options: {
   stateRoot: string;
   scheduledDb: string;
   supervisionDir: string;
   incidentsDb?: string;
+  codeReviewsState?: string;
 }) {
   const dir = path.join(options.stateRoot, "harness-facts");
   await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -143,6 +188,10 @@ export async function refreshHarnessFacts(options: {
     };
     collectScheduled(options.scheduledDb, put);
     await collectSupervision(options.supervisionDir, put);
+    collectCodeReviews(
+      options.codeReviewsState ?? path.join(resolveStoragePaths().terminalCodeReviewsDir, "state.json"),
+      put,
+    );
     const incidents = readOnly(
       options.incidentsDb ?? path.join(options.stateRoot, "harness-evolution", "incidents.sqlite"),
     );
@@ -191,20 +240,26 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
       "scheduled-db": { type: "string" },
       "supervision-dir": { type: "string" },
       "incidents-db": { type: "string" },
+      "code-reviews-state": { type: "string" },
+      instance: { type: "string" },
+      "config-dir": { type: "string" },
       help: { type: "boolean" },
     },
   });
   if (values.help) {
     console.log(
-      "pnpm harness-facts:refresh [--state-root <default ~/.runweave>] [--scheduled-db <file>] [--supervision-dir <dir>] [--incidents-db <file>]\nEval sources use RUNWEAVE_EVAL_HOME or ~/.runweave/evals. Database sources default to this instance's configured paths.",
+      "pnpm harness-facts:refresh [--state-root <default ~/.runweave>] [--scheduled-db <file>] [--supervision-dir <dir>] [--incidents-db <file>] [--code-reviews-state <file>]\nEval sources use RUNWEAVE_EVAL_HOME or ~/.runweave/evals. Database sources default to this instance's configured paths.",
     );
   } else {
+    const storagePaths = resolveStoragePaths();
     const result = await refreshHarnessFacts({
       incidentsDb: values["incidents-db"],
       stateRoot: values["state-root"] ?? path.join(homedir(), ".runweave"),
       scheduledDb: values["scheduled-db"] ?? resolveScheduledTaskStoragePaths().scheduledTasksDatabaseFile,
       supervisionDir:
-        values["supervision-dir"] ?? path.join(resolveStoragePaths().browserProfileDir, "task-supervision"),
+        values["supervision-dir"] ?? path.join(storagePaths.browserProfileDir, "task-supervision"),
+      codeReviewsState:
+        values["code-reviews-state"] ?? path.join(storagePaths.terminalCodeReviewsDir, "state.json"),
     });
     console.log(JSON.stringify(result));
   }

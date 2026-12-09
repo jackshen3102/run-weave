@@ -1,14 +1,26 @@
 import { readdir } from "node:fs/promises";
 import path from "node:path";
 import type { EvalSuiteName } from "../../evals/core/types.ts";
+import type { VerifiedIsolatedDevSessionTarget } from "../../evals/core/live-harness.ts";
 import { command, git } from "./commands.mts";
 import { issueGateCertificate } from "./gate-certificate.mts";
 import { readCalibration, readRunEvidence } from "./run-evidence.mts";
-import { manifest } from "./private-store.mts";
+import { liveHarness, manifest } from "./private-store.mts";
 import { healthUrl, readHealth } from "./post-merge-verifier.mts";
 import { staticGates, type GateEvidence } from "./diff-guard.mts";
 import type { Lease } from "./lease.mts";
 import type { EvolutionIncident } from "./incidents.mts";
+
+export async function verifyDedicatedDevSession(
+  url: string,
+  options?: { expectedRepoHead?: string; requireCleanSource?: boolean; repoRoot?: string },
+): Promise<VerifiedIsolatedDevSessionTarget> {
+  return liveHarness.assertIsolatedDevSessionTarget(url, {
+    repoRoot: options?.repoRoot ?? manifest.resolveRepoRoot(),
+    expectedRepoHead: options?.expectedRepoHead,
+    requireCleanSource: options?.requireCleanSource,
+  });
+}
 
 async function verifyDevSessionCanary(origin: string, sha: string, sessionId: string) {
   if (!/^[a-zA-Z0-9._-]{1,80}$/.test(sessionId)) return false;
@@ -94,10 +106,23 @@ export async function validateCandidate(
     ];
     if (deterministic) args.push("--skip-judge");
     lease.check();
+    const isolatedEvalEnv: NodeJS.ProcessEnv | undefined = origin
+      ? (() => {
+          const env: NodeJS.ProcessEnv = { ...process.env };
+          delete env.RUNWEAVE_ACCESS_TOKEN;
+          delete env.RUNWEAVE_CONFIG_FILE;
+          delete env.RUNWEAVE_CONFIG_DIR;
+          delete env.RUNWEAVE_INSTANCE;
+          delete env.RUNWEAVE_BASE_URL;
+          delete env.RUNWEAVE_BACKEND_PORT;
+          return env;
+        })()
+      : undefined;
     const raw = JSON.parse(
       await command(work, path.join(manifest.resolveRepoRoot(), "backend/node_modules/.bin/tsx"), args, {
         timeout: 1_800_000,
         accepted: [1],
+        env: isolatedEvalEnv,
       }),
     );
     const after = readRunEvidence(raw.runId, suite, id, work);
@@ -130,7 +155,7 @@ export async function validateCandidate(
   });
 }
 
-async function withCanary<T>(
+export async function withCanary<T>(
   work: string,
   row: EvolutionIncident,
   head: string,
@@ -176,6 +201,16 @@ async function withCanary<T>(
       endpoint = String(m.services.backend.url);
     }
     const origin = await validateCanary(endpoint, head, owned ? session : undefined);
+    const canaryHealth = await readHealth(healthUrl(origin, true));
+    const canaryInstanceId = canaryHealth.instance || (owned ? session : "");
+    const canaryConfigRoot = canaryHealth.configRoot?.trim() ?? "";
+    if (canaryInstanceId && canaryConfigRoot) {
+      await liveHarness.ensureDevInstanceCliAuth({
+        origin,
+        instanceId: canaryInstanceId,
+        configRoot: canaryConfigRoot,
+      });
+    }
     const result = await run(origin);
     await validateCanary(endpoint, head, owned ? session : undefined);
     return result;
@@ -218,10 +253,23 @@ export async function currentBaseline(
     if (previous.deterministic) args.push("--skip-judge");
     else if (origin) args.push("--target", origin);
     else throw new Error("Missing isolated baseline target");
+    const isolatedEvalEnv: NodeJS.ProcessEnv | undefined = origin
+      ? (() => {
+          const env: NodeJS.ProcessEnv = { ...process.env };
+          delete env.RUNWEAVE_ACCESS_TOKEN;
+          delete env.RUNWEAVE_CONFIG_FILE;
+          delete env.RUNWEAVE_CONFIG_DIR;
+          delete env.RUNWEAVE_INSTANCE;
+          delete env.RUNWEAVE_BASE_URL;
+          delete env.RUNWEAVE_BACKEND_PORT;
+          return env;
+        })()
+      : undefined;
     const raw = JSON.parse(
       await command(work, path.join(manifest.resolveRepoRoot(), "backend/node_modules/.bin/tsx"), args, {
         timeout: 1_800_000,
         accepted: [1],
+        env: isolatedEvalEnv,
       }),
     );
     const red = readRunEvidence(raw.runId, suite, caseId).evidence;

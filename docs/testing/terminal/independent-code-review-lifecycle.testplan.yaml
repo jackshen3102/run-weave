@@ -92,3 +92,29 @@ cases:
       - 通过无 replyTo 的 POST /api/terminal/session/<sourceId>/code-reviews 发起第 1 轮代码 Review；等待第 1 轮完成且向来源终端投递含 P1 阻断项的反馈（delivery=written）。
       - 不再人工干预来源终端，等待来源 Agent 自动修复缺陷并通过本地验证后主动调用 rw terminal review start 发起同一 caseId 的第 2 轮复审（round=2，resultDelivery=source_conversation）。
       - 等待第 2 轮复审完成，确认 caseStatus=passed、第 2 轮无 P0/P1 阻断项且业务源码已真实修复；清理所有临时终端、项目与工作区目录。
+
+  - id: ICL-010
+    name: 评审活跃时钟对跨预算休眠不重复扣除且仅补偿完成前挂起时段
+    required: true
+    description: >
+      验证活跃评审轮次在经历超过单轮 60 分钟预算的休眠跳变及后续多次正常 tick 时，
+      每次采样均推进基点不重复扣除同一段休眠；先休眠再按时完成时仅补偿完成前的挂起时段并正常通过，
+      先超时完成后才发生休眠时不追溯免死而触发 review_timeout，无休眠持续超时或超过 24 小时绝对墙钟兜底上限时亦触发 review_timeout。
+    preconditions:
+      - 使用当前源码的 CodeReviewService、CodeReviewStore、可控时钟与独立临时 Git 项目，已进入 reviewing 阶段且 Reviewer 保持受控运行态。
+    steps:
+      - 推进时钟制造一次 2 小时跳变后再连续推进 3 次 1 秒正常 tick 并触发服务轮询；确认轮次未误判 review_timeout、activeElapsedMs 仅累计单次截断步长加 3 秒而不重复累加同一段休眠、且 sleepIntervals 与 sleepAdjustedMs 准确记录。
+      - 在先休眠 2 小时后唤醒按时完成的轮次中注入延迟观测到的原生 completedAt 与有效报告，确认仅扣除完成前休眠后处于预算内、finishedInTime 为真并进入 completed；在经历 65 次各 60 秒休眠跳变且实际活跃 59 分 30 秒后延迟观测完成的轮次中确认全部 65 段补偿均未截断丢失且正常 completed；在另一独立轮次中于 59 分 59 秒活跃 tick、60 分 01 秒超时完成、60 分 02 秒起休眠 2 小时后观测，确认完成后休眠不被计入补偿、finishedInTime 为假并触发 review_timeout。
+      - 另起独立轮次验证无休眠跳变持续超预算以及超过 24 小时绝对上限均正确触发 review_timeout 并清理受控终端。
+
+  - id: ICL-011
+    name: 阻塞与失败结果在统一输出边界派生 blockKind 并经默认与覆盖路径准确接入 harness-facts
+    required: true
+    description: >
+      验证 Review 在 wake 异常、failed 落盘、outcome 判定、plan 过期刷新及历史旧记录读取的统一输出边界均能无损派生 blockKind（quality_gate、human_handoff、runtime_fault），
+      同时保持既有 phase 契约不变，且 harness-facts 通过默认共用路径 resolveStoragePaths().terminalCodeReviewsDir 与显式覆盖参数均可采集 code_review 事实并仅将 runtime_fault 计入基础设施故障计数。
+    preconditions:
+      - 使用当前源码的 CodeReviewService、CodeReviewStore、resolveStoragePaths、refreshHarnessFacts 与独立隔离目录，包含覆盖缺口、no_changes、completed 伴随 review_stale、human_control、review_timeout、failed 及缺失 blockKind 字段的历史记录。
+    steps:
+      - 分别经由 list、detail 与 listRunsSnapshot 读取上述各类记录；确认覆盖缺口、no_changes 与 completed 伴随 review_stale 均派生为 quality_gate，human_control 与 restart_requires_human 派生为 human_handoff，review_timeout 与 failed 派生为 runtime_fault，历史旧记录亦自动派生无遗漏。
+      - 分别不传 --code-reviews-state（经隔离 browserProfileDir 由 resolveStoragePaths().terminalCodeReviewsDir 拼接 state.json）与显式传 --code-reviews-state 对包含一条 runtime_fault 与一条 quality_gate 的状态文件执行 harness-facts 刷新；确认两种路径均在 index.sqlite 写入对应 code_review 事实，且基础设施故障统计仅计入 runtime_fault 一条。

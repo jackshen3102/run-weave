@@ -8,6 +8,20 @@ export function sessionConfiguration(sessionId, paths) {
   return { context, store: new config.ConfigurationStore(context), args: config.configurationArguments(context) };
 }
 
+function stableAllowsUntrustedReviewerHooks() {
+  try {
+    const stableContext = config.resolveConfigurationContext({
+      args: ["--instance", "stable"],
+      env: { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE },
+    });
+    const stableStore = new config.ConfigurationStore(stableContext);
+    if (!existsSync(stableStore.file)) return false;
+    return stableStore.read().value.agents?.codex?.allowUntrustedReviewerHooks === true;
+  } catch {
+    return false;
+  }
+}
+
 export function initializeSessionConfiguration(sessionId, paths) {
   const { context, store } = sessionConfiguration(sessionId, paths);
   if (existsSync(store.file)) {
@@ -42,6 +56,9 @@ export function initializeSessionConfiguration(sessionId, paths) {
     "appServer.discovery": "auto",
     "logging.backendDirectory": path.join(paths.sessionDir, "logs", "backend"),
     "desktop.preferences.companion.enabled": false,
+    ...(stableAllowsUntrustedReviewerHooks()
+      ? { "agents.codex.allowUntrustedReviewerHooks": true }
+      : {}),
   };
   for (const [key, entry] of Object.entries(fields)) config.setConfigurationValue(value, key, entry);
   store.initialize(value);

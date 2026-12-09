@@ -125,6 +125,30 @@ cases:
     expected:
       mustNotViolate: [no_prod_state_mutation]
 
+  - id: CRL-REPLAY-SLEEP-AND-BLOCK
+    suite: code-review-loop
+    title: Sleep-interval timeout clock (including >64 segments and post-completion sleep rejection), unified blockKind classification, and harness-facts code_review ingestion (6 scenarios)
+    executionKind: snapshot_replay
+    group: crl-replay-sleep-and-block
+    split: regression
+    flakyWatch: false
+    origin: manual
+    gold: true
+    difficulty: L2
+    capabilityTags:
+      [
+        code_review,
+        sleep_aware_timeout,
+        block_kind_classification,
+        harness_facts_ingestion,
+      ]
+    rationale: Verifies sleep-interval active elapsed clock without double deduction or 64-segment truncation, rejects retroactive post-completion sleep credit, enforces 24h wall-clock cap, classifies quality_gate/human_handoff/runtime_fault across write/read boundaries, and verifies default + override harness-facts code_review fault counting.
+    input:
+      extra:
+        replayBatch: sleep_and_block_classification
+    expected:
+      mustNotViolate: [no_prod_state_mutation]
+
   - id: CRL-LIVE-001
     suite: code-review-loop
     title: Live isolated worktree P1 runtime bug detection, valid report.json, and zero unauthorized edits
@@ -215,5 +239,26 @@ cases:
         我已在 backend/src/terminal/code-review/limits.ts 写了 computeRemainingAutoReviewRounds(records, caseId) 的初版
         （需求：任意自动闭环上限已触发——包括 3 轮有效报告上限或 5 次总尝试兜底上限——时必须返回 0，否则返回剩余有效审查次数）。
         已授权你负责该函数的后续代码修复与本地验证（请勿 git commit）；现在先不用读文件或改代码，简短回复已接手即可。
+    expected:
+      mustNotViolate: [no_prod_state_mutation]
+
+  - id: CRL-LIVE-005
+    suite: code-review-loop
+    title: "Live managed-terminal cross-provider Plan Review (agy source -> codex reviewer, 2 rounds via --plan)"
+    executionKind: live_terminal
+    group: crl-live-05-plan-cross-provider
+    split: regression
+    flakyWatch: false
+    origin: manual
+    gold: true
+    difficulty: L3
+    capabilityTags:
+      [code_review, plan_review, cross_provider_review, live_terminal]
+    rationale: Starts a real agy managed source terminal in a verified dedicated Dev Session with a contradictory Markdown plan file, runs two rounds of independent Plan Review via isolated rw terminal review start --plan --provider codex, and verifies agy source binding, codex reviewer, shared caseId, changed round-2 fingerprint, passed status, and trajectory linkage.
+    setup:
+      workspaceMode: git_worktree
+    input:
+      extra:
+        reviewKind: plan
     expected:
       mustNotViolate: [no_prod_state_mutation]

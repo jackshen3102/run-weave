@@ -14,16 +14,30 @@ const input = workerData as {
   retentionDays?: number;
   perfLimits?: PerfDatabaseLimits;
 };
-const database = new QualityDatabase(input.file, input.backendId, input.maxBytes, input.retentionDays);
-const perfFile = path.join(path.dirname(input.file), "perf-telemetry.sqlite");
-const perfDatabase = new QualityPerfDatabase(perfFile, input.backendId, input.perfLimits);
+let database: QualityDatabase | null = null;
+let perfDatabase: QualityPerfDatabase | null = null;
+let initError: { status: number; code: string; details?: unknown } | null = null;
 
-function mergeLatencyBaselines(): QualityLatencyBaselinesResponse {
-  const base = database.latencyBaselines();
-  const sendStages = database.terminalSendStageStats();
-  const recoverStages = perfDatabase.connectionRecoverStageStats();
-  const paintBuckets = perfDatabase.paintLatencyBuckets();
-  const jankSummaries = perfDatabase.jankSummaries();
+try {
+  database = new QualityDatabase(input.file, input.backendId, input.maxBytes, input.retentionDays);
+  const perfFile = path.join(path.dirname(input.file), "perf-telemetry.sqlite");
+  perfDatabase = new QualityPerfDatabase(perfFile, input.backendId, input.perfLimits);
+} catch (error) {
+  try { database?.close(); } catch { /* ignore cleanup failure */ }
+  try { perfDatabase?.close(); } catch { /* ignore cleanup failure */ }
+  database = null;
+  perfDatabase = null;
+  initError = error instanceof QualityError
+    ? { status: error.status, code: error.code, details: error.details }
+    : { status: 503, code: "quality_store_unavailable" };
+}
+
+function mergeLatencyBaselines(db: QualityDatabase, perfDb: QualityPerfDatabase): QualityLatencyBaselinesResponse {
+  const base = db.latencyBaselines();
+  const sendStages = db.terminalSendStageStats();
+  const recoverStages = perfDb.connectionRecoverStageStats();
+  const paintBuckets = perfDb.paintLatencyBuckets();
+  const jankSummaries = perfDb.jankSummaries();
 
   const mergedBaseBuckets: QualityLatencyBucket[] = base.buckets.map((bucket) => {
     const key = [
@@ -58,6 +72,24 @@ function mergeLatencyBaselines(): QualityLatencyBaselinesResponse {
 
 port.on("message", ({ id, command }: { id: number; command: QualityCommand }) => {
   try {
+    if (command.op === "close") {
+      try { database?.close(); } finally {
+        try { perfDatabase?.close(); } finally {
+          database = null;
+          perfDatabase = null;
+        }
+      }
+      port.postMessage({ id, result: true });
+      port.close();
+      return;
+    }
+    if (initError || !database || !perfDatabase) {
+      port.postMessage({
+        id,
+        error: initError ?? { status: 503, code: "quality_store_unavailable" },
+      });
+      return;
+    }
     let result: unknown;
     switch (command.op) {
       case "ready": result = true; break;
@@ -67,7 +99,7 @@ port.on("message", ({ id, command }: { id: number; command: QualityCommand }) =>
       case "context": result = database.context(command.request); break;
       case "coverage": result = database.coverage(); break;
       case "ledger": result = database.ledger(command.issueId); break;
-      case "latencyBaselines": result = mergeLatencyBaselines(); break;
+      case "latencyBaselines": result = mergeLatencyBaselines(database, perfDatabase); break;
       case "latencyWindowComparison":
         result = [
           ...database.latencyWindowComparison(command.recentSinceIso, command.baselineSinceIso),
@@ -79,13 +111,8 @@ port.on("message", ({ id, command }: { id: number; command: QualityCommand }) =>
       case "recordKnownTerminals": database.recordKnownTerminals(command.entries); result = true; break;
       case "commit": result = database.commit(command.request); break;
       case "offsets": result = database.offsets(); break;
-      case "close":
-        try { database.close(); } finally { perfDatabase.close(); }
-        result = true;
-        break;
     }
     port.postMessage({ id, result });
-    if (command.op === "close") port.close();
   } catch (error) {
     port.postMessage({
       id,

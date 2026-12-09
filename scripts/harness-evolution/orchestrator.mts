@@ -16,6 +16,7 @@ export interface CycleOptions extends RepairOptions {
   repo?: string;
   scheduledDb?: string;
   supervisionDir?: string;
+  codeReviewsState?: string;
   health?: string;
   requiredRuns?: number;
   maxPrepareCandidates?: number;
@@ -34,11 +35,14 @@ export async function cycle(
     const lease = acquireLease(db);
     if (!lease) return { mode, status: "lease_busy" };
     try {
+      const storagePaths = resolveStoragePaths();
       const sources = {
         stateRoot: root,
         scheduledDb: options.scheduledDb ?? resolveScheduledTaskStoragePaths().scheduledTasksDatabaseFile,
         supervisionDir:
-          options.supervisionDir ?? path.join(resolveStoragePaths().browserProfileDir, "task-supervision"),
+          options.supervisionDir ?? path.join(storagePaths.browserProfileDir, "task-supervision"),
+        codeReviewsState:
+          options.codeReviewsState ?? path.join(storagePaths.terminalCodeReviewsDir, "state.json"),
       };
       const refresh = () => refreshHarnessFacts(sources);
       const verify = () =>
@@ -76,11 +80,17 @@ export async function cycle(
           const available = inventory.length < (options.maxOpenPrs ?? 2);
           const verifier = available ? await findMainCheckout(repo) : undefined;
           const ready = () =>
-            db
-              .prepare(
-                "SELECT 1 FROM incidents WHERE status IN ('reproduced','fix_in_progress','active_regression') LIMIT 1",
-              )
-              .get();
+            options.fingerprint
+              ? db
+                  .prepare(
+                    "SELECT 1 FROM incidents WHERE status IN ('reproduced','fix_in_progress','active_regression') AND failureFingerprint = ? LIMIT 1",
+                  )
+                  .get(options.fingerprint)
+              : db
+                  .prepare(
+                    "SELECT 1 FROM incidents WHERE status IN ('reproduced','fix_in_progress','active_regression') LIMIT 1",
+                  )
+                  .get();
           if (available && !ready()) {
             const prepared = await prepareCandidate(
               db,

@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS,
   CODE_REVIEW_AUTO_MAX_TOTAL_ATTEMPTS,
+  deriveCodeReviewBlockKind,
   type CodeReviewDetail,
   type CodeReviewKind,
   type CodeReviewPage,
@@ -17,8 +18,18 @@ import type { TerminalSessionManager } from "../manager/manager";
 import type { TerminalSessionCreationOptions } from "../application/create-session";
 import { sameSourceReplyTargetIdentity } from "../source-reply/index";
 import type { TerminalTaskService } from "../tasks/service";
-import { atomicJson, CodeReviewError, CodeReviewStore, readOwnedFile, type ReviewRecord, type SourceBinding } from "./store";
-import { captureReviewSnapshot, reviewDigest } from "./snapshot";
+import {
+  atomicJson,
+  CodeReviewError,
+  CodeReviewStore,
+  readOwnedFile,
+  resetReviewPhaseClock,
+  type ReviewRecord,
+  type SourceBinding,
+} from "./store";
+import { advanceReviewPhaseClock, evaluateReviewTimeout, sleepAdjustedBefore, type ReviewClockConfig } from "./clock";
+export { sleepAdjustedBefore };
+import { reviewDigest } from "./snapshot";
 import {
   applyStalePlanReviewUpdates,
   capturePlanReviewSnapshot,
@@ -29,8 +40,7 @@ import {
 import { saveReviewReport } from "./report";
 import { buildCodeReviewPrompt } from "./prompt";
 import { bindOptionalDeliveryGuard, bindReviewReply, deliverCodeReview, readSourceBinding, rebindPersistedReviewReply, type DeliverCodeReviewTimeouts, type ReviewReply } from "./delivery";
-import { finalizeReviewOutcome, handleReviewerTimeout, launchOrReuseReviewer, tryRepairInvalidReport } from "./outcome";
-import { readReviewRequirements } from "./requirements";
+import { finalizeReviewOutcome, handleReviewerTimeout, launchOrReuseReviewer, prepareReviewInputs, tryRepairInvalidReport } from "./outcome";
 import { resolveReviewerSelection } from "./selection";
 import { summarizeCaseReviewBudget, syncCaseReviewBudgetFields } from "./limits";
 
@@ -44,15 +54,26 @@ function sameReviewLane(
   if (kind !== "plan") return true;
   return JSON.stringify(record.run.planFilePaths ?? []) === JSON.stringify(planFilePaths ?? []);
 }
+function syncBlockKind(run: CodeReviewRun): void {
+  const kind = deriveCodeReviewBlockKind(run);
+  if (kind) run.blockKind = kind;
+  else delete run.blockKind;
+}
+
 export interface CodeReviewServiceTimeouts {
   startingMs?: number;
   reviewingMs?: number;
   deliveryBusyTimeoutMs?: number;
   deliveryDraftGraceMs?: number;
+  sleepGapThresholdMs?: number;
+  sleepGapClampedStepMs?: number;
+  maxWallClockMs?: number;
+  now?: () => number;
 }
 /** One Backend owner, serial ticks and request mutations. UI has no scheduling role. */
 export class CodeReviewService {
   private readonly replies = new WeakMap<ReviewRecord, ReviewReply>();
+  private readonly lastPersistedElapsed = new WeakMap<ReviewRecord, number>();
   private tail: Promise<unknown> = Promise.resolve();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private unlisten: (() => void) | undefined;
@@ -61,16 +82,29 @@ export class CodeReviewService {
   private queued = false;
   private readonly startingTimeoutMs: number;
   private readonly reviewingTimeoutMs: number;
+  private readonly clockConfig: ReviewClockConfig;
+  private readonly now: () => number;
   private readonly deliveryTimeouts: DeliverCodeReviewTimeouts;
   constructor(private readonly store: CodeReviewStore, private readonly manager: TerminalSessionManager,
     private readonly tasks: TerminalTaskService, private readonly options: TerminalSessionCreationOptions,
     private readonly agentProfiles?: AgentProfilesService, timeouts?: CodeReviewServiceTimeouts) {
     this.startingTimeoutMs = timeouts?.startingMs ?? 120_000;
     this.reviewingTimeoutMs = timeouts?.reviewingMs ?? 60 * 60_000;
+    this.clockConfig = {
+      sleepGapThresholdMs: timeouts?.sleepGapThresholdMs ?? 30_000,
+      sleepGapClampedStepMs: timeouts?.sleepGapClampedStepMs ?? 5_000,
+      maxWallClockMs: timeouts?.maxWallClockMs ?? 24 * 60 * 60_000,
+    };
+    this.now = timeouts?.now ?? (() => Date.now());
     this.deliveryTimeouts = {
       busyTimeoutMs: timeouts?.deliveryBusyTimeoutMs,
       draftGraceMs: timeouts?.deliveryDraftGraceMs,
     };
+  }
+  private toPublicRun(run: CodeReviewRun): CodeReviewRun {
+    const clone = structuredClone(run);
+    syncBlockKind(clone);
+    return clone;
   }
   /** True while this source terminal has an active review run or pending/writing feedback delivery. */
   hasActiveCodeReview(terminalId: string): boolean {
@@ -95,7 +129,7 @@ export class CodeReviewService {
       ...(record.parentSpanId ?? record.run.parentSpanId
         ? { parentSpanId: record.parentSpanId ?? record.run.parentSpanId }
         : {}),
-      run: structuredClone(record.run),
+      run: this.toPublicRun(record.run),
     }));
   }
   async initialize() {
@@ -160,7 +194,10 @@ export class CodeReviewService {
     }).catch(() => { this.queued = false; });
   }
   private async touch(record: ReviewRecord) {
-    record.run.updatedAt = new Date().toISOString(); await this.store.save();
+    syncBlockKind(record.run);
+    record.run.updatedAt = new Date(this.now()).toISOString();
+    this.lastPersistedElapsed.set(record, record.activeElapsedMs ?? 0);
+    await this.store.save();
   }
   private get(id: string) {
     const record = this.store.records.get(id);
@@ -197,7 +234,7 @@ export class CodeReviewService {
       if (old) {
         const entry = old.requests.find((item) => item.terminalId === terminalId && item.request.requestId === request.requestId)!;
         if (reviewDigest(entry.request) !== reviewDigest(request)) throw new CodeReviewError(409, "request_conflict", "同一请求编号的参数已变化");
-        return structuredClone(old.run);
+        return this.toPublicRun(old.run);
       }
       const initiatingSession = this.manager.getSession(terminalId);
       const isCodeReviewTerminal =
@@ -254,7 +291,7 @@ export class CodeReviewService {
           throw new CodeReviewError(409, "review_in_progress", "此终端已有一轮 Review，请在 Review 记录中查看");
         }
         if (!hasExplicitOverride) {
-          previous.requests.push({ terminalId, request }); await this.touch(previous); return structuredClone(previous.run);
+          previous.requests.push({ terminalId, request }); await this.touch(previous); return this.toPublicRun(previous.run);
         }
         const expected = await resolveReviewerSelection({
           manager: this.manager,
@@ -272,7 +309,7 @@ export class CodeReviewService {
         ) {
           throw new CodeReviewError(409, "review_in_progress", "此终端已有一轮 Review，请在 Review 记录中查看");
         }
-        previous.requests.push({ terminalId, request }); await this.touch(previous); return structuredClone(previous.run);
+        previous.requests.push({ terminalId, request }); await this.touch(previous); return this.toPublicRun(previous.run);
       }
       if ((continuing || previous?.source.replyTarget) && ["pending", "writing"].includes(previous.run.delivery))
         throw new CodeReviewError(409, "delivery_pending", "本轮结果尚在回传，请等待回传结束后复审");
@@ -316,7 +353,7 @@ export class CodeReviewService {
         (previous.run.reviewerProfileId ?? null) === selection.profileId &&
         (previous.reviewerModel ?? null) === selection.model &&
         (previous.reviewerReasoningEffort ?? null) === selection.reasoningEffort;
-      const id = randomUUID(); const now = new Date().toISOString();
+      const id = randomUUID(); const nowMs = this.now(); const now = new Date(nowMs).toISOString();
       const inheritedTrajectoryId = await this.manager.ensureSessionTrajectoryId(terminalId);
       const reviewSpanId = inheritedTrajectoryId
         ? `${TRAJECTORY_SPAN_ID_PREFIX}${randomUUID()}`
@@ -342,7 +379,7 @@ export class CodeReviewService {
         reviewerModel: selection.model,
         reviewerReasoningEffort: selection.reasoningEffort,
         ...(sameReviewerConfig && previous.reviewerThreadId && previous.run.reviewerTerminalId ? { reuseFromReviewId: previous.run.reviewId } : {}),
-        startedAt: Date.now(), dispatchId: `review:${id}`, recovered: false,
+        startedAt: nowMs, dispatchId: `review:${id}`, recovered: false,
         delivery: { deliveryId: `code-review-result:${id}`, reportHash: null, attemptedAt: null },
         run: {
           kind,
@@ -364,7 +401,7 @@ export class CodeReviewService {
       syncCaseReviewBudgetFields(this.store.records.values(), record.run.caseId);
       await this.touch(record); // durable creation intent precedes snapshot or terminal creation
       this.wake();
-      return structuredClone(record.run);
+      return this.toPublicRun(record.run);
     });
   }
   close(id: string): Promise<CodeReviewRun> {
@@ -372,7 +409,7 @@ export class CodeReviewService {
       this.store.assertWritable();
       const record = this.get(id);
       const latest = [...this.store.records.values()].reverse().find((item) => item.run.caseId === record.run.caseId)!;
-      if (latest.run.caseStatus !== "open") return structuredClone(latest.run);
+      if (latest.run.caseStatus !== "open") return this.toPublicRun(latest.run);
       if (latest !== record) throw new CodeReviewError(409, "review_changed", "已有更新的复审，请刷新后结束事项");
       if (active(record.run) || ["pending", "writing"].includes(record.run.delivery))
         throw new CodeReviewError(409, "review_busy", "请等待本轮审查和回传结束后关闭事项");
@@ -380,7 +417,7 @@ export class CodeReviewService {
         if (item.run.caseId === record.run.caseId) item.run.caseStatus = "closed";
       }
       await this.touch(record);
-      return structuredClone(record.run);
+      return this.toPublicRun(record.run);
     });
   }
   planCandidates(terminalId: string): Promise<PlanReviewCandidatesResponse> {
@@ -409,13 +446,13 @@ export class CodeReviewService {
       // Compatibility for older clients. New clients address only the terminal URL.
       target = { panelId: null, expectedTarget: { projectId: source.projectId, provider: null, threadId: null } };
     } catch { /* Saved records remain readable after the source is closed. */ }
-    return { target, runs: structuredClone(page.map((record) => record.run)), before: records.length > start + 20 ? page.at(-1)!.run.reviewId : null };
+    return { target, runs: page.map((record) => this.toPublicRun(record.run)), before: records.length > start + 20 ? page.at(-1)!.run.reviewId : null };
   }
   async detail(id: string): Promise<CodeReviewDetail> {
     const record = this.get(id);
     await this.refreshPlanStaleness([record]);
     const snapshot = record.snapshotId ? await this.store.snapshot(id) : null;
-    return { run: structuredClone(record.run), snapshot: snapshot ? { ...snapshot,
+    return { run: this.toPublicRun(record.run), snapshot: snapshot ? { ...snapshot,
       entries: snapshot.entries.map((entry) => ({ path: entry.path, oldPath: entry.oldPath, status: entry.status, changeKind: entry.changeKind, omission: entry.omission })) } : null,
       report: record.run.reportId ? await this.store.report(id) : null };
   }
@@ -449,60 +486,15 @@ export class CodeReviewService {
     const { run } = record; const id = run.reviewId;
     const kind: CodeReviewKind = run.kind ?? "code";
     if (run.phase === "preparing") {
-      if (!record.snapshotId && this.tasks.hasActiveDeliverToSourceChildTasks(record.source.terminalId)) {
-        throw new CodeReviewError(
-          409,
-          "active_child_tasks",
-          "当前终端存在运行中或待收口的自动回传子任务，请等待子任务完成后再发起 Review",
-        );
-      }
-      await this.store.prepare(id);
-      const snapshot = record.snapshotId
-        ? await this.store.snapshot(id)
-        : kind === "plan"
-          ? await capturePlanReviewSnapshot(record.source.rootPath, run.planFilePaths ?? [])
-          : await captureReviewSnapshot(record.source.projectId, record.source.rootPath);
-      if (!record.snapshotId) {
-        if (!snapshot.entries.length) {
-          throw new CodeReviewError(
-            409,
-            "no_changes",
-            kind === "plan" ? "未选中可审查的计划文件" : "当前工作区没有待审查的改动",
-          );
-        }
-        const reqTarget = record.source.replyTarget ?? (record.source.deliveryGuard?.bound ? record.source.deliveryGuard : undefined);
-        const requirements = await readReviewRequirements(this.manager, this.options, record.source.terminalId, record.source.rootPath, reqTarget, undefined, this.store.input(id));
-        if (requirements.availability === "available" && requirements.messages.length > 0 && reqTarget?.baseline) {
-          reqTarget.baseline.lastUserMessageId = requirements.messages.at(-1)!.id;
-          reqTarget.baseline.userMessageCount = requirements.totalUserMessages ?? requirements.messages.length;
-        }
-        await atomicJson(path.join(this.store.input(id), "requirements.json"), requirements);
-        await chmod(path.join(this.store.input(id), "requirements.json"), 0o400);
-        await atomicJson(path.join(this.store.input(id), "snapshot.json"), snapshot);
-        await chmod(path.join(this.store.input(id), "snapshot.json"), 0o400);
-        record.snapshotId = snapshot.snapshotId;
-        record.snapshotFingerprint = snapshot.fingerprint;
-        await this.touch(record);
-      } else if (kind === "plan" && !(await this.store.requirements(id))) {
-        const frozenPlans = new Map(snapshot.entries.flatMap((entry) => entry.changeKind === "plan" && entry.new.content !== null ? [[entry.path, entry.new.content] as const] : []));
-        const reqTarget = record.source.replyTarget ?? (record.source.deliveryGuard?.bound ? record.source.deliveryGuard : undefined);
-        const requirements = await readReviewRequirements(this.manager, this.options, record.source.terminalId, record.source.rootPath, reqTarget, frozenPlans, this.store.input(id));
-        if (requirements.availability === "available" && requirements.messages.length > 0 && reqTarget?.baseline) {
-          reqTarget.baseline.lastUserMessageId = requirements.messages.at(-1)!.id;
-          reqTarget.baseline.userMessageCount = requirements.totalUserMessages ?? requirements.messages.length;
-        }
-        await atomicJson(path.join(this.store.input(id), "requirements.json"), requirements);
-        await chmod(path.join(this.store.input(id), "requirements.json"), 0o400);
-        record.snapshotFingerprint ??= snapshot.fingerprint;
-        await this.touch(record);
-      }
-      // A persisted snapshotId does not prove sealing or validation completed before interruption.
-      await chmod(this.store.input(id), 0o500);
-      if (snapshot.entries.every((entry) => entry.omission)) throw new CodeReviewError(422, "no_reviewable_changes", "全部变更均不可读取，覆盖缺口已保存");
-      if (record.recovered && !this.tasks.list().some((task) => task.taskId === record.reviewerTaskId) && !run.reviewerTerminalId) {
-        // The durable task ledger proves that no terminal/start intent existed.
-        record.recovered = false;
-      }
+      await prepareReviewInputs({
+        store: this.store,
+        manager: this.manager,
+        tasks: this.tasks,
+        options: this.options,
+        record,
+        kind,
+        touch: (item) => this.touch(item),
+      });
       await launchOrReuseReviewer({
         store: this.store,
         manager: this.manager,
@@ -510,6 +502,7 @@ export class CodeReviewService {
         record,
         kind,
         touch: (item) => this.touch(item),
+        now: this.now,
       });
     }
     const observation = await this.tasks.observe(record.reviewerTaskId);
@@ -522,10 +515,17 @@ export class CodeReviewService {
     const completedAt = observation.availability === "available" && task.threadId === record.reviewerThreadId &&
       turn?.completedAt && turn.itemsView === "full" && !observation.partial &&
       observation.terminalState?.state === "agent_idle" && turn.status !== "inProgress" ? turn.completedAt : null;
-    const deadline = record.startedAt + (run.phase === "starting" ? this.startingTimeoutMs : this.reviewingTimeoutMs);
-    const finishedInTime = completedAt !== null && Date.parse(completedAt) <= deadline;
-    if (Date.now() > deadline && !finishedInTime) {
-      await handleReviewerTimeout(record, task, this.manager, this.options);
+
+    const now = this.now();
+    const { rawDelta } = advanceReviewPhaseClock(record, now, this.clockConfig);
+    const budgetMs = run.phase === "starting" ? this.startingTimeoutMs : this.reviewingTimeoutMs;
+    const verdict = evaluateReviewTimeout({ record, now, budgetMs, completedAt, config: this.clockConfig });
+    if (verdict.timedOut && verdict.timeoutKind) {
+      await handleReviewerTimeout(record, task, this.manager, this.options, verdict.timeoutKind);
+    }
+    const lastSavedElapsed = this.lastPersistedElapsed.get(record) ?? 0;
+    if ((record.activeElapsedMs ?? 0) - lastSavedElapsed >= 15_000 || rawDelta > this.clockConfig.sleepGapThresholdMs) {
+      await this.touch(record);
     }
     if (["target_changed", "terminal_unavailable"].includes(observation.availability))
       throw new CodeReviewError(409, observation.availability, "Reviewer 身份已变化或终端不可用");
@@ -542,7 +542,7 @@ export class CodeReviewService {
       const budget = summarizeCaseReviewBudget(this.store.records.values(), run.caseId);
       record.reviewerThreadId = task.threadId;
       record.reportSource = "file";
-      run.phase = "reviewing"; record.startedAt = Date.now(); await this.touch(record);
+      run.phase = "reviewing"; resetReviewPhaseClock(record, this.now()); await this.touch(record);
       await this.tasks.send(task.taskId, { expectedRevision: task.revision, dispatchId: record.dispatchId, delivery: "when_idle",
         text: buildCodeReviewPrompt({ reviewId: id, round: run.round, previousReportedRounds: budget.reportedRounds, maxAutoRounds: CODE_REVIEW_AUTO_MAX_REPORTED_ROUNDS, snapshot, inputPath: path.join(this.store.input(id), "snapshot.json"), outputPath: this.store.output(id), requirements: await this.store.requirements(id) }) });
       return;
@@ -568,7 +568,7 @@ export class CodeReviewService {
       const submission = record.reportSource === "file" ? await this.store.submittedReport(id) : finals[0]!.text;
       report = await saveReviewReport(this.store, id, snapshot, submission, requirements);
     } catch (error) {
-      if (await tryRepairInvalidReport({ error, store: this.store, tasks: this.tasks, record, task })) {
+      if (await tryRepairInvalidReport({ error, store: this.store, tasks: this.tasks, record, task, now: this.now })) {
         await this.touch(record);
         return;
       }

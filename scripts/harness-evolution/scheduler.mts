@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { chmod, mkdir, open, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -83,6 +83,7 @@ function buildLaunchdPath(pnpmPath: string, explicitPath?: string): string {
   for (const raw of candidates) {
     const trimmed = raw.trim();
     if (!trimmed || !path.isAbsolute(trimmed) || seen.has(trimmed)) continue;
+    if (trimmed.split(path.sep).includes(".worktree")) continue;
     seen.add(trimmed);
     entries.push(trimmed);
   }
@@ -207,11 +208,73 @@ export function readRecentReceipts(stateRoot: string, limit = 10): PeriodicRecei
   return out;
 }
 
+export function isWorktreeRepoPath(repoRoot: string): boolean {
+  const normalized = path.resolve(repoRoot);
+  if (normalized.split(path.sep).includes(".worktree")) return true;
+  if (!existsSync(normalized)) return false;
+  try {
+    const gitDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-dir"], {
+      cwd: normalized,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    const commonDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+      cwd: normalized,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (gitDir && commonDir) {
+      return realpathSync(gitDir) !== realpathSync(commonDir);
+    }
+  } catch {
+    // Non-git path or git unavailable; rely on path check above.
+  }
+  return false;
+}
+
+/**
+ * Resolve the stable canonical main repository root via `git rev-parse --git-common-dir`,
+ * ensuring LaunchAgents never silently bind to an ephemeral `.worktree/*` directory.
+ */
+export function resolveCanonicalMainRepoRoot(startDir?: string): string {
+  const base = path.resolve(startDir ?? manifest.resolveRepoRoot());
+  try {
+    const commonDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+      cwd: base,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (commonDir && path.basename(commonDir) === ".git") {
+      return path.dirname(realpathSync(commonDir));
+    }
+  } catch {
+    // Fall back to base if git metadata is unavailable.
+  }
+  return existsSync(base) ? realpathSync(base) : base;
+}
+
 export async function installSchedule(
-  options: Partial<SchedulePlistOptions> & { plistDir?: string; load?: boolean } = {},
+  options: Partial<SchedulePlistOptions> & { plistDir?: string; load?: boolean; allowWorktree?: boolean } = {},
 ) {
   const stateRoot = options.stateRoot ?? stateHome();
-  const repoRoot = options.repoRoot ?? manifest.resolveRepoRoot();
+  let repoRoot: string;
+  if (options.repoRoot) {
+    const candidate = existsSync(options.repoRoot) ? realpathSync(options.repoRoot) : path.resolve(options.repoRoot);
+    if (isWorktreeRepoPath(candidate) && !options.allowWorktree) {
+      throw new Error(
+        `Refusing to bind LaunchAgent to temporary worktree path "${candidate}". Omit --repo-root to bind the canonical main repo, or pass --allow-worktree explicitly for isolated tests.`,
+      );
+    }
+    repoRoot = candidate;
+  } else {
+    repoRoot = resolveCanonicalMainRepoRoot(manifest.resolveRepoRoot());
+    if (isWorktreeRepoPath(repoRoot) && !options.allowWorktree) {
+      throw new Error(
+        `Resolved repository root "${repoRoot}" is inside a temporary worktree; pass a stable main repo via --repo-root.`,
+      );
+    }
+  }
+  const isMainWorktree = !isWorktreeRepoPath(repoRoot);
   const label = validateLabel(options.label ?? DEFAULT_SCHEDULE_LABEL);
   const plistDir = options.plistDir ?? path.join(homedir(), "Library", "LaunchAgents");
   const mode = options.mode ?? "observe";
@@ -244,7 +307,7 @@ export async function installSchedule(
     execFileSync("launchctl", ["bootstrap", domain, file], { encoding: "utf8" });
     loaded = true;
   }
-  return { label, plistPath: file, mode, intervalSeconds, loaded };
+  return { label, plistPath: file, repoRoot, isMainWorktree, mode, intervalSeconds, loaded };
 }
 
 export async function uninstallSchedule(

@@ -23,6 +23,7 @@ import { bindSourceReply } from "../../../backend/src/terminal/source-reply/inde
 import { buildAndPersistTaskReceipt } from "../../../backend/src/terminal/tasks/receipt";
 import { TerminalTaskSourceDeliveryService } from "../../../backend/src/terminal/tasks/source-delivery";
 import { TerminalTaskStore } from "../../../backend/src/terminal/tasks/store";
+import { runSubtaskLiveTerminalCase } from "./live-runner.ts";
 import type {
   EvalCase,
   EvalPostCheckResult,
@@ -875,12 +876,19 @@ async function runCustomSubtaskCase(
 
 export const suiteModule: EvalSuiteModule = {
   suite: "subtask-orchestration",
+  resolveExpectedLiveArms(evalCase) {
+    return evalCase.executionKind === "live_terminal" ? ["live_terminal"] : [];
+  },
   async executeCase(
     evalCase: EvalCase,
     trialIndex: number,
     totalTrials: number,
     ctx: SuiteExecutionContext,
   ): Promise<SuiteCaseExecutionResult> {
+    if (evalCase.executionKind === "live_terminal") {
+      const trials = await runSubtaskLiveTerminalCase(evalCase, trialIndex, totalTrials, ctx);
+      return { trials };
+    }
     const allSpecs = buildScenarios();
     const replayBatch =
       typeof evalCase.input.extra?.replayBatch === "string"

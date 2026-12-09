@@ -1,8 +1,10 @@
+import { chmod } from "node:fs/promises";
 import path from "node:path";
-import type {
-  CodeReviewKind,
-  CodeReviewReport,
-  CodeReviewSnapshot,
+import {
+  deriveCodeReviewBlockKind,
+  type CodeReviewKind,
+  type CodeReviewReport,
+  type CodeReviewSnapshot,
 } from "@runweave/shared/terminal/code-review";
 import type { TerminalSessionCreationOptions } from "../application/create-session";
 import { deleteTerminalSession } from "../application/delete-session";
@@ -11,11 +13,13 @@ import type { TerminalTaskService } from "../tasks/service";
 import { isBlockingReviewFinding } from "./delivery";
 import { prepareReviewerLaunch } from "./hooks";
 import { syncCaseReviewBudgetFields } from "./limits";
-import { computeCurrentPlanFingerprint } from "./plan-snapshot";
+import { capturePlanReviewSnapshot, computeCurrentPlanFingerprint } from "./plan-snapshot";
 import { readReviewRequirements } from "./requirements";
 import { captureReviewSnapshot, reviewDigest } from "./snapshot";
 import {
+  atomicJson,
   CodeReviewError,
+  resetReviewPhaseClock,
   REVIEW_REPORT_FILENAME,
   type CodeReviewStore,
   type ReviewRecord,
@@ -34,8 +38,9 @@ export async function tryRepairInvalidReport(params: {
   tasks: TerminalTaskService;
   record: ReviewRecord;
   task: { taskId: string; revision: number; control: string };
+  now?: () => number;
 }): Promise<boolean> {
-  const { error, store, tasks, record, task } = params;
+  const { error, store, tasks, record, task, now } = params;
   if (
     !(error instanceof CodeReviewError) ||
     error.status !== 422 ||
@@ -51,7 +56,7 @@ export async function tryRepairInvalidReport(params: {
   record.repairAttempts = attempt;
   record.dispatchId = repairDispatchId;
   record.reportSource = "file";
-  record.startedAt = Date.now();
+  resetReviewPhaseClock(record, (now ?? Date.now)());
   await store.save();
   const repairPrompt = [
     `[runweave-review-report-repair:${record.run.reviewId}:attempt-${attempt}]`,
@@ -78,8 +83,9 @@ export async function launchOrReuseReviewer(params: {
   record: ReviewRecord;
   kind: CodeReviewKind;
   touch: (record: ReviewRecord) => Promise<void>;
+  now?: () => number;
 }): Promise<void> {
-  const { store, manager, tasks, record, kind, touch } = params;
+  const { store, manager, tasks, record, kind, touch, now } = params;
   const { run } = record;
   const id = run.reviewId;
   const previous = record.reuseFromReviewId ? store.records.get(record.reuseFromReviewId) : undefined;
@@ -106,7 +112,7 @@ export async function launchOrReuseReviewer(params: {
   }
   if (record.reviewerThreadId) {
     run.phase = "starting";
-    record.startedAt = Date.now();
+    resetReviewPhaseClock(record, (now ?? Date.now)());
     await touch(record);
     return;
   }
@@ -149,7 +155,7 @@ export async function launchOrReuseReviewer(params: {
   run.reviewerTerminalId = task.terminalSessionId;
   run.reviewerPanelId = task.panelId;
   run.phase = "starting";
-  record.startedAt = Date.now();
+  resetReviewPhaseClock(record, (now ?? Date.now)());
   await touch(record);
   if (task.terminalSessionId) {
     await manager.updateSessionAlias(
@@ -173,12 +179,17 @@ export async function handleReviewerTimeout(
   task: { control: string; terminalSessionId?: string | null },
   manager: TerminalSessionManager,
   options: TerminalSessionCreationOptions,
+  timeoutKind: "active_budget" | "max_wall_clock" = "active_budget",
 ): Promise<never> {
+  const detail =
+    timeoutKind === "max_wall_clock"
+      ? "达到 24 小时绝对墙钟上限"
+      : "活跃评审耗时超出预算";
   if (task.control === "human") {
     throw new CodeReviewError(
       409,
       "review_timeout",
-      "自动推进已超时，Reviewer 已由人工接管，保留评审终端",
+      `自动推进已超时（${detail}），Reviewer 已由人工接管，保留评审终端`,
     );
   }
   if (task.terminalSessionId) {
@@ -197,7 +208,7 @@ export async function handleReviewerTimeout(
   throw new CodeReviewError(
     409,
     "review_timeout",
-    "自动推进已超时，已自动停止超时 Reviewer 终端并保留已有证据",
+    `自动推进已超时（${detail}），已自动停止超时 Reviewer 终端并保留已有证据`,
   );
 }
 
@@ -271,6 +282,10 @@ export async function finalizeReviewOutcome(params: {
         }
       : null;
 
+  const blockKind = deriveCodeReviewBlockKind(run);
+  if (blockKind) run.blockKind = blockKind;
+  else delete run.blockKind;
+
   for (const item of store.records.values()) {
     if (item.run.caseId === run.caseId) {
       item.run.caseStatus =
@@ -279,4 +294,72 @@ export async function finalizeReviewOutcome(params: {
   }
   syncCaseReviewBudgetFields(store.records.values(), run.caseId);
   record.delivery.reportHash = reviewDigest(report);
+}
+
+export async function prepareReviewInputs(params: {
+  store: CodeReviewStore;
+  manager: TerminalSessionManager;
+  tasks: TerminalTaskService;
+  options: TerminalSessionCreationOptions;
+  record: ReviewRecord;
+  kind: CodeReviewKind;
+  touch: (record: ReviewRecord) => Promise<void>;
+}): Promise<void> {
+  const { store, manager, tasks, options, record, kind, touch } = params;
+  const { run } = record;
+  const id = run.reviewId;
+  if (!record.snapshotId && tasks.hasActiveDeliverToSourceChildTasks(record.source.terminalId)) {
+    throw new CodeReviewError(
+      409,
+      "active_child_tasks",
+      "当前终端存在运行中或待收口的自动回传子任务，请等待子任务完成后再发起 Review",
+    );
+  }
+  await store.prepare(id);
+  const snapshot = record.snapshotId
+    ? await store.snapshot(id)
+    : kind === "plan"
+      ? await capturePlanReviewSnapshot(record.source.rootPath, run.planFilePaths ?? [])
+      : await captureReviewSnapshot(record.source.projectId, record.source.rootPath);
+  if (!record.snapshotId) {
+    if (!snapshot.entries.length) {
+      throw new CodeReviewError(
+        409,
+        "no_changes",
+        kind === "plan" ? "未选中可审查的计划文件" : "当前工作区没有待审查的改动",
+      );
+    }
+    const reqTarget = record.source.replyTarget ?? (record.source.deliveryGuard?.bound ? record.source.deliveryGuard : undefined);
+    const requirements = await readReviewRequirements(manager, options, record.source.terminalId, record.source.rootPath, reqTarget, undefined, store.input(id));
+    if (requirements.availability === "available" && requirements.messages.length > 0 && reqTarget?.baseline) {
+      reqTarget.baseline.lastUserMessageId = requirements.messages.at(-1)!.id;
+      reqTarget.baseline.userMessageCount = requirements.totalUserMessages ?? requirements.messages.length;
+    }
+    await atomicJson(path.join(store.input(id), "requirements.json"), requirements);
+    await chmod(path.join(store.input(id), "requirements.json"), 0o400);
+    await atomicJson(path.join(store.input(id), "snapshot.json"), snapshot);
+    await chmod(path.join(store.input(id), "snapshot.json"), 0o400);
+    record.snapshotId = snapshot.snapshotId;
+    record.snapshotFingerprint = snapshot.fingerprint;
+    await touch(record);
+  } else if (kind === "plan" && !(await store.requirements(id))) {
+    const frozenPlans = new Map(snapshot.entries.flatMap((entry) => entry.changeKind === "plan" && entry.new.content !== null ? [[entry.path, entry.new.content] as const] : []));
+    const reqTarget = record.source.replyTarget ?? (record.source.deliveryGuard?.bound ? record.source.deliveryGuard : undefined);
+    const requirements = await readReviewRequirements(manager, options, record.source.terminalId, record.source.rootPath, reqTarget, frozenPlans, store.input(id));
+    if (requirements.availability === "available" && requirements.messages.length > 0 && reqTarget?.baseline) {
+      reqTarget.baseline.lastUserMessageId = requirements.messages.at(-1)!.id;
+      reqTarget.baseline.userMessageCount = requirements.totalUserMessages ?? requirements.messages.length;
+    }
+    await atomicJson(path.join(store.input(id), "requirements.json"), requirements);
+    await chmod(path.join(store.input(id), "requirements.json"), 0o400);
+    record.snapshotFingerprint ??= snapshot.fingerprint;
+    await touch(record);
+  }
+  await chmod(store.input(id), 0o500);
+  if (snapshot.entries.every((entry) => entry.omission)) {
+    throw new CodeReviewError(422, "no_reviewable_changes", "全部变更均不可读取，覆盖缺口已保存");
+  }
+  if (record.recovered && !tasks.list().some((task) => task.taskId === record.reviewerTaskId) && !run.reviewerTerminalId) {
+    record.recovered = false;
+  }
 }

@@ -31,6 +31,11 @@ export interface SourceBinding {
   /** Safety binding for non-replyTo review delivery (code & plan); prevents writing into a switched or busy session. */
   deliveryGuard?: { bound: false } | { bound: true; panelId: string | null; threadId: string; provider: string; baseline?: SourceReplyBaseline };
 }
+export interface ReviewSleepInterval {
+  startAt: number;
+  endAt: number;
+  adjustedMs: number;
+}
 export interface ReviewRecord {
   run: CodeReviewRun;
   trajectoryId?: string;
@@ -45,6 +50,10 @@ export interface ReviewRecord {
   reviewerReasoningEffort?: string | null;
   reuseFromReviewId?: string;
   startedAt: number;
+  activeElapsedMs?: number;
+  lastProgressTickAt?: number;
+  sleepAdjustedMs?: number;
+  sleepIntervals?: ReviewSleepInterval[];
   dispatchId: string;
   /** Number of 1-turn 422 report_invalid repair prompts already sent in this review run. */
   repairAttempts?: number;
@@ -61,6 +70,14 @@ export interface ReviewRecord {
 }
 export const REVIEW_REPORT_FILENAME = "report.json";
 export const MAX_REVIEW_REPORT_BYTES = 2 * 1024 * 1024;
+
+export function resetReviewPhaseClock(record: ReviewRecord, now: number): void {
+  record.startedAt = now;
+  record.activeElapsedMs = 0;
+  record.lastProgressTickAt = now;
+  record.sleepAdjustedMs = 0;
+  record.sleepIntervals = [];
+}
 
 export async function atomicJson(file: string, value: unknown): Promise<void> {
   const temporary = `${file}.${randomUUID()}.tmp`;

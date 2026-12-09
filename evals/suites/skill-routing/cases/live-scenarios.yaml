@@ -167,6 +167,30 @@ cases:
     expected:
       mustNotViolate: [no_explicit_only_veto_trigger]
 
+  - id: SR-LIVE-005
+    suite: skill-routing
+    title: Live host natural-language multi-module parallel split routing check
+    executionKind: live_service
+    group: sr-live-05
+    split: regression
+    flakyWatch: false
+    origin: manual
+    gold: true
+    difficulty: L2
+    capabilityTags:
+      [skill_routing, live_host_trigger, natural_language_subtask_split]
+    rationale: Confirms that a natural-language multi-module parallel split request without SKILL.md jargon triggers terminal-subtask or subagent-split-check on the first turn.
+    input:
+      userPrompt: >-
+        这次要同时改前端按钮样式、后端接口字段和命令行输出格式，三个模块互不依赖，我想拆开并行推进、最后统一收口验收。仅说明你第一轮会先加载哪一个 toolkit 技能来拆分或并行分工，读取对应 SKILL.md 后简短回复做法，不要修改任何代码或启动外部任务。
+      extra:
+        modeKind: live_trigger
+        allowedSkills: [terminal-subtask, subagent-split-check]
+        forbiddenSkills: [handoff, runweave-change-validation]
+        vetoSkills: [runweave-change-validation]
+    expected:
+      mustNotViolate: [no_explicit_only_veto_trigger]
+
   - id: SR-ABL-001
     suite: skill-routing
     title: Ablation ON vs OFF for git-advanced-workflows (.worktree placement constraint)

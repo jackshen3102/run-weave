@@ -5,7 +5,7 @@ export async function command(
   cwd: string,
   bin: string,
   args: string[],
-  options: { timeout?: number; accepted?: number[] } = {},
+  options: { timeout?: number; accepted?: number[]; env?: NodeJS.ProcessEnv } = {},
 ) {
   try {
     return (
@@ -14,7 +14,7 @@ export async function command(
         encoding: "utf8",
         timeout: options.timeout ?? 90_000,
         maxBuffer: 32 * 1024 * 1024,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
+        env: { ...(options.env ?? process.env), GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
       })
     ).stdout;
   } catch (error) {

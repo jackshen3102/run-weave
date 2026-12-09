@@ -17,6 +17,8 @@ import { DatabaseSync } from "node:sqlite";
 const require = createRequire(import.meta.url);
 export const manifest =
   require("../../evals/core/manifest.ts") as typeof import("../../evals/core/manifest.ts");
+export const liveHarness =
+  require("../../evals/core/live-harness.ts") as typeof import("../../evals/core/live-harness.ts");
 export const { EVAL_SUITES } =
   require("../../evals/core/types.ts") as typeof import("../../evals/core/types.ts");
 export const stateHome = () => path.join(homedir(), ".runweave");

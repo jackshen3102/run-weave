@@ -38,6 +38,7 @@ export async function readHealth(url: URL) {
     sourceDirty: typeof h.sourceDirty === "boolean" ? h.sourceDirty : null,
     kind: String(h.environment.kind),
     instance: String(h.environment.instanceId),
+    configRoot: typeof h.environment.configRoot === "string" ? h.environment.configRoot : null,
   };
 }
 export async function syncPrStates(db: DatabaseSync, repo: string, lease: Lease) {

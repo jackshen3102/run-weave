@@ -47,3 +47,15 @@ cases:
     steps:
       - 运行 pnpm --dir backend exec tsx ../scripts/verify/harness-evolution-scheduler.mts，确认 plist 通过 plutil -lint、Nice=15 且权限为 0600，run-once 写入 0600 周期回执且卸载清理干净。
       - 运行 pnpm harness-evolution -- schedule run-once --mode observe，确认输出真实观测结果并追加周期回执至 ~/.runweave/harness-evolution/periodic-receipts.jsonl。
+
+  - id: EVOLVE-006
+    name: 周期调度安装默认绑定主仓库根目录并拒绝落盘临时 worktree 路径
+    required: true
+    description: >
+      验证在 .worktree 临时工作树内安装 LaunchAgent 周期调度时，默认解析并绑定 Git 主仓库稳定根目录，
+      显式传入临时 worktree 路径且未开启允许开关时直接拒绝安装，防止清理 worktree 后定时调度静默失效。
+    preconditions:
+      - 存在关联同一 Git 仓库的主仓库目录与隔离临时 .worktree 目录，以及独立临时 plist 输出目录。
+    steps:
+      - 在临时 .worktree 目录下调用 schedule install 到隔离 plist 目录（不加载到真实 launchd）；确认生成的 plist 中 WorkingDirectory 指向主仓库稳定目录而非 .worktree 路径，且 plutil -lint 通过。
+      - 显式传入位于 .worktree 下的 --repo-root 且不传 --allow-worktree 执行 schedule install；确认命令拒绝并报错退出，未覆盖或生成指向临时目录的 plist 文件。

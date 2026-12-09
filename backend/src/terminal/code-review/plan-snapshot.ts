@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import {
+  deriveCodeReviewBlockKind,
   PLAN_REVIEW_MAX_FILES,
   type CodeReviewSnapshot,
   type CodeReviewSnapshotEntry,
@@ -297,6 +298,9 @@ export function applyStalePlanReviewUpdates(
         message: "计划在审查后已修改，旧报告仅对应发审时版本，不能作为当前版本通过",
       };
     }
+    const blockKind = deriveCodeReviewBlockKind(record.run);
+    if (blockKind) record.run.blockKind = blockKind;
+    else delete record.run.blockKind;
     record.run.updatedAt = new Date().toISOString();
     dirty = true;
   }
