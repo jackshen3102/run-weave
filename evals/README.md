@@ -112,6 +112,10 @@ rw eval exemplar delete <exemplarId> --suite task-supervision
 - `promptfoo-results.json`：Promptfoo 本地视图数据
 
 ```bash
+# 零 Agent 成本重评历史跑批（改完 Rubric/Judge/ErrorPolicy 后秒级重评，不重跑待测终端；自动输出配对 McNemar/Bootstrap 对比与引用核验率）
+rw eval regrade <runId> --few-shot 3 --judge-provider agy [--auditor-only]
+pnpm eval:regrade -- <runId> --few-shot 3 --judge-provider agy
+
 # 打开本地 Promptfoo 逐题对比 UI（已强制 PROMPTFOO_DISABLE_TELEMETRY=1，状态存于 ~/.runweave/evals/promptfoo-state）
 rw eval view
 rw eval view --run <runId>
@@ -148,6 +152,6 @@ pnpm eval:calibrate-judge -- --suite task-supervision --judge-provider agy [--ho
 
 ## 目录结构
 
-- `evals/core/`：统一类型、Manifest 与防泄漏校验、统计显著性、Few-Shot 异构 Judge、四维报告与全真执行底座（`live-harness.ts`）
+- `evals/core/`：统一类型、Manifest 与防泄漏校验、`ErrorPolicy`（`error-policy.ts`，分离 `agent_failure` 与 `infra_error`/`api_transient`/`grader_error` 并在 >10% 故障率触发 `INVALID_INFRA` 熔断）、零 Agent 成本重评（`regrade.ts`）、统计显著性、Few-Shot 异构 Judge（含 `unknown` 逃生口与 `evidenceQuotes` 原文摘录核验）、四维报告与全真执行底座（`live-harness.ts`）
 - `evals/tools/`：`cli.mts`（统一执行入口）与 `curate.mts`（只读多源生产库采样与 Open/Axial Coding 扩题，覆盖 `task-supervision`、`experience-memory`、`code-review-loop`、`skill-routing`、`handoff-continuity`、`subtask-orchestration`、`runtime-status-triage`、`trajectory-tracing`、`agent-role-prompts`）
 - `evals/suites/`：九条评测赛道（`task-supervision`、`experience-memory`、`runtime-status-triage`、`skill-routing`、`code-review-loop`、`handoff-continuity`、`subtask-orchestration`、`trajectory-tracing`、`agent-role-prompts`）的脱敏种子场景、Few-Shot 判例库与执行器（Promptfoo 仅用于 `import` / `view` 本地对比 UI）

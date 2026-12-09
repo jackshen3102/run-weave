@@ -145,6 +145,12 @@ rw eval run --suite <suite|terminal-state|all> \
   [--baseline <prior-run-id-or-dir>] [--case <id1,id2>] [--max-calls <N>] \
   [--unrestricted-read-only-probe] [--live-experience-store] [--ablation k=v] [--json]
 
+# 零 Agent 成本重评历史跑批（直接读取 archived trials.jsonl 候选输出，用最新 Rubric/Few-Shot Judge/ErrorPolicy 重评并自动配对对比原跑批；加 --auditor-only 可 0 模型调用刷新策略）
+rw eval regrade <runId> \
+  [--few-shot 0|3] \
+  [--judge-provider agy|codex|claude] [--judge-model <model-id>] \
+  [--auditor-only] [--case <id1,id2>] [--concurrency <N>] [--max-calls <N>] [--json]
+
 # 查询历史跑批
 rw eval runs list [--suite <suite>] [--limit <N>] [--json]
 rw eval runs show <runId> [--json]

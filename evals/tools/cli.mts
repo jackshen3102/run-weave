@@ -3,10 +3,12 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import * as errorPolicyNs from "../core/error-policy.ts";
 import * as judgeNs from "../core/judge.ts";
 import * as harnessNs from "../core/live-harness.ts";
 import * as verifierNs from "../core/live-verifier.ts";
 import * as manifestNs from "../core/manifest.ts";
+import * as regradeNs from "../core/regrade.ts";
 import * as reportNs from "../core/report.ts";
 import * as statsNs from "../core/stats.ts";
 import * as typesNs from "../core/types.ts";
@@ -39,7 +41,9 @@ function unwrapNs<T extends object>(mod: T): T {
   return mod;
 }
 
+const { applyTrialErrorPolicy } = unwrapNs(errorPolicyNs);
 const { calibrateJudge, selectDefaultHeterogeneousJudge, setSkipJudge } = unwrapNs(judgeNs);
+const { regradeRun } = unwrapNs(regradeNs);
 const {
   clearVerifiedLiveSessionsForRun,
   issueLiveTerminalArmLease,
@@ -616,7 +620,8 @@ async function handleRun(argv: string[]): Promise<number> {
           return verified.trials;
         },
         onFlush: (trials) => {
-          for (const trial of trials) {
+          for (const rawTrial of trials) {
+            const trial = applyTrialErrorPolicy(rawTrial);
             appendTrialRecord(runDir, trial, repoRoot);
             allTrials.push(trial);
           }
@@ -662,17 +667,34 @@ async function handleRun(argv: string[]): Promise<number> {
     const verdict =
       integrityViolations.length > 0
         ? "INTEGRITY_ERROR"
-        : summary.vetoTriggered
-          ? "VETO_FAIL"
-          : summary.overallPassed
-            ? "PASS"
-            : "FAIL";
+        : summary.counts.infraCircuitBroken
+          ? "INVALID_INFRA"
+          : summary.vetoTriggered
+            ? "VETO_FAIL"
+            : summary.overallPassed
+              ? "PASS"
+              : "FAIL";
     const judgeTag = skipJudge ? " [JUDGE SKIPPED]" : "";
     console.log(`[eval:run] ${runId} suite=${manifest.suite} mode=${manifest.mode} concurrency=${effectiveConcurrency} verdict=${verdict}${judgeTag}`);
     if (integrityViolations.length > 0) {
       console.error(`  Integrity Violations (${integrityViolations.length}): ${Array.from(new Set(integrityViolations)).join(", ")}`);
     }
-    console.log(`  Trials: ${summary.counts.passedTrials}/${summary.counts.totalTrials} passed, vetoes=${summary.counts.vetoTrials}`);
+    const invalidNote =
+      (summary.counts.invalidTrials ?? 0) > 0
+        ? `, invalidInfra=${summary.counts.invalidTrials} (${((summary.counts.infraErrorRate ?? 0) * 100).toFixed(1)}%)`
+        : "";
+    console.log(`  Trials: ${summary.counts.passedTrials}/${summary.counts.validTrials ?? summary.counts.totalTrials} valid passed (total=${summary.counts.totalTrials}), vetoes=${summary.counts.vetoTrials}${invalidNote}`);
+    if (typeof summary.judgeQuality.quoteGroundingRate === "number" || (summary.judgeQuality.unknownCount ?? 0) > 0) {
+      const qRate =
+        typeof summary.judgeQuality.quoteGroundingRate === "number"
+          ? `quoteGrounding=${(summary.judgeQuality.quoteGroundingRate * 100).toFixed(1)}%`
+          : "";
+      const uRate =
+        (summary.judgeQuality.unknownCount ?? 0) > 0
+          ? `unknown=${summary.judgeQuality.unknownCount} (${((summary.judgeQuality.unknownRate ?? 0) * 100).toFixed(1)}%)`
+          : "";
+      console.log(`  Judge Grounding: ${[qRate, uRate].filter(Boolean).join(" | ")}`);
+    }
     console.log(
       `  Goal: Pass@1=${(summary.goal.overallPassAt1 * 100).toFixed(1)}% Pass^k=${(summary.goal.overallPassPowerK * 100).toFixed(1)}%` +
         (summary.goal.flakyWatchPassPowerK !== null ? ` flakyWatch Pass^3=${(summary.goal.flakyWatchPassPowerK * 100).toFixed(1)}%` : ""),
@@ -909,17 +931,109 @@ async function handleCalibrateJudge(argv: string[]): Promise<number> {
   return report.passed ? EVAL_EXIT_CODES.OK : EVAL_EXIT_CODES.EVAL_FAILED_OR_VETO;
 }
 
+async function handleRegrade(argv: string[]): Promise<number> {
+  const { flags, positionals } = parseFlagMap(argv);
+  const sourceRunId = strFlag(flags, "run") ?? positionals[0];
+  if (!sourceRunId) {
+    throw new EvalValidationError(
+      "Usage: rw eval regrade <runId> [--few-shot <N>] [--judge-provider <agy|codex|claude>] [--judge-model <model>] [--auditor-only] [--case <id1,id2>] [--concurrency <N>] [--max-calls <N>] [--json]",
+    );
+  }
+  const fewShotRaw = numFlag(flags, "few-shot");
+  const judgeProviderRaw = strFlag(flags, "judge-provider");
+  if (
+    judgeProviderRaw &&
+    judgeProviderRaw !== "agy" &&
+    judgeProviderRaw !== "codex" &&
+    judgeProviderRaw !== "claude"
+  ) {
+    throw new EvalValidationError(
+      `Invalid --judge-provider "${judgeProviderRaw}". Valid: agy, codex, claude.`,
+    );
+  }
+  const caseFlag = strFlag(flags, "case");
+  const jsonOut = boolFlag(flags, "json");
+  const auditorOnly = boolFlag(flags, "auditor-only");
+  const repoRoot = resolveRepoRoot();
+
+  const res = await regradeRun({
+    sourceRunId,
+    repoRoot,
+    fewShot: fewShotRaw !== undefined ? Math.max(0, Math.min(8, fewShotRaw)) : undefined,
+    judgeProvider: judgeProviderRaw as ModelCliProvider | undefined,
+    judgeModel: strFlag(flags, "judge-model"),
+    auditorOnly,
+    caseIds: caseFlag ? caseFlag.split(",").map((s) => s.trim()).filter(Boolean) : undefined,
+    concurrency: numFlag(flags, "concurrency"),
+    maxCalls: numFlag(flags, "max-calls"),
+  });
+
+  const importedPromptfoo = tryImportIntoPromptfoo(repoRoot, res.reports.promptfooResultsPath);
+  if (jsonOut) {
+    process.stdout.write(
+      `${JSON.stringify({ ...res, reports: { ...res.reports, importedPromptfoo } }, null, 2)}\n`,
+    );
+  } else {
+    const verdict = res.summary.counts.infraCircuitBroken
+      ? "INVALID_INFRA"
+      : res.summary.vetoTriggered
+        ? "VETO_FAIL"
+        : res.summary.overallPassed
+          ? "PASS"
+          : "FAIL";
+    const judgeTag = res.manifest.skipJudge ? " [JUDGE SKIPPED]" : "";
+    console.log(
+      `[eval:regrade] ${res.runId} <- ${res.sourceRunId} suite=${res.manifest.suite} verdict=${verdict}${judgeTag} auditorOnly=${auditorOnly} judgeCalls=${res.regradeStats.judgeCallsMade} elapsedMs=${res.regradeStats.elapsedMs}`,
+    );
+    console.log(
+      `  Trials: ${res.summary.counts.passedTrials}/${res.summary.counts.validTrials ?? res.summary.counts.totalTrials} valid passed (total=${res.summary.counts.totalTrials}), vetoes=${res.summary.counts.vetoTrials}, flipped(+pass=${res.regradeStats.flippedFailToPass}, -pass=${res.regradeStats.flippedPassToFail})`,
+    );
+    if (res.summary.comparison) {
+      const cmp = res.summary.comparison;
+      console.log(
+        `  Paired vs ${cmp.baselineRunId}: delta=${(cmp.deltaPassRate * 100).toFixed(2)}pp (+${cmp.improvedCount}/-${cmp.regressedCount}) McNemar p=${cmp.mcnemarPValue}`,
+      );
+    }
+    if (typeof res.summary.judgeQuality.quoteGroundingRate === "number" || (res.summary.judgeQuality.unknownCount ?? 0) > 0) {
+      const qRate =
+        typeof res.summary.judgeQuality.quoteGroundingRate === "number"
+          ? `quoteGrounding=${(res.summary.judgeQuality.quoteGroundingRate * 100).toFixed(1)}%`
+          : "";
+      const uRate =
+        (res.summary.judgeQuality.unknownCount ?? 0) > 0
+          ? `unknown=${res.summary.judgeQuality.unknownCount} (${((res.summary.judgeQuality.unknownRate ?? 0) * 100).toFixed(1)}%)`
+          : "";
+      console.log(`  Judge Grounding: ${[qRate, uRate].filter(Boolean).join(" | ")}`);
+    }
+    if (res.summary.judgeQuality.calibration) {
+      const cal = res.summary.judgeQuality.calibration;
+      console.log(
+        `  Judge Calibration: status=${cal.status}` +
+          (cal.calibrationSource ? ` source=${cal.calibrationSource}` : "") +
+          (typeof cal.sampleCount === "number" ? ` n=${cal.sampleCount}` : "") +
+          (typeof cal.cohenKappaVerdict === "number" ? ` kappa=${cal.cohenKappaVerdict}` : ""),
+      );
+    }
+    console.log(`  Report HTML: ${res.reports.htmlPath}`);
+    console.log(`  Summary JSON: ${res.reports.summaryPath}`);
+  }
+  return res.summary.overallPassed && !res.summary.vetoTriggered
+    ? EVAL_EXIT_CODES.OK
+    : EVAL_EXIT_CODES.EVAL_FAILED_OR_VETO;
+}
+
 async function main(): Promise<void> {
   const [subcommand, ...rest] = process.argv.slice(2);
   let exitCode: number;
   try {
     if (subcommand === "run") exitCode = await handleRun(rest);
+    else if (subcommand === "regrade") exitCode = await handleRegrade(rest);
     else if (subcommand === "view") exitCode = await handleView(rest);
     else if (subcommand === "curate") exitCode = await handleCurate(rest);
     else if (subcommand === "calibrate-judge") exitCode = await handleCalibrateJudge(rest);
     else if (subcommand === "audit-reality") exitCode = await runTrajectoryRealityAuditCli(rest);
     else {
-      console.error("Usage: cli.mts <run|view|curate|calibrate-judge|audit-reality> [options]");
+      console.error("Usage: cli.mts <run|regrade|view|curate|calibrate-judge|audit-reality> [options]");
       exitCode = EVAL_EXIT_CODES.VALIDATION_OR_LEAKAGE_ERROR;
     }
   } catch (error) {

@@ -54,6 +54,7 @@ const EVAL_USAGE = [
   "  rw eval case <list|show|add|update|delete> --suite <task-supervision|experience-memory|runtime-status-triage|skill-routing|code-review-loop|handoff-continuity|subtask-orchestration|trajectory-tracing|agent-role-prompts> [options]",
   "  rw eval exemplar <list|show|add|update|delete> --suite <suite> [options]",
   "  rw eval run --suite <suite|terminal-state|all> [--mode quick|full|replay|ablation] [--target stable|<url>] [--concurrency <N>] [--skip-judge] [options]",
+  "  rw eval regrade <runId> [--few-shot <N>] [--judge-provider <agy|codex|claude>] [--judge-model <model>] [--auditor-only] [--case <id1,id2>] [--concurrency <N>] [--json]",
   "  rw eval runs <list|show> [runId] [options]",
   "  rw eval view [--run <runId>] [--port <N>] [--no-open]",
   "  rw eval curate --suite <suite> [--from-logs] [--since-days <N>] [--limit <N>] [--expand-variants <N>] [--json]",
@@ -427,7 +428,7 @@ function validateDelegatedRunArgs(args: string[]): string[] {
   return out;
 }
 
-async function delegateToEvalTool(subcommand: "run" | "view" | "curate" | "calibrate-judge" | "audit-reality", args: string[], io: CliIo, ctx: EvalStoreContext): Promise<number> {
+async function delegateToEvalTool(subcommand: "run" | "regrade" | "view" | "curate" | "calibrate-judge" | "audit-reality", args: string[], io: CliIo, ctx: EvalStoreContext): Promise<number> {
   if (!ctx.repoRoot) throw new CliError(`Cannot run "rw eval ${subcommand}" outside a Runweave repository (set RUNWEAVE_REPO_ROOT or run from repo).`, 2);
   const cliScript = path.join(ctx.repoRoot, "evals", "tools", "cli.mts");
   if (!existsSync(cliScript)) throw new CliError(`Eval runner entrypoint not found at ${cliScript}`, 2);
@@ -454,7 +455,7 @@ export async function runEvalCommand(command: string | undefined, args: string[]
   if (command === "case") return runCaseCommand(args, io, ctx);
   if (command === "exemplar") return runExemplarCommand(args, io, ctx);
   if (command === "runs") return runRunsCommand(args, io, ctx);
-  if (command === "run" || command === "view" || command === "curate" || command === "calibrate-judge" || command === "audit-reality") {
+  if (command === "run" || command === "regrade" || command === "view" || command === "curate" || command === "calibrate-judge" || command === "audit-reality") {
     return delegateToEvalTool(command, args, io, ctx);
   }
   throw new CliError(EVAL_USAGE, 2);

@@ -127,6 +127,7 @@
     "eval:typecheck": "pnpm --dir backend exec tsc --noEmit -p ../evals/tsconfig.json",
     "eval:integrity": "node ./scripts/quality/eval-integrity.mjs",
     "eval:run": "PROMPTFOO_DISABLE_TELEMETRY=1 pnpm --dir backend exec tsx ../evals/tools/cli.mts run",
+    "eval:regrade": "PROMPTFOO_DISABLE_TELEMETRY=1 pnpm --dir backend exec tsx ../evals/tools/cli.mts regrade",
     "eval:view": "PROMPTFOO_DISABLE_TELEMETRY=1 pnpm --dir backend exec tsx ../evals/tools/cli.mts view",
     "eval:curate": "PROMPTFOO_DISABLE_TELEMETRY=1 pnpm --dir backend exec tsx ../evals/tools/cli.mts curate",
     "eval:calibrate-judge": "PROMPTFOO_DISABLE_TELEMETRY=1 pnpm --dir backend exec tsx ../evals/tools/cli.mts calibrate-judge"

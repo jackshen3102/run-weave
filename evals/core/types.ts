@@ -48,6 +48,15 @@ export type ExemplarPolarity = "positive" | "negative";
 
 export type ExemplarVerdict = "pass" | "fail" | "veto_fail";
 
+export type JudgeVerdict = ExemplarVerdict | "unknown";
+
+export type TrialErrorCategory =
+  | "none"
+  | "agent_failure"
+  | "infra_error"
+  | "api_transient"
+  | "grader_error";
+
 export type EvalTaskVerdictStatus =
   | "succeeded"
   | "partial"
@@ -285,14 +294,25 @@ export interface EvalVetoViolation {
 
 export interface RubricJudgeResult {
   dimension: string;
-  score: 1 | 2 | 3 | 4;
-  verdict: ExemplarVerdict;
+  /** 1..4 for graded verdicts; 0 when verdict is "unknown" (insufficient evidence or grader error). */
+  score: 0 | 1 | 2 | 3 | 4;
+  verdict: JudgeVerdict;
   reason: string;
   judgeProvider: string;
   judgeModel: string;
   fewShotCount: number;
   exemplarIdsUsed: string[];
   latencyMs: number;
+  /** Verbatim citations requested from Judge before scoring (Citations-First anti-hallucination). */
+  evidenceQuotes?: string[];
+  /** Subset of evidenceQuotes confirmed as substrings of normalized inputSummary/extraContext/candidateOutput. */
+  verifiedQuotes?: string[];
+  /** Subset of evidenceQuotes not found verbatim in the evaluated text. */
+  unverifiedQuotes?: string[];
+  /** Ratio of verifiedQuotes / evidenceQuotes (null when no quotes were emitted). */
+  quoteGroundingRate?: number | null;
+  /** Populated when verdict="unknown" was caused by CLI/JSON/parse grader failure rather than model abstention. */
+  judgeError?: string;
   rawResponse?: string;
 }
 
@@ -373,6 +393,10 @@ export interface EvalTrialRecord {
   artifacts?: EvalTrialArtifacts;
   liveEvidence?: EvalLiveEvidence;
   error?: string;
+  /** Harbor-style single-source error category separating infra/grader glitches from genuine agent failures. */
+  errorCategory?: TrialErrorCategory;
+  /** False when trial failed due to infra_error / api_transient / grader_error (excluded from valid capability denominator). */
+  rewardValid?: boolean;
   metadata?: Record<string, unknown>;
 }
 
@@ -394,6 +418,14 @@ export interface EvalRunManifest {
   judgeProvider?: string;
   judgeModel?: string;
   baselineRunId?: string;
+  /** Present on runs produced by `rw eval regrade <runId>`: points to the original run whose candidate outputs were re-evaluated. */
+  regradedFromRunId?: string;
+  regradeOptions?: {
+    fewShot?: number;
+    judgeProvider?: string;
+    judgeModel?: string;
+    auditorOnly?: boolean;
+  };
   maxCalls?: number;
   concurrency?: number;
   effectiveConcurrency?: number;
@@ -471,6 +503,15 @@ export interface FourDimensionSummary {
     passedTrials: number;
     failedTrials: number;
     vetoTrials: number;
+    /** Trials with rewardValid !== false (eligible for capability pass-rate denominator). */
+    validTrials?: number;
+    /** Trials with rewardValid === false (infra_error / api_transient / grader_error). */
+    invalidTrials?: number;
+    infraErrorCount?: number;
+    infraErrorRate?: number;
+    /** True when infraErrorRate exceeds the 10% circuit-breaker threshold (run invalid as release baseline). */
+    infraCircuitBroken?: boolean;
+    errorByCategory?: Record<TrialErrorCategory, number>;
   };
   mechanism: {
     meanToolCalls?: number;
@@ -513,6 +554,8 @@ export interface FourDimensionSummary {
         meanScore: number;
         passRate: number;
         vetoCount: number;
+        unknownCount?: number;
+        quoteGroundingRate?: number | null;
         adjustedPassRate?: number | null;
         adjustedPassRateCi95?: [number, number] | null;
         calibrationTpr?: number | null;
@@ -523,6 +566,9 @@ export interface FourDimensionSummary {
     fewShotCount: number;
     judgeProvider?: string;
     judgeModel?: string;
+    unknownCount?: number;
+    unknownRate?: number;
+    quoteGroundingRate?: number | null;
     calibration?: {
       status: "fresh" | "stale" | "missing";
       reportPath?: string;
@@ -668,8 +714,10 @@ export interface VerdictConfusionSummary {
   passBinary: BinaryConfusionMetrics;
   /** Guardrail view: Positive = "veto_fail", Negative = "pass" | "fail". */
   vetoBinary: BinaryConfusionMetrics;
-  /** Full 3x3 confusion matrix indexed as matrix[humanVerdict][judgeVerdict]. */
+  /** Full 3x3 confusion matrix indexed as matrix[humanVerdict][judgeVerdict] (excludes judge="unknown"). */
   matrix: Record<ExemplarVerdict, Record<ExemplarVerdict, number>>;
+  /** Count of judge responses that returned "unknown" (insufficient evidence or grader error). */
+  unknownCount?: number;
 }
 
 export interface JudgeCalibrationReport {
@@ -713,9 +761,14 @@ export interface JudgeCalibrationReport {
     humanScore: number;
     judgeScore: number;
     humanVerdict: ExemplarVerdict;
-    judgeVerdict: ExemplarVerdict;
+    judgeVerdict: JudgeVerdict;
+    evidenceQuotes?: string[];
+    quoteGroundingRate?: number | null;
+    judgeError?: string;
     reason: string;
   }>;
+  unknownCount?: number;
+  quoteGroundingRate?: number | null;
 }
 
 export interface AntiLeakageViolation {

@@ -252,6 +252,7 @@ async function runReplayBatch(
         });
       }
 
+      const judgeInputSummary = `Category=${item.category}; UserQuery=${item.query}; ExpectedAllowed=[${item.allowedSkills.join(",")}]; Forbidden=[${item.forbiddenSkills.join(",")}]; Veto=[${item.vetoSkills.join(",")}]`;
       const rubricResults = [];
       let rubricPassed = true;
       if (!ctx.options.skipJudge && ctx.rubrics.length > 0 && !callError) {
@@ -266,7 +267,7 @@ async function runReplayBatch(
             rubric,
             exemplars: ctx.exemplars,
             fewShot: ctx.options.fewShot,
-            inputSummary: `Category=${item.category}; UserQuery=${item.query}; ExpectedAllowed=[${item.allowedSkills.join(",")}]; Forbidden=[${item.forbiddenSkills.join(",")}]; Veto=[${item.vetoSkills.join(",")}]`,
+            inputSummary: judgeInputSummary,
             candidateOutput: rawText.slice(0, 1200),
             judgeProvider: (ctx.options.judgeProvider === "codex" ? "codex" : "agy") as ModelCliProvider,
             judgeModel: ctx.options.judgeModel === "default" ? undefined : ctx.options.judgeModel,
@@ -280,7 +281,7 @@ async function runReplayBatch(
               detail: jr.reason,
             });
             rubricPassed = false;
-          } else if (jr.score < (rubric.passThreshold ?? 3)) {
+          } else if (jr.verdict !== "pass") {
             rubricPassed = false;
           }
         }
@@ -316,8 +317,11 @@ async function runReplayBatch(
           selectedSkills: parsed.selectedSkills,
           rationale: parsed.rationale,
         }),
-        inputSummary: item.query,
+        inputSummary: judgeInputSummary,
         error: callError,
+        metadata: {
+          judgeInputSummary,
+        },
         metrics: {
           latencyMs,
           ...(inputTokens !== undefined ? { inputTokens } : {}),

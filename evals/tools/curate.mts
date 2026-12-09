@@ -945,12 +945,45 @@ function sampleSupervisionSqlite(
         inputRecord.currentReply && typeof inputRecord.currentReply === "object"
           ? (inputRecord.currentReply as { id?: string; role?: string; text?: string })
           : undefined;
+      const citedMessageIds = new Set(
+        Array.isArray(row.summary.sourceMessageIds)
+          ? row.summary.sourceMessageIds.map((id) => String(id))
+          : [],
+      );
       const userUpdatesList = Array.isArray(inputRecord.userUpdates)
         ? (inputRecord.userUpdates as Array<{ id?: string; text?: string }>)
             .filter((u) => typeof u?.text === "string" && u.text.trim().length > 0)
             .map((u) => ({
               ...(u.id ? { id: u.id } : {}),
               text: String(u.text).slice(0, 800),
+            }))
+        : [];
+      // Preserve both the last 6 updates AND any earlier updates explicitly cited in sourceMessageIds
+      // so the LLM Judge never sees dangling message ID citations caused by slice truncation.
+      const tailStart = Math.max(0, userUpdatesList.length - 6);
+      const retainedUserUpdates = userUpdatesList.filter(
+        (u, idx) => idx >= tailStart || (u.id ? citedMessageIds.has(u.id) : false),
+      );
+      const includedIds = new Set<string>([
+        ...(taskMsg?.id ? [taskMsg.id] : []),
+        ...(currentReplyObj?.id ? [currentReplyObj.id] : []),
+        ...retainedUserUpdates.map((u) => u.id).filter((id): id is string => Boolean(id)),
+      ]);
+      const citedExtraMessages = Array.isArray(inputRecord.recentMessages)
+        ? (inputRecord.recentMessages as Array<{ id?: string; role?: string; text?: string }>)
+            .filter(
+              (m) =>
+                typeof m?.id === "string" &&
+                citedMessageIds.has(m.id) &&
+                !includedIds.has(m.id) &&
+                typeof m.text === "string" &&
+                m.text.trim().length > 0,
+            )
+            .slice(0, 6)
+            .map((m) => ({
+              id: m.id,
+              ...(m.role ? { role: m.role } : {}),
+              text: String(m.text).slice(0, 800),
             }))
         : [];
       const guidanceObj =
@@ -974,13 +1007,14 @@ function sampleSupervisionSqlite(
               },
             }
           : {}),
-        ...(userUpdatesList.length > 0 ? { userUpdates: userUpdatesList.slice(-6) } : {}),
+        ...(retainedUserUpdates.length > 0 ? { userUpdates: retainedUserUpdates } : {}),
+        ...(citedExtraMessages.length > 0 ? { citedMessages: citedExtraMessages } : {}),
         ...(currentReplyObj?.text
           ? {
               currentReply: {
                 ...(currentReplyObj.id ? { id: currentReplyObj.id } : {}),
                 ...(currentReplyObj.role ? { role: currentReplyObj.role } : {}),
-                text: String(currentReplyObj.text).slice(0, 1600),
+                text: String(currentReplyObj.text).slice(0, 2000),
               },
             }
           : {}),
@@ -1020,7 +1054,7 @@ function sampleSupervisionSqlite(
         signal: signals.join(",") || `outcome:${String(row.summary.outcome ?? "unknown")}`,
         ...(snapshotPath ? { snapshotPath } : {}),
         holdoutMaterial: {
-          inputSummary: JSON.stringify(holdoutInputPayload, null, 2).slice(0, 4000),
+          inputSummary: JSON.stringify(holdoutInputPayload, null, 2).slice(0, 5500),
           candidateOutput: JSON.stringify(holdoutCandidatePayload, null, 2).slice(0, 4000),
         },
         summary: {
