@@ -69,3 +69,38 @@ export function retireCandidate(
     }),
   );
 }
+
+export const STALE_INSUFFICIENT_CANDIDATE_MAX_AGE_MS = 7 * 86_400_000;
+
+export function retireStaleInsufficientCandidates(
+  directory: string,
+  maxAgeMs = STALE_INSUFFICIENT_CANDIDATE_MAX_AGE_MS,
+  nowMs = Date.now(),
+): string[] {
+  const cutoffMs = nowMs - Math.max(0, maxAgeMs);
+  return withExperienceStore(directory, (store) =>
+    store.transaction(() => {
+      const retiredIds: string[] = [];
+      for (const candidate of store.list<ExperienceCandidate>("candidates")) {
+        if (candidate.status !== "pending") continue;
+        if (candidate.review?.verdict !== "insufficient") continue;
+        const updatedMs = Date.parse(candidate.record.updatedAt);
+        if (!Number.isFinite(updatedMs) || updatedMs > cutoffMs) continue;
+        const expectedVersion = candidateView(candidate).version;
+        const next: ExperienceCandidate = {
+          ...candidate,
+          status: "retired",
+          retirement: {
+            at: new Date(nowMs).toISOString(),
+            reason: "auto_expired_insufficient_candidate",
+            previousStatus: candidate.status,
+            expectedVersion,
+          },
+        };
+        store.put("candidates", candidate.candidateId, next);
+        retiredIds.push(candidate.candidateId);
+      }
+      return retiredIds;
+    }),
+  );
+}

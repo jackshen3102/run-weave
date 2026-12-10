@@ -33,6 +33,20 @@ const AGY_EXPERIENCE_MAX_PROMPT_BYTES = 160_000;
 const AGY_EXPERIENCE_HARD_MAX_PROMPT_BYTES = 179_000;
 const CODEX_EXPERIENCE_MAX_PROMPT_BYTES = 600_000;
 const EXPERIENCE_PROVIDER_WALL_TIME_MS = 180_000;
+const AGY_MODEL_EMBEDDED_EFFORT_RE = /-(?:minimal|low|medium|high|xhigh)$/iu;
+
+export function resolveAgyExperienceEffort(model: string): "low" | undefined {
+  return AGY_MODEL_EMBEDDED_EFFORT_RE.test(model.trim()) ? undefined : "low";
+}
+
+export function shouldFallbackExperienceAgyError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return (
+    error.message === "provider_timeout" ||
+    error.message === "provider_prompt_too_large" ||
+    error.message === "provider_exit_nonzero"
+  );
+}
 
 export interface ExperienceProviderBinding {
   provider: EvolutionProviderAdapter;
@@ -67,12 +81,13 @@ export async function resolveExperienceProviderBinding(
 ): Promise<ExperienceProviderBinding> {
   const agyModel =
     safeSettingText("knowledge.experience.agyModel") || "gemini-4-carbon-low";
+  const agyEffort = resolveAgyExperienceEffort(agyModel);
   if (override) {
     const isAgy = override.provider === "agy";
     return {
       provider: override,
       model: isAgy ? agyModel : undefined,
-      ...(isAgy ? { effort: "low" as const } : {}),
+      ...(isAgy && agyEffort ? { effort: agyEffort } : {}),
       outputSchemaMode: isAgy ? "native" : "prompt",
       maxWallTimeMs: EXPERIENCE_PROVIDER_WALL_TIME_MS,
       maxPromptBytes: isAgy
@@ -89,7 +104,7 @@ export async function resolveExperienceProviderBinding(
     return {
       provider: new AgyEvolutionProvider(),
       model: agyModel,
-      effort: "low",
+      ...(agyEffort ? { effort: agyEffort } : {}),
       outputSchemaMode: "native",
       maxWallTimeMs: EXPERIENCE_PROVIDER_WALL_TIME_MS,
       maxPromptBytes: AGY_EXPERIENCE_MAX_PROMPT_BYTES,
@@ -117,7 +132,7 @@ export async function resolveExperienceProviderBinding(
         return {
           provider: new AgyEvolutionProvider(),
           model: agyModel,
-          effort: "low",
+          ...(agyEffort ? { effort: agyEffort } : {}),
           outputSchemaMode: "native",
           maxWallTimeMs: EXPERIENCE_PROVIDER_WALL_TIME_MS,
           maxPromptBytes: prefersCodexForSize
