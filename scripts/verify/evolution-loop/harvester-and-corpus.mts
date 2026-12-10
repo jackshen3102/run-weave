@@ -415,6 +415,12 @@ function verifyScheduleMigration(tmpRoot: string): void {
   }
   const cycleRow = activeRows.find((r) => r.name === "进化飞轮 · 高频回流与 P0 止血")!;
   assert.deepEqual(JSON.parse(cycleRow.payload_json).schedule, { kind: "interval", timezone: "Asia/Shanghai", everyMinutes: 120 });
+  for (const name of ["进化飞轮 · 高频回流与 P0 止血", "进化飞轮 · 每日深度闭环与自动上线", "进化飞轮 · 每周代谢与脚手架消融"]) {
+    const row = activeRows.find((r) => r.name === name)!;
+    const promptText = String((JSON.parse(row.payload_json) as { prompt?: string }).prompt ?? "");
+    assert.ok(promptText.includes("humanSummary.markdown"), `${name} prompt must reference humanSummary.markdown`);
+    assert.ok(promptText.includes("**结论**"), `${name} prompt must enforce conclusion-first output`);
+  }
   checkDb.close();
 
   // Re-apply idempotency check (must remain 3 flywheel tasks, no duplicates).
