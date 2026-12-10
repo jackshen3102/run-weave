@@ -70,6 +70,12 @@ interface FlywheelTaskSpec {
   buildPrompt: (repoRoot: string) => string;
 }
 
+const FLYWHEEL_REPORT_RULE =
+  `最终汇报必须面向人类阅读，严格控制在 10 行以内（约 300–500 字），优先复用命令输出中的 \`humanSummary.markdown\` 并结合实际补做动作精简改写：\n` +
+  `- 首行用「**结论**：…」一句话说清本轮结果（有无代码改动/合并 PR/触发上线，以及是否需要人工介入）。\n` +
+  `- 下方用 3–5 条短要点说明：**本轮处理**（问题用人话标题并附 PR 链接）、**线上回流与队列**（新增信号与剩余 P0/P1 数量，勿将待修复历史故障样本写成“大批测试失败”）、**代码与上线**（部署结果与 Stable 健康状态）、**需你关注**（仅在有冻结/拦截/需人工处理事项时填写）。\n` +
+  `- 禁止逐条展开 11 个数据源游标、10 个评测赛道得分明细、指纹哈希列表或整段 JSON；完整日志仅在末行附 1 条文件路径链接。`;
+
 const FLYWHEEL_TASKS: readonly FlywheelTaskSpec[] = [
   {
     name: "进化飞轮 · 高频回流与 P0 止血",
@@ -78,7 +84,8 @@ const FLYWHEEL_TASKS: readonly FlywheelTaskSpec[] = [
     buildPrompt: (repoRoot) =>
       `在仓库 ${repoRoot} 以全权模式执行高频进化飞轮循环：运行 \`pnpm evolution-loop -- cycle --json\`。` +
       `完成全源线上数据增量回流、活体快速回放与 P0 止血修复、通过独立分支创建非 Draft Git PR 自动过 CI 并 squash 合并进 main，` +
-      `合并后触发独立进程自动部署更新 Stable 并核销线上健康状态。禁止直接推送 main。`,
+      `合并后触发独立进程自动部署更新 Stable 并核销线上健康状态。禁止直接推送 main。\n\n` +
+      FLYWHEEL_REPORT_RULE,
   },
   {
     name: "进化飞轮 · 每日深度闭环与自动上线",
@@ -87,7 +94,8 @@ const FLYWHEEL_TASKS: readonly FlywheelTaskSpec[] = [
     buildPrompt: (repoRoot) =>
       `在仓库 ${repoRoot} 以全权模式执行每日深度进化闭环：运行 \`pnpm evolution-loop -- daily --json\`。` +
       `完成全量线上回流与分布抽样、全赛道活体评测与性能退化对比、自动修复 Top 3 缺陷并经非 Draft Git PR 自动合并进 main、` +
-      `同步文档保鲜 PR、触发独立进程自动部署更新 Stable 并核销北极星指标。禁止直接推送 main。`,
+      `同步文档保鲜 PR、触发独立进程自动部署更新 Stable 并核销北极星指标。禁止直接推送 main。\n\n` +
+      FLYWHEEL_REPORT_RULE,
   },
   {
     name: "进化飞轮 · 每周代谢与脚手架消融",
@@ -95,7 +103,8 @@ const FLYWHEEL_TASKS: readonly FlywheelTaskSpec[] = [
     misfirePolicy: { mode: "catch-up-latest", maxDelaySeconds: 43200 },
     buildPrompt: (repoRoot) =>
       `在仓库 ${repoRoot} 以全权模式执行每周长期代谢与消融减法：运行 \`pnpm evolution-loop -- weekly --json\`。` +
-      `完成活体评测题库衰减归档与核心锚点保活、脚手架/规则定向消融验证（零退化即经非 Draft Git PR 自动精简合并）与 7 日北极星趋势汇报。`,
+      `完成活体评测题库衰减归档与核心锚点保活、脚手架/规则定向消融验证（零退化即经非 Draft Git PR 自动精简合并）与 7 日北极星趋势汇报。\n\n` +
+      FLYWHEEL_REPORT_RULE,
   },
 ];
 

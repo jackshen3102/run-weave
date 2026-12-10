@@ -66,6 +66,10 @@ async function verifyP1Bug5CycleDailyAndEvaluateWriteback(tmpRoot: string): Prom
   assert.equal(cycleEval.updatedCases, 1);
   assert.equal(cycleEval.runIds.length, 1);
   assert.ok(cycleEval.runs[0]?.trialsPath && fs.existsSync(cycleEval.runs[0].trialsPath));
+  const cycleHuman = cycleRes.humanSummary as { headline: string; needsAttention: boolean; markdown: string };
+  assert.ok(cycleHuman.markdown.startsWith("**结论**："));
+  assert.equal(cycleHuman.needsAttention, false);
+  assert.ok(cycleHuman.markdown.split("\n").length <= 10);
 
   const dailyRes = await runEvolutionCli([
     "daily", "--state-root", stateRoot, "--eval-home", evalHome, "--repo-root", workspaceRoot, "--json",
@@ -73,12 +77,16 @@ async function verifyP1Bug5CycleDailyAndEvaluateWriteback(tmpRoot: string): Prom
   const dailyEval = dailyRes.evaluate as { updatedCases: number; runIds: string[] };
   assert.equal(dailyEval.updatedCases, 1);
   assert.equal(dailyEval.runIds.length, 1);
+  const dailyHuman = dailyRes.humanSummary as { markdown: string };
+  assert.ok(dailyHuman.markdown.startsWith("**结论**："));
+  assert.ok(dailyHuman.markdown.includes("核心指标"));
 
   const evalRes = await runEvolutionCli([
     "evaluate", "--state-root", stateRoot, "--eval-home", evalHome, "--repo-root", workspaceRoot, "--json",
   ]);
   assert.equal(evalRes.updatedCases, 1);
   assert.equal((evalRes.runIds as string[]).length, 1);
+  assert.ok((evalRes.humanSummary as { markdown: string }).markdown.startsWith("**结论**："));
 
   const verifyLedger = openEvolutionLedger(ledgerPath, { repoRoot: workspaceRoot });
   try {
@@ -180,6 +188,10 @@ async function verifyP1Bug6And7AndWorker2Contract(tmpRoot: string): Promise<void
     );
     assert.ok(liveCycle.deploySpawned !== null, "cycle must NOT skip deploy when a newer fix is merged past frozenBadCommit");
     assert.equal(capturedTrigger, "run-self-sched-42");
+    const liveHuman = liveCycle.humanSummary as { needsAttention: boolean; markdown: string };
+    assert.equal(liveHuman.needsAttention, true, "frozenBadCommit must surface needsAttention=true in humanSummary");
+    assert.ok(liveHuman.markdown.includes("需你关注"));
+    assert.ok(liveHuman.markdown.includes("已触发本机 Stable 自动更新"));
   } finally {
     if (prevEnv === undefined) delete process.env.RUNWEAVE_SCHEDULED_TASK_RUN_ID;
     else process.env.RUNWEAVE_SCHEDULED_TASK_RUN_ID = prevEnv;

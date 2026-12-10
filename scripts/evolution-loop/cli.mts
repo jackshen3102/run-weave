@@ -18,8 +18,18 @@ import {
 import { runWeeklyAblation } from "./metabolism/ablation.mts";
 import { runLivingEvalReplay } from "./metabolism/eval-replay.mts";
 import { computeNorthStarMetrics, evaluatePostDeployNorthStar } from "./metabolism/north-star.mts";
-import { shipRepairPr, syncOpenPrs } from "./repair/pr-shipper.mts";
+import { shipRepairPr, syncOpenPrs, type ShipPrResult } from "./repair/pr-shipper.mts";
 import { runRepairForIssue } from "./repair/worker.mts";
+import {
+  buildCycleOrDailyHumanSummary,
+  buildLeaseBusyHumanSummary,
+  buildSimpleCommandHumanSummary,
+  buildWeeklyHumanSummary,
+  collectLedgerQueueSnapshot,
+  type HumanSummary,
+  type RepairBatchSummary,
+  type RepairSummaryEntry,
+} from "./summary.mts";
 import type { EvolutionIssueRecord, IssueStatus, LeaseRecord } from "./types.mts";
 
 export interface EvolutionCliDeps {
@@ -137,9 +147,18 @@ function buildStatusSummary(ledger: EvolutionLedgerStore, stateRoot: string, eva
   for (const issue of allIssues) {
     issuesByStatus[issue.status] = (issuesByStatus[issue.status] ?? 0) + 1;
   }
+  const livingCorpus = getLivingCorpusStatus({ evalHome, stateRoot, ledger });
+  const snapshot = collectLedgerQueueSnapshot(ledger);
+  const humanSummary = buildSimpleCommandHumanSummary({
+    command: "status",
+    totalIssues: allIssues.length,
+    livingCorpus,
+    snapshot,
+  });
   return {
     schemaVersion: 1,
     command: "status",
+    humanSummary,
     generatedAt: nowIso,
     stateRoot,
     evalHome,
@@ -147,7 +166,7 @@ function buildStatusSummary(ledger: EvolutionLedgerStore, stateRoot: string, eva
     totalIssues: allIssues.length,
     openPrCount: ledger.countOpenPrIssues(),
     issuesByStatus,
-    livingCorpus: getLivingCorpusStatus({ evalHome, stateRoot, ledger }),
+    livingCorpus,
     deployControl: ledger.getDeployControl(),
     latestDeployment: ledger.getLatestDeployment(),
     recentAblations: ledger.listAblationRuns(10),
@@ -203,26 +222,34 @@ async function runRepairAndShipBatch(
   evalHome: string,
   maxIssues: number,
   p0Only: boolean,
-) {
+): Promise<RepairBatchSummary> {
   const candidates = selectRepairCandidates(ledger, maxIssues, p0Only);
 
   if (args.dryRun) {
     return {
-      selected: candidates.map((c) => ({ fingerprint: c.fingerprint, suite: c.suite, status: c.status, priorityScore: c.priorityScore })),
+      selected: candidates.map((c) => ({ fingerprint: c.fingerprint, title: c.title, suite: c.suite, status: c.status, priorityScore: c.priorityScore })),
       repaired: [],
       shipped: [],
     };
   }
 
-  const repaired: unknown[] = [];
-  const shipped: unknown[] = [];
+  const repaired: RepairSummaryEntry[] = [];
+  const shipped: ShipPrResult[] = [];
   for (const issue of candidates) {
     const repairRes = await runRepairForIssue(ledger, issue, {
       repoRoot,
       evalHome,
       keepLeaseOnReady: true,
     });
-    repaired.push({ fingerprint: issue.fingerprint, status: repairRes.status });
+    repaired.push({
+      fingerprint: issue.fingerprint,
+      title: issue.title,
+      suite: issue.suite,
+      status: repairRes.status,
+      ...(repairRes.status === "cooled_down"
+        ? { blockReason: repairRes.blockReason, cooldownUntil: repairRes.cooldownUntil }
+        : {}),
+    });
     if (repairRes.status === "ready_for_pr") {
       const shipRes = await shipRepairPr(ledger, issue, repairRes.worktree, { repoRoot });
       shipped.push(shipRes);
@@ -251,7 +278,12 @@ export async function runEvolutionCli(
       triggerRunId: effectiveTriggerRunId,
       ...(args.healthUrl ? { extraArgs: ["--health-url", args.healthUrl] } : {}),
     });
-    return { command: "deploy", status: "spawned_detached", ...spawned };
+    return {
+      command: "deploy",
+      status: "spawned_detached",
+      humanSummary: buildSimpleCommandHumanSummary({ command: "deploy", spawned }),
+      ...spawned,
+    };
   }
 
   const ledger = openEvolutionLedger(ledgerPath, { repoRoot });
@@ -263,21 +295,41 @@ export async function runEvolutionCli(
     if (args.subcommand === "harvest") {
       const harvest = runEvolutionHarvest({ stateRoot, evalHome, profileDir: args.profileDir, repoRoot, ledger });
       const liveVerification = await verifyDeployedObservingIssues(ledger, { healthUrl: args.healthUrl, repoDir: repoRoot });
-      return { command: "harvest", harvest, liveVerification };
+      const humanSummary = buildSimpleCommandHumanSummary({
+        command: "harvest",
+        harvest,
+        liveVerification,
+        snapshot: collectLedgerQueueSnapshot(ledger),
+      });
+      return { command: "harvest", humanSummary, harvest, liveVerification };
     }
 
     if (args.subcommand === "evaluate") {
-      return (await runEvaluateCommand(ledger, args, repoRoot, evalHome)) as unknown as Record<string, unknown>;
+      const evaluated = await runEvaluateCommand(ledger, args, repoRoot, evalHome);
+      const humanSummary = buildSimpleCommandHumanSummary({
+        command: "evaluate",
+        evaluate: evaluated,
+        snapshot: collectLedgerQueueSnapshot(ledger),
+      });
+      return { ...(evaluated as unknown as Record<string, unknown>), humanSummary };
     }
 
     if (args.subcommand === "deploy") {
       if (args.dryRun) {
+        const pendingMergedIssues = ledger.listIssues({ status: "merged" }).map((i) => i.fingerprint);
+        const humanSummary = buildSimpleCommandHumanSummary({
+          command: "deploy",
+          dryRun: true,
+          pendingCount: pendingMergedIssues.length,
+          snapshot: collectLedgerQueueSnapshot(ledger),
+        });
         return {
           command: "deploy",
           dryRun: true,
+          humanSummary,
           triggerRunId: effectiveTriggerRunId ?? null,
           deployControl: ledger.getDeployControl(),
-          pendingMergedIssues: ledger.listIssues({ status: "merged" }).map((i) => i.fingerprint),
+          pendingMergedIssues,
         };
       }
       const preMetrics = computeNorthStarMetrics(ledger, { stateRoot, evalHome, profileDir: args.profileDir });
@@ -288,7 +340,8 @@ export async function runEvolutionCli(
         healthUrl: args.healthUrl,
         preMetrics,
       });
-      return { command: "deploy", result };
+      const humanSummary = buildSimpleCommandHumanSummary({ command: "deploy", result });
+      return { command: "deploy", humanSummary, result };
     }
 
     // cycle, daily, weekly all require cycle:global exclusive lease.
@@ -296,7 +349,12 @@ export async function runEvolutionCli(
       args.subcommand === "daily" ? (args.waitLeaseSeconds ?? 900) * 1000 : (args.waitLeaseSeconds ?? 0) * 1000;
     const lease = await acquireGlobalCycleLease(ledger, waitMs);
     if (!lease.acquired) {
-      return { command: args.subcommand, status: "lease_busy", holder: lease.holder };
+      return {
+        command: args.subcommand,
+        status: "lease_busy",
+        humanSummary: buildLeaseBusyHumanSummary(args.subcommand, lease.holder),
+        holder: lease.holder,
+      };
     }
     const heartbeat = setInterval(() => {
       try { ledger.heartbeatLease("cycle:global", lease.ownerToken, 180); } catch { /* ignore */ }
@@ -314,7 +372,15 @@ export async function runEvolutionCli(
           limit: args.limit ?? 1,
           dryRun: args.dryRun,
         });
-        return { command: "weekly", dryRun: args.dryRun, metabolism, harvest, northStar, ablation };
+        const humanSummary = buildWeeklyHumanSummary({
+          dryRun: args.dryRun,
+          metabolism,
+          harvest,
+          northStar,
+          ablation,
+          snapshot: collectLedgerQueueSnapshot(ledger),
+        });
+        return { command: "weekly", dryRun: args.dryRun, humanSummary, metabolism, harvest, northStar, ablation };
       }
 
       const woken = ledger.wakeExpiredCooldowns();
@@ -357,9 +423,24 @@ export async function runEvolutionCli(
         });
       }
 
+      const humanSummary = buildCycleOrDailyHumanSummary({
+        command: args.subcommand,
+        dryRun: args.dryRun,
+        harvest,
+        liveVerification,
+        evaluate,
+        northStar,
+        postDeployCheck,
+        prSync,
+        repairs,
+        deploySpawned,
+        snapshot: collectLedgerQueueSnapshot(ledger),
+      });
+
       return {
         command: args.subcommand,
         dryRun: args.dryRun,
+        humanSummary,
         wokenFromCooldown: woken.map((w) => w.fingerprint),
         harvest,
         liveVerification,
@@ -386,8 +467,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
       if (wantJson) {
         process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
       } else {
-        const cmd = String(result.command ?? "evolution-loop");
-        process.stdout.write(`[evolution-loop:${cmd}] ${JSON.stringify(result)}\n`);
+        const summary = result.humanSummary as HumanSummary | undefined;
+        if (summary?.markdown) {
+          process.stdout.write(`${summary.markdown}\n`);
+        } else {
+          const cmd = String(result.command ?? "evolution-loop");
+          process.stdout.write(`[evolution-loop:${cmd}] ${JSON.stringify(result)}\n`);
+        }
       }
     })
     .catch((err) => {
