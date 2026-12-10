@@ -39,7 +39,7 @@ export function buildFullAccessAgentCommand(
       ],
     };
   }
-  return { bin: "agy", args: ["-p", "--dangerously-skip-permissions", prompt] };
+  return { bin: "agy", args: ["-p", prompt, "--dangerously-skip-permissions"] };
 }
 
 export interface AgentExecutorContext {
@@ -222,6 +222,15 @@ export async function runRepairForIssue(
   }
   const activeLeaseToken = options.existingLeaseToken ?? ownLeaseToken!;
   let releaseOnExit = Boolean(ownLeaseToken);
+  const heartbeatIntervalMs = Math.max(10_000, Math.floor((leaseTtl * 1000) / 3));
+  const heartbeat = setInterval(() => {
+    try {
+      ledger.heartbeatLease(leaseKey, activeLeaseToken, leaseTtl);
+    } catch {
+      /* ignore */
+    }
+  }, heartbeatIntervalMs);
+  heartbeat.unref();
 
   const branchName = buildEvolutionBranchName(issueInput.suite, issueInput.fingerprint);
   const worktreeDir = path.join(repoRoot, ".worktree", `evolve-${fingerprintSlug12(issueInput.fingerprint)}-${Date.now()}`);
@@ -322,6 +331,7 @@ export async function runRepairForIssue(
     });
     return { status: "cooled_down", fingerprint: issue.fingerprint, attemptCount: totalAttempts, blockReason, strategyEscalation: finalEscalation, cooldownUntil, diagnostics: failureLogs };
   } finally {
+    clearInterval(heartbeat);
     if (releaseOnExit && ownLeaseToken) ledger.releaseLease(leaseKey, ownLeaseToken);
   }
 }

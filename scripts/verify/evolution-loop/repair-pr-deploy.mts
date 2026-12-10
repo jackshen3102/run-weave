@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { openEvolutionLedger } from "../../evolution-loop/ledger/store.mts";
+import { defaultCommandRunner } from "../../evolution-loop/repair/git-ops.mts";
 import { assertEvolutionBranch, shipRepairPr, syncOpenPrs } from "../../evolution-loop/repair/pr-shipper.mts";
 import { scanDiffForLeaks, verifyCandidateWorktree } from "../../evolution-loop/repair/verify.mts";
 import { buildFullAccessAgentCommand, runRepairForIssue } from "../../evolution-loop/repair/worker.mts";
@@ -23,7 +24,15 @@ async function runAel004(tmpRoot: string): Promise<void> {
   ]);
   const agyCmd = buildFullAccessAgentCommand("agy", "fix bug", "/tmp/wt");
   assert.equal(agyCmd.bin, "agy");
-  assert.deepEqual(agyCmd.args, ["-p", "--dangerously-skip-permissions", "fix bug"]);
+  assert.deepEqual(agyCmd.args, ["-p", "fix bug", "--dangerously-skip-permissions"]);
+
+  const stdinEofRes = await defaultCommandRunner(
+    process.execPath,
+    ["-e", 'process.stdin.resume(); process.stdin.on("end", () => process.stdout.write("eof"));'],
+    { cwd: tmpRoot, timeoutMs: 5_000 },
+  );
+  assert.equal(stdinEofRes.exitCode, 0);
+  assert.equal(stdinEofRes.stdout, "eof");
 
   const syntheticDiff = [
     "+++ b/src/leak.ts",
