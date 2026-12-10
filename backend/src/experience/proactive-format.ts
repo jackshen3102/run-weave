@@ -14,6 +14,23 @@ const SCHEDULED_RUN_CONTEXT_BLOCK_RE =
   /<scheduled_run_context>[\s\S]*?<\/scheduled_run_context>\s*/gi;
 const CODE_REVIEW_PROMPT_PREFIX_RE =
   /^独立\s*Review\s*本轮冻结的(?:代码|计划)/i;
+const PLAN_EXECUTION_TEMPLATE_RE =
+  /^计划文件：[\s\S]*(?:按计划在当前项目目录开始实施|完成后置要求（独立代码\s*Review）)/u;
+const SUIJI_WORKER_DISPATCH_RE =
+  /^你是随记夜间自动执行\s*Worker\b|^##\s*派发元数据\b/mu;
+const PASTED_REVIEW_FINDING_RE =
+  /^P[0-3]\s*(?:严重|高|中|低|阻断)\b/u;
+const ROUTINE_SINGLE_REPO_PR_SKILL_RE =
+  /^(?:(?:\$toolkit:|\/toolkit:)github-pr|调用\s*github-pr\s*技能)$/iu;
+const SHORT_DIAGNOSTIC_SIGNAL_RE =
+  /(?:报错|失败|异常|不通|打不开|卡死|超时|冲突|缺失|为什么|怎么|排查|修复|故障|问题|没继续|未继续|error|fail|timeout|404|403|409|500)/iu;
+const READONLY_REVIEW_PATH_RE = /(?:^|[/\\])terminal-code-reviews[/\\]/iu;
+const READONLY_PROBE_SEGMENT_RE =
+  /^[\s"']*(?:(?:[A-Z_][A-Z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s]+)\s+)*)(?:cat|sed|head|tail|rg|grep|egrep|fgrep|ls|find|wc|pwd|stat|nl|echo|pgrep|ps|which|git\s+(?:grep|log|show|diff|status|rev-parse|branch|ls-files)|xcrun\s+devicectl\s+device\s+info|[a-z0-9_.-]+\s+--help)\b/iu;
+const STRONG_TOOL_ERROR_OUTPUT_RE =
+  /(?:\b(?:[A-Z][A-Za-z]*(?:Error|Exception):|error\s+TS\d+|error(?:\[E\d+\])?:\s*\S|fatal:\s*\S|ERR_[A-Z0-9_]+|SQLITE_[A-Z0-9_]+|E(?:404|403|409|500|ADDRINUSE|CONNREFUSED|CONNRESET|TIMEDOUT|ACCES|PERM|ISDIR|NOTDIR)|[a-z][a-z0-9]*(?:_[a-z0-9]+)+_(?:failed|error|timeout|denied|unavailable|untrusted|incompatible|mismatch|invalid|blocked|busy|conflict|expired|rejected|unconfirmed)|AssertionError|TypeError|SyntaxError|ReferenceError|RangeError|Traceback\s+\(most\s+recent\s+call\s+last\)|FATAL|panic:|npm\s+error|Command\s+not\s+found|spawn\s+ENOENT|Transform\s+failed|HOST_PROTOCOL_INCOMPATIBLE|SERVER_DATA_INCOMPATIBLE|SSH_GSSAPI_AUTH_FAILED|Cannot\s+open\s+file|Cannot\s+find\s+(?:package|module)|Permission\s+denied|Protocol\s+error|configuration:check|failed\s+with\s+\d+\s+error)\b|报错|失败|异常|退出\s*255|拒绝|超时|不兼容|断线|查不到|未就绪)/iu;
+const AGY_META_HEADER_LINE_RE =
+  /^(?:Created At:|Completed At:|Command exited with code \d+\.?|Command output:|Warning: truncated output|Total output lines:)/iu;
 
 // Read-only inspection and file-edit tools fail mostly on line/target mismatches; feeding
 // their JSON arguments into FTS produces noisy false matches unrelated to runtime errors.
@@ -61,18 +78,98 @@ export function isNoisyProactivePrompt(
   if (
     CODE_REVIEW_PROMPT_PREFIX_RE.test(searchableQuery) ||
     (searchableQuery.includes("审查编号：") &&
-      searchableQuery.includes("只读快照："))
+      searchableQuery.includes("只读快照：")) ||
+    PLAN_EXECUTION_TEMPLATE_RE.test(searchableQuery) ||
+    SUIJI_WORKER_DISPATCH_RE.test(searchableQuery) ||
+    PASTED_REVIEW_FINDING_RE.test(searchableQuery) ||
+    ROUTINE_SINGLE_REPO_PR_SKILL_RE.test(searchableQuery)
   ) {
     return true;
   }
-  // Skip tiny non-diagnostic chitchat ("什么问题", "可以", "hello", etc.).
+  // Skip tiny non-diagnostic chitchat ("什么问题", "可以", "总模拟器验证", "hello", etc.).
   if (
     searchableQuery.length < 6 &&
     !/[A-Za-z0-9_.-]{3,}/.test(searchableQuery)
   ) {
     return true;
   }
+  if (
+    searchableQuery.length <= 8 &&
+    !/[A-Za-z0-9_.-]{3,}/.test(searchableQuery) &&
+    !SHORT_DIAGNOSTIC_SIGNAL_RE.test(searchableQuery)
+  ) {
+    return true;
+  }
   return false;
+}
+
+export function isReadOnlyReviewWorkspaceContext(
+  cwd: string | undefined,
+  command: string,
+  output: string,
+): boolean {
+  return (
+    (Boolean(cwd) && READONLY_REVIEW_PATH_RE.test(cwd!)) ||
+    READONLY_REVIEW_PATH_RE.test(command) ||
+    READONLY_REVIEW_PATH_RE.test(output)
+  );
+}
+
+/**
+ * Filter non-failure shell inspections (cat/rg/ls/nl/pgrep/--help, 0-match greps,
+ * truncated README/source dumps, or inline read/edit scripts without error traces)
+ * so ordinary command exits never flood FTS with repo keywords.
+ */
+export function isNonFailureToolProbe(command: string, output: string): boolean {
+  const cmd = command.trim();
+  const out = output.trim();
+
+  // Check if command consists purely of read-only inspection/search segments (split on &&, ||, ;, |, newline).
+  if (cmd) {
+    const segments = cmd
+      .split(/&&|\|\||;|\||\n/u)
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (
+      segments.length > 0 &&
+      segments.every((seg) => READONLY_PROBE_SEGMENT_RE.test(seg))
+    ) {
+      return true;
+    }
+  }
+
+  // Filter outputs that lack any real runtime/build error cue (e.g. "0 matches", "PASS ...",
+  // truncated README/code dumps, or inline python file-edit/sqlite inspection output).
+  if (!STRONG_TOOL_ERROR_OUTPUT_RE.test(out) && !STRONG_TOOL_ERROR_OUTPUT_RE.test(cmd)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Build a concise, error-focused search query for PostToolUse failures by stripping
+ * Agy timestamp wrappers and keeping command + error-bearing lines.
+ */
+export function extractToolFailureSearchQuery(
+  toolName: string,
+  command: string,
+  output: string,
+): string {
+  const cleanedLines = output
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !AGY_META_HEADER_LINE_RE.test(line));
+  const errorLines = cleanedLines.filter((line) =>
+    STRONG_TOOL_ERROR_OUTPUT_RE.test(line),
+  );
+  const selectedOutput = (errorLines.length > 0 ? errorLines : cleanedLines)
+    .slice(0, 8)
+    .join("\n")
+    .slice(0, 600);
+  return [toolName, command.slice(0, 160), selectedOutput]
+    .filter(Boolean)
+    .join("\n")
+    .trim();
 }
 
 export function stringifyBounded(value: unknown, maxChars: number): string {

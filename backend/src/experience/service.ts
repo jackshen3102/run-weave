@@ -40,6 +40,7 @@ import {
   evaluateHybridSearch,
   recordToFtsRow,
   type ExperienceCorpusIndex,
+  type ExperienceSearchMode,
 } from "./fts-index";
 import { resolveRepositoryIdentity } from "../repository/identity";
 
@@ -120,22 +121,16 @@ export class ExperienceService {
   async search(
     cwd: string,
     query: string,
-    options?: { allowProbationStatic?: boolean; limit?: number; recordLookup?: boolean; context?: { terminalSessionId?: string; threadId?: string; trajectoryId?: string } },
+    options?: { allowProbationStatic?: boolean; limit?: number; recordLookup?: boolean; searchMode?: ExperienceSearchMode; context?: { terminalSessionId?: string; threadId?: string; trajectoryId?: string } },
   ): Promise<ExperienceSearchResult> {
     const scope = await this.scope(cwd);
     const snapshot = this.loadSearchSnapshot(scope);
     const evaluated = await withExperienceStore(scope.directory, (store) =>
       evaluateHybridSearch({
-        query,
-        records: snapshot.records,
-        feedback: snapshot.feedback,
-        revisionCounts: snapshot.revisionCounts,
-        corpusIndex: snapshot.corpusIndex,
-        store,
-        inspect: (record) => this.inspect(record),
-        allowProbationStatic: options?.allowProbationStatic ?? true,
-        limit: options?.limit ?? 3,
-        inspectAll: false,
+        query, records: snapshot.records, feedback: snapshot.feedback, revisionCounts: snapshot.revisionCounts,
+        corpusIndex: snapshot.corpusIndex, store, inspect: (record) => this.inspect(record),
+        allowProbationStatic: options?.allowProbationStatic ?? true, limit: options?.limit ?? 3,
+        inspectAll: false, searchMode: options?.searchMode ?? "default",
       }),
     );
     const result: ExperienceSearchResult = {

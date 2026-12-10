@@ -66,18 +66,38 @@ export const suiteModule: EvalSuiteModule = {
           const parsed = JSON.parse(row.value) as Record<string, unknown>;
           const ts = String(parsed.recordedAt ?? parsed.updatedAt ?? parsed.at ?? "");
           if (ts && ts < cutoffIso) continue;
+          const matches = Array.isArray(parsed.matches)
+            ? (parsed.matches as Array<{ id?: string }>)
+            : [];
+          const hasLookupHit = row.bucket === "lookups" && matches.length > 0;
+          const hasLookupExcluded =
+            row.bucket === "lookups" &&
+            Array.isArray(parsed.excluded) &&
+            parsed.excluded.length > 0;
           if (
             row.bucket === "feedback" ||
             parsed.state === "needs_revalidation" ||
-            (row.bucket === "lookups" && Array.isArray(parsed.excluded) && parsed.excluded.length > 0)
+            hasLookupHit ||
+            hasLookupExcluded
           ) {
+            const rawQuery = typeof parsed.query === "string" ? parsed.query : "";
+            const channel =
+              row.bucket === "lookups"
+                ? /^(?:Bash|run_command|exec_command)\n/u.test(rawQuery)
+                  ? "tool_failure"
+                  : "prompt_submit"
+                : null;
             samples.push({
               bucket: row.bucket,
               id: row.id,
               state: parsed.state ?? null,
               decision: parsed.decision ?? null,
+              attribution: parsed.attribution ?? null,
+              result: parsed.result ?? null,
               dismissReason: parsed.dismissReason ?? null,
-              title: parsed.title ?? parsed.query ?? null,
+              channel,
+              matchedIds: hasLookupHit ? matches.map((m) => m.id ?? "") : undefined,
+              title: parsed.title ?? (rawQuery ? rawQuery.slice(0, 180) : null),
               updatedAt: ts,
             });
           }

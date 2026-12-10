@@ -7,123 +7,15 @@ import type {
   ExperienceView,
 } from "@runweave/shared/experience";
 import { classifyExperienceTier, detectMemoryPoisoning } from "./anchors";
+import {
+  countIndependentSpecificTokens,
+  extractSearchTokens,
+  matchesErrorPattern,
+  matchesTerm,
+} from "./fts-tokens";
 import type { ExperienceStore } from "./storage";
 
-const CJK_STOPWORDS = new Set([
-  "的是",
-  "了的",
-  "在的",
-  "和的",
-  "有的",
-  "可以",
-  "需要",
-  "如果",
-  "这个",
-  "那个",
-  "进行",
-  "一个",
-  "我们",
-  "如何",
-  "怎么",
-  "什么",
-  "问题",
-  "修改",
-  "一下",
-  "帮我",
-  "处理",
-  "查看",
-  "检查",
-  "为什么",
-]);
-
-const ASCII_STOPWORDS = new Set([
-  "the",
-  "and",
-  "for",
-  "with",
-  "from",
-  "that",
-  "this",
-  "have",
-  "has",
-  "are",
-  "was",
-  "were",
-  "into",
-  "when",
-  "what",
-  "how",
-  "why",
-  "please",
-  "help",
-  "update",
-  "change",
-  "check",
-  "make",
-  "use",
-  "using",
-  "used",
-  "true",
-  "false",
-  "null",
-  "undefined",
-]);
-
-export function matchesTerm(query: string, term: string): boolean {
-  const haystack = query.normalize("NFKC").toLowerCase();
-  const needle = term.normalize("NFKC").toLowerCase().trim();
-  if (!needle) return false;
-  if (/^[a-z0-9 _.-]+$/u.test(needle)) {
-    const escaped = needle.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-    return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, "u").test(
-      haystack,
-    );
-  }
-  return haystack.includes(needle);
-}
-
-export function extractSearchTokens(text: string): string[] {
-  const tokens: string[] = [];
-  const seen = new Set<string>();
-  const push = (raw: string) => {
-    const clean = raw.replace(/[^a-z0-9_\p{Script=Han}]/gu, "");
-    if (clean.length < 2) return;
-    if (ASCII_STOPWORDS.has(clean) || CJK_STOPWORDS.has(clean)) return;
-    if (!seen.has(clean)) {
-      seen.add(clean);
-      tokens.push(clean);
-    }
-  };
-
-  for (const camelPart of text.match(/[A-Za-z][a-z0-9]+|[A-Z]{2,}(?=[A-Z][a-z]|\b)/gu) ?? []) {
-    const lower = camelPart.toLowerCase();
-    if (lower.length >= 3) push(lower);
-  }
-
-  const normalized = text.normalize("NFKC").toLowerCase();
-  for (const segment of normalized.split(/(\p{Script=Han}+)/u)) {
-    if (!segment) continue;
-    if (/^\p{Script=Han}+$/u.test(segment)) {
-      const chars = [...segment];
-      if (chars.length === 2) {
-        push(segment);
-      } else if (chars.length > 2) {
-        for (let i = 0; i < chars.length - 1; i++) {
-          push(chars[i]! + chars[i + 1]!);
-        }
-      }
-    } else {
-      for (const word of segment.match(/[a-z0-9_.-]+/gu) ?? []) {
-        const whole = word.replace(/[.-]+/gu, "_").replace(/^_+|_+$/gu, "");
-        if (whole.length >= 2) push(whole);
-        for (const sub of word.split(/[_.-]+/u)) {
-          if (sub.length >= 2) push(sub);
-        }
-      }
-    }
-  }
-  return tokens;
-}
+export { extractSearchTokens, matchesTerm };
 
 export function recordToFtsRow(record: ExperienceRecord) {
   const titleTok = extractSearchTokens(record.title).join(" ");
@@ -180,22 +72,6 @@ function buildFtsOrMatchExpression(tokens: readonly string[]): string {
     .slice(0, 32)
     .map((tok) => `"${tok.replaceAll('"', '""')}"`)
     .join(" OR ");
-}
-
-function matchesErrorPattern(
-  query: string,
-  record: ExperienceRecord,
-): string | null {
-  const haystack = query.normalize("NFKC").toLowerCase();
-  for (const pattern of [
-    ...(record.errorPatterns ?? []),
-    ...(record.anchors?.errorPhrases ?? []),
-  ]) {
-    const trimmed = pattern.trim();
-    if (trimmed.length < 4) continue;
-    if (matchesTerm(haystack, trimmed)) return trimmed;
-  }
-  return null;
 }
 
 function resolveSupersedeTarget(
@@ -258,6 +134,8 @@ export interface HybridCandidateEvaluation {
   redirectedFrom?: string;
 }
 
+export type ExperienceSearchMode = "default" | "tool_failure" | "prompt_submit";
+
 export async function evaluateHybridSearch(params: {
   query: string;
   records: readonly ExperienceRecord[];
@@ -269,6 +147,7 @@ export async function evaluateHybridSearch(params: {
   limit?: number;
   inspectAll?: boolean;
   corpusIndex?: ExperienceCorpusIndex;
+  searchMode?: ExperienceSearchMode;
 }): Promise<{
   matches: ExperienceSearchResult["matches"];
   excluded: ExperienceSearchResult["excluded"];
@@ -285,6 +164,7 @@ export async function evaluateHybridSearch(params: {
     limit = 3,
     inspectAll = false,
     corpusIndex,
+    searchMode = "default",
   } = params;
 
   const byId = new Map(records.map((r) => [r.id, r]));
@@ -352,13 +232,14 @@ export async function evaluateHybridSearch(params: {
     const missingGroups = record.triggers.filter(
       (_, index) => !groups[index]?.length,
     );
-    const errorHit = matchesErrorPattern(query, record);
+    const errorHit = matchesErrorPattern(query, record, matchedGroupCount);
 
     const core = coreTokensById.get(record.id) ?? new Set<string>();
     const matchedCoreTokens = queryTokens.filter((tok) => core.has(tok));
     const specificCoreTokens = matchedCoreTokens.filter(
       (tok) => (docFreq.get(tok) ?? 0) <= rareDfCeiling || tok.length >= 5,
     );
+    const independentSpecificCount = countIndependentSpecificTokens(specificCoreTokens);
     const matchedIdfSum = matchedCoreTokens.reduce(
       (sum, tok) => sum + idf(tok),
       0,
@@ -366,8 +247,13 @@ export async function evaluateHybridSearch(params: {
     const idfCoverage = matchedIdfSum / totalQueryIdf;
 
     const receipts = feedback.filter((f) => f.id === record.id);
+    // Decouple weak auto_trajectory observations from ranking boost so false-positive
+    // injections cannot inflate their own search score.
     const usedSucceeded = receipts.filter(
-      (f) => f.decision === "used" && f.result === "succeeded",
+      (f) =>
+        f.decision === "used" &&
+        f.result === "succeeded" &&
+        f.attribution !== "auto_trajectory",
     ).length;
     const dismissedCount = receipts.filter(
       (f) => f.decision === "dismissed",
@@ -384,19 +270,30 @@ export async function evaluateHybridSearch(params: {
       matchedIdfSum * 1.8 +
       priorBonus;
 
-    // Symptom-Aware Precision Gate: prevents single common component words from false-firing.
-    const passedGate = Boolean(
-      errorHit ||
-        fullTriggerMatch ||
-        (matchedGroupCount >= 2 && score >= 13.6) ||
-        (matchedGroupCount >= 1 &&
-          specificCoreTokens.length >= 2 &&
-          idfCoverage >= 0.28 &&
-          score >= 14.5) ||
-        (specificCoreTokens.length >= 3 &&
-          idfCoverage >= 0.34 &&
-          score >= 16.0),
-    );
+    // Symptom-Aware Precision Gate: prevents single common component words or noisy
+    // tool stdout from false-firing.
+    const passedGate =
+      searchMode === "tool_failure"
+        ? Boolean(
+            errorHit ||
+              (fullTriggerMatch && independentSpecificCount >= 2 && idfCoverage >= 0.22) ||
+              (matchedGroupCount >= 2 &&
+                independentSpecificCount >= 3 &&
+                idfCoverage >= 0.28 &&
+                score >= 22.0),
+          )
+        : Boolean(
+            errorHit ||
+              fullTriggerMatch ||
+              (matchedGroupCount >= 2 && score >= 13.6) ||
+              (matchedGroupCount >= 1 &&
+                independentSpecificCount >= 2 &&
+                idfCoverage >= 0.28 &&
+                score >= 14.5) ||
+              (independentSpecificCount >= 3 &&
+                idfCoverage >= 0.34 &&
+                score >= 16.0),
+          );
 
     const matchedTerms = [
       ...new Set([

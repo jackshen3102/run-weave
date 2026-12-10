@@ -7,12 +7,180 @@ import type { ConversationTurnActions } from "@runweave/shared/terminal/conversa
 import { recordToFtsRow } from "./fts-index";
 import { withExperienceStore } from "./storage";
 
-const ROLLING_WINDOW_MS = 180 * 86_400_000;
 const AUTO_FAILURE_INVALIDATION_THRESHOLD = 2;
 export const AUTO_ATTRIBUTION_WINDOW_MS = 15 * 60_000;
 
 const TRIVIAL_PROBE_COMMAND_RE =
-  /^\s*(?:rg|grep|egrep|fgrep|test\s+-[a-z]|ls|cat|head|tail|wc|find|which|pwd|echo|uname|date|whoami|id|env|true|printenv|git\s+(?:status|log|show|branch|rev-parse|ls-files)|(?:node|npm|pnpm|yarn|python3?|go|cargo|swift|rustc|tsc)\s+(?:-v|-V|--version|version)\s*$)/i;
+  /^\s*(?:rg|grep|egrep|fgrep|test\s+-[a-z]|ls|cat|head|tail|wc|find|which|pwd|echo|uname|date|whoami|id|env|true|printenv|stat|nl|sed|pgrep|ps|git\s+(?:status|log|show|branch|rev-parse|ls-files|diff|remote|tag|describe|config\s+(?:--get|--get-all|--list|-l))\b|(?:node|npm|pnpm|yarn|python3?|go|cargo|swift|rustc|tsc)\s+(?:-v|-V|--version|version)\s*$)/i;
+
+const GENERIC_SHELL_SIGNATURE_STOPWORDS = new Set([
+  "env",
+  "bash",
+  "zsh",
+  "sh",
+  "cd",
+  "set",
+  "export",
+  "exec",
+  "dlx",
+  "run",
+  "start",
+  "test",
+  "check",
+  "true",
+  "false",
+  "dir",
+  "filter",
+  "json",
+  "mode",
+  "suite",
+  "node",
+  "python",
+  "python3",
+  "pnpm",
+  "npm",
+  "npx",
+  "yarn",
+  "tsx",
+  "git",
+  "gh",
+  "rw",
+  "cargo",
+  "swift",
+  "go",
+  "docker",
+  "kubectl",
+  "xcrun",
+  "xcodebuild",
+  "playwright",
+  "agent-device",
+  "curl",
+  "ssh",
+  "terminal",
+  "browser",
+  "experience",
+  "server",
+]);
+
+const SUBCOMMAND_CLI_HEADS = new Set([
+  "git",
+  "gh",
+  "rw",
+  "pnpm",
+  "npm",
+  "yarn",
+  "cargo",
+  "swift",
+  "go",
+  "docker",
+  "kubectl",
+  "xcrun",
+  "xcodebuild",
+]);
+
+// Forwarding subcommands that must bind with the following target script/command
+// (e.g. "npm:run:build" vs "npm:run:lint", never a bare shared "npm:run").
+const FORWARDING_SUBCOMMANDS = new Set([
+  "run",
+  "exec",
+  "dlx",
+  "x",
+  "terminal",
+  "browser",
+  "experience",
+  "server",
+]);
+
+const INTERPRETER_TARGETS = new Set(["tsx", "node", "python", "python3", "bash", "sh", "zsh"]);
+
+const VALUE_TAKING_SCOPE_FLAG_RE =
+  /(?:^|\s)(?:--filter|-F|--dir|-C|--cwd|--prefix|-w|--workspace)\s+(?:"[^"]*"|'[^']*'|[^\s]+)/giu;
+
+const SHELL_SETUP_SEGMENT_RE = /^\s*(?:cd|export|set|unset|umask)\b/i;
+
+export function isTrivialProbeCommand(command: string): boolean {
+  const trimmed = command.trim();
+  if (!trimmed) return false;
+  const segments = trimmed
+    .split(/&&|\|\||;|\n/u)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (segments.length === 0) return false;
+  return segments.every((seg) => {
+    const cleaned = seg.replace(/^(?:[A-Z_][A-Z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s]+)\s+)+/u, "");
+    return TRIVIAL_PROBE_COMMAND_RE.test(cleaned);
+  });
+}
+
+export function extractCommandSignatureTokens(command: string): Set<string> {
+  const out = new Set<string>();
+  const trimmed = command.trim();
+  if (!trimmed) return out;
+  const execSegments = trimmed
+    .split(/&&|\|\||;|\n/u)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0 && !SHELL_SETUP_SEGMENT_RE.test(part));
+  const targetCommand = execSegments[execSegments.length - 1] ?? trimmed;
+  const cleaned = targetCommand
+    .replace(/\b[A-Z_][A-Z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s]+)/gu, " ")
+    .replace(VALUE_TAKING_SCOPE_FLAG_RE, " ")
+    .replace(/(?:^|\s)--?[a-z0-9_-]+(?:=[^\s]+)?/giu, " ");
+  const rawWords = (cleaned.match(/[A-Za-z0-9_.:/@-]{2,80}/gu) ?? []).map((raw) => {
+    const base = raw.split("/").pop() ?? raw;
+    return base.toLowerCase().replace(/^['"`]+|['"`]+$/gu, "");
+  });
+  // Bind subcommand CLIs as "<cli>:<subcommand>" (or "<cli>:<forwarder>:<target>")
+  // so sharing only "git", "npm run", or "pnpm exec tsx" never matches unrelated targets.
+  if (rawWords.length >= 2 && SUBCOMMAND_CLI_HEADS.has(rawWords[0]!)) {
+    const head = rawWords[0]!;
+    const sub = rawWords[1]!;
+    if (FORWARDING_SUBCOMMANDS.has(sub)) {
+      const target = rawWords[2];
+      if (target && INTERPRETER_TARGETS.has(target)) {
+        const script = rawWords[3];
+        if (script && script.length >= 2 && !/^\d+$/.test(script)) {
+          out.add(`${head}:${sub}:${target}:${script}`);
+        }
+      } else if (target && target.length >= 2 && !/^\d+$/.test(target)) {
+        out.add(`${head}:${sub}:${target}`);
+      }
+    } else if (sub.length >= 2 && !/^\d+$/.test(sub)) {
+      out.add(`${head}:${sub}`);
+    }
+  }
+  for (const normalized of rawWords) {
+    if (normalized.length < 3) continue;
+    if (/^\d+$/.test(normalized)) continue;
+    if (GENERIC_SHELL_SIGNATURE_STOPWORDS.has(normalized)) continue;
+    out.add(normalized);
+  }
+  return out;
+}
+
+/**
+ * Require a succeeding PostToolUse command to be non-trivial and share target/subcommand
+ * context with the failed command before crediting automatic error resolution.
+ */
+export function isRelatedToolRecovery(
+  failedCommand: string,
+  succeededCommand: string,
+): boolean {
+  const succ = succeededCommand.trim();
+  if (succ && isTrivialProbeCommand(succ)) return false;
+  const fail = failedCommand.trim();
+  if (!fail || !succ) return true;
+  const failTokens = extractCommandSignatureTokens(fail);
+  const succTokens = extractCommandSignatureTokens(succ);
+  if (failTokens.size === 0 || succTokens.size === 0) {
+    const failPrefix = fail.split(/\s+/u).slice(0, 2).join(" ").toLowerCase();
+    const succPrefix = succ.split(/\s+/u).slice(0, 2).join(" ").toLowerCase();
+    return Boolean(failPrefix && succPrefix && failPrefix === succPrefix);
+  }
+  for (const tok of failTokens) {
+    if (succTokens.has(tok)) return true;
+  }
+  return false;
+}
 
 export interface ActivePostToolInjection {
   cwd: string;
@@ -20,6 +188,7 @@ export interface ActivePostToolInjection {
   items: Array<{ id: string; revision: string }>;
   toolName: string;
   symptomKey: string;
+  failedCommand: string;
   injectedAt: number;
   repeatFailures: number;
   attributed: boolean;
@@ -29,6 +198,7 @@ export interface ActiveTurnInjection {
   cwd: string;
   surface: "UserPromptSubmit" | "PostToolUse";
   items: Array<{ id: string; revision: string; lookupId: string }>;
+  failedCommand?: string;
   injectedAt: number;
   attributed: boolean;
 }
@@ -54,6 +224,7 @@ export interface TurnAttributionEvaluation {
 export function evaluateTurnActionsForAttribution(
   actions: ConversationTurnActions | null | undefined,
   surface: "UserPromptSubmit" | "PostToolUse",
+  failedCommand?: string,
 ): TurnAttributionEvaluation | null {
   if (!actions) return null;
   const knownCommands = (actions.commands ?? []).filter(
@@ -63,12 +234,19 @@ export function evaluateTurnActionsForAttribution(
   if (knownCommands.length === 0) return null;
 
   const substantive = knownCommands.filter(
-    (cmd) => !TRIVIAL_PROBE_COMMAND_RE.test(cmd.command),
+    (cmd) => !isTrivialProbeCommand(cmd.command),
   );
   const editedCount = actions.editedFiles?.length ?? 0;
 
   if (surface === "PostToolUse") {
-    const effective = substantive.length > 0 ? substantive : knownCommands;
+    const base = substantive.length > 0 ? substantive : knownCommands;
+    const trimmedFailed = failedCommand?.trim() ?? "";
+    // When a failed command is known, only count related recovery/retry commands
+    // so an unrelated succeeding command later in the turn cannot fabricate recovery.
+    const effective = trimmedFailed
+      ? base.filter((cmd) => isRelatedToolRecovery(trimmedFailed, cmd.command))
+      : base;
+    if (effective.length === 0) return null;
     const last = effective[effective.length - 1]!;
     const failedCount = effective.filter((cmd) => cmd.exitCode !== 0).length;
     if (last.exitCode === 0) {
@@ -138,7 +316,11 @@ export async function runTurnCompletionAttribution(input: {
   if (!actions) return;
   const writes: Array<Promise<unknown>> = [];
   for (const entry of input.pending) {
-    const evaluation = evaluateTurnActionsForAttribution(actions, entry.surface);
+    const evaluation = evaluateTurnActionsForAttribution(
+      actions,
+      entry.surface,
+      entry.failedCommand,
+    );
     if (!evaluation) continue;
     for (const item of entry.items) {
       writes.push(
@@ -255,18 +437,9 @@ export function persistAutoTrajectoryFeedback(
         return;
       }
       if (input.result === "succeeded") {
-        const refreshed: ExperienceRecord = {
-          ...record,
-          verifiedAt: now,
-          expiresAt: new Date(
-            Math.max(
-              Date.parse(record.expiresAt) || 0,
-              Date.now() + ROLLING_WINDOW_MS,
-            ),
-          ).toISOString(),
-        };
-        store.put("records", refreshed.id, refreshed);
-        store.put("revisions", refreshed.revision, refreshed);
+        // Auto-trajectory success is a weak observational signal only:
+        // do NOT overwrite verifiedAt or extend expiresAt, otherwise false-positive
+        // injections hijack hot-index recency ordering and gain perpetual TTL extension.
         return;
       }
 
