@@ -72,6 +72,12 @@ import { registerTerminalBrowserAutomationHandlers } from "./browser/automation/
 import { registerRuntimeStatusHandlers } from "./monitoring/runtime-status.js";
 import { registerAttentionNotificationHandlers } from "./monitoring/attention-notifications.js";
 import { registerTunnelHandlers, stopTunnels } from "./tunnels/ipc.js";
+import {
+  installSocketTypeOfServiceGuard,
+  registerDesktopProcessExceptionHandlers,
+} from "./desktop/process-guards.js";
+
+installSocketTypeOfServiceGuard();
 function isId(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 512;
 }
@@ -286,22 +292,7 @@ function registerCompanionHandlers(): (
   };
 }
 
-process.on("uncaughtExceptionMonitor", (error) => {
-  desktopRuntime.incidentLogger?.error("desktop.process.uncaughtException", {
-    error,
-  });
-  console.error("[electron] uncaught exception", error);
-});
-
-process.on("unhandledRejection", (reason) => {
-  desktopRuntime.incidentLogger?.error("desktop.process.unhandledRejection", {
-    reason:
-      reason instanceof Error
-        ? { name: reason.name, message: reason.message, stack: reason.stack }
-        : String(reason),
-  });
-  console.error("[electron] unhandled rejection", reason);
-});
+registerDesktopProcessExceptionHandlers(() => desktopRuntime.incidentLogger);
 
 app.on("render-process-gone", (_event, webContents, details) => {
   desktopRuntime.incidentLogger?.error("desktop.renderProcess.gone", {
