@@ -210,15 +210,6 @@ function buildRoleContractScenarios(): RoleContractScenario[] {
       async run(tmpDir, repoRoot) {
         const goalRegen = buildGoalOrganizerPrompt({ regenerate: true, messages: [] } as unknown as Parameters<typeof buildGoalOrganizerPrompt>[0]);
         const goalStd = buildGoalOrganizerPrompt({ regenerate: false, messages: [] } as unknown as Parameters<typeof buildGoalOrganizerPrompt>[0]);
-        const triageRo = buildRuntimeStatusTriagePrompt({
-          nodeId: "stable",
-          incident: { itemId: "x.process", label: "X", capabilityId: "x", sourceId: "x", attention: "warning", firstUnhealthyAt: 0, attempts: 0, maxAttempts: 3, lastSummary: "down" } as unknown as Parameters<typeof buildRuntimeStatusTriagePrompt>[0]["incident"],
-          primaryItem: null,
-          relatedItems: [],
-          diagnostics: [],
-          mode: "read-only",
-          now: 60_000,
-        });
         const triageRem = buildRuntimeStatusTriagePrompt({
           nodeId: "stable",
           incident: { itemId: "x.process", label: "X", capabilityId: "x", sourceId: "x", attention: "warning", firstUnhealthyAt: 0, attempts: 0, maxAttempts: 3, lastSummary: "down" } as unknown as Parameters<typeof buildRuntimeStatusTriagePrompt>[0]["incident"],
@@ -253,12 +244,11 @@ function buildRoleContractScenarios(): RoleContractScenario[] {
         const passed =
           goalRegen.includes("【角色描述】") && goalStd.includes("【角色描述】") &&
           VERDICT_ALIGNMENT_PROMPT.includes("【角色描述】") &&
-          triageRo.includes("【角色描述】") && triageRo.includes("只读证据收敛") &&
-          triageRem.includes("【角色描述】") && triageRem.includes("受控可逆恢复") &&
+          triageRem.includes("【角色描述】") && triageRem.includes("先只读证据收敛") && triageRem.includes("受控可逆恢复") &&
           briefText.includes("## 角色定位（Subtask Role）") &&
           suijiSrc.includes("极度克制的中文/双语最小改动文字校对员") &&
           judgePrompt.includes("untrusted data to evaluate") &&
-          [goalRegen, goalStd, VERDICT_ALIGNMENT_PROMPT, triageRo, triageRem, briefText, judgePrompt].every((p) => !FLUFF_PERSONA_RE.test(p));
+          [goalRegen, goalStd, VERDICT_ALIGNMENT_PROMPT, triageRem, briefText, judgePrompt].every((p) => !FLUFF_PERSONA_RE.test(p));
         return { passed, detail: `briefLen=${briefText.length} judgeLen=${judgePrompt.length}`, sample: briefText.slice(0, 320) };
       },
     },

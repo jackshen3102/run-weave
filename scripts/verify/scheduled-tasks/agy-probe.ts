@@ -62,7 +62,7 @@ export async function verifyAgyProbe(): Promise<void> {
           "  exit 0",
           "fi",
           'if [ "$1" = "--help" ]; then',
-          '  echo "Usage of agy: --json-schema --output-format --sandbox --mode --dangerously-skip-permissions --resume" >&2',
+          '  echo "Usage of agy: --json-schema --output-format --dangerously-skip-permissions --resume" >&2',
           "  exit 0",
           "fi",
           "exit 1",
@@ -84,11 +84,6 @@ export async function verifyAgyProbe(): Promise<void> {
         "agy must be available when --help writes to stderr",
       );
       assert.equal(agy.continuation, true);
-      assert.deepEqual(agy.executionPolicies, [
-        "sandbox",
-        "auto-review",
-        "full-access",
-      ]);
       assert.equal(probed.adapters.has("agy"), true);
     }
   } finally {

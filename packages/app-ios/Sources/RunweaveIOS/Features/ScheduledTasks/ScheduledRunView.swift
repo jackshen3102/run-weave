@@ -57,7 +57,7 @@ struct ScheduledRunView: View {
             Text(run.snapshot.schedule.label)
             Text(run.snapshot.misfirePolicy.label)
           }
-          Text("模型：\(run.snapshot.model ?? "默认") · 推理：\(run.snapshot.effort ?? "默认") · \(run.snapshot.executionPolicyLabel)")
+          Text("模型：\(run.snapshot.model ?? "默认") · 推理：\(run.snapshot.effort ?? "默认")")
           RunweaveMarkdownView(run.snapshot.prompt, density: .compact, preserveSingleLineBreaks: true)
         }.font(.caption)
       }

@@ -21,7 +21,16 @@ rw scheduled-task create --file /private/draft.json --sha256 <验证响应的 sh
 rw scheduled-task update <task-id> --file /private/patch.json --sha256 <验证响应的 sha256> --expected-backend <验证响应的 backend> --json
 ```
 
-创建文件是 `CreateScheduledTaskRequest`：`name`、`provider`、`prompt`、`schedule`、`misfirePolicy`、`enabled` 必填；`model`、`effort`、`executionPolicy`、`continuationPolicy` 可选。`executionPolicy` 可为 `sandbox`、`auto-review` 或 `full-access`，省略时仍为 sandbox；可用值以当前 Backend capabilities 为准，不支持的值会被 `validate-*` 明确拒绝而不会降级。`full-access` 无沙箱且不等待交互审批，可联网并访问 Browser、模拟器和本机文件，只应使用可信提示词。Browser、模拟器、网络或 Git 不是额外配置字段，是否使用由完整提示词和对应 Skill 决定。编辑文件是 `UpdateScheduledTaskRequest`：只放修改字段和从 `get` 读取的 `expectedRevision`；`model`、`effort` 可用 `null` 恢复默认。具体字段与合法范围以 Backend 的严格 schema 和 `validate-*` 结果为准。创建和更新本身不额外启动运行。
+创建文件是 `CreateScheduledTaskRequest`：`name`、`provider`、`prompt`、`schedule`、`misfirePolicy`、`enabled` 必填；`model`、`effort`、`continuationPolicy` 可选。所有定时任务与快捷指令后台运行均统一采用**全权执行（`full-access`）**，不再提供 `sandbox` / `auto-review` 权限分级，`capabilities.providers[]` 亦不再返回 `executionPolicies` 权限档位数组；为兼容历史持久化记录与旧客户端，请求或存储中若携带旧 `executionPolicy` 字段会被服务端静默归一化为 `"full-access"`。后台 Codex/TraeX 固定以 `--dangerously-bypass-hook-trust --sandbox danger-full-access --config approval_policy="never"` 运行，AGY 固定以 `--dangerously-skip-permissions` 运行，无沙箱且不等待交互审批，可联网并访问 Browser、模拟器和本机文件，只应使用可信提示词。Browser、模拟器、网络或 Git 不是额外配置字段，是否使用由完整提示词和对应 Skill 决定。
+
+`schedule` 支持五种调度周期（均要求合法 IANA `timezone`）：
+
+- `daily` / `weekdays`：`{ kind, timezone, localTime }`（`HH:mm`）
+- `weekly`：`{ kind: "weekly", timezone, localTime, weekdays }`（`0`–`6`，周日为 `0`）
+- `once`：`{ kind: "once", timezone, runAt }`（以 `Z` 结尾的 UTC ISO 时间戳）
+- `interval`：`{ kind: "interval", timezone, everyMinutes }`（按固定分钟间隔重复，整数范围 **`15`–`1440`**，例如 `120` 表示每 2 小时；触发时刻按 UTC epoch 对齐 `everyMinutes` 倍数）
+
+编辑文件是 `UpdateScheduledTaskRequest`：只放修改字段和从 `get` 读取的 `expectedRevision`；`model`、`effort` 可用 `null` 恢复默认。具体字段与合法范围以 Backend 的严格 schema 和 `validate-*` 结果为准。创建和更新本身不额外启动运行。
 
 创建时保留本次 UUID 与原文件。若请求结果未知，只能用**相同文件、摘要、Backend 和 Idempotency-Key**核对或重试；新键会创建第二个任务。编辑没有幂等键：结果未知时先 `get`，核对 revision 和字段，不能盲目重复 `update`。旧 revision 返回冲突，应重新读取、整理并请用户再次确认。认证失效时沿用 `rw auth` 的 profile 刷新机制，不把 token 写入草稿或命令参数。
 
@@ -41,10 +50,10 @@ validate 不创建目录。`ScheduledRun.executionContext` 保存实际执行位
 不继承前台项目 Profile。快捷后台运行仍冻结项目／Worktree 来源，使用 project 上下文。
 
 定时任务启动 Codex 时显式传入 `--dangerously-bypass-hook-trust`，包括后台执行、专用终端、续跑和恢复终端。
-所有已启用的 Hooks 均可运行，无需逐次信任当前内容哈希；该参数不启用被停用的 Hooks，也不改变任务的沙箱与审批策略。
+所有已启用的 Hooks 均可运行，无需逐次信任当前内容哈希；该参数不启用被停用的 Hooks，后台任务统一全权执行且免交互审批。
 普通终端自行启动 Codex 不受此参数约定影响。
 
-普通 Codex `full-access` 任务（含立即运行）每轮创建新的专用 tmux 普通终端，
+普通 Codex 定时任务（含立即运行，统一 `full-access` 全权执行）每轮创建新的专用 tmux 普通终端，
 在线桌面自动打开；未保存编辑的离开保护仍有效，重连补发的历史事件不抢焦点。
 调度器同时确认原生业务轮次完成、执行侧空闲与有效结构化结果后回收终端，不以进程仍在或退出码代替业务结果。
 停止、超时和启动失败也清理本轮自有终端。停止未确认时保留终端和 `stopping` 状态，阻止同任务重入。
@@ -54,8 +63,7 @@ validate 不创建目录。`ScheduledRun.executionContext` 保存实际执行位
 沿用原目录、模型、权限和累计预算；快捷后台运行默认 `headless` 走后台适配器，显式选择 `terminal` 时在原项目下静默创建受监督临时终端（高置信完成即关，受阻/不确定/接管保留）。
 接入事实见[定时任务接入](../../frontend/docs/scheduled-tasks.md)。
 
-需要操作仓库时在完整提示词中说明目标、规则和验收条件。描述中的目录不会扩大执行权限；默认 sandbox
-不能自动获得目录外写入或联网权限。打开普通运行对话时显式使用原 cwd，返回的 projectId 只是实际终端的展示归属。
+需要操作仓库时在完整提示词中说明目标、规则和验收条件。所有定时任务均统一全权执行，可操作本机文件与联网，只应配置可信提示词。打开普通运行对话时显式使用原 cwd，返回的 projectId 只是实际终端的展示归属。
 
 终端型运行出现等待 zsh 初始化超时时，可检查保留终端是否卡在交互式启动提示，
 例如 Oh My Zsh 更新确认，并检查任务使用的 Shell 启动配置。
@@ -99,7 +107,7 @@ migration_busy，不杀进程、不丢队列。POSIX 使用 lsof 检查旧连接
 普通旧任务保留 ID 和原文、追加已核对说明、递增 revision，全部保持暂停；不会重启日程或补跑过期 once。
 旧运行保留 thread、输出、结果、通知版本和原执行上下文；快捷内部任务保留来源与去重身份，不被启用。
 成功回执含 backupPath 和 `restartRequired: true`：需按既有服务生命周期重启 Backend 后使用新版任务子系统，
-CLI 不自行重启服务。核对新描述与权限后，再按正常编辑流程重新启用所需任务。
+CLI 不自行重启服务。核对新描述与调度配置后，再按正常编辑流程重新启用所需任务。
 
 响应未知时保留原文件、摘要、Backend 与幂等键，先核对原回执，不生成新键重复迁移。
 已成功的旧创建请求由升级客户端携带新版协议头和原请求重放时，按原 hash／键返回既有任务，不新建。
@@ -173,8 +181,8 @@ rw quick-input run <input-id> --project-id <project-id> --expected-updated-at <l
 返回已有记录，不覆盖其后续人工修改；保存后核对返回的正文和模式。该命令不执行指令，也不创建定时任务。
 `quick-input update` 支持修改正文（`--text-file`）和/或默认后台运行方式（`--background-runtime`），要求 `--expected-updated-at`；版本冲突时保留当前记录，不擅自覆盖或重试。
 
-`quick-input run` 要求原指令版本和精确项目身份，可选 `--background-runtime headless|terminal` 覆盖单次运行方式；模型与权限沿用当前 Backend 已配置的
-后台运行策略；CLI 不隐式修改指令或任务定义。运行结果继续用上面的 `scheduled-task run` 命令读取。
+`quick-input run` 要求原指令版本和精确项目身份，可选 `--background-runtime headless|terminal` 覆盖单次运行方式；模型沿用当前 Backend 已配置的
+后台默认配置，执行统一采用全权模式；CLI 不隐式修改指令或任务定义。运行结果继续用上面的 `scheduled-task run` 命令读取。
 
 桌面和 Web 的快捷指令按钮显示当前 Backend 未归档的进行中运行数量，包含排队、运行、停止中及已安排
 续接的等待项。读取失败时显示问号；需要人工处理的记录可从背景任务列表打开。

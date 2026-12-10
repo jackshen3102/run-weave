@@ -33,8 +33,8 @@ export class CodexTerminalScheduledTaskProvider implements ScheduledProviderAdap
       if (signal.aborted) throw new Error(request.signal.aborted ? "provider_cancelled" : "provider_timeout");
     };
     checkCancelled();
-    if (request.executionPolicy !== "full-access" || !request.source || !this.options.tmuxService)
-      throw new Error("execution_policy_unavailable");
+    if (!request.source || !this.options.tmuxService)
+      throw new Error("provider_unavailable");
     if (request.resumeThreadId)
       await checkpointCodexResume(request.resumeThreadId, request.workingDirectory);
     checkCancelled();

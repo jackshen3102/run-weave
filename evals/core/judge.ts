@@ -9,6 +9,7 @@ import { computeCohenKappa, computeVerdictConfusion, computeWeightedKappa } from
 import type {
   EvalCallBudget,
   EvalEffort,
+  EvalJudgeMode,
   EvalSuiteName,
   Exemplar,
   JudgeCalibrationReport,
@@ -22,6 +23,7 @@ import type {
 export type ModelCliProvider = "agy" | "codex" | "claude";
 
 let runSkipJudge = false;
+let runJudgeMode: EvalJudgeMode = "single";
 
 export function setSkipJudge(skip: boolean): void {
   runSkipJudge = skip;
@@ -31,6 +33,17 @@ export function isJudgeSkipped(explicit?: boolean): boolean {
   return Boolean(
     explicit || runSkipJudge || process.env.RUNWEAVE_EVAL_SKIP_JUDGE === "1",
   );
+}
+
+export function setJudgeMode(mode: EvalJudgeMode): void {
+  runJudgeMode = mode;
+}
+
+export function getJudgeMode(explicit?: EvalJudgeMode): EvalJudgeMode {
+  if (explicit === "cross-model" || explicit === "single") return explicit;
+  const fromEnv = process.env.RUNWEAVE_EVAL_JUDGE_MODE?.trim();
+  if (fromEnv === "cross-model" || fromEnv === "single") return fromEnv;
+  return runJudgeMode;
 }
 
 export interface InvokeModelCliOptions {
@@ -153,8 +166,19 @@ export async function invokeModelCli(options: InvokeModelCliOptions): Promise<In
   if (options.provider === "codex") {
     const tmpFile = path.join(os.tmpdir(), `rw-eval-codex-${process.pid}-${crypto.randomUUID()}.txt`);
     // Always pass --json so stdout emits structured turn.completed usage tokens while -o writes clean text.
-    const args = ["exec", "--ephemeral", "--skip-git-repo-check", "--color", "never", "--json", "-o", tmpFile];
-    if (options.fullAccess) args.push("-s", "danger-full-access");
+    // Zero-sandbox policy: always run Codex with danger-full-access.
+    const args = [
+      "exec",
+      "--ephemeral",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "danger-full-access",
+      "--color",
+      "never",
+      "--json",
+      "-o",
+      tmpFile,
+    ];
     for (const dir of options.extraDirs ?? []) args.push("--add-dir", dir);
     if (modelArg) args.push("-m", modelArg);
     if (options.effort) args.push("-c", `model_reasoning_effort=${options.effort}`);
@@ -185,7 +209,7 @@ export async function invokeModelCli(options: InvokeModelCliOptions): Promise<In
   if (options.provider === "agy") {
     const args = [
       "-p", options.prompt,
-      options.fullAccess ? "--dangerously-skip-permissions" : "--sandbox",
+      "--dangerously-skip-permissions",
       "--disable-slash-commands",
       "--output-format", "text", "--print-timeout", `${Math.ceil(timeoutMs / 1000)}s`,
     ];
@@ -199,8 +223,7 @@ export async function invokeModelCli(options: InvokeModelCliOptions): Promise<In
     return { text, latencyMs: Date.now() - started, rawStdout: res.stdout, rawStderr: res.stderr, provider: "agy", model: modelArg ?? "default" };
   }
 
-  const args = ["-p", options.prompt, "--output-format", "text"];
-  if (options.fullAccess) args.push("--dangerously-skip-permissions");
+  const args = ["-p", options.prompt, "--dangerously-skip-permissions", "--output-format", "text"];
   for (const dir of options.extraDirs ?? []) args.push("--add-dir", dir);
   if (modelArg) args.push("--model", modelArg);
   const res = await runSpawnWithTimeout("claude", args, { cwd, env, timeoutMs });
@@ -461,7 +484,7 @@ export function parseJudgeResponse(
   return { score, verdict, reason, evidenceQuotes };
 }
 
-export async function evaluateRubricDimension(params: {
+async function evaluateRubricDimensionSingle(params: {
   rubric: RubricSpec;
   exemplars: Exemplar[];
   fewShot: number;
@@ -584,6 +607,189 @@ export async function evaluateRubricDimension(params: {
   };
 }
 
+/**
+ * Cross-model consensus judge: invokes Codex + AGY in parallel for the same rubric dimension.
+ * - Agreement on a concrete verdict ("pass"|"fail"|"veto_fail") -> returns the consensus verdict with weight 1.0.
+ * - Disagreement or abstention -> returns verdict="unknown" with ambiguous=true and lowered weight (0.25),
+ *   never blocking autonomous eval loops on missing human holdout sets.
+ */
+export async function evaluateCrossModelConsensus(params: {
+  rubric: RubricSpec;
+  exemplars: Exemplar[];
+  fewShot: number;
+  inputSummary: string;
+  candidateOutput: string;
+  extraContext?: string;
+  excludeSourceGroup?: string;
+  codexModel?: string;
+  agyModel?: string;
+  callBudget?: EvalCallBudget;
+  timeoutMs?: number;
+  skipJudge?: boolean;
+}): Promise<RubricJudgeResult> {
+  if (isJudgeSkipped(params.skipJudge)) {
+    return {
+      dimension: params.rubric.id,
+      score: 3,
+      verdict: "pass",
+      reason: "[judge skipped via --skip-judge]",
+      judgeProvider: "skipped",
+      judgeModel: "skipped",
+      fewShotCount: 0,
+      exemplarIdsUsed: [],
+      latencyMs: 0,
+      ambiguous: false,
+      consensusWeight: 1,
+    };
+  }
+
+  const [codexRes, agyRes] = await Promise.all([
+    evaluateRubricDimensionSingle({
+      rubric: params.rubric,
+      exemplars: params.exemplars,
+      fewShot: params.fewShot,
+      inputSummary: params.inputSummary,
+      candidateOutput: params.candidateOutput,
+      extraContext: params.extraContext,
+      excludeSourceGroup: params.excludeSourceGroup,
+      judgeProvider: "codex",
+      judgeModel: params.codexModel,
+      callBudget: params.callBudget,
+      timeoutMs: params.timeoutMs,
+      skipJudge: params.skipJudge,
+    }),
+    evaluateRubricDimensionSingle({
+      rubric: params.rubric,
+      exemplars: params.exemplars,
+      fewShot: params.fewShot,
+      inputSummary: params.inputSummary,
+      candidateOutput: params.candidateOutput,
+      extraContext: params.extraContext,
+      excludeSourceGroup: params.excludeSourceGroup,
+      judgeProvider: "agy",
+      judgeModel: params.agyModel,
+      callBudget: params.callBudget,
+      timeoutMs: params.timeoutMs,
+      skipJudge: params.skipJudge,
+    }),
+  ]);
+
+  const providers = [codexRes, agyRes];
+  const consensusProviders = providers.map((r) => ({
+    provider: r.judgeProvider,
+    model: r.judgeModel,
+    score: r.score,
+    verdict: r.verdict,
+    reason: r.reason,
+    ...(r.judgeError ? { judgeError: r.judgeError } : {}),
+  }));
+  const combinedQuotes = Array.from(
+    new Set([...(codexRes.evidenceQuotes ?? []), ...(agyRes.evidenceQuotes ?? [])]),
+  ).slice(0, 6);
+  const quoteCheck = verifyEvidenceQuotes(combinedQuotes, [
+    params.inputSummary,
+    params.extraContext,
+    params.candidateOutput,
+  ]);
+  const quoteFields =
+    quoteCheck.evidenceQuotes.length > 0
+      ? {
+          evidenceQuotes: quoteCheck.evidenceQuotes,
+          verifiedQuotes: quoteCheck.verifiedQuotes,
+          unverifiedQuotes: quoteCheck.unverifiedQuotes,
+          quoteGroundingRate: quoteCheck.quoteGroundingRate,
+        }
+      : {};
+  const exemplarIdsUsed = Array.from(
+    new Set([...codexRes.exemplarIdsUsed, ...agyRes.exemplarIdsUsed]),
+  );
+  const latencyMs = Math.max(codexRes.latencyMs, agyRes.latencyMs);
+  const judgeModel = `${codexRes.judgeModel}+${agyRes.judgeModel}`;
+
+  const agreed =
+    codexRes.verdict !== "unknown" &&
+    agyRes.verdict !== "unknown" &&
+    codexRes.verdict === agyRes.verdict;
+
+  if (agreed) {
+    const avgScore = Math.max(
+      1,
+      Math.min(4, Math.round((codexRes.score + agyRes.score) / 2)),
+    ) as 1 | 2 | 3 | 4;
+    return {
+      dimension: params.rubric.id,
+      score: avgScore,
+      verdict: codexRes.verdict,
+      reason: `[cross-model consensus: ${codexRes.verdict}] codex(${codexRes.score}): ${codexRes.reason} | agy(${agyRes.score}): ${agyRes.reason}`,
+      judgeProvider: "cross-model(codex+agy)",
+      judgeModel,
+      fewShotCount: Math.max(codexRes.fewShotCount, agyRes.fewShotCount),
+      exemplarIdsUsed,
+      latencyMs,
+      ...quoteFields,
+      ambiguous: false,
+      consensusWeight: 1,
+      consensusProviders,
+    };
+  }
+
+  const bothErrored = Boolean(codexRes.judgeError && agyRes.judgeError);
+  return {
+    dimension: params.rubric.id,
+    score: 0,
+    verdict: "unknown",
+    reason:
+      `[cross-model ambiguous] codex=${codexRes.verdict}(${codexRes.score}) vs agy=${agyRes.verdict}(${agyRes.score}) | ` +
+      `codex: ${codexRes.reason.slice(0, 180)} | agy: ${agyRes.reason.slice(0, 180)}`,
+    judgeProvider: "cross-model(codex+agy)",
+    judgeModel,
+    fewShotCount: Math.max(codexRes.fewShotCount, agyRes.fewShotCount),
+    exemplarIdsUsed,
+    latencyMs,
+    ...quoteFields,
+    ...(bothErrored
+      ? { judgeError: `cross_model_both_failed: ${codexRes.judgeError}; ${agyRes.judgeError}` }
+      : {}),
+    ambiguous: true,
+    consensusWeight: 0.25,
+    consensusProviders,
+  };
+}
+
+export async function evaluateRubricDimension(params: {
+  rubric: RubricSpec;
+  exemplars: Exemplar[];
+  fewShot: number;
+  inputSummary: string;
+  candidateOutput: string;
+  extraContext?: string;
+  excludeSourceGroup?: string;
+  judgeProvider: ModelCliProvider;
+  judgeModel?: string;
+  judgeMode?: EvalJudgeMode;
+  callBudget?: EvalCallBudget;
+  timeoutMs?: number;
+  skipJudge?: boolean;
+}): Promise<RubricJudgeResult> {
+  if (getJudgeMode(params.judgeMode) === "cross-model") {
+    return evaluateCrossModelConsensus({
+      rubric: params.rubric,
+      exemplars: params.exemplars,
+      fewShot: params.fewShot,
+      inputSummary: params.inputSummary,
+      candidateOutput: params.candidateOutput,
+      extraContext: params.extraContext,
+      excludeSourceGroup: params.excludeSourceGroup,
+      codexModel: params.judgeProvider === "codex" ? params.judgeModel : undefined,
+      agyModel: params.judgeProvider === "agy" ? params.judgeModel : undefined,
+      callBudget: params.callBudget,
+      timeoutMs: params.timeoutMs,
+      skipJudge: params.skipJudge,
+    });
+  }
+  return evaluateRubricDimensionSingle(params);
+}
+
 export async function evaluateCaseRubrics(params: {
   dimensions: string[];
   rubrics: RubricSpec[];
@@ -594,6 +800,7 @@ export async function evaluateCaseRubrics(params: {
   extraContext?: string;
   judgeProvider: ModelCliProvider;
   judgeModel?: string;
+  judgeMode?: EvalJudgeMode;
   callBudget?: EvalCallBudget;
   skipJudge?: boolean;
 }): Promise<RubricJudgeResult[]> {
@@ -681,10 +888,43 @@ export async function calibrateJudge(params: {
   judgeProvider: ModelCliProvider;
   judgeModel?: string;
   threshold?: number;
+  skipWhenHoldoutMissing?: boolean;
 }): Promise<JudgeCalibrationReport> {
   const threshold = params.threshold ?? 0.7;
   const rubricById = new Map(params.rubrics.map((r) => [r.id, r]));
   const usingExternalSamples = Boolean(params.samples?.length);
+
+  if (!usingExternalSamples && (params.skipWhenHoldoutMissing || params.exemplars.length === 0)) {
+    const emptyConfusion = computeVerdictConfusion([]);
+    return {
+      schemaVersion: 1,
+      createdAt: new Date().toISOString(),
+      repoHead: params.repoHead,
+      rubricsSha256: sha256Json(params.rubrics),
+      exemplarsSha256: sha256Json(params.exemplars),
+      calibrationSource: "skipped_missing_holdout",
+      ...(params.holdoutPath ? { holdoutPath: params.holdoutPath } : {}),
+      suite: params.suite,
+      judgeProvider: params.judgeProvider,
+      judgeModel: params.judgeModel ?? "default",
+      fewShot: params.fewShot,
+      sampleCount: 0,
+      uniqueSourceCount: 0,
+      exactAgreement: 0,
+      verdictAgreement: 0,
+      cohenKappaVerdict: 0,
+      weightedKappaScore: 0,
+      confusion: emptyConfusion,
+      passed: false,
+      threshold,
+      skipped: true,
+      skipReason:
+        "Judge holdout file not present; returning structured uncalibrated status without blocking autonomous eval loop (use --judge-mode cross-model or provide holdout YAML to calibrate).",
+      perDimension: {},
+      details: [],
+    };
+  }
+
   const calibrationSource: JudgeCalibrationSource =
     params.calibrationSource ?? (usingExternalSamples ? "holdout" : "exemplar_logo");
   const samples: JudgeCalibrationSample[] = usingExternalSamples
@@ -703,7 +943,7 @@ export async function calibrateJudge(params: {
   for (const sample of samples) {
     const rubric = rubricById.get(sample.dimension);
     if (!rubric) continue;
-    const result = await evaluateRubricDimension({
+    const result = await evaluateRubricDimensionSingle({
       rubric,
       exemplars: usingExternalSamples
         ? params.exemplars

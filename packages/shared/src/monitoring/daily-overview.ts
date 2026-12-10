@@ -101,6 +101,64 @@ export interface DailyHarnessAnomalies {
   items: DailyHarnessAnomalyItem[];
 }
 
+export interface DailyEvolutionNorthStarTrendPoint {
+  date: string;
+  crashFailureRate: number | null;
+  firstPassSuccessRate: number | null;
+  coreInteractionP95Ms: number | null;
+  livingEvalCoverageRate: number | null;
+  livingEvalPassRate: number | null;
+  mttrMinutes: number | null;
+}
+
+export interface DailyEvolutionMergedPrItem {
+  prNumber: number | null;
+  prUrl: string | null;
+  suite: string;
+  title: string;
+  mergeCommitSha: string | null;
+  status: string;
+  updatedAt: string;
+}
+
+export interface DailyEvolutionDeploymentSummary {
+  id: string;
+  targetCommitSha: string;
+  updateMode: string;
+  status: string;
+  healthRevision: string | null;
+  rollbackReason: string | null;
+  revertPrUrl: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface DailyEvolutionCooledDownAlert {
+  fingerprint: string;
+  suite: string;
+  title: string;
+  blockReason: string | null;
+  prUrl: string | null;
+  cooldownUntil: string | null;
+  attemptCount: number;
+}
+
+export interface DailyEvolutionLoopOverview {
+  updatedAt: string | null;
+  harvestedCases24h: number;
+  activeLivingCases: number;
+  coveredSuites: number;
+  totalSuites: number;
+  currentRevision: string | null;
+  frozenBadCommit: string | null;
+  freezeReason: string | null;
+  mergedPrs: DailyEvolutionMergedPrItem[];
+  latestDeployment: DailyEvolutionDeploymentSummary | null;
+  northStar7d: DailyEvolutionNorthStarTrendPoint[];
+  cooledDownCount: number;
+  cooledDownAlerts: DailyEvolutionCooledDownAlert[];
+}
+
 export interface DailyOverviewResponse {
   protocolVersion: 1;
   generatedAt: string;
@@ -112,6 +170,7 @@ export interface DailyOverviewResponse {
     healthyHarnessEvalCount?: number;
   };
   harnessAnomalies?: DailyHarnessAnomalies;
+  evolutionLoop?: DailyEvolutionLoopOverview;
   aiAnalysis: DailyAiAnalysisSnapshot;
   abnormalTasks: DailyAbnormalTaskItem[];
   qualityAnomalies: {

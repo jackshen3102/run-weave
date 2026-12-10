@@ -1,0 +1,423 @@
+import fs from "node:fs";
+import path from "node:path";
+import {
+  discoverProductionSources,
+  hasTable,
+  openReadonlySqlite,
+  resolveEvolutionEvalHome,
+  resolveEvolutionStateRoot,
+  safeJsonParse,
+  type SqliteDatabase,
+  type SqliteStatement,
+} from "../harvester/paths.mts";
+import { resolveEvolutionRepoRoot, type EvolutionLedgerStore } from "../ledger/store.mts";
+import { shipRevertPr, type RevertPrResult } from "../repair/pr-shipper.mts";
+import {
+  EVOLUTION_SUITES,
+  type EvolutionIssueRecord,
+  type NorthStarMetricsSnapshot,
+} from "../types.mts";
+
+const HOUR_MS = 60 * 60 * 1000;
+const CRASH_RATE_REGRESSION_DELTA = 0.05;
+const P95_REGRESSION_RATIO = 0.30;
+
+export interface ComputeNorthStarOptions {
+  stateRoot?: string;
+  profileDir?: string;
+  evalHome?: string;
+  windowHours?: number;
+  nowIso?: string;
+}
+
+function nearestRankP95(values: number[]): number | null {
+  const clean = values.filter((v) => Number.isFinite(v) && v >= 0).sort((a, b) => a - b);
+  if (clean.length === 0) return null;
+  const idx = Math.min(clean.length - 1, Math.max(0, Math.ceil(0.95 * clean.length) - 1));
+  return Math.round(clean[idx]! * 100) / 100;
+}
+
+function iterateRows<T>(db: SqliteDatabase, sql: string, ...params: unknown[]): Iterable<T> {
+  const stmt = db.prepare(sql) as SqliteStatement & { iterate?: (...args: unknown[]) => IterableIterator<T> };
+  if (typeof stmt.iterate === "function") {
+    return stmt.iterate(...params);
+  }
+  return stmt.all(...params) as T[];
+}
+
+function readRecentEvalPassRate(evalHome: string): number | null {
+  const runsDir = path.join(evalHome, "runs");
+  if (!fs.existsSync(runsDir)) return null;
+  try {
+    const entries = fs.readdirSync(runsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    for (let i = entries.length - 1; i >= Math.max(0, entries.length - 10); i -= 1) {
+      const summaryPath = path.join(runsDir, entries[i]!, "summary.json");
+      if (!fs.existsSync(summaryPath)) continue;
+      const parsed = safeJsonParse<{
+        passRate?: number;
+        totals?: { passed?: number; total?: number };
+        goal?: { overallPassAt1?: number };
+        counts?: { passedTrials?: number; totalTrials?: number };
+      }>(fs.readFileSync(summaryPath, "utf8"));
+      if (typeof parsed?.passRate === "number" && Number.isFinite(parsed.passRate)) return parsed.passRate;
+      if (typeof parsed?.goal?.overallPassAt1 === "number" && Number.isFinite(parsed.goal.overallPassAt1)) {
+        return parsed.goal.overallPassAt1;
+      }
+      if (parsed?.totals && typeof parsed.totals.passed === "number" && typeof parsed.totals.total === "number" && parsed.totals.total > 0) {
+        return parsed.totals.passed / parsed.totals.total;
+      }
+      if (parsed?.counts && typeof parsed.counts.passedTrials === "number" && typeof parsed.counts.totalTrials === "number" && parsed.counts.totalTrials > 0) {
+        return parsed.counts.passedTrials / parsed.counts.totalTrials;
+      }
+    }
+  } catch {
+    // ignore unreadable eval runs dir
+  }
+  return null;
+}
+
+export function computeNorthStarMetrics(
+  ledger: EvolutionLedgerStore,
+  options: ComputeNorthStarOptions = {},
+): NorthStarMetricsSnapshot {
+  const nowIso = options.nowIso ?? new Date().toISOString();
+  const nowMs = Date.parse(nowIso);
+  const windowHours = Math.max(1, options.windowHours ?? 24);
+  const sinceIso = new Date(nowMs - windowHours * HOUR_MS).toISOString();
+  const stateRoot = resolveEvolutionStateRoot(options.stateRoot);
+  const evalHome = resolveEvolutionEvalHome(options.evalHome, stateRoot);
+  const sources = discoverProductionSources({ stateRoot, profileDir: options.profileDir });
+
+  let totalRuns = 0;
+  let failedRuns = 0;
+  let firstPassEligible = 0;
+  let firstPassSucceeded = 0;
+  const perfSamples: number[] = [];
+
+  // 1. Scheduled runs (readonly production DB, full window without truncation)
+  const schDb = openReadonlySqlite(sources.scheduledTasksDb);
+  if (schDb) {
+    try {
+      if (hasTable(schDb, "scheduled_runs")) {
+        for (const r of iterateRows<{ status: string; created_at: string; payload_json: string }>(
+          schDb,
+          "SELECT status, created_at, payload_json FROM scheduled_runs WHERE created_at >= ?",
+          sinceIso,
+        )) {
+          if (r.status !== "completed" && r.status !== "failed") continue;
+          const payload = safeJsonParse<{ outcome?: string; continuation?: { count?: number } }>(r.payload_json);
+          const isFail = r.status === "failed" || payload?.outcome === "failed";
+          totalRuns += 1;
+          if (isFail) failedRuns += 1;
+          firstPassEligible += 1;
+          if (!isFail && (payload?.continuation?.count ?? 0) === 0) firstPassSucceeded += 1;
+        }
+      }
+    } finally {
+      schDb.close();
+    }
+  }
+
+  // 2. Task supervision decisions (readonly production DB, full window without truncation)
+  const supDb = openReadonlySqlite(sources.supervisionDb);
+  if (supDb) {
+    try {
+      if (hasTable(supDb, "decisions")) {
+        for (const r of iterateRows<{ summary: string }>(supDb, "SELECT summary FROM decisions ORDER BY seq DESC")) {
+          const s = safeJsonParse<{ outcome?: string; createdAt?: string }>(r.summary);
+          if (!s?.createdAt || s.createdAt < sinceIso) continue;
+          firstPassEligible += 1;
+          if (s.outcome === "completed") firstPassSucceeded += 1;
+        }
+      }
+    } finally {
+      supDb.close();
+    }
+  }
+
+  // 3. Quality evidence & operation durations (readonly production DB, full window without truncation)
+  const evDb = openReadonlySqlite(sources.qualityEvidenceDb);
+  if (evDb) {
+    try {
+      if (hasTable(evDb, "events")) {
+        for (const r of iterateRows<{ receivedAt: string; body: string }>(
+          evDb,
+          "SELECT receivedAt, body FROM events WHERE receivedAt >= ?",
+          sinceIso,
+        )) {
+          const ev = safeJsonParse<{ action?: string; stage?: string; failureCode?: string; status?: number }>(r.body);
+          if (!ev) continue;
+          totalRuns += 1;
+          const isFault =
+            ev.stage === "failed" || ev.stage === "rejected" ||
+            ev.action === "backend_incident" || ev.action === "desktop_incident" ||
+            Boolean(ev.failureCode) || (typeof ev.status === "number" && ev.status >= 500);
+          if (isFault) failedRuns += 1;
+        }
+      }
+      if (hasTable(evDb, "operation_durations")) {
+        for (const d of iterateRows<{ action: string; elapsedMs: number; at: string }>(
+          evDb,
+          "SELECT action, elapsedMs, at FROM operation_durations WHERE at >= ?",
+          sinceIso,
+        )) {
+          if (d.action === "terminal_send" || d.action === "connection_recover" || d.action === "terminal_output_paint") {
+            if (typeof d.elapsedMs === "number" && Number.isFinite(d.elapsedMs)) perfSamples.push(d.elapsedMs);
+          }
+        }
+      }
+    } finally {
+      evDb.close();
+    }
+  }
+
+  // 4. Performance telemetry DB (readonly production DB, full window without truncation)
+  const perfDb = openReadonlySqlite(sources.qualityPerfDb);
+  if (perfDb) {
+    try {
+      if (hasTable(perfDb, "perf_records")) {
+        for (const p of iterateRows<{ kind: string; at: string; body: string }>(
+          perfDb,
+          "SELECT kind, at, body FROM perf_records WHERE at >= ?",
+          sinceIso,
+        )) {
+          const body = safeJsonParse<{ paintMs?: number; recoveryMs?: number; wsHandshakeMs?: number; writeMs?: number }>(p.body);
+          if (!body) continue;
+          if (p.kind === "terminal_output_paint" && typeof body.paintMs === "number") perfSamples.push(body.paintMs);
+          else if (p.kind === "connection_recover_stages" && typeof body.recoveryMs === "number") perfSamples.push(body.recoveryMs);
+          else if (p.kind === "terminal_send" && typeof body.writeMs === "number") perfSamples.push(body.writeMs);
+        }
+      }
+    } finally {
+      perfDb.close();
+    }
+  }
+
+  // 5. Supplement from ledger signals (streamed across full window without truncation)
+  let negationDeductions = 0;
+  const fallbackToLedgerCounts = totalRuns === 0 && !sources.qualityEvidenceDb && !sources.scheduledTasksDb;
+  const fallbackToLedgerPerf = perfSamples.length === 0;
+  const consumeLedgerSignal = (source: string, isHealthy: boolean, meta: Record<string, unknown>) => {
+    if (meta.oracleKind === "implicit_user_feedback") {
+      negationDeductions += 1;
+    }
+    if (
+      fallbackToLedgerCounts &&
+      (source.startsWith("quality-workflow") || source.startsWith("scheduled-tasks") || source === "logs:backend" || source === "desktop-incidents" || source === "deployer")
+    ) {
+      totalRuns += 1;
+      if (!isHealthy) failedRuns += 1;
+    }
+    if (fallbackToLedgerPerf && (source === "quality-workflow:perf" || source === "quality-workflow:durations")) {
+      const ms = Number(meta.metricMs ?? meta.elapsedMs);
+      if (Number.isFinite(ms) && ms > 0) perfSamples.push(ms);
+    }
+  };
+  const ledgerRo = openReadonlySqlite(ledger.ledgerPath);
+  if (ledgerRo) {
+    try {
+      if (hasTable(ledgerRo, "signals")) {
+        for (const row of iterateRows<{ source: string; is_healthy: number; metadata_json: string }>(
+          ledgerRo,
+          "SELECT source, is_healthy, metadata_json FROM signals WHERE occurred_at >= ?",
+          sinceIso,
+        )) {
+          consumeLedgerSignal(row.source, Number(row.is_healthy) === 1, safeJsonParse<Record<string, unknown>>(row.metadata_json) ?? {});
+        }
+      }
+    } finally {
+      ledgerRo.close();
+    }
+  } else {
+    for (const sig of ledger.listRecentSignals(sinceIso, 1_000_000)) {
+      consumeLedgerSignal(sig.source, sig.isHealthy, sig.metadata ?? {});
+    }
+  }
+  if (negationDeductions > 0 && firstPassEligible > 0) {
+    firstPassSucceeded = Math.max(0, firstPassSucceeded - negationDeductions);
+  }
+
+  // 6. Living Eval coverage & pass rate
+  const allCases = ledger.listLivingCases(undefined, "active");
+  const coveredSet = new Set<string>();
+  let passedCases = 0;
+  for (const c of allCases) {
+    if ((EVOLUTION_SUITES as readonly string[]).includes(c.suite)) coveredSet.add(c.suite);
+    if (c.consecutivePasses > 0) passedCases += 1;
+  }
+  const livingEvalCoverageRate = EVOLUTION_SUITES.length > 0 ? coveredSet.size / EVOLUTION_SUITES.length : 0;
+  const evalRunPassRate = readRecentEvalPassRate(evalHome);
+  const livingEvalPassRate = evalRunPassRate ?? (allCases.length > 0 ? passedCases / allCases.length : null);
+
+  // 7. MTTR across verified issues (firstSeenAt -> updatedAt in minutes)
+  const verifiedIssues = ledger.listIssues({ status: "verified" });
+  let mttrMinutes: number | null = null;
+  if (verifiedIssues.length > 0) {
+    let totalMin = 0;
+    let validCount = 0;
+    for (const issue of verifiedIssues) {
+      const start = Date.parse(issue.firstSeenAt);
+      const end = Date.parse(issue.updatedAt);
+      if (Number.isFinite(start) && Number.isFinite(end) && end >= start) {
+        totalMin += (end - start) / 60_000;
+        validCount += 1;
+      }
+    }
+    if (validCount > 0) mttrMinutes = Math.round((totalMin / validCount) * 100) / 100;
+  }
+
+  const crashFailureRate = totalRuns > 0 ? Math.round((failedRuns / totalRuns) * 10_000) / 10_000 : 0;
+  const firstPassSuccessRate = firstPassEligible > 0
+    ? Math.round((firstPassSucceeded / firstPassEligible) * 10_000) / 10_000
+    : 1;
+
+  return {
+    computedAt: nowIso,
+    date: nowIso.slice(0, 10),
+    windowHours,
+    crashFailureRate,
+    firstPassSuccessRate,
+    coreInteractionP95Ms: nearestRankP95(perfSamples),
+    livingEvalCoverageRate: Math.round(livingEvalCoverageRate * 10_000) / 10_000,
+    livingEvalPassRate: livingEvalPassRate === null ? null : Math.round(livingEvalPassRate * 10_000) / 10_000,
+    mttrMinutes,
+    sampleCounts: {
+      totalRuns,
+      failedRuns,
+      firstPassEligible,
+      firstPassSucceeded,
+      perfSamples: perfSamples.length,
+      coveredSuites: coveredSet.size,
+      totalSuites: EVOLUTION_SUITES.length,
+      verifiedIssues: verifiedIssues.length,
+    },
+  };
+}
+
+export interface EvaluatePostDeployNorthStarOptions extends ComputeNorthStarOptions {
+  repoRoot?: string;
+  postMetrics?: NorthStarMetricsSnapshot;
+  autoRevertOnRegression?: boolean;
+  enforceWindow24h?: boolean;
+  revertShipper?: (badCommits: string[], reason: string) => Promise<RevertPrResult>;
+}
+
+export interface PostDeployNorthStarEvaluation {
+  deploymentId: string;
+  targetCommitSha: string;
+  preMetrics: NorthStarMetricsSnapshot | null;
+  postMetrics: NorthStarMetricsSnapshot;
+  regressed: boolean;
+  reasons: string[];
+  regressionIssue: EvolutionIssueRecord | null;
+  reopenedIssues: string[];
+  revertResult: RevertPrResult | null;
+}
+
+export async function evaluatePostDeployNorthStar(
+  ledger: EvolutionLedgerStore,
+  deploymentId: string,
+  options: EvaluatePostDeployNorthStarOptions = {},
+): Promise<PostDeployNorthStarEvaluation> {
+  const deployment = ledger.getDeployment(deploymentId);
+  if (!deployment) throw new Error(`Deployment not found: ${deploymentId}`);
+
+  const nowIso = options.nowIso ?? new Date().toISOString();
+  const postMetrics = options.postMetrics ?? computeNorthStarMetrics(ledger, options);
+  ledger.updateDeployment(deploymentId, { postMetrics });
+
+  const preRaw = deployment.preMetrics as Partial<NorthStarMetricsSnapshot> | null;
+  const preMetrics = preRaw && typeof preRaw.crashFailureRate === "number"
+    ? (preRaw as NorthStarMetricsSnapshot)
+    : null;
+
+  const reasons: string[] = [];
+  const deployedAtMs = Date.parse(deployment.finishedAt ?? deployment.startedAt);
+  const nowMs = Date.parse(nowIso);
+  const within24h = options.enforceWindow24h === false || !Number.isFinite(deployedAtMs) || nowMs - deployedAtMs <= 24 * HOUR_MS;
+
+  if (preMetrics && within24h) {
+    const crashDelta = postMetrics.crashFailureRate - preMetrics.crashFailureRate;
+    if (crashDelta >= CRASH_RATE_REGRESSION_DELTA) {
+      reasons.push(
+        `crashFailureRate rose by ${(crashDelta * 100).toFixed(2)}pp (${(preMetrics.crashFailureRate * 100).toFixed(2)}% -> ${(postMetrics.crashFailureRate * 100).toFixed(2)}%)`,
+      );
+    }
+    if (
+      typeof preMetrics.coreInteractionP95Ms === "number" &&
+      preMetrics.coreInteractionP95Ms > 0 &&
+      typeof postMetrics.coreInteractionP95Ms === "number"
+    ) {
+      const ratio = (postMetrics.coreInteractionP95Ms - preMetrics.coreInteractionP95Ms) / preMetrics.coreInteractionP95Ms;
+      if (ratio >= P95_REGRESSION_RATIO) {
+        reasons.push(
+          `coreInteractionP95Ms regressed by ${(ratio * 100).toFixed(1)}% (${preMetrics.coreInteractionP95Ms}ms -> ${postMetrics.coreInteractionP95Ms}ms)`,
+        );
+      }
+    }
+  }
+
+  const regressed = reasons.length > 0;
+  let regressionIssue: EvolutionIssueRecord | null = null;
+  const reopenedIssues: string[] = [];
+  let revertResult: RevertPrResult | null = null;
+
+  if (regressed) {
+    const shortSha = deployment.targetCommitSha.slice(0, 12);
+    const reasonText = `Post-deploy North Star regression on ${shortSha}: ${reasons.join("; ")}`;
+    const fp = `north_star_regression:${shortSha}`;
+    const signal = {
+      id: `north-star:${deploymentId}:${nowIso}`,
+      source: "north-star",
+      suite: "runtime-quality" as const,
+      fingerprint: fp,
+      severity: "p0" as const,
+      isHealthy: false,
+      sourceRevision: deployment.targetCommitSha,
+      occurredAt: nowIso,
+      payloadRef: `deployments#${deploymentId}`,
+      metadata: { deploymentId, reasons, preMetrics, postMetrics },
+    };
+    ledger.upsertSignals([signal]);
+    regressionIssue = ledger.upsertIssueFromSignal({
+      signal,
+      failureClass: "north_star_regression",
+      rootCauseKey: `north-star:${shortSha}`,
+      title: reasonText.slice(0, 140),
+      impactScore: 150,
+      now: nowIso,
+    });
+
+    for (const issue of ledger.listIssues({ status: "deployed_observing", deploymentId })) {
+      ledger.transitionIssue(issue.fingerprint, "reopened_regression", {
+        priorityScore: issue.priorityScore + 200,
+        branchName: null, prNumber: null, prUrl: null, mergeCommitSha: null, deploymentId: null,
+        blockReason: reasonText.slice(0, 240), updatedAt: nowIso,
+      });
+      reopenedIssues.push(issue.fingerprint);
+    }
+
+    if (options.autoRevertOnRegression) {
+      revertResult = options.revertShipper
+        ? await options.revertShipper([deployment.targetCommitSha], reasonText)
+        : await shipRevertPr(ledger, [deployment.targetCommitSha], reasonText, {
+            repoRoot: options.repoRoot ?? resolveEvolutionRepoRoot(),
+          });
+      if (revertResult.prUrl) {
+        ledger.updateDeployment(deploymentId, { revertPrUrl: revertResult.prUrl });
+      }
+    }
+  }
+
+  return {
+    deploymentId,
+    targetCommitSha: deployment.targetCommitSha,
+    preMetrics,
+    postMetrics,
+    regressed,
+    reasons,
+    regressionIssue,
+    reopenedIssues,
+    revertResult,
+  };
+}

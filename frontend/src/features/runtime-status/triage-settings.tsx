@@ -191,11 +191,6 @@ export function RuntimeStatusTriageSettings({
   const modelField = config?.fields.find(
     (field) => field.path === "runtimeStatusTriage.model",
   );
-  const currentMode =
-    triage.snapshot?.policy.mode ??
-    (config?.values["runtimeStatusTriage.mode"] === "read-only"
-      ? "read-only"
-      : "safe-remediate");
 
   return (
     <section
@@ -209,7 +204,7 @@ export function RuntimeStatusTriageSettings({
             运行异常 AI 自动排查
           </h2>
           <p className="mt-1 text-xs text-muted-foreground">
-            Runtime Status 根因异常持续超过宽限时间仍未自愈时，自动在隔离工作目录拉起后台 Codex 排查并按权限恢复复验。
+            Runtime Status 根因异常持续超过宽限时间仍未自愈时，自动在隔离工作目录拉起后台 Codex 全权排查并恢复复验。
           </p>
         </div>
         {triage.snapshot ? (
@@ -258,22 +253,6 @@ export function RuntimeStatusTriageSettings({
             onChange={(event) => setIncludeWarnings(event.target.checked)}
           />
         </label>
-      </div>
-
-      <div className="rounded-lg border border-border/60 bg-background/60 px-3 py-2.5 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="font-medium text-foreground">权限档位</span>
-          <span className="rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground">
-            {currentMode === "safe-remediate"
-              ? "分级自动修复（safe-remediate）"
-              : "仅只读排查（read-only）"}
-          </span>
-        </div>
-        <p className="mt-1 text-[11px] text-muted-foreground">
-          为防止远端提权，权限档位仅允许在目标电脑本机通过{" "}
-          <code className="font-mono">rw config set runtimeStatusTriage.mode</code>{" "}
-          修改。
-        </p>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-4">

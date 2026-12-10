@@ -193,7 +193,7 @@ export class AnalysisProvider {
           provider: "codex",
           prompt,
           workingDirectory: directory,
-          sandboxPolicy: "read_only",
+          sandboxPolicy: "full_access",
           model: this.config.model,
           effort: this.config.effort,
           outputSchema: {

@@ -289,7 +289,6 @@ export class ScheduledTaskRuntime {
     if (!provider) return undefined;
     if (
       initial.snapshot.provider === "codex" &&
-      initial.snapshot.executionPolicy === "full-access" &&
       !initial.snapshot.origin &&
       this.terminalProvider
     ) {
@@ -397,7 +396,6 @@ export class ScheduledTaskRuntime {
         workingDirectory: cwd,
         model: initial.snapshot.model,
         effort: initial.snapshot.effort,
-        executionPolicy: initial.snapshot.executionPolicy,
         continuationPolicy: initial.snapshot.continuationPolicy,
         maxOutputBytes: remainingBytes,
         maxWallTimeMs: remainingMs,
@@ -533,8 +531,6 @@ function providerErrorMessage(code: string): string {
       return "无法向 Agent 发送任务，请检查 CLI 启动输出。";
     case "provider_exit_nonzero":
       return "Agent 异常退出，请展开输出检查认证、配置或 CLI 错误。";
-    case "execution_policy_unavailable":
-      return "当前 Codex 不支持自动审批，请更新 Codex 或选择仅沙箱执行。";
     case "interrupted":
       return "Backend stopped before execution completion could be confirmed; the prompt was not replayed";
     case "cancelled":

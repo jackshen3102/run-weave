@@ -29,7 +29,7 @@ struct ScheduledTaskDetailView: View {
             DisclosureGroup("任务提示词") {
               RunweaveMarkdownView(task.config.prompt, density: .compact, preserveSingleLineBreaks: true)
             }
-            Text("模型：\(task.config.model ?? "默认") · 推理：\(task.config.effort ?? "默认") · \(task.config.executionPolicyLabel)")
+            Text("模型：\(task.config.model ?? "默认") · 推理：\(task.config.effort ?? "默认")")
               .font(.caption).foregroundColor(.secondary)
           }
         }

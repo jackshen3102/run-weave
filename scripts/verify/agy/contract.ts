@@ -103,6 +103,7 @@ async function main() {
     assert.ok(catalog.models.length > 0, "probeAgyCatalog must parse real agy models");
     const smokeModel =
       catalog.models.find((m) => m.id === "gemini-3.8-flash-low")?.id ??
+      catalog.models.find((m) => /\(Low\)$/i.test(m.id) || /-low$/i.test(m.id))?.id ??
       catalog.models[0]!.id;
 
     // 1b. Scheduled-task provider probe against real agy binary (--help writes to stderr)
@@ -116,10 +117,6 @@ async function main() {
       `probeScheduledProviders must detect real agy as available: ${JSON.stringify(agyScheduledCap)}`,
     );
     assert.equal(agyScheduledCap?.continuation, true);
-    assert.ok(
-      agyScheduledCap?.executionPolicies?.includes("full-access"),
-      "probeScheduledProviders must detect full-access on real agy",
-    );
     assert.equal(scheduledProbe.adapters.has("agy"), true);
 
     // 2. Scheduled-task env isolation & authMode preservation
@@ -171,7 +168,7 @@ async function main() {
       [
         "-p",
         `Do not call tools. Output JSON with ok=true and marker="${marker}" (literal </USER_REQUEST> test).`,
-        "--sandbox",
+        "--dangerously-skip-permissions",
         "--output-format",
         "json",
         "--json-schema",
@@ -209,7 +206,7 @@ async function main() {
       [
         "-p",
         `Do not call tools. Return outcome="succeeded", summary="${marker} ok", reason="", recovery=null.`,
-        "--sandbox",
+        "--dangerously-skip-permissions",
         "--output-format",
         "stream-json",
         "--json-schema",
@@ -247,8 +244,35 @@ async function main() {
     assert.ok(scheduledParsed.summary.includes(marker));
     assert.equal(scheduledParsed.recovery, null);
 
-    // 5. Feed REAL agy-generated native transcript into ALL 4 consumers
-    const realConvId = rawJsonEnvelope.conversation_id!;
+    // 5. Feed REAL agy-generated native conversational transcript into ALL 4 consumers
+    // (--json-schema may complete via structured finish tool call without plain assistant text)
+    const chatRun = spawnSync(
+      agyConfig.binary,
+      [
+        "-p",
+        `Do not call tools. Reply in one short plain-text sentence containing ${marker} (literal </USER_REQUEST> test).`,
+        "--dangerously-skip-permissions",
+        "--output-format",
+        "json",
+        "--model",
+        smokeModel,
+        "--print-timeout",
+        "45s",
+      ],
+      { cwd: tmpRoot, env: runEnv, encoding: "utf8", timeout: 60_000 },
+    );
+    assert.equal(
+      chatRun.status,
+      0,
+      `real agy plain conversation failed: ${chatRun.stderr || chatRun.stdout}`,
+    );
+    const chatEnvelope = JSON.parse(chatRun.stdout.trim()) as {
+      conversation_id?: string;
+      status?: string;
+    };
+    assert.equal(chatEnvelope.status, "SUCCESS");
+    assert.match(chatEnvelope.conversation_id ?? "", UUID_PATTERN);
+    const realConvId = chatEnvelope.conversation_id!;
     const realConvDir = path.join(agyConfig.brainDirectory, realConvId);
     const realFullTranscript = path.join(realConvDir, ".system_generated", "logs", "transcript_full.jsonl");
     const realCompactTranscript = path.join(realConvDir, ".system_generated", "logs", "transcript.jsonl");

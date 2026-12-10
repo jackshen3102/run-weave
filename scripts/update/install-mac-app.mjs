@@ -6,8 +6,30 @@ import { run, runChecked } from "./system.mjs";
 
 const requireNative = createRequire(new URL("../../packages/config-node/package.json", import.meta.url));
 
-export async function installMacApp({ releaseAppPath, appPath, appBackupPath, quit }) {
+export async function swapMacAppBundle(replacementAppPath, appPath) {
+  await fs.access(replacementAppPath);
+  if (!existsSync(appPath)) {
+    await fs.rename(replacementAppPath, appPath);
+    return { mode: "rename" };
+  }
+  const { swap } = requireNative("fs-native-extensions");
+  await swap(replacementAppPath, appPath);
+  return { mode: "swap" };
+}
+
+export async function installMacApp({
+  releaseAppPath,
+  appPath,
+  appBackupPath,
+  quit,
+  requireFreshBackup = false,
+}) {
   await fs.access(releaseAppPath);
+  if (requireFreshBackup && appBackupPath && existsSync(appBackupPath)) {
+    throw new Error(
+      `Refusing to overwrite existing app backup path: ${appBackupPath}`,
+    );
+  }
   const { swap } = requireNative("fs-native-extensions");
   const stage = await fs.mkdtemp(path.join(path.dirname(appPath), `.${path.basename(appPath)}.updating-`));
   const stagedApp = path.join(stage, path.basename(appPath));

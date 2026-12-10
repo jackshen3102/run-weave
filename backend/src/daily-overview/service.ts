@@ -7,6 +7,7 @@ import type {
   TriggerDailyAiAnalysisRequest,
 } from "@runweave/shared/daily-overview";
 import { readHarnessFacts, type HarnessFactsOptions } from "./harness-facts-reader";
+import { readEvolutionLoopOverview } from "./evolution-loop-reader";
 import type { QualityService } from "../quality-workflow/service";
 import type { ScheduledTaskService } from "../scheduled-tasks/service";
 import {
@@ -86,13 +87,14 @@ export class DailyOverviewService {
       now - BASELINE_DAYS * 24 * HOUR_MS,
     ).toISOString();
 
-    const [rawTaskOverview, quality, aiAnalysis, harness] = await Promise.all([
+    const [rawTaskOverview, quality, aiAnalysis, harness, evolutionLoop] = await Promise.all([
       this.scheduledTaskService
         .dailyOverviewRuns(windowSince, baselineSince)
         .catch(() => undefined),
       this.readQualityAnomalies(now),
       this.aiAnalyzer.getSnapshot(),
       readHarnessFacts(this.options, now, windowHours),
+      readEvolutionLoopOverview(this.options, now),
     ]);
     const taskOverview = normalizeTaskOverview(rawTaskOverview);
 
@@ -107,6 +109,7 @@ export class DailyOverviewService {
         ...(harness.healthyHarnessEvalCount !== undefined && { healthyHarnessEvalCount: harness.healthyHarnessEvalCount }),
       },
       ...(harness.anomalies && { harnessAnomalies: harness.anomalies }),
+      ...(evolutionLoop && { evolutionLoop }),
       aiAnalysis,
       abnormalTasks: taskOverview.abnormalTasks
         .filter(task => !this.scope.mentionsRetiredSource(task.name))

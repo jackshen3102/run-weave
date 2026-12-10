@@ -3,7 +3,6 @@ import type {
   ScheduledExecutionLease,
   ScheduledRun,
   ScheduledTaskProvider,
-  ScheduledExecutionPolicy,
   ScheduledTaskOutcome,
   ScheduledRecovery,
   ScheduledTaskSource,
@@ -31,7 +30,6 @@ export interface ScheduledProviderRequest {
   workingDirectory: string;
   model?: string;
   effort?: string;
-  executionPolicy?: ScheduledExecutionPolicy;
   continuationPolicy?: ScheduledContinuationPolicy;
   resumeThreadId?: string;
   maxOutputBytes: number;

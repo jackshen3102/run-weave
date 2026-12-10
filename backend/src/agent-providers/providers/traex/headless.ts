@@ -16,7 +16,7 @@ const TRAEX_HEADLESS_CAPABILITIES: HeadlessCapabilities = {
   supportsImages: false,
   supportsResume: false,
   supportsStreaming: true,
-  supportedSandboxPolicies: ["read_only"],
+  supportedSandboxPolicies: ["full_access"],
 };
 
 export const traexHeadlessFacet: HeadlessExecutionFacet = {

@@ -11,6 +11,8 @@ import {
   type AntiLeakageViolation,
   type CaseFilePayload,
   type EvalCase,
+  type EvalOracleKind,
+  type EvalOrigin,
   type EvalRunManifest,
   type EvalSuiteName,
   type EvalTrialRecord,
@@ -45,9 +47,20 @@ let cachedYaml: YamlModule | null = null;
 
 function loadYamlModule(repoRoot: string): YamlModule {
   if (cachedYaml) return cachedYaml;
+  const envHostRepo = process.env.RUNWEAVE_EVAL_HOST_REPO?.trim();
+  const npmPkgJson = process.env.npm_package_json?.trim();
   const candidates = [
     path.join(repoRoot, "backend", "package.json"),
     path.join(repoRoot, "package.json"),
+    ...(envHostRepo
+      ? [
+          path.join(envHostRepo, "backend", "package.json"),
+          path.join(envHostRepo, "package.json"),
+        ]
+      : []),
+    ...(npmPkgJson ? [npmPkgJson] : []),
+    path.join(process.cwd(), "package.json"),
+    path.join(process.cwd(), "backend", "package.json"),
     fileURLToPath(import.meta.url),
   ];
   for (const anchor of candidates) {
@@ -108,6 +121,10 @@ export function getSuiteRepoDir(repoRoot: string, suite: EvalSuiteName): string 
 
 export function getSuiteUserDir(suite: EvalSuiteName): string {
   return path.join(getEvalHomeDir(), "suites", suite);
+}
+
+export function getLivingCasesPath(suite: EvalSuiteName): string {
+  return path.join(getEvalHomeDir(), "suites", suite, "cases", "living-cases.yaml");
 }
 
 export function getRunsDir(): string {
@@ -221,6 +238,44 @@ export function isEvalSuiteName(value: string): value is EvalSuiteName {
   return (EVAL_SUITES as readonly string[]).includes(value);
 }
 
+const VALID_EVAL_ORIGINS = new Set<EvalOrigin>([
+  "production_harvest",
+  "prod_distribution_sample",
+  "bloom_variant",
+  "manual",
+]);
+
+const VALID_EVAL_ORACLE_KINDS = new Set<EvalOracleKind>([
+  "hard_runtime",
+  "implicit_user_feedback",
+  "cross_model_consensus",
+]);
+
+function normalizeEvalCaseEntry(raw: EvalCase, suite: EvalSuiteName): EvalCase {
+  const item: EvalCase = { ...raw, suite: raw.suite ?? suite };
+  if (item.origin !== undefined && !VALID_EVAL_ORIGINS.has(item.origin)) {
+    throw new EvalValidationError(
+      `Case "${item.id || "(missing id)"}" in suite "${suite}" has invalid origin "${String(item.origin)}" ` +
+        `(expected ${Array.from(VALID_EVAL_ORIGINS).join("|")}).`,
+    );
+  }
+  if (
+    item.oracleKind !== undefined &&
+    !VALID_EVAL_ORACLE_KINDS.has(item.oracleKind)
+  ) {
+    throw new EvalValidationError(
+      `Case "${item.id || "(missing id)"}" in suite "${suite}" has invalid oracleKind "${String(item.oracleKind)}" ` +
+        `(expected ${Array.from(VALID_EVAL_ORACLE_KINDS).join("|")}).`,
+    );
+  }
+  if (item.coreAnchor !== undefined && typeof item.coreAnchor !== "boolean") {
+    throw new EvalValidationError(
+      `Case "${item.id || "(missing id)"}" in suite "${suite}" has non-boolean coreAnchor "${String(item.coreAnchor)}".`,
+    );
+  }
+  return item;
+}
+
 function normalizeCasePayload(
   raw: unknown,
   suite: EvalSuiteName,
@@ -228,7 +283,7 @@ function normalizeCasePayload(
   if (!raw) return { cases: [], deletedIds: [] };
   if (Array.isArray(raw)) {
     return {
-      cases: raw.map((c) => ({ ...(c as EvalCase), suite: (c as EvalCase).suite ?? suite })),
+      cases: raw.map((c) => normalizeEvalCaseEntry(c as EvalCase, suite)),
       deletedIds: [],
     };
   }
@@ -239,7 +294,7 @@ function normalizeCasePayload(
       ? obj.deletedIds.filter((id): id is string => typeof id === "string")
       : [];
     return {
-      cases: list.map((c) => ({ ...c, suite: c.suite ?? suite })),
+      cases: list.map((c) => normalizeEvalCaseEntry(c, suite)),
       deletedIds,
     };
   }
@@ -275,14 +330,20 @@ function normalizeExemplarPayload(
 }
 
 function readYamlIfExists(filePath: string, repoRoot: string): unknown {
-  if (!fs.existsSync(filePath)) return null;
-  const content = fs.readFileSync(filePath, "utf8");
-  if (!content.trim()) return null;
-  return parseYaml(content, repoRoot);
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const content = fs.readFileSync(filePath, "utf8");
+    if (!content.trim()) return null;
+    return parseYaml(content, repoRoot);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return null;
+    throw err;
+  }
 }
 
 export function loadMergedCases(repoRoot: string, suite: EvalSuiteName): EvalCase[] {
   const casesDir = path.join(getSuiteRepoDir(repoRoot, suite), "cases");
+  const livingFile = getLivingCasesPath(suite);
   const userFile = path.join(getSuiteUserDir(suite), "cases", "user-cases.yaml");
 
   const repoCases: EvalCase[] = [];
@@ -299,10 +360,17 @@ export function loadMergedCases(repoRoot: string, suite: EvalSuiteName): EvalCas
       repoCases.push(...payload.cases);
     }
   }
+  const livingPayload = normalizeCasePayload(readYamlIfExists(livingFile, repoRoot), suite);
   const userPayload = normalizeCasePayload(readYamlIfExists(userFile, repoRoot), suite);
 
+  // Merge priority order: repoCases -> living-cases.yaml -> user-cases.yaml (highest priority).
+  // living-cases.yaml never touches user-cases.yaml or deletedIds.
   const byId = new Map<string, EvalCase>();
   for (const item of repoCases) {
+    if (!item.id) continue;
+    byId.set(item.id, item);
+  }
+  for (const item of livingPayload.cases) {
     if (!item.id) continue;
     byId.set(item.id, item);
   }

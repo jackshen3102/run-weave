@@ -7,6 +7,7 @@ import * as errorPolicyNs from "../core/error-policy.ts";
 import * as judgeNs from "../core/judge.ts";
 import * as harnessNs from "../core/live-harness.ts";
 import * as verifierNs from "../core/live-verifier.ts";
+import * as livingReplayNs from "../core/living-replay.ts";
 import * as manifestNs from "../core/manifest.ts";
 import * as regradeNs from "../core/regrade.ts";
 import * as reportNs from "../core/report.ts";
@@ -17,6 +18,7 @@ import type {
   EvalCallBudget,
   EvalCase,
   EvalEffort,
+  EvalJudgeMode,
   EvalRunManifest,
   EvalRunMode,
   EvalRunOptions,
@@ -42,7 +44,8 @@ function unwrapNs<T extends object>(mod: T): T {
 }
 
 const { applyTrialErrorPolicy } = unwrapNs(errorPolicyNs);
-const { calibrateJudge, selectDefaultHeterogeneousJudge, setSkipJudge } = unwrapNs(judgeNs);
+const { calibrateJudge, selectDefaultHeterogeneousJudge, setJudgeMode, setSkipJudge } = unwrapNs(judgeNs);
+const { evaluateRuntimeSnapshotCase, isLivingHarvestReplayCase } = unwrapNs(livingReplayNs);
 const { regradeRun } = unwrapNs(regradeNs);
 const {
   clearVerifiedLiveSessionsForRun,
@@ -399,6 +402,11 @@ async function handleRun(argv: string[]): Promise<number> {
     throw new EvalValidationError(`--concurrency must be an integer >= 1 (got "${requestedConcurrency}")`);
   }
   const skipJudge = boolFlag(flags, "skip-judge") || process.env.RUNWEAVE_EVAL_SKIP_JUDGE === "1";
+  const judgeModeRaw = strFlag(flags, "judge-mode") ?? process.env.RUNWEAVE_EVAL_JUDGE_MODE ?? "single";
+  if (judgeModeRaw !== "single" && judgeModeRaw !== "cross-model") {
+    throw new EvalValidationError(`--judge-mode must be single|cross-model (got "${judgeModeRaw}")`);
+  }
+  const judgeMode = judgeModeRaw as EvalJudgeMode;
   const provider = strFlag(flags, "provider");
   const defaultJudge = selectDefaultHeterogeneousJudge(provider);
   const caseFlag = strFlag(flags, "case");
@@ -412,14 +420,18 @@ async function handleRun(argv: string[]): Promise<number> {
     model: strFlag(flags, "model"),
     effort: effortArg,
     fewShot: numFlag(flags, "few-shot") ?? 3,
-    judgeProvider: skipJudge ? "skipped" : (strFlag(flags, "judge-provider") ?? defaultJudge.provider),
+    judgeMode,
+    judgeProvider: skipJudge
+      ? "skipped"
+      : judgeMode === "cross-model"
+        ? "cross-model(codex+agy)"
+        : (strFlag(flags, "judge-provider") ?? defaultJudge.provider),
     judgeModel: skipJudge ? "skipped" : (strFlag(flags, "judge-model") ?? defaultJudge.model),
     baseline: strFlag(flags, "baseline"),
     caseIds: caseFlag ? caseFlag.split(",").map((s) => s.trim()).filter(Boolean) : undefined,
     maxCalls: numFlag(flags, "max-calls"),
     concurrency: requestedConcurrency,
     skipJudge: skipJudge || undefined,
-    unrestrictedReadOnlyProbe: boolFlag(flags, "unrestricted-read-only-probe"),
     liveExperienceStore: boolFlag(flags, "live-experience-store"),
     ablationFlags: parseAblationFlags(strFlag(flags, "ablation")),
     json: jsonOut,
@@ -488,6 +500,7 @@ async function handleRun(argv: string[]): Promise<number> {
     model: options.model,
     effort: options.effort,
     fewShot: options.fewShot,
+    judgeMode: options.judgeMode,
     judgeProvider: options.judgeProvider,
     judgeModel: options.judgeModel,
     baselineRunId: baselineArtifacts?.manifest.runId,
@@ -495,7 +508,6 @@ async function handleRun(argv: string[]): Promise<number> {
     concurrency: requestedConcurrency,
     effectiveConcurrency,
     skipJudge: skipJudge || undefined,
-    unrestrictedReadOnlyProbe: options.unrestrictedReadOnlyProbe || undefined,
     liveExperienceStore: options.liveExperienceStore || undefined,
     ablationFlags: options.ablationFlags,
     caseIds: allCases.map((c) => c.id),
@@ -513,8 +525,11 @@ async function handleRun(argv: string[]): Promise<number> {
   const allTrials: EvalTrialRecord[] = [];
   const integrityViolations: string[] = [];
   const prevSkipEnv = process.env.RUNWEAVE_EVAL_SKIP_JUDGE;
+  const prevJudgeModeEnv = process.env.RUNWEAVE_EVAL_JUDGE_MODE;
   setSkipJudge(skipJudge);
+  setJudgeMode(judgeMode);
   if (skipJudge) process.env.RUNWEAVE_EVAL_SKIP_JUDGE = "1";
+  process.env.RUNWEAVE_EVAL_JUDGE_MODE = judgeMode;
   try {
     for (const suite of suitesToRun) {
       const bundle = loadedBySuite.get(suite)!;
@@ -578,13 +593,23 @@ async function handleRun(argv: string[]): Promise<number> {
           let rawTrials: EvalTrialRecord[] = [];
           let executionError: string | undefined;
           try {
-            const rawResult = await bundle.module.executeCase(
-              task.evalCase,
-              task.trialIndex,
-              task.totalTrials,
-              taskCtx,
-            );
-            rawTrials = Array.isArray(rawResult?.trials) ? rawResult.trials : [];
+            if (isLivingHarvestReplayCase(task.evalCase)) {
+              const livingTrial = await evaluateRuntimeSnapshotCase(
+                task.evalCase,
+                task.trialIndex,
+                task.totalTrials,
+                taskCtx,
+              );
+              rawTrials = [livingTrial];
+            } else {
+              const rawResult = await bundle.module.executeCase(
+                task.evalCase,
+                task.trialIndex,
+                task.totalTrials,
+                taskCtx,
+              );
+              rawTrials = Array.isArray(rawResult?.trials) ? rawResult.trials : [];
+            }
           } catch (err) {
             executionError = err instanceof Error ? err.message : String(err);
             if (task.evalCase.executionKind !== "live_terminal") {
@@ -631,8 +656,11 @@ async function handleRun(argv: string[]): Promise<number> {
   } finally {
     clearVerifiedLiveSessionsForRun(runId);
     setSkipJudge(false);
+    setJudgeMode("single");
     if (prevSkipEnv === undefined) delete process.env.RUNWEAVE_EVAL_SKIP_JUDGE;
     else process.env.RUNWEAVE_EVAL_SKIP_JUDGE = prevSkipEnv;
+    if (prevJudgeModeEnv === undefined) delete process.env.RUNWEAVE_EVAL_JUDGE_MODE;
+    else process.env.RUNWEAVE_EVAL_JUDGE_MODE = prevJudgeModeEnv;
   }
 
   const calibrationAttachment =
@@ -849,7 +877,6 @@ async function handleCalibrateJudge(argv: string[]): Promise<number> {
   const cases = loadMergedCases(repoRoot, suiteRaw);
   const { rubrics, exemplars } = loadMergedExemplarsAndRubrics(repoRoot, suiteRaw);
   assertNoAntiLeakage(cases, exemplars);
-  if (exemplars.length === 0) throw new EvalValidationError(`No exemplars found for suite "${suiteRaw}". Add exemplars first.`);
 
   const holdout = disableHoldout
     ? null
@@ -861,6 +888,7 @@ async function handleCalibrateJudge(argv: string[]): Promise<number> {
     assertNoHoldoutAntiLeakage(holdout.samples, exemplars);
   }
 
+  const skipMissingHoldout = !holdout && !disableHoldout;
   const report = await calibrateJudge({
     repoHead: getGitRepoInfo(repoRoot).head,
     suite: suiteRaw,
@@ -873,12 +901,32 @@ async function handleCalibrateJudge(argv: string[]): Promise<number> {
           holdoutPath: holdout.holdoutPath,
           holdoutSha256: holdout.holdoutSha256,
         }
-      : { calibrationSource: "exemplar_logo" as const }),
+      : {
+          calibrationSource: skipMissingHoldout
+            ? ("skipped_missing_holdout" as const)
+            : ("exemplar_logo" as const),
+          skipWhenHoldoutMissing: skipMissingHoldout,
+        }),
     fewShot,
     judgeProvider,
     judgeModel,
     threshold: 0.7,
   });
+
+  if (report.skipped) {
+    if (jsonOut) {
+      process.stdout.write(`${JSON.stringify({ ...report, status: "uncalibrated" }, null, 2)}\n`);
+    } else {
+      console.log(
+        `[eval:calibrate-judge] suite=${report.suite} status=skipped_uncalibrated (no holdout at ${getUserJudgeHoldoutPath(suiteRaw)})`,
+      );
+      console.log(
+        `  ${report.skipReason ?? "Skipping calibration without blocking autonomous evals."}`,
+      );
+    }
+    return EVAL_EXIT_CODES.OK;
+  }
+
   const calDir = path.join(getEvalHomeDir(), "calibrations");
   ensurePrivateDir(calDir);
   const stamp = report.createdAt.replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
@@ -1022,6 +1070,184 @@ async function handleRegrade(argv: string[]): Promise<number> {
     : EVAL_EXIT_CODES.EVAL_FAILED_OR_VETO;
 }
 
+interface HarvestSourceStatsView {
+  source: string;
+  available: boolean;
+  path: string | null;
+  previousCursor: string | null;
+  nextCursor: string | null;
+  signalsIngested: number;
+  issuesUpserted: number;
+  livingCasesCandidate: number;
+  error?: string;
+}
+
+interface HarvestRunResultView {
+  schemaVersion: 1;
+  ranAt: string;
+  stateRoot: string;
+  evalHome: string;
+  ledgerPath: string;
+  totalSignals: number;
+  totalIssuesUpserted: number;
+  livingCasesWritten: number;
+  livingCasesArchived: number;
+  coveredSuites: string[];
+  sources: HarvestSourceStatsView[];
+}
+
+interface LivingCorpusSuiteStatusView {
+  suite: string;
+  activeCount: number;
+  archivedCount: number;
+  coreAnchorCount: number;
+  failureHarvestCount: number;
+  distributionSampleCount: number;
+  livingCasesFile: string;
+  userCasesCount: number;
+}
+
+interface LivingCorpusStatusReportView {
+  schemaVersion: 1;
+  evalHome: string;
+  ledgerPath: string;
+  totalSuites: number;
+  coveredSuites: number;
+  totalActiveLivingCases: number;
+  totalArchivedLivingCases: number;
+  suites: LivingCorpusSuiteStatusView[];
+}
+
+async function handleHarvest(argv: string[]): Promise<number> {
+  const { flags } = parseFlagMap(argv);
+  const jsonOut = boolFlag(flags, "json");
+  const repoRoot = resolveRepoRoot();
+  const harvesterPath = path.join(
+    repoRoot,
+    "scripts",
+    "evolution-loop",
+    "harvester",
+    "index.mts",
+  );
+  if (!fs.existsSync(harvesterPath)) {
+    throw new EvalValidationError(
+      `Evolution harvester module not found at ${harvesterPath}.`,
+    );
+  }
+  const mod = (await import(pathToFileURL(harvesterPath).href)) as {
+    runEvolutionHarvest?: (options?: {
+      stateRoot?: string;
+      evalHome?: string;
+      ledgerPath?: string;
+      profileDir?: string;
+      limitPerSource?: number;
+      now?: Date;
+      sampleDistribution?: boolean;
+      dryRun?: boolean;
+    }) => Promise<HarvestRunResultView>;
+  };
+  if (typeof mod.runEvolutionHarvest !== "function") {
+    throw new EvalValidationError(
+      `Harvester module ${harvesterPath} does not export runEvolutionHarvest().`,
+    );
+  }
+  const sampleDistRaw = flags.get("sample-distribution");
+  const sampleDistribution = boolFlag(flags, "no-sample-distribution")
+    ? false
+    : sampleDistRaw === undefined
+      ? undefined
+      : boolFlag(flags, "sample-distribution");
+
+  const result = await mod.runEvolutionHarvest({
+    stateRoot: strFlag(flags, "state-root"),
+    evalHome: strFlag(flags, "eval-home") ?? getEvalHomeDir(),
+    ledgerPath: strFlag(flags, "ledger-path") ?? strFlag(flags, "ledger"),
+    profileDir: strFlag(flags, "profile-dir"),
+    limitPerSource: numFlag(flags, "limit-per-source") ?? numFlag(flags, "limit"),
+    sampleDistribution,
+    dryRun: boolFlag(flags, "dry-run"),
+  });
+
+  if (jsonOut) {
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  } else {
+    console.log(
+      `[eval:harvest] signals=${result.totalSignals} issuesUpserted=${result.totalIssuesUpserted} livingWritten=${result.livingCasesWritten} archived=${result.livingCasesArchived} coveredSuites=${result.coveredSuites.length}`,
+    );
+    console.log(`  State Root: ${result.stateRoot}`);
+    console.log(`  Eval Home:  ${result.evalHome}`);
+    console.log(`  Ledger:     ${result.ledgerPath}`);
+    for (const src of result.sources) {
+      const status = src.error
+        ? `error=${src.error}`
+        : src.available
+          ? `signals=${src.signalsIngested} issues=${src.issuesUpserted} living=${src.livingCasesCandidate}`
+          : "unavailable";
+      console.log(`  - ${src.source}: ${status}`);
+    }
+  }
+  return EVAL_EXIT_CODES.OK;
+}
+
+async function handleCorpus(argv: string[]): Promise<number> {
+  const { flags, positionals } = parseFlagMap(argv);
+  const action = positionals[0] ?? "status";
+  if (action !== "status") {
+    throw new EvalValidationError(
+      `Unknown corpus subcommand "${action}". Usage: rw eval corpus status [--eval-home <path>] [--ledger-path <path>] [--json]`,
+    );
+  }
+  const jsonOut = boolFlag(flags, "json");
+  const repoRoot = resolveRepoRoot();
+  const corpusPath = path.join(
+    repoRoot,
+    "scripts",
+    "evolution-loop",
+    "harvester",
+    "living-corpus.mts",
+  );
+  if (!fs.existsSync(corpusPath)) {
+    throw new EvalValidationError(
+      `Living corpus module not found at ${corpusPath}.`,
+    );
+  }
+  const mod = (await import(pathToFileURL(corpusPath).href)) as {
+    getLivingCorpusStatus?: (options?: {
+      evalHome?: string;
+      ledgerPath?: string;
+    }) => LivingCorpusStatusReportView;
+  };
+  if (typeof mod.getLivingCorpusStatus !== "function") {
+    throw new EvalValidationError(
+      `Living corpus module ${corpusPath} does not export getLivingCorpusStatus().`,
+    );
+  }
+
+  const report = mod.getLivingCorpusStatus({
+    evalHome: strFlag(flags, "eval-home") ?? getEvalHomeDir(),
+    ledgerPath: strFlag(flags, "ledger-path") ?? strFlag(flags, "ledger"),
+  });
+
+  if (jsonOut) {
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  } else {
+    console.log(
+      `[eval:corpus] coveredSuites=${report.coveredSuites}/${report.totalSuites} activeLiving=${report.totalActiveLivingCases} archivedLiving=${report.totalArchivedLivingCases}`,
+    );
+    console.log(`  Eval Home: ${report.evalHome}`);
+    console.log(`  Ledger:    ${report.ledgerPath}`);
+    console.log(
+      "  SUITE                    ACTIVE  ARCHIVED  ANCHOR  FAILURE  DIST  USER",
+    );
+    for (const s of report.suites) {
+      console.log(
+        `  ${s.suite.padEnd(24)} ${String(s.activeCount).padStart(6)}  ${String(s.archivedCount).padStart(8)}  ${String(s.coreAnchorCount).padStart(6)}  ${String(s.failureHarvestCount).padStart(7)}  ${String(s.distributionSampleCount).padStart(4)}  ${String(s.userCasesCount).padStart(4)}`,
+      );
+    }
+  }
+  return EVAL_EXIT_CODES.OK;
+}
+
 async function main(): Promise<void> {
   const [subcommand, ...rest] = process.argv.slice(2);
   let exitCode: number;
@@ -1032,8 +1258,12 @@ async function main(): Promise<void> {
     else if (subcommand === "curate") exitCode = await handleCurate(rest);
     else if (subcommand === "calibrate-judge") exitCode = await handleCalibrateJudge(rest);
     else if (subcommand === "audit-reality") exitCode = await runTrajectoryRealityAuditCli(rest);
+    else if (subcommand === "harvest") exitCode = await handleHarvest(rest);
+    else if (subcommand === "corpus") exitCode = await handleCorpus(rest);
     else {
-      console.error("Usage: cli.mts <run|regrade|view|curate|calibrate-judge|audit-reality> [options]");
+      console.error(
+        "Usage: cli.mts <run|regrade|view|curate|calibrate-judge|audit-reality|harvest|corpus> [options]",
+      );
       exitCode = EVAL_EXIT_CODES.VALIDATION_OR_LEAKAGE_ERROR;
     }
   } catch (error) {

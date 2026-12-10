@@ -10,17 +10,15 @@ import type {
 import type { RuntimeStatusTriageMode } from "../monitoring/runtime-status-triage";
 
 export type ScheduledTaskProvider = "codex" | "trae" | "pi" | "agy";
-export type ScheduledExecutionPolicy =
-  | "sandbox"
-  | "auto-review"
-  | "full-access";
+export type ScheduledExecutionPolicy = "full-access";
 export type ScheduledTaskOutcome = "succeeded" | "blocked" | "failed";
 
-/** Weekdays use 0 = Sunday through 6 = Saturday. All timestamps are UTC ISO strings. */
+/** Weekdays use 0 = Sunday through 6 = Saturday. Interval supports 15–1440 minutes. All timestamps are UTC ISO strings. */
 export type TaskSchedule =
   | { kind: "daily" | "weekdays"; timezone: string; localTime: string }
   | { kind: "weekly"; timezone: string; localTime: string; weekdays: number[] }
-  | { kind: "once"; timezone: string; runAt: string };
+  | { kind: "once"; timezone: string; runAt: string }
+  | { kind: "interval"; timezone: string; everyMinutes: number };
 
 export type ScheduledMisfirePolicy =
   | { mode: "skip" }
@@ -58,7 +56,7 @@ export interface ScheduledTaskConfig {
   prompt: string;
   model?: string;
   effort?: string;
-  /** Absent on older tasks: preserve sandbox-only execution. */
+  /** Optional compatibility field normalized to full-access. */
   executionPolicy?: ScheduledExecutionPolicy;
   /** Missing on older configurations: automatic continuation is off. */
   continuationPolicy?: ScheduledContinuationPolicy;

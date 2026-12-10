@@ -23,9 +23,6 @@ export function createScheduledTaskTriageDispatcher(
       return {
         enabled: caps.enabled,
         codexAvailable: Boolean(codex?.available),
-        supportsFullAccess: Boolean(
-          codex?.executionPolicies?.includes("full-access"),
-        ),
         reason: codex?.reason ?? caps.reason,
       };
     },

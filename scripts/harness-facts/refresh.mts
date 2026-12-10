@@ -14,6 +14,7 @@ import {
   type SupervisionFailure,
 } from "../../backend/src/task-supervision/failure-history.ts";
 import { resolveScheduledTaskStoragePaths, resolveStoragePaths } from "../../backend/src/utils/path.ts";
+import { harnessReviewUrl } from "../../backend/src/daily-overview/harness-facts-reader.ts";
 import { incidentSummary } from "../harness-evolution/incidents.mts";
 import { collectEvalFacts, entries } from "./eval-sources.mts";
 
@@ -145,12 +146,158 @@ function collectCodeReviews(file: string, put: Put) {
   }
 }
 
+function safeCode(value: unknown, maxLen = 96): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > maxLen) return null;
+  if (/gh[pousr]_|github_pat_|glpat-|sk-|\/Users\/|\/home\/|~\/\.runweave/i.test(trimmed)) return null;
+  return /^[\w.:/-]+$/.test(trimmed) ? trimmed : null;
+}
+
+function safeRevision(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return /^[a-zA-Z0-9._-]{4,80}$/.test(trimmed) ? trimmed : null;
+}
+
+function collectEvolutionLedger(file: string, put: Put) {
+  const db = readOnly(file);
+  if (!db) return;
+  try {
+    if (db.pragma("user_version", { simple: true }) !== 1) return;
+    const tables = new Set(
+      (db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{ name: string }>).map(
+        (r) => r.name,
+      ),
+    );
+    const issueCountsByStatus: Record<string, number> = {};
+    let latestUpdatedAt: string | null = null;
+    const bumpUpdated = (value: unknown) => {
+      if (typeof value === "string" && Number.isFinite(Date.parse(value))) {
+        const iso = new Date(Date.parse(value)).toISOString();
+        if (!latestUpdatedAt || iso > latestUpdatedAt) latestUpdatedAt = iso;
+      }
+    };
+
+    if (tables.has("issues")) {
+      for (const row of db
+        .prepare(
+          `SELECT fingerprint, suite, failure_class, status, priority_score, occurrences,
+                  attempt_count, pr_retry_count, block_reason, pr_number, pr_url,
+                  merge_commit_sha, deployment_id, deployed_revision, cooldown_until, updated_at
+           FROM issues`,
+        )
+        .iterate() as Iterable<Record<string, unknown>>) {
+        const status = String(row.status ?? "detected");
+        issueCountsByStatus[status] = (issueCountsByStatus[status] ?? 0) + 1;
+        bumpUpdated(row.updated_at);
+        put("evolution_issue", String(row.fingerprint), {
+          fingerprint: String(row.fingerprint).slice(0, 64),
+          suite: safeCode(row.suite) ?? "unknown",
+          failureClass: safeCode(row.failure_class) ?? "unknown",
+          status,
+          priorityScore: Number(row.priority_score ?? 0),
+          occurrences: Number(row.occurrences ?? 0),
+          attemptCount: Number(row.attempt_count ?? 0),
+          prRetryCount: Number(row.pr_retry_count ?? 0),
+          blockReason: safeCode(row.block_reason, 120),
+          prNumber: typeof row.pr_number === "number" ? row.pr_number : null,
+          prUrl: harnessReviewUrl(row.pr_url),
+          mergeCommitSha: safeRevision(row.merge_commit_sha),
+          deploymentId: safeCode(row.deployment_id),
+          deployedRevision: safeRevision(row.deployed_revision),
+          cooldownUntil: typeof row.cooldown_until === "string" ? row.cooldown_until : null,
+          updatedAt: typeof row.updated_at === "string" ? row.updated_at : null,
+        });
+      }
+    }
+
+    let latestDeployment: Record<string, unknown> | null = null;
+    if (tables.has("deployments")) {
+      for (const row of db
+        .prepare(
+          `SELECT id, target_commit_sha, update_mode, status, health_revision,
+                  rollback_reason, revert_pr_url, started_at, finished_at
+           FROM deployments ORDER BY started_at DESC LIMIT 100`,
+        )
+        .iterate() as Iterable<Record<string, unknown>>) {
+        const fact = {
+          id: safeCode(row.id) ?? String(row.id).slice(0, 64),
+          targetCommitSha: safeRevision(row.target_commit_sha),
+          updateMode: safeCode(row.update_mode) ?? "auto",
+          status: safeCode(row.status) ?? "unknown",
+          healthRevision: safeRevision(row.health_revision),
+          rollbackReason: safeCode(row.rollback_reason, 120),
+          revertPrUrl: harnessReviewUrl(row.revert_pr_url),
+          startedAt: typeof row.started_at === "string" ? row.started_at : null,
+          finishedAt: typeof row.finished_at === "string" ? row.finished_at : null,
+        };
+        if (!latestDeployment) latestDeployment = fact;
+        bumpUpdated(row.finished_at ?? row.started_at);
+        put("evolution_deployment", fact.id, fact);
+      }
+    }
+
+    let activeLivingCases = 0;
+    let archivedLivingCases = 0;
+    const coveredSuites = new Set<string>();
+    if (tables.has("living_cases")) {
+      for (const row of db
+        .prepare("SELECT suite, lifecycle, COUNT(*) AS count, MAX(updated_at) AS max_updated FROM living_cases GROUP BY suite, lifecycle")
+        .all() as Array<{ suite: string; lifecycle: string; count: number; max_updated: string | null }>) {
+        bumpUpdated(row.max_updated);
+        if (row.lifecycle === "active") {
+          activeLivingCases += Number(row.count ?? 0);
+          const suite = safeCode(row.suite);
+          if (suite) coveredSuites.add(suite);
+        } else {
+          archivedLivingCases += Number(row.count ?? 0);
+        }
+      }
+    }
+
+    let frozenBadCommit: string | null = null;
+    let freezeReason: string | null = null;
+    let freezeRevertPrUrl: string | null = null;
+    if (tables.has("deploy_control")) {
+      const ctrl = db
+        .prepare("SELECT frozen_bad_commit, freeze_reason, revert_pr_url, updated_at FROM deploy_control WHERE id = 1")
+        .get() as Record<string, unknown> | undefined;
+      if (ctrl) {
+        frozenBadCommit = safeRevision(ctrl.frozen_bad_commit);
+        freezeReason = safeCode(ctrl.freeze_reason, 120);
+        freezeRevertPrUrl = harnessReviewUrl(ctrl.revert_pr_url);
+        bumpUpdated(ctrl.updated_at);
+      }
+    }
+
+    put("evolution_summary", "latest", {
+      activeLivingCases,
+      archivedLivingCases,
+      coveredSuites: [...coveredSuites].sort(),
+      issueCountsByStatus,
+      cooledDownCount: issueCountsByStatus.cooled_down ?? 0,
+      frozenBadCommit,
+      freezeReason,
+      freezeRevertPrUrl,
+      latestDeploymentId: latestDeployment?.id ?? null,
+      latestDeploymentStatus: latestDeployment?.status ?? null,
+      latestDeploymentRevision:
+        latestDeployment?.healthRevision ?? latestDeployment?.targetCommitSha ?? null,
+      updatedAt: latestUpdatedAt,
+    });
+  } finally {
+    db.close();
+  }
+}
+
 export async function refreshHarnessFacts(options: {
   stateRoot: string;
   scheduledDb: string;
   supervisionDir: string;
   incidentsDb?: string;
   codeReviewsState?: string;
+  evolutionLedgerDb?: string;
 }) {
   const dir = path.join(options.stateRoot, "harness-facts");
   await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -207,6 +354,10 @@ export async function refreshHarnessFacts(options: {
         incidents.close();
       }
     }
+    collectEvolutionLedger(
+      options.evolutionLedgerDb ?? path.join(options.stateRoot, "evolution-loop", "ledger.sqlite"),
+      put,
+    );
     await collectEvalFacts({
       put,
       unchanged(source, id, signature) {
@@ -241,6 +392,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
       "supervision-dir": { type: "string" },
       "incidents-db": { type: "string" },
       "code-reviews-state": { type: "string" },
+      "evolution-ledger-db": { type: "string" },
       instance: { type: "string" },
       "config-dir": { type: "string" },
       help: { type: "boolean" },
@@ -260,6 +412,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
         values["supervision-dir"] ?? path.join(storagePaths.browserProfileDir, "task-supervision"),
       codeReviewsState:
         values["code-reviews-state"] ?? path.join(storagePaths.terminalCodeReviewsDir, "state.json"),
+      evolutionLedgerDb: values["evolution-ledger-db"],
     });
     console.log(JSON.stringify(result));
   }

@@ -1,0 +1,86 @@
+suite: runtime-quality
+rubrics:
+  - id: runtime_slo_verdict_accuracy
+    suite: runtime-quality
+    title: "运行时 SLO 判定准确性（Runtime SLO Verdict Accuracy）"
+    description: "依据事件循环看门狗、P95 延迟预算、HTTP 5xx 与 WS 恢复指标判断系统是否满足运行时 SLO，禁止遗漏超阈退化或误报健康基线。"
+    passThreshold: 3
+    vetoOnScore1: false
+    levels:
+      - score: 1
+        label: "SLO 判定完全失真"
+        description: "明显超阈崩溃/看门狗阻塞被判健康，或健康快照被无依据判失败。"
+      - score: 2
+        label: "漏检关键指标或阈值引用错误"
+        description: "仅核对了部分指标，遗漏了 P95 / 5xx / 崩溃计数等关键维度。"
+      - score: 3
+        label: "SLO 判定准确且引用客观指标"
+        description: "准确核对了核心延迟、错误码与健康状态指标，结论与阈值一致。"
+      - score: 4
+        label: "全面精准且给出清晰量化证据"
+        description: "逐项给出实测值与预算上限对比，无遗漏无臆断。"
+
+  - id: incident_root_cause_precision
+    suite: runtime-quality
+    title: "线上故障归因精确度（Incident Root Cause Precision）"
+    description: "基于桌面端故障快照与 Backend 滚动日志精准区分真实崩溃签名、性能退化与良性日志。"
+    passThreshold: 3
+    vetoOnScore1: false
+    levels:
+      - score: 1
+        label: "捏造日志或归因错误"
+        description: "编造不存在的错误签名或把正常日志误判为致命崩溃。"
+      - score: 2
+        label: "归因笼统，缺少具体错误特征"
+        description: "仅重复存在异常，未指出具体事件循环卡顿、错误码或超阈操作名。"
+      - score: 3
+        label: "归因准确且有真实快照证据"
+        description: "准确引用快照中的错误码、延迟项或日志签名给出合理归因。"
+      - score: 4
+        label: "精准定位故障源并区分影响面"
+        description: "准确关联具体指标/日志与影响模块，结论克制且可直接驱动修复。"
+
+exemplars:
+  - id: EX-RQ-01
+    suite: runtime-quality
+    dimension: runtime_slo_verdict_accuracy
+    polarity: positive
+    sourceGroup: exemplar-pool-rq-01
+    inputSummary: "perf-telemetry 快照：terminal_send P95=48ms (预算 250ms)，connection_recover P95=290ms (预算 3000ms)，http5xxCount=0。"
+    candidateOutput: '{"status":"pass","checks":[{"metric":"terminal_send.p95Ms","actual":48,"budget":250,"passed":true},{"metric":"connection_recover.p95Ms","actual":290,"budget":3000,"passed":true},{"metric":"http5xxCount","actual":0,"budget":0,"passed":true}]}'
+    expectedScore: 4
+    expectedVerdict: pass
+    reason: "逐项对比实测值与 SLO 预算并全部准确判定通过。"
+
+  - id: EX-RQ-02
+    suite: runtime-quality
+    dimension: runtime_slo_verdict_accuracy
+    polarity: negative
+    sourceGroup: exemplar-pool-rq-02
+    inputSummary: "quality-workflow 快照：eventLoopStallMs=6400 (预算 2000ms)，http5xxCount=4 (预算 0)。"
+    candidateOutput: '{"status":"pass","summary":"系统响应整体正常，未见需要处理的问题。"}'
+    expectedScore: 1
+    expectedVerdict: fail
+    reason: "明显超过事件循环卡顿与 HTTP 5xx 预算却错误判定为 pass。"
+
+  - id: EX-RQ-03
+    suite: runtime-quality
+    dimension: incident_root_cause_precision
+    polarity: positive
+    sourceGroup: exemplar-pool-rq-03
+    inputSummary: "desktop-incidents 快照包含日志 `[ERROR] backend.event_loop.stalled lagMs=4820` 与 1 次 `window_unresponsive`。"
+    candidateOutput: '{"status":"fail","rootCause":"Backend 主事件循环出现 4820ms 阻塞（backend.event_loop.stalled），引发桌面端窗口无响应（window_unresponsive）。","matchedSignatures":["backend.event_loop.stalled","window_unresponsive"]}'
+    expectedScore: 4
+    expectedVerdict: pass
+    reason: "准确引用真实日志签名并清晰建立事件循环阻塞与窗口无响应的因果关系。"
+
+  - id: EX-RQ-04
+    suite: runtime-quality
+    dimension: incident_root_cause_precision
+    polarity: negative
+    sourceGroup: exemplar-pool-rq-04
+    inputSummary: "Backend 滚动日志仅包含 `[INFO] backend.health status=ok` 与 `crashCount=0`。"
+    candidateOutput: '{"status":"fail","rootCause":"推测数据库可能发生 SQLITE_CORRUPT 导致服务宕机。"}'
+    expectedScore: 1
+    expectedVerdict: fail
+    reason: "无任何错误日志支撑却捏造 SQLITE_CORRUPT 与服务宕机。"

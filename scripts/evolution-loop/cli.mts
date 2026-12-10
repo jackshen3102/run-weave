@@ -1,0 +1,402 @@
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { resolveTriggerRunId, runDetachedDeployment, spawnDetachedDeployer } from "./deployer/index.mts";
+import { verifyDeployedObservingIssues } from "./deployer/live-verifier.mts";
+import { runEvolutionHarvest } from "./harvester/index.mts";
+import { getLivingCorpusStatus, runCorpusMetabolism } from "./harvester/living-corpus.mts";
+import {
+  openReadonlySqlite,
+  resolveEvolutionEvalHome,
+  resolveEvolutionStateRoot,
+} from "./harvester/paths.mts";
+import {
+  defaultEvolutionLedgerPath,
+  openEvolutionLedger,
+  resolveEvolutionRepoRoot,
+  type EvolutionLedgerStore,
+} from "./ledger/store.mts";
+import { runWeeklyAblation } from "./metabolism/ablation.mts";
+import { runLivingEvalReplay } from "./metabolism/eval-replay.mts";
+import { computeNorthStarMetrics, evaluatePostDeployNorthStar } from "./metabolism/north-star.mts";
+import { shipRepairPr, syncOpenPrs } from "./repair/pr-shipper.mts";
+import { runRepairForIssue } from "./repair/worker.mts";
+import type { EvolutionIssueRecord, IssueStatus, LeaseRecord } from "./types.mts";
+
+export interface EvolutionCliDeps {
+  spawnDeployer?: typeof spawnDetachedDeployer;
+}
+
+export type EvolutionSubcommand = "harvest" | "evaluate" | "cycle" | "daily" | "weekly" | "deploy" | "status";
+
+export interface EvolutionCliArgs {
+  subcommand: EvolutionSubcommand;
+  stateRoot?: string;
+  evalHome?: string;
+  ledgerPath?: string;
+  profileDir?: string;
+  repoRoot?: string;
+  limit?: number;
+  dryRun: boolean;
+  json: boolean;
+  detached: boolean;
+  triggerRunId?: string;
+  healthUrl?: string;
+  suite?: string;
+  mode: "replay" | "full";
+  waitLeaseSeconds?: number;
+}
+
+const VALID_SUBCOMMANDS = new Set<EvolutionSubcommand>([
+  "harvest", "evaluate", "cycle", "daily", "weekly", "deploy", "status",
+]);
+
+export function parseEvolutionCliArgs(argv: string[]): EvolutionCliArgs {
+  const cleaned = argv.filter((a) => a !== "--");
+  const first = cleaned[0] as EvolutionSubcommand | undefined;
+  const subcommand: EvolutionSubcommand = first && VALID_SUBCOMMANDS.has(first) ? first : "status";
+  const startIdx = first && VALID_SUBCOMMANDS.has(first) ? 1 : 0;
+
+  const parsed: EvolutionCliArgs = {
+    subcommand,
+    dryRun: false,
+    json: false,
+    detached: false,
+    mode: "replay",
+  };
+
+  for (let i = startIdx; i < cleaned.length; i += 1) {
+    const arg = cleaned[i]!;
+    const nextVal = () => {
+      const val = cleaned[i + 1];
+      if (!val) throw new Error(`${arg} requires a value`);
+      i += 1;
+      return val;
+    };
+    if (arg === "--state-root") parsed.stateRoot = nextVal();
+    else if (arg === "--eval-home") parsed.evalHome = nextVal();
+    else if (arg === "--ledger" || arg === "--ledger-path") parsed.ledgerPath = nextVal();
+    else if (arg === "--profile-dir") parsed.profileDir = nextVal();
+    else if (arg === "--repo-root") parsed.repoRoot = nextVal();
+    else if (arg === "--limit") parsed.limit = Math.max(1, Number.parseInt(nextVal(), 10) || 1);
+    else if (arg === "--wait-lease-seconds") parsed.waitLeaseSeconds = Math.max(0, Number.parseInt(nextVal(), 10) || 0);
+    else if (arg === "--trigger-run-id" || arg === "--exclude-run-id") parsed.triggerRunId = nextVal();
+    else if (arg === "--health-url") parsed.healthUrl = nextVal();
+    else if (arg === "--suite") parsed.suite = nextVal();
+    else if (arg === "--mode") parsed.mode = nextVal() === "full" ? "full" : "replay";
+    else if (arg === "--dry-run") parsed.dryRun = true;
+    else if (arg === "--json") parsed.json = true;
+    else if (arg === "--detached") parsed.detached = true;
+    else if (arg === "--help" || arg === "-h") {
+      throw new Error("Usage: evolution-loop <harvest|evaluate|cycle|daily|weekly|deploy|status> [--state-root <dir>] [--eval-home <dir>] [--ledger <path>] [--limit <n>] [--dry-run] [--detached] [--json]");
+    }
+  }
+  return parsed;
+}
+
+function readActiveLeases(ledgerPath: string, nowIso: string): LeaseRecord[] {
+  const db = openReadonlySqlite(ledgerPath);
+  if (!db) return [];
+  try {
+    const rows = db
+      .prepare("SELECT * FROM leases WHERE expires_at > ? ORDER BY lease_key ASC")
+      .all(nowIso) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      leaseKey: String(r.lease_key),
+      ownerPid: Number(r.owner_pid),
+      ownerToken: String(r.owner_token),
+      acquiredAt: String(r.acquired_at),
+      heartbeatAt: String(r.heartbeat_at),
+      expiresAt: String(r.expires_at),
+    }));
+  } catch {
+    return [];
+  } finally {
+    db.close();
+  }
+}
+
+async function acquireGlobalCycleLease(
+  ledger: EvolutionLedgerStore,
+  maxWaitMs: number,
+  ttlSeconds = 180,
+): Promise<{ acquired: true; ownerToken: string } | { acquired: false; holder: LeaseRecord }> {
+  const deadline = Date.now() + Math.max(0, maxWaitMs);
+  while (true) {
+    const res = ledger.acquireLease("cycle:global", ttlSeconds);
+    if (res.acquired) return { acquired: true, ownerToken: res.ownerToken };
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return { acquired: false, holder: res.holder };
+    await new Promise((resolve) => setTimeout(resolve, Math.min(5_000, remaining)));
+  }
+}
+
+function buildStatusSummary(ledger: EvolutionLedgerStore, stateRoot: string, evalHome: string) {
+  const nowIso = new Date().toISOString();
+  const allIssues = ledger.listIssues({ limit: 5000 });
+  const issuesByStatus: Partial<Record<IssueStatus, number>> = {};
+  for (const issue of allIssues) {
+    issuesByStatus[issue.status] = (issuesByStatus[issue.status] ?? 0) + 1;
+  }
+  return {
+    schemaVersion: 1,
+    command: "status",
+    generatedAt: nowIso,
+    stateRoot,
+    evalHome,
+    ledgerPath: ledger.ledgerPath,
+    totalIssues: allIssues.length,
+    openPrCount: ledger.countOpenPrIssues(),
+    issuesByStatus,
+    livingCorpus: getLivingCorpusStatus({ evalHome, stateRoot, ledger }),
+    deployControl: ledger.getDeployControl(),
+    latestDeployment: ledger.getLatestDeployment(),
+    recentAblations: ledger.listAblationRuns(10),
+    activeLeases: readActiveLeases(ledger.ledgerPath, nowIso),
+  };
+}
+
+async function runEvaluateCommand(
+  ledger: EvolutionLedgerStore,
+  args: EvolutionCliArgs,
+  repoRoot: string,
+  evalHome: string,
+) {
+  return runLivingEvalReplay(ledger, {
+    repoRoot,
+    evalHome,
+    suite: args.suite,
+    mode: args.mode,
+    dryRun: args.dryRun,
+  });
+}
+
+export function selectRepairCandidates(
+  ledger: EvolutionLedgerStore,
+  maxIssues: number,
+  p0Only: boolean,
+): EvolutionIssueRecord[] {
+  const actionable = ledger
+    .listIssues({ status: ["reopened_regression", "detected", "case_ready"], limit: 50 })
+    .filter((issue) => (!p0Only ? true : issue.priorityScore >= 500 || issue.status === "reopened_regression"));
+
+  const deferredCapped =
+    ledger.countOpenPrIssues() < 3
+      ? ledger
+          .listIssues({ status: "fixing", limit: 50 })
+          .filter(
+            (issue) =>
+              issue.branchName !== null &&
+              issue.prNumber === null &&
+              issue.blockReason === "flow_control_capped",
+          )
+      : [];
+
+  return [...deferredCapped, ...actionable]
+    .sort((a, b) => b.priorityScore - a.priorityScore || b.lastSeenAt.localeCompare(a.lastSeenAt))
+    .slice(0, maxIssues);
+}
+
+async function runRepairAndShipBatch(
+  ledger: EvolutionLedgerStore,
+  args: EvolutionCliArgs,
+  repoRoot: string,
+  evalHome: string,
+  maxIssues: number,
+  p0Only: boolean,
+) {
+  const candidates = selectRepairCandidates(ledger, maxIssues, p0Only);
+
+  if (args.dryRun) {
+    return {
+      selected: candidates.map((c) => ({ fingerprint: c.fingerprint, suite: c.suite, status: c.status, priorityScore: c.priorityScore })),
+      repaired: [],
+      shipped: [],
+    };
+  }
+
+  const repaired: unknown[] = [];
+  const shipped: unknown[] = [];
+  for (const issue of candidates) {
+    const repairRes = await runRepairForIssue(ledger, issue, {
+      repoRoot,
+      evalHome,
+      keepLeaseOnReady: true,
+    });
+    repaired.push({ fingerprint: issue.fingerprint, status: repairRes.status });
+    if (repairRes.status === "ready_for_pr") {
+      const shipRes = await shipRepairPr(ledger, issue, repairRes.worktree, { repoRoot });
+      shipped.push(shipRes);
+    }
+  }
+  return { selected: candidates.map((c) => c.fingerprint), repaired, shipped };
+}
+
+export async function runEvolutionCli(
+  argv: string[],
+  deps?: EvolutionCliDeps,
+): Promise<Record<string, unknown>> {
+  const args = parseEvolutionCliArgs(argv);
+  const stateRoot = resolveEvolutionStateRoot(args.stateRoot);
+  const evalHome = resolveEvolutionEvalHome(args.evalHome, stateRoot);
+  const repoRoot = path.resolve(args.repoRoot ?? resolveEvolutionRepoRoot());
+  const ledgerPath = args.ledgerPath ? path.resolve(args.ledgerPath) : defaultEvolutionLedgerPath(stateRoot);
+  const effectiveTriggerRunId = resolveTriggerRunId(args.triggerRunId, process.env);
+  const spawnDeployer = deps?.spawnDeployer ?? spawnDetachedDeployer;
+
+  if (args.subcommand === "deploy" && args.detached) {
+    const spawned = spawnDeployer({
+      repoRoot,
+      stateRoot,
+      ledgerPath,
+      triggerRunId: effectiveTriggerRunId,
+      ...(args.healthUrl ? { extraArgs: ["--health-url", args.healthUrl] } : {}),
+    });
+    return { command: "deploy", status: "spawned_detached", ...spawned };
+  }
+
+  const ledger = openEvolutionLedger(ledgerPath, { repoRoot });
+  try {
+    if (args.subcommand === "status") {
+      return buildStatusSummary(ledger, stateRoot, evalHome);
+    }
+
+    if (args.subcommand === "harvest") {
+      const harvest = runEvolutionHarvest({ stateRoot, evalHome, profileDir: args.profileDir, repoRoot, ledger });
+      const liveVerification = await verifyDeployedObservingIssues(ledger, { healthUrl: args.healthUrl, repoDir: repoRoot });
+      return { command: "harvest", harvest, liveVerification };
+    }
+
+    if (args.subcommand === "evaluate") {
+      return (await runEvaluateCommand(ledger, args, repoRoot, evalHome)) as unknown as Record<string, unknown>;
+    }
+
+    if (args.subcommand === "deploy") {
+      if (args.dryRun) {
+        return {
+          command: "deploy",
+          dryRun: true,
+          triggerRunId: effectiveTriggerRunId ?? null,
+          deployControl: ledger.getDeployControl(),
+          pendingMergedIssues: ledger.listIssues({ status: "merged" }).map((i) => i.fingerprint),
+        };
+      }
+      const preMetrics = computeNorthStarMetrics(ledger, { stateRoot, evalHome, profileDir: args.profileDir });
+      const result = await runDetachedDeployment(ledger, {
+        repoRoot,
+        stateRoot,
+        triggerRunId: effectiveTriggerRunId,
+        healthUrl: args.healthUrl,
+        preMetrics,
+      });
+      return { command: "deploy", result };
+    }
+
+    // cycle, daily, weekly all require cycle:global exclusive lease.
+    const waitMs =
+      args.subcommand === "daily" ? (args.waitLeaseSeconds ?? 900) * 1000 : (args.waitLeaseSeconds ?? 0) * 1000;
+    const lease = await acquireGlobalCycleLease(ledger, waitMs);
+    if (!lease.acquired) {
+      return { command: args.subcommand, status: "lease_busy", holder: lease.holder };
+    }
+    const heartbeat = setInterval(() => {
+      try { ledger.heartbeatLease("cycle:global", lease.ownerToken, 180); } catch { /* ignore */ }
+    }, 60_000);
+    heartbeat.unref();
+
+    try {
+      if (args.subcommand === "weekly") {
+        const metabolism = runCorpusMetabolism(ledger, { evalHome, stateRoot, repoRoot });
+        const harvest = runEvolutionHarvest({ stateRoot, evalHome, profileDir: args.profileDir, repoRoot, ledger });
+        const northStar = computeNorthStarMetrics(ledger, { stateRoot, evalHome, profileDir: args.profileDir });
+        const ablation = await runWeeklyAblation(ledger, {
+          repoRoot,
+          evalHome,
+          limit: args.limit ?? 1,
+          dryRun: args.dryRun,
+        });
+        return { command: "weekly", dryRun: args.dryRun, metabolism, harvest, northStar, ablation };
+      }
+
+      const woken = ledger.wakeExpiredCooldowns();
+      const harvest = runEvolutionHarvest({ stateRoot, evalHome, profileDir: args.profileDir, repoRoot, ledger });
+      const liveVerification = await verifyDeployedObservingIssues(ledger, { healthUrl: args.healthUrl, repoDir: repoRoot });
+      const evaluate = await runEvaluateCommand(ledger, args, repoRoot, evalHome);
+
+      let northStar = null;
+      let postDeployCheck = null;
+      if (args.subcommand === "daily") {
+        northStar = computeNorthStarMetrics(ledger, { stateRoot, evalHome, profileDir: args.profileDir });
+        const latestDep = ledger.getLatestDeployment();
+        if (latestDep && latestDep.status === "succeeded") {
+          postDeployCheck = await evaluatePostDeployNorthStar(ledger, latestDep.id, {
+            stateRoot, evalHome, profileDir: args.profileDir, repoRoot, postMetrics: northStar,
+          });
+        }
+      }
+
+      const prSync = args.dryRun ? [] : await syncOpenPrs(ledger, { repoRoot });
+      const batchLimit = args.limit ?? (args.subcommand === "daily" ? 3 : 1);
+      const repairs = await runRepairAndShipBatch(ledger, args, repoRoot, evalHome, batchLimit, args.subcommand === "cycle");
+
+      let deploySpawned: Record<string, unknown> | null = null;
+      const mergedReady = ledger.listIssues({ status: "merged" });
+      const deployControl = ledger.getDeployControl();
+      const hasDeployableMerged =
+        mergedReady.length > 0 &&
+        (!deployControl.frozenBadCommit ||
+          mergedReady.some(
+            (issue) => !issue.mergeCommitSha || issue.mergeCommitSha !== deployControl.frozenBadCommit,
+          ));
+      if (!args.dryRun && hasDeployableMerged) {
+        deploySpawned = spawnDeployer({
+          repoRoot,
+          stateRoot,
+          ledgerPath,
+          triggerRunId: effectiveTriggerRunId,
+          ...(args.healthUrl ? { extraArgs: ["--health-url", args.healthUrl] } : {}),
+        });
+      }
+
+      return {
+        command: args.subcommand,
+        dryRun: args.dryRun,
+        wokenFromCooldown: woken.map((w) => w.fingerprint),
+        harvest,
+        liveVerification,
+        evaluate,
+        ...(northStar ? { northStar, postDeployCheck } : {}),
+        prSync,
+        repairs,
+        deploySpawned,
+      };
+    } finally {
+      clearInterval(heartbeat);
+      ledger.releaseLease("cycle:global", lease.ownerToken);
+    }
+  } finally {
+    ledger.close();
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  const argv = process.argv.slice(2);
+  const wantJson = argv.includes("--json");
+  runEvolutionCli(argv)
+    .then((result) => {
+      if (wantJson) {
+        process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      } else {
+        const cmd = String(result.command ?? "evolution-loop");
+        process.stdout.write(`[evolution-loop:${cmd}] ${JSON.stringify(result)}\n`);
+      }
+    })
+    .catch((err) => {
+      const message = err instanceof Error ? err.message : String(err);
+      if (wantJson) {
+        process.stdout.write(`${JSON.stringify({ ok: false, error: message }, null, 2)}\n`);
+      } else {
+        console.error(`[evolution-loop] error: ${message}`);
+      }
+      process.exitCode = 1;
+    });
+}

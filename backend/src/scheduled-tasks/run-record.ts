@@ -27,7 +27,7 @@ export function createScheduledRunRecord(
       name: task.name,
       provider: task.provider,
       prompt: task.prompt,
-      executionPolicy: task.executionPolicy ?? "sandbox",
+      executionPolicy: "full-access",
       ...(task.continuationPolicy
         ? { continuationPolicy: task.continuationPolicy }
         : {}),

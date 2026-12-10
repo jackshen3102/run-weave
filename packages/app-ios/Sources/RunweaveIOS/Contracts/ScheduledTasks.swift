@@ -7,10 +7,14 @@ struct ScheduledTaskSchedule: Codable, Hashable {
   var localTime: String? = "09:00"
   var weekdays: [Int]?
   var runAt: String?
+  var everyMinutes: Int?
   var body: [String: Any] {
     var value: [String: Any] = ["kind": kind, "timezone": timezone]
-    if kind == "once" { value["runAt"] = runAt ?? "" }
-    else {
+    if kind == "once" {
+      value["runAt"] = runAt ?? ""
+    } else if kind == "interval" {
+      value["everyMinutes"] = everyMinutes ?? 120
+    } else {
       value["localTime"] = localTime ?? "09:00"
       if kind == "weekly" { value["weekdays"] = weekdays ?? [] }
     }
@@ -24,6 +28,10 @@ struct ScheduledTaskSchedule: Codable, Hashable {
     case "weekdays": frequency = "工作日"
     case "weekly": frequency = "每周" + (weekdays ?? []).compactMap { days.indices.contains($0) ? days[$0] : nil }.joined(separator: "、")
     case "once": return "仅一次 · " + scheduledDate(runAt, timezone: timezone) + " · " + timezone
+    case "interval":
+      let minutes = everyMinutes ?? 120
+      let every = minutes % 60 == 0 ? "每 \(minutes / 60) 小时" : "每 \(minutes) 分钟"
+      return "\(every) · \(timezone)"
     default: frequency = kind
     }
     return "\(frequency) \(localTime ?? "") · \(timezone)"
@@ -53,27 +61,17 @@ struct ScheduledTaskConfig: Codable, Equatable {
   var prompt = ""
   var model: String?
   var effort: String?
+  /// Kept optional for backward-compatible decoding of legacy responses.
   var executionPolicy: String?
   var continuationPolicy: ScheduledContinuationPolicy?
   var origin: QuickInputOrigin?
   var schedule = ScheduledTaskSchedule()
   var misfirePolicy = ScheduledMisfirePolicy()
-  var resolvedExecutionPolicy: String { executionPolicy ?? "sandbox" }
-  var executionPolicyKnown: Bool { ["sandbox", "auto-review", "full-access"].contains(resolvedExecutionPolicy) }
-  var executionPolicyLabel: String {
-    switch resolvedExecutionPolicy {
-    case "sandbox": return "仅沙箱"
-    case "auto-review": return "自动审批"
-    case "full-access": return "完全访问"
-    default: return "未知权限"
-    }
-  }
   func body(editing: Bool) -> [String: Any] {
     var value: [String: Any] = ["name": name.trimmingCharacters(in: .whitespacesAndNewlines),
       "provider": provider, "prompt": prompt.trimmingCharacters(in: .whitespacesAndNewlines),
       "schedule": schedule.body, "misfirePolicy": misfirePolicy.body]
     if let continuationPolicy { value["continuationPolicy"] = ["mode": continuationPolicy.mode] }
-    if let executionPolicy { value["executionPolicy"] = executionPolicy }
     for (key, field) in [("model", model), ("effort", effort)] {
       if let field, !field.isEmpty { value[key] = field }
       else if editing { value[key] = NSNull() }
@@ -192,7 +190,7 @@ struct ScheduledPage<T: Decodable>: Decodable { let items: [T]; let nextCursor: 
 struct ScheduledCapabilities: Decodable {
   let taskContextVersion: Int?
   struct Provider: Decodable, Identifiable {
-    let provider: String; let available: Bool; let reason: String?; let executionPolicies: [String]?; let continuation: Bool?
+    let provider: String; let available: Bool; let reason: String?; let continuation: Bool?
     var id: String { provider }
   }
   let enabled: Bool

@@ -13722,6 +13722,94 @@
     "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；fs.writeFile(statePath)"
   },
   {
+    "file": "scripts/update/rollback-cases.mjs",
+    "kind": "file-io",
+    "expression": "fs.readFile(appServerCurrent)",
+    "count": 1,
+    "category": "test",
+    "reason": "隔离回滚验收用例夹具读写，不触及真实实例配置；fs.readFile(appServerCurrent)"
+  },
+  {
+    "file": "scripts/update/rollback-cases.mjs",
+    "kind": "file-io",
+    "expression": "fs.readFile(path.join(appPath, \"Contents\", \"marker.txt\"))",
+    "count": 2,
+    "category": "test",
+    "reason": "隔离回滚验收用例夹具读写，不触及真实实例配置；fs.readFile(path.join(appPath, \"Contents\", \"marker.txt\"))"
+  },
+  {
+    "file": "scripts/update/rollback-cases.mjs",
+    "kind": "file-io",
+    "expression": "fs.readFile(runtimeCurrent)",
+    "count": 1,
+    "category": "test",
+    "reason": "隔离回滚验收用例夹具读写，不触及真实实例配置；fs.readFile(runtimeCurrent)"
+  },
+  {
+    "file": "scripts/update/rollback-cases.mjs",
+    "kind": "file-io",
+    "expression": "fs.readFile(statePath)",
+    "count": 1,
+    "category": "test",
+    "reason": "隔离回滚验收用例夹具读写，不触及真实实例配置；fs.readFile(statePath)"
+  },
+  {
+    "file": "scripts/update/rollback-cases.mjs",
+    "kind": "file-io",
+    "expression": "fs.writeFile(anchorFile)",
+    "count": 1,
+    "category": "test",
+    "reason": "隔离回滚验收用例夹具读写，不触及真实实例配置；fs.writeFile(anchorFile)"
+  },
+  {
+    "file": "scripts/update/rollback-cases.mjs",
+    "kind": "file-io",
+    "expression": "fs.writeFile(appServerCurrent)",
+    "count": 1,
+    "category": "test",
+    "reason": "隔离回滚验收用例夹具读写，不触及真实实例配置；fs.writeFile(appServerCurrent)"
+  },
+  {
+    "file": "scripts/update/rollback-cases.mjs",
+    "kind": "file-io",
+    "expression": "fs.writeFile(path.join(appBackupPath, \"Contents\", \"marker.txt\"))",
+    "count": 1,
+    "category": "test",
+    "reason": "隔离回滚验收用例夹具读写，不触及真实实例配置；fs.writeFile(path.join(appBackupPath, \"Contents\", \"marker.txt\"))"
+  },
+  {
+    "file": "scripts/update/rollback-cases.mjs",
+    "kind": "file-io",
+    "expression": "fs.writeFile(path.join(appPath, \"Contents\", \"marker.txt\"))",
+    "count": 1,
+    "category": "test",
+    "reason": "隔离回滚验收用例夹具读写，不触及真实实例配置；fs.writeFile(path.join(appPath, \"Contents\", \"marker.txt\"))"
+  },
+  {
+    "file": "scripts/update/rollback-cases.mjs",
+    "kind": "file-io",
+    "expression": "fs.writeFile(runtimeCurrent)",
+    "count": 1,
+    "category": "test",
+    "reason": "隔离回滚验收用例夹具读写，不触及真实实例配置；fs.writeFile(runtimeCurrent)"
+  },
+  {
+    "file": "scripts/update/rollback-cases.mjs",
+    "kind": "file-io",
+    "expression": "fs.writeFile(statePath)",
+    "count": 1,
+    "category": "test",
+    "reason": "隔离回滚验收用例夹具读写，不触及真实实例配置；fs.writeFile(statePath)"
+  },
+  {
+    "file": "scripts/update/rollback-stable.mjs",
+    "kind": "file-io",
+    "expression": "fs.writeFile(tempPath)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "自动部署四件套原子回滚写入临时状态与指针文件，不属于业务配置；fs.writeFile(tempPath)"
+  },
+  {
     "file": "scripts/update/runtime-updates.mjs",
     "kind": "environment",
     "expression": "process.env.RUNWEAVE_RUNTIME_ARTIFACTS_ROOT",

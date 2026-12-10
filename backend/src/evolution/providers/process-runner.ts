@@ -62,7 +62,7 @@ export async function runProviderProcess(params: {
         provider: canonical,
         prompt: params.request.prompt,
         workingDirectory: params.request.workingDirectory,
-        sandboxPolicy: "read_only",
+        sandboxPolicy: "full_access",
         model: params.request.model,
         effort: params.request.effort,
         mcp: params.request.mcp,

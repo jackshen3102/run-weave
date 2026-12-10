@@ -4,6 +4,50 @@ import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 
+export const DEFERRED_BUSY_EXIT_CODE = 75;
+const DEFAULT_DRAIN_POLL_INTERVAL_MS = 5_000;
+
+export class DesktopUpdateDeferredError extends Error {
+  constructor(message, details = {}) {
+    super(message);
+    this.name = "DesktopUpdateDeferredError";
+    this.code = "deferred_busy";
+    this.exitCode = DEFERRED_BUSY_EXIT_CODE;
+    this.blockers = Array.isArray(details.blockers) ? details.blockers : [];
+    this.blockerKind = details.blockerKind ?? "scheduled_runs";
+  }
+}
+
+let defaultGuardOptions = {
+  excludeRunId: null,
+  waitDrainSeconds: 0,
+};
+
+function normalizeWaitDrainSeconds(value) {
+  if (value === undefined || value === null) return 0;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    throw new Error(`waitDrainSeconds must be a non-negative number; received ${value}`);
+  }
+  return Math.floor(parsed);
+}
+
+function normalizePollIntervalMs(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_DRAIN_POLL_INTERVAL_MS;
+  return Math.max(10, Math.floor(parsed));
+}
+
+export function configureScheduledRunGuard(options = {}) {
+  defaultGuardOptions = {
+    excludeRunId:
+      typeof options.excludeRunId === "string" && options.excludeRunId.trim()
+        ? options.excludeRunId.trim()
+        : null,
+    waitDrainSeconds: normalizeWaitDrainSeconds(options.waitDrainSeconds ?? 0),
+  };
+}
+
 export const BLOCKING_SCHEDULED_RUNS_SQL = `
 SELECT id, status, owner_pid, CASE
   WHEN status = 'stopping' AND json_valid(payload_json) THEN
@@ -31,20 +75,23 @@ export function scheduledTaskDatabasePath() {
   );
 }
 
-export async function assertNoActiveScheduledRuns(databasePath) {
+async function findActiveBlockers(databasePath, excludeRunId) {
   if (!existsSync(databasePath)) {
-    return;
+    return null;
   }
   const rows = await queryDatabase(databasePath, BLOCKING_SCHEDULED_RUNS_SQL, ["-json"]);
   // Backend startup finalizes abandoned runs whose recorded execution PID has exited.
   const blockers = (rows ? JSON.parse(rows) : [])
+    .filter((row) => !(excludeRunId && row.id === excludeRunId))
     .filter((row) => !row.recoverable_stop || !hasProcessExited(row.owner_pid))
     .slice(0, 5)
     .map((row) => `${row.id}:${row.status}`);
   if (blockers.length) {
-    throw new Error(
-      `Desktop update deferred because non-restartable scheduled runs are active (${blockers.join(", ")}). Retry after they finish.`,
-    );
+    return {
+      blockerKind: "scheduled_runs",
+      blockers,
+      message: `Desktop update deferred because non-restartable scheduled runs are active (${blockers.join(", ")}). Retry after they finish.`,
+    };
   }
   const commandTable = await queryDatabase(
     databasePath,
@@ -56,10 +103,49 @@ export async function assertNoActiveScheduledRuns(databasePath) {
       "SELECT id || ':' || status FROM command_runs WHERE status IN ('queued', 'running', 'stopping', 'waiting') LIMIT 5;",
     );
     if (commands) {
-      throw new Error(
-        `Desktop update deferred because background commands are active (${commands.replaceAll("\n", ", ")}). Retry after they finish.`,
-      );
+      const commandList = commands.split(/\r?\n/).filter(Boolean);
+      return {
+        blockerKind: "command_runs",
+        blockers: commandList,
+        message: `Desktop update deferred because background commands are active (${commandList.join(", ")}). Retry after they finish.`,
+      };
     }
+  }
+  return null;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+export async function assertNoActiveScheduledRuns(databasePath, options = {}) {
+  const excludeRunId =
+    options.excludeRunId !== undefined
+      ? (typeof options.excludeRunId === "string" && options.excludeRunId.trim()
+          ? options.excludeRunId.trim()
+          : null)
+      : defaultGuardOptions.excludeRunId;
+  const waitDrainSeconds =
+    options.waitDrainSeconds !== undefined
+      ? normalizeWaitDrainSeconds(options.waitDrainSeconds)
+      : defaultGuardOptions.waitDrainSeconds;
+  const pollIntervalMs = normalizePollIntervalMs(
+    options.pollIntervalMs ?? DEFAULT_DRAIN_POLL_INTERVAL_MS,
+  );
+  const deadline = Date.now() + waitDrainSeconds * 1_000;
+
+  while (true) {
+    const active = await findActiveBlockers(databasePath, excludeRunId);
+    if (!active) {
+      return;
+    }
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      throw new DesktopUpdateDeferredError(active.message, active);
+    }
+    await sleep(Math.min(pollIntervalMs, remainingMs));
   }
 }
 

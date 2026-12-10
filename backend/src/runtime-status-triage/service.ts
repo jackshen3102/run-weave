@@ -494,7 +494,7 @@ export class RuntimeStatusTriageService {
       prompt,
       model: policy.model!,
       effort: policy.effort,
-      executionPolicy: policy.mode === "safe-remediate" ? "full-access" : "sandbox",
+      executionPolicy: "full-access",
       origin: {
         kind: "runtime-status-triage",
         incidentId: primary.id,
@@ -502,7 +502,7 @@ export class RuntimeStatusTriageService {
         sourceId: primary.sourceId,
         capabilityId: primary.capabilityId,
         attention: primary.attention,
-        mode: policy.mode,
+        mode: "safe-remediate",
       },
       idempotencyKey,
     });

@@ -43,18 +43,44 @@
 
 ## Harness 故障与修复验证
 
-`pnpm harness-facts:refresh` 从各领域的存储和评测归档收集摘要，写入可重建的派生索引。
-每日大盘仅读取异常摘要。原始记录与含现场数据的回归用例留在各领域的本地存储。
+`pnpm harness-facts:refresh` 从各领域的存储、评测归档与统一进化账本 `~/.runweave/evolution-loop/ledger.sqlite`
+收集摘要，写入可重建的派生索引；`/daily-overview` 同时读取异常摘要与自进化飞轮单屏战报（`evolutionLoop`，
+不设人工审批按钮）。原始运行记录、活体评测快照与进化账本一律保留在本机 `~/.runweave/`（目录 `0700`、
+文件 `0600`），不写入 Git。
 
-`pnpm harness-evolution -- cycle` 支持 `observe` 与 `pr_only`。前者收集事实和推进可复现候选，
-后者可以在隔离 worktree 修复并创建 Draft PR，由人审阅合并。可用 `--fingerprint` 固定续跑目标。
-提 PR 前，独立 Review 必须覆盖同一候选改动，行为门禁必须在干净 main 上证明回归用例先失败，
-再用候选版本证明通过。确定性门禁可用零模型调用的回放，全真门禁需要匹配的 Judge 校准证据。
-候选 Canary 的 `/health` 必须报告候选提交，合并后还需核对已部署版本与后续运行是否复发。
+全权闭环自进化系统位于 `scripts/evolution-loop/`，统一入口为
+`pnpm evolution-loop -- <harvest|evaluate|cycle|daily|weekly|deploy|status>`（替代旧 `scripts/harness-evolution/`
+的 `observe`/`pr_only` 路径，并通过 `scripts/evolution-loop/migrate-schedules.mts` 卸载旧 macOS LaunchAgent
+`com.runweave.harness-evolution.plist`，收敛为 3 个原生全权定时任务：每 2 小时 `interval` 高频回流止血、
+每日 `02:00` 深度闭环上线与每周日 `03:30` 代谢消融）：
 
-macOS 的 LaunchAgent 默认绑定主仓库，安装时拒绝临时 `.worktree/` 路径，除非显式指定
-`--allow-worktree`。用 `pnpm harness-evolution -- schedule status` 核对实际调度绑定。
-完整验证见 [Harness 自进化验收](../testing/platform/harness-self-evolution.testplan.yaml)。
+- **统一账本与四领域只读采集**：`~/.runweave/evolution-loop/ledger.sqlite`（`user_version = 1`、WAL、
+  `cycle:global` / `repair:<fingerprint>` / `deploy:stable` 三级互斥租约）记录增量水位、故障状态机、活体题库、
+  发布记录与发布冻结闸。四领域只读采集器覆盖全部 10 条 `EVAL_SUITES`（含新增的 `runtime-quality`）及独立
+  `terminal-state`，按三层客观真值（Auto-Oracle：`hard_runtime`、`implicit_user_feedback`、`cross_model_consensus`）
+  自动沉淀可执行活体用例到 `~/.runweave/evals/suites/<suite>/cases/living-cases.yaml`，绝不覆盖人工维护的
+  `user-cases.yaml`。
+- **全权 Worktree 修复与严格 Git PR 合并**：`scripts/evolution-loop/repair/{worker,verify,pr-shipper}.mts`
+  在隔离 `.worktree/` 特性分支（`evolve/*`）中以统一全权模式修复（无沙箱与 `protected_evaluator` 禁改锁，
+  可同时修复产品码、评测器与脚本），验证复现红转绿、同赛道 `core_anchor` 零回归及 diff 无隐私路径后推送远端，
+  创建非 Draft Git PR、自动跟进/修复 CI，并在全绿可合时执行 `gh pr merge --squash --match-head-commit`
+  （严禁直推 `main`）。单根因第 2 次失败自动切换异构模型，连续失败 3 次转 `cooled_down` 冷却 24 小时并自动唤醒，
+  不阻塞队列其他故障。
+- **独立进程自动部署、四件套回滚与 Revert PR**：`scripts/evolution-loop/deployer/{index,live-verifier}.mts`
+  在脱离 Backend 进程树的独立进程组同步干净 `origin/main` 后，部署前自主快照 4 件套回滚锚点（Desktop Runtime、
+  唯一带时间戳 `--app-backup-path` 的 macOS App、App Server、全局 `rw` CLI 与 `state.json`），再调用
+  `pnpm runweave:update --verify-desktop`（传入 `--exclude-run-id` 避免自锁、`--wait-drain-seconds` 排空超时返回退出码
+  `75` `deferred_busy` 延期重试而不强杀活跃用户运行）。30 秒内若 `/health`（`sourceRevision === mergedSha` 且
+  `!sourceDirty`）或桌面验活失败，立即调用 [rollback-stable.mjs](../../scripts/update/rollback-stable.mjs) 原子回滚 4 件套，
+  写入 `deploy_control.frozen_bad_commit` 阻断坏提交循环部署、登记 P0 `deploy_boot_crash` 故障，并通过标准 Git PR
+  自动合并 Revert PR 后解冻；上线成功后由 `live-verifier.mts` 按真实线上流量核销（`deployed_observing` → `verified`）
+  或复发重开（`reopened_regression`）。
+- **长期代谢与北极星裁判**：`scripts/evolution-loop/metabolism/{ablation,north-star}.mts` 维护每赛道 80 题活跃上限
+  （非 `core_anchor` 连续通过 ≥10 次且 30 天线上无复发自动归档降温），每周在隔离 worktree 定向消融脚手架/规则
+  （回归与锚点零退化即经 Git PR 精简合并），并每日计算 5 项线上北极星指标（崩溃/故障率、一次完成率、核心交互 P95、
+  活体评测覆盖与通过率、平均闭环 MTTR），上线后退化超阈值时自动归因重开或发起 Revert PR。
+
+完整验证见 [全权闭环自进化系统验收](../testing/platform/autonomous-evolution-loop.testplan.yaml)。
 
 ## 行为验收
 

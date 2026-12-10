@@ -13,14 +13,10 @@ export class CodexScheduledTaskProvider implements ScheduledProviderAdapter {
 
   constructor(
     binary?: string,
-    autoReviewSupported = false,
-    fullAccessSupported = false,
     registry?: AgentProviderRegistry,
   ) {
     this.adapter = new HeadlessScheduledTaskAdapter("codex", {
       binary,
-      autoReviewSupported,
-      fullAccessSupported,
       requireTurnCompleted: true,
       buildEnv: codexScheduledEnvironment,
       registry,

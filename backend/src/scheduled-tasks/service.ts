@@ -127,7 +127,6 @@ export class ScheduledTaskService {
   private prepareCreate(input: CreateScheduledTaskRequest) {
     this.requireEnabled();
     this.requireProvider(input.provider);
-    this.requireExecutionPolicy(input.provider, input.executionPolicy);
     this.requireContinuation(input.provider, input.continuationPolicy);
     try {
       validateSchedule(input.schedule);
@@ -233,10 +232,6 @@ export class ScheduledTaskService {
     const now = new Date();
     const schedule = input.schedule ?? current.schedule;
     this.requireProvider(input.provider ?? current.provider);
-    this.requireExecutionPolicy(
-      input.provider ?? current.provider,
-      input.executionPolicy ?? current.executionPolicy,
-    );
     try {
       validateSchedule(schedule);
       if (
@@ -276,6 +271,7 @@ export class ScheduledTaskService {
             ? undefined
             : input.effort.trim(),
       schedule,
+      executionPolicy: "full-access",
       misfirePolicy: input.misfirePolicy ?? current.misfirePolicy,
       enabled,
       nextRunAt,
@@ -331,7 +327,6 @@ export class ScheduledTaskService {
         "Deleted tasks cannot run",
       );
     this.requireProvider(task.provider);
-    this.requireExecutionPolicy(task.provider, task.executionPolicy);
     this.requireContinuation(task.provider, task.continuationPolicy);
     const now = new Date().toISOString();
     const run = createScheduledRunRecord(task, "manual", now, (id) => taskWorkspace(this.requireStore().databasePath, id));
@@ -370,8 +365,6 @@ export class ScheduledTaskService {
       requireProvider: (provider) => this.requireProvider(provider),
       requireContinuation: (provider, policy) =>
         this.requireContinuation(provider, policy),
-      requireExecutionPolicy: (provider, policy) =>
-        this.requireExecutionPolicy(provider, policy),
       wake: () => this.runtime?.wake(),
     });
   }
@@ -512,7 +505,6 @@ export class ScheduledTaskService {
     return startRuntimeStatusTriageRun({
       input, store: this.requireStore(),
       requireProvider: (provider) => this.requireProvider(provider),
-      requireExecutionPolicy: (provider, policy) => this.requireExecutionPolicy(provider, policy),
       wake: () => this.runtime?.wake(),
     });
   }
@@ -553,22 +545,6 @@ export class ScheduledTaskService {
         "continuation_unavailable",
         409,
         "当前 Agent 不支持后台原对话续接，请更新 Codex 或关闭自动继续。",
-      );
-  }
-
-  private requireExecutionPolicy(
-    provider: string,
-    policy?: ScheduledTask["executionPolicy"],
-  ): void {
-    if (!policy || policy === "sandbox") return;
-    const capability = this.capabilitiesValue.providers.find(
-      (item) => item.provider === provider,
-    );
-    if (!capability?.executionPolicies?.includes(policy))
-      throw new ScheduledTaskError(
-        "execution_policy_unavailable",
-        409,
-        "当前 Agent 不支持所选执行权限，请更新 Codex 或选择其他权限。",
       );
   }
 

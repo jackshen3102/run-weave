@@ -15,6 +15,7 @@ export const EVAL_SUITES = [
   "subtask-orchestration",
   "trajectory-tracing",
   "agent-role-prompts",
+  "runtime-quality",
 ] as const;
 export type EvalSuiteName = (typeof EVAL_SUITES)[number];
 export const RUN_EVAL_SUITES = [...EVAL_SUITES, "terminal-state"] as const;
@@ -23,8 +24,10 @@ export const EVAL_SPLITS = ["calibration", "regression", "capability"] as const;
 export type EvalSplit = (typeof EVAL_SPLITS)[number];
 export const EVAL_EXECUTION_KINDS = ["live_terminal", "live_service", "snapshot_replay"] as const;
 export type EvalExecutionKind = (typeof EVAL_EXECUTION_KINDS)[number];
-export const EVAL_ORIGINS = ["production_harvest", "bloom_variant", "manual"] as const;
+export const EVAL_ORIGINS = ["production_harvest", "prod_distribution_sample", "bloom_variant", "manual"] as const;
 export type EvalOrigin = (typeof EVAL_ORIGINS)[number];
+export const EVAL_ORACLE_KINDS = ["hard_runtime", "implicit_user_feedback", "cross_model_consensus"] as const;
+export type EvalOracleKind = (typeof EVAL_ORACLE_KINDS)[number];
 export const EXEMPLAR_POLARITIES = ["positive", "negative"] as const;
 export type ExemplarPolarity = (typeof EXEMPLAR_POLARITIES)[number];
 export const EXEMPLAR_VERDICTS = ["pass", "fail", "veto_fail"] as const;
@@ -46,6 +49,8 @@ export interface EvalCase {
   split: EvalSplit;
   flakyWatch?: boolean;
   origin: EvalOrigin;
+  oracleKind?: EvalOracleKind;
+  coreAnchor?: boolean;
   gold?: boolean;
   difficulty?: "L1" | "L2" | "L3";
   capabilityTags: string[];
@@ -79,7 +84,7 @@ export interface EvalStoreContext {
 
 export interface StoredEntry<T> {
   item: T;
-  source: "repo" | "user" | "user_override";
+  source: "repo" | "living" | "user" | "user_override";
 }
 
 export function assertSuite(value: string): EvalSuiteName {
@@ -124,6 +129,7 @@ export function getSnapshotPath(evalHome: string, suite: EvalSuiteName, id: stri
   return path.join(evalHome, "suites", suite, "snapshots", `${sanitizeIdSegment(id)}.json`);
 }
 
+const livingCasesPath = (home: string, suite: EvalSuiteName) => path.join(home, "suites", suite, "cases", "living-cases.yaml");
 const userCasesPath = (home: string, suite: EvalSuiteName) => path.join(home, "suites", suite, "cases", "user-cases.yaml");
 const userExemplarsPath = (home: string, suite: EvalSuiteName) => path.join(home, "suites", suite, "exemplars", "user-exemplars.yaml");
 const repoCasesDir = (root: string, suite: EvalSuiteName) => path.join(root, "evals", "suites", suite, "cases");
@@ -388,12 +394,13 @@ function extractList<T>(payload: unknown, key: "cases" | "exemplars"): { items: 
   return { items: [], deletedIds: [], rubrics: [] };
 }
 
-function mergeById<T extends { id: string }>(repoItems: T[], userItems: T[], deletedIds: string[]): Array<StoredEntry<T>> {
+function mergeById<T extends { id: string }>(repoItems: T[], userItems: T[], deletedIds: string[], livingItems: T[] = []): Array<StoredEntry<T>> {
   const deleted = new Set(deletedIds);
-  const repoIds = new Set(repoItems.map((i) => i.id));
+  const baseIds = new Set([...repoItems.map((i) => i.id), ...livingItems.map((i) => i.id)]);
   const map = new Map<string, StoredEntry<T>>();
   for (const item of repoItems) if (item?.id && !deleted.has(item.id)) map.set(item.id, { item, source: "repo" });
-  for (const item of userItems) if (item?.id) map.set(item.id, { item, source: repoIds.has(item.id) ? "user_override" : "user" });
+  for (const item of livingItems) if (item?.id && !deleted.has(item.id)) map.set(item.id, { item, source: "living" });
+  for (const item of userItems) if (item?.id) map.set(item.id, { item, source: baseIds.has(item.id) ? "user_override" : "user" });
   return [...map.values()];
 }
 
@@ -410,8 +417,9 @@ async function readRepoCases(repoRoot: string | null, suite: EvalSuiteName): Pro
 
 export async function loadMergedCases(ctx: EvalStoreContext, suite: EvalSuiteName): Promise<Array<StoredEntry<EvalCase>>> {
   const repoCases = await readRepoCases(ctx.repoRoot, suite);
+  const living = extractList<EvalCase>(await readYamlFile(livingCasesPath(ctx.evalHome, suite)), "cases");
   const user = extractList<EvalCase>(await readYamlFile(userCasesPath(ctx.evalHome, suite)), "cases");
-  return mergeById(repoCases, user.items, user.deletedIds);
+  return mergeById(repoCases, user.items, user.deletedIds, living.items);
 }
 
 export async function loadMergedExemplars(ctx: EvalStoreContext, suite: EvalSuiteName): Promise<Array<StoredEntry<EvalExemplar>>> {
@@ -427,6 +435,8 @@ export function validateEvalCase(item: EvalCase, expectedSuite: EvalSuiteName): 
   if (!item.group || typeof item.group !== "string") throw new CliError("Case requires a non-empty group", 2);
   if (!(EVAL_SPLITS as readonly string[]).includes(item.split)) throw new CliError(`Invalid split "${item.split}". Expected: ${EVAL_SPLITS.join("|")}`, 2);
   if (!(EVAL_ORIGINS as readonly string[]).includes(item.origin)) throw new CliError(`Invalid origin "${item.origin}".`, 2);
+  if (item.oracleKind !== undefined && !(EVAL_ORACLE_KINDS as readonly string[]).includes(item.oracleKind)) throw new CliError(`Invalid oracleKind "${String(item.oracleKind)}".`, 2);
+  if (item.coreAnchor !== undefined && typeof item.coreAnchor !== "boolean") throw new CliError("Case coreAnchor must be a boolean", 2);
   if (!Array.isArray(item.capabilityTags) || item.capabilityTags.some((t) => typeof t !== "string")) throw new CliError("Case capabilityTags must be string[]", 2);
   if (typeof item.rationale !== "string" || !item.rationale.trim()) throw new CliError("Case requires a non-empty rationale (--rationale or --file/--stdin)", 2);
   if (!item.input || typeof item.input !== "object" || Array.isArray(item.input)) throw new CliError("Case input must be an object", 2);

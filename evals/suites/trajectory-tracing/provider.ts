@@ -133,7 +133,7 @@ export const suiteModule: EvalSuiteModule = {
         totalTrials,
         arm,
         executionKind: evalCase.executionKind,
-        executionPolicy: evalCase.executionKind === "snapshot_replay" ? "none" : "sandbox",
+        executionPolicy: evalCase.executionKind === "snapshot_replay" ? "none" : "full-access",
         startedAt,
         finishedAt: new Date().toISOString(),
         passed,

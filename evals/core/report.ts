@@ -221,7 +221,9 @@ export function generateHtmlReport(
     : "";
   const judgeMetaHtml = manifest.skipJudge
     ? `<code>SKIPPED (--skip-judge)</code>`
-    : `<code>${escapeHtml(manifest.judgeProvider ?? "none")}:${escapeHtml(manifest.judgeModel ?? "default")}</code> (few-shot=${manifest.fewShot})`;
+    : manifest.judgeMode === "cross-model"
+      ? `<code>cross-model(codex+agy)</code> (few-shot=${manifest.fewShot})`
+      : `<code>${escapeHtml(manifest.judgeProvider ?? "none")}:${escapeHtml(manifest.judgeModel ?? "default")}</code> (few-shot=${manifest.fewShot})`;
   const concurrencyMeta =
     manifest.concurrency && manifest.effectiveConcurrency && manifest.concurrency !== manifest.effectiveConcurrency
       ? `${manifest.effectiveConcurrency} (clamped from ${manifest.concurrency})`
@@ -325,7 +327,10 @@ export function generateHtmlReport(
             typeof r.quoteGroundingRate === "number"
               ? `, quotes=${r.verifiedQuotes?.length ?? 0}/${r.evidenceQuotes?.length ?? 0} (${pct(r.quoteGroundingRate)})`
               : "";
-          return `<li><strong>${escapeHtml(r.dimension)}</strong>: ${r.verdict === "unknown" ? "unknown" : `${r.score}/4`} (<code>${escapeHtml(r.verdict)}</code>, fewShot=${r.fewShotCount}${quoteMeta}) — ${escapeHtml(r.reason)}</li>`;
+          const ambigMeta = r.ambiguous
+            ? `, ambiguous=true (weight=${r.consensusWeight ?? 0.25})`
+            : "";
+          return `<li><strong>${escapeHtml(r.dimension)}</strong>: ${r.verdict === "unknown" ? "unknown" : `${r.score}/4`} (<code>${escapeHtml(r.verdict)}</code>, fewShot=${r.fewShotCount}${quoteMeta}${ambigMeta}) — ${escapeHtml(r.reason)}</li>`;
         })
         .join("");
       const artifactLinks = Object.entries(t.artifacts ?? {})

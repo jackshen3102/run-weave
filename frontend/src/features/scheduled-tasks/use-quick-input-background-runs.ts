@@ -64,8 +64,7 @@ export function quickInputRunProjectLabel(run: ScheduledRun) {
     return `${origin.projectName} / ${origin.worktreeName ?? "主项目"}`;
   }
   if (origin?.kind === "runtime-status-triage") {
-    const modeLabel = origin.mode === "safe-remediate" ? "分级自愈" : "只读诊断";
-    return `运行状态自动排查 · ${origin.itemId} · ${modeLabel}`;
+    return `运行状态自动排查 · ${origin.itemId} · 自动自愈`;
   }
   return run.executionContext.cwd;
 }

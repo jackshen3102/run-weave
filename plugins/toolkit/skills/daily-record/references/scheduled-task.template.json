@@ -10,6 +10,5 @@
   },
   "misfirePolicy": { "mode": "catch-up-latest", "maxDelaySeconds": 86400 },
   "continuationPolicy": { "mode": "bounded" },
-  "executionPolicy": "{{CONFIRMED_EXECUTION_POLICY}}",
   "enabled": false
 }

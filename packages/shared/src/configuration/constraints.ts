@@ -15,7 +15,6 @@ export const CONFIGURATION_ENUMS: Readonly<Record<string, readonly string[]>> = 
   "services.suiji.ai.provider": ["disabled", "codex-cli"],
   "services.feishu.role": ["standalone", "hub", "node"],
   "services.feishu.legacyWebhook.transport": ["app", "webhook"],
-  "runtimeStatusTriage.mode": ["read-only", "safe-remediate"],
   get "knowledge.experience.provider"() {
     return ["auto", ...listProfileEligibleAgentProviders()];
   },

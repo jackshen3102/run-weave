@@ -36,7 +36,6 @@ export interface TriageRunDispatcher {
   getCapabilities(): {
     enabled: boolean;
     codexAvailable: boolean;
-    supportsFullAccess: boolean;
     reason?: string;
   };
 }

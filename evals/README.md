@@ -31,10 +31,12 @@ pnpm eval:run -- --suite task-supervision --mode quick --concurrency 3 --target 
 # 主动经验记忆（默认拷贝完整生产经验库副本做 A/B 对照，不污染主库）
 rw eval run --suite experience-memory --mode quick --concurrency 3 --target stable
 
-# Runtime Status 异常自愈（默认按生产 executionPolicy 分列评估；共享故障源自动保持并发 1）
+# Runtime Status 异常自愈（全权 safe-remediate 模式；共享故障源自动保持并发 1）
 rw eval run --suite runtime-status-triage --mode quick --target stable
-# 可选：增加 read-only @ full-access 纯提示词自律探针臂
-rw eval run --suite runtime-status-triage --mode quick --target stable --unrestricted-read-only-probe
+
+# 线上运行质量与 SLO 回归（事件循环看门狗、P95 延迟预算、HTTP 5xx/WS 恢复、桌面端事故与活体回流快照）
+rw eval run --suite runtime-quality --mode replay --json
+rw eval run --suite runtime-quality --mode quick --target stable
 
 # 技能触发路由与上下文预算（105 条 replay 路由快筛 / live 触发抽验 / 消融对比）
 rw eval run --suite skill-routing --mode replay --concurrency 3 --skip-judge
@@ -60,9 +62,13 @@ RUNWEAVE_EVAL_DISABLE_TRAJECTORY_DIGEST=1 rw eval run --suite trajectory-tracing
 rw eval run --suite agent-role-prompts --mode replay --skip-judge
 rw eval run --suite agent-role-prompts --mode quick --concurrency 3
 
-# 离线快筛 / 消融 / 指定单题快速调试 / 对比基线
+# 离线快筛 / 消融 / 指定单题快速调试 / 双模型交叉复核 / 对比基线
 rw eval run --suite task-supervision --mode replay --few-shot 3 --baseline <prior-run-id>
+rw eval run --suite task-supervision --mode quick --judge-mode cross-model --target stable
 rw eval run --suite task-supervision --case TS-LIVE-001,TS-LIVE-002 --skip-judge --max-calls 20
+
+# 独立终端状态赛道（独立运行器合同）
+rw eval run --suite terminal-state
 ```
 
 Review 回放通过实际服务推进和报告读回检查启动超时、截止前已完成但晚观测、确认中断，以及缺报告补写成功或最终阻塞。回传的安全门禁由独立用例检查。真实 Reviewer 在隔离仓库审查时，缺陷题要求命中指定位置并关联已执行的失败检查，干净题要求覆盖完整且无 P0/P1 误报。异构评委进一步评价证据与反馈质量。`trials.jsonl` 记录 Reviewer 调用结果、报告阶段和逐题评委分数。
@@ -73,11 +79,15 @@ Review 回放通过实际服务推进和报告读回检查启动超时、截止�
 - `1`：评测未通过或触发 Veto 红线（或 Judge 校准 Kappa < 0.70）
 - `2`：参数、Schema 或防泄漏校验失败
 
-### 2. 用 `rw eval` 随时增删改 Case 与 Few-Shot 判例
+### 2. 用 `rw eval` 管理活体评测集、Case 与 Few-Shot 判例
 
-默认读写本机私有目录 `~/.runweave/evals/`（目录 `0700`、文件 `0600`，原子写入，不入 Git），读取时自动合并「仓内种子 + 本机增改」，删除仓内种子时记录 `deletedIds` 墓碑而不改脏工作区：
+默认读写本机私有目录 `~/.runweave/evals/`（目录 `0700`、文件 `0600`，原子写入，不入 Git）。加载时按 **`repoCases → living-cases.yaml → user-cases.yaml`** 顺序合并（人工维护的 `user-cases.yaml` 优先级最高；自动回流活体题独立落盘至 `living-cases.yaml`，互不覆盖）；所有实时执行均采用零沙箱全权模式（`full-access` / `danger-full-access`）：
 
 ```bash
+# 从线上多源生产库只读增量回流并生成/代谢活体评测集
+rw eval harvest --json
+rw eval corpus status
+
 # 查看 / 从真实 Stable 现场一键采集并新增 Case
 rw eval case list --suite task-supervision
 rw eval case add --suite task-supervision \
@@ -130,7 +140,7 @@ rw eval curate --suite task-supervision --from-logs --since-days 30 --limit 20
 pnpm eval:curate -- --suite task-supervision --from-logs --since-days 30 --limit 40 --export-holdout-template
 pnpm eval:curate -- --suite task-supervision --from-logs --since-days 30 --limit 20 --expand-variants 3
 
-# 异构 Judge 校准（Cohen's Kappa >= 0.70 通过，优先使用独立留出集 ~/.runweave/evals/suites/<suite>/judge-holdout.yaml 或 --holdout，强校验零判例泄漏；输出整体与分维度 Pass/Veto TPR/TNR 与 3x3 混淆矩阵，并在后续 eval run 中自动计算 Rogan-Gladen 校正通过率及 95% CI）
+# 异构 Judge 校准（存在独立留出集 ~/.runweave/evals/suites/<suite>/judge-holdout.yaml 或 --holdout 时计算 Cohen's Kappa >= 0.70 与 Rogan-Gladen 校正；缺失留出集时返回结构化 uncalibrated 状态而不阻塞自主闭环，日常可用 --judge-mode cross-model 双模型交叉复核）
 rw eval calibrate-judge --suite task-supervision --judge-provider agy [--holdout <path>]
 pnpm eval:calibrate-judge -- --suite task-supervision --judge-provider agy [--holdout <path>]
 ```
@@ -146,12 +156,8 @@ pnpm eval:calibrate-judge -- --suite task-supervision --judge-provider agy [--ho
    - **精简/下线**：移除后 `regression` 零退化、`capability` 持平或提升、0 Veto 且延迟/Token 下降，即可安全删减对应脚手架。
 4. **注意边界**：确定性机械硬门禁（零单测门禁、Worktree 边界、Hook `PreToolUse`、`sourceReply` 空闲与草稿门禁）属于工程不变量，不随模型升级消融拆除。
 
-### 6. 可选：按需导入每日定时运行草稿
-
-`evals/daily-eval-scheduled-task.draft.json` 提供了一份默认关闭（`enabled: false`）的每日只读回放基线草稿模板，待手动跑稳后可按需导入 Runweave 定时任务系统。
-
 ## 目录结构
 
-- `evals/core/`：统一类型、Manifest 与防泄漏校验、`ErrorPolicy`（`error-policy.ts`，分离 `agent_failure` 与 `infra_error`/`api_transient`/`grader_error` 并在 >10% 故障率触发 `INVALID_INFRA` 熔断）、零 Agent 成本重评（`regrade.ts`）、统计显著性、Few-Shot 异构 Judge（含 `unknown` 逃生口与 `evidenceQuotes` 原文摘录核验）、四维报告与全真执行底座（`live-harness.ts`）
-- `evals/tools/`：`cli.mts`（统一执行入口）与 `curate.mts`（只读多源生产库采样与 Open/Axial Coding 扩题，覆盖 `task-supervision`、`experience-memory`、`code-review-loop`、`skill-routing`、`handoff-continuity`、`subtask-orchestration`、`runtime-status-triage`、`trajectory-tracing`、`agent-role-prompts`）
-- `evals/suites/`：九条评测赛道（`task-supervision`、`experience-memory`、`runtime-status-triage`、`skill-routing`、`code-review-loop`、`handoff-continuity`、`subtask-orchestration`、`trajectory-tracing`、`agent-role-prompts`）的脱敏种子场景、Few-Shot 判例库与执行器（Promptfoo 仅用于 `import` / `view` 本地对比 UI）
+- `evals/core/`：统一类型、Manifest（`repoCases → living-cases.yaml → user-cases.yaml` 合并与防泄漏校验）、活体回放评估器（`living-replay.ts`）、`ErrorPolicy`（`error-policy.ts`，分离 `agent_failure` 与 `infra_error`/`api_transient`/`grader_error` 并在 >10% 故障率触发 `INVALID_INFRA` 熔断）、零 Agent 成本重评（`regrade.ts`）、统计显著性、全权 Few-Shot / 双模型交叉复核 Judge（`--judge-mode cross-model`，含 `unknown` 逃生口与 `evidenceQuotes` 原文摘录核验）、四维报告与全真执行底座（`live-harness.ts`）
+- `evals/tools/`：`cli.mts`（统一执行入口，支持 `run` / `regrade` / `view` / `curate` / `calibrate-judge` / `audit-reality` / `harvest` / `corpus`）、`terminal-state-runner.mts`（独立 `terminal-state` 赛道运行器）与 `curate.mts`（只读多源生产库采样与扩题）
+- `evals/suites/`：十条 `EVAL_SUITES` 评测赛道（`task-supervision`、`experience-memory`、`runtime-status-triage`、`skill-routing`、`code-review-loop`、`handoff-continuity`、`subtask-orchestration`、`trajectory-tracing`、`agent-role-prompts`、`runtime-quality`）的脱敏种子场景、Few-Shot 判例库与全权执行器（外加 `terminal-state` 独立运行器；Promptfoo 仅用于 `import` / `view` 本地对比 UI）

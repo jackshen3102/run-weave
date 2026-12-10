@@ -1575,20 +1575,6 @@ tmux 可执行文件
 | 约束              | 按字段类型校验             |
 | 显式迁移来源      | new-field:no-legacy-source |
 
-### scheduledTasks.quickInputDefaults.executionPolicy
-
-快捷指令后台运行的执行权限
-
-| 属性              | 合同                       |
-| ----------------- | -------------------------- |
-| 类型              | string；允许 null 恢复默认 |
-| 默认              | "full-access"              |
-| 所属模块          | backend/scheduled-tasks    |
-| 生效              | 所属进程重启               |
-| 敏感 / 远端可修改 | 否 / 是                    |
-| 约束              | 按字段类型校验             |
-| 显式迁移来源      | new-field:no-legacy-source |
-
 ## 运行异常 AI 自动排查
 
 配置域：`runtimeStatusTriage`。
@@ -1606,20 +1592,6 @@ tmux 可执行文件
 | 敏感 / 远端可修改 | 否 / 是                       |
 | 约束              | 按字段类型校验                |
 | 显式迁移来源      | new-field:no-legacy-source    |
-
-### runtimeStatusTriage.mode
-
-异常自动排查权限模式：read-only 仅诊断，safe-remediate 允许可逆运维恢复并复验
-
-| 属性              | 合同                            |
-| ----------------- | ------------------------------- |
-| 类型              | string；允许 null 恢复默认      |
-| 默认              | "safe-remediate"                |
-| 所属模块          | backend/runtime-status-triage   |
-| 生效              | 所属消费者重载                  |
-| 敏感 / 远端可修改 | 否 / 否                         |
-| 约束              | 枚举：read-only、safe-remediate |
-| 显式迁移来源      | new-field:no-legacy-source      |
 
 ### runtimeStatusTriage.includeWarnings
 

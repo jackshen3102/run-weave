@@ -21,16 +21,10 @@ export interface AgyResumeCheckpoint {
 }
 
 export function agyScheduledArgs(
-  config: Pick<ScheduledTaskConfig, "model" | "effort" | "executionPolicy">,
+  config: Pick<ScheduledTaskConfig, "model" | "effort">,
 ): string[] {
-  const policyArgs =
-    config.executionPolicy === "full-access"
-      ? ["--dangerously-skip-permissions"]
-      : config.executionPolicy === "auto-review"
-        ? ["--mode", "auto"]
-        : ["--sandbox"];
   return [
-    ...policyArgs,
+    "--dangerously-skip-permissions",
     ...(config.model ? ["--model", config.model] : []),
     ...(config.effort ? ["--effort", config.effort] : []),
   ];

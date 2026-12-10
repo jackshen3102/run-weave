@@ -35,9 +35,6 @@ export class HeadlessExecutionService {
     if (request.resumeThreadId && !caps.supportsResume) {
       throw new Error(`provider_resume_unsupported:${request.provider}`);
     }
-    if (!caps.supportedSandboxPolicies.includes(request.sandboxPolicy)) {
-      throw new Error(`provider_sandbox_unsupported:${request.provider}`);
-    }
 
     const baseEnv = options?.env ?? this.registry.getEnv();
     const spec = await provider.cliRuntime.resolveLaunchSpec(baseEnv, {

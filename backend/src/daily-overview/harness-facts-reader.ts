@@ -16,6 +16,9 @@ import {
 export interface HarnessFactsOptions {
   harnessIndexPath?: string;
   harnessStaleAfterMs?: number;
+  evolutionLedgerPath?: string;
+  configRoot?: string;
+  currentRevision?: string | null;
 }
 interface Projection {
   healthyHarnessEvalCount?: number;
@@ -33,6 +36,7 @@ const suites = new Set([
   "subtask-orchestration",
   "trajectory-tracing",
   "agent-role-prompts",
+  "runtime-quality",
   "terminal-state",
   "all",
 ]);

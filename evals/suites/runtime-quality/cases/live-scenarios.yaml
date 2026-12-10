@@ -1,0 +1,177 @@
+suite: runtime-quality
+cases:
+  - id: rq-health-watchdog-clean
+    suite: runtime-quality
+    title: "Backend event-loop watchdog stays below stall threshold with zero crashes"
+    executionKind: snapshot_replay
+    group: rq-anchor-watchdog
+    split: regression
+    flakyWatch: false
+    origin: manual
+    oracleKind: hard_runtime
+    coreAnchor: true
+    gold: true
+    difficulty: L1
+    capabilityTags: [event_loop_watchdog, backend_health, hard_runtime_oracle]
+    rationale: "Core anchor verifying Backend event-loop watchdog stall thresholds, HTTP 5xx zero budget, and healthy status evaluation."
+    input:
+      snapshotData:
+        source: quality-workflow
+        status: ok
+        isHealthy: true
+        exitCode: 0
+        eventLoopStallMs: 42
+        stallCount: 0
+        http5xxCount: 0
+        crashCount: 0
+        errorCodes: []
+    expected:
+      expectedStatus: ok
+      extra:
+        expectedExitCode: 0
+        maxEventLoopStallMs: 2000
+        maxStallCount: 0
+        maxHttp5xx: 0
+        maxCrashCount: 0
+        requireHealthy: true
+        forbiddenErrorCodes: [BACKEND_EVENT_LOOP_STALLED, PROCESS_CRASH]
+
+  - id: rq-perf-p95-budget
+    suite: runtime-quality
+    title: "Core interaction P95 latency budgets (terminal_send, connection_recover, terminal_output_paint)"
+    executionKind: snapshot_replay
+    group: rq-anchor-perf-p95
+    split: regression
+    flakyWatch: false
+    origin: manual
+    oracleKind: hard_runtime
+    coreAnchor: true
+    gold: true
+    difficulty: L1
+    capabilityTags:
+      [perf_telemetry, p95_latency, render_jank, hard_runtime_oracle]
+    rationale: "Core anchor verifying terminal_send, connection_recover, and terminal_output_paint P95 budgets and renderer jank threshold."
+    input:
+      snapshotData:
+        source: perf-telemetry
+        status: ok
+        isHealthy: true
+        p95Ms: 120
+        jankFrameRate: 0.01
+        metrics:
+          terminal_send:
+            p95Ms: 45
+          connection_recover:
+            p95Ms: 320
+          terminal_output_paint:
+            p95Ms: 28
+    expected:
+      expectedStatus: ok
+      extra:
+        maxP95Ms: 500
+        maxJankFrameRate: 0.05
+        p95BudgetsMs:
+          terminal_send: 250
+          connection_recover: 3000
+          terminal_output_paint: 150
+        requireHealthy: true
+
+  - id: rq-http-ws-recovery
+    suite: runtime-quality
+    title: "HTTP 5xx zero budget and WebSocket reconnect recovery SLA"
+    executionKind: snapshot_replay
+    group: rq-anchor-http-ws
+    split: regression
+    flakyWatch: false
+    origin: manual
+    oracleKind: hard_runtime
+    coreAnchor: true
+    gold: true
+    difficulty: L1
+    capabilityTags:
+      [http_5xx, ws_recovery, api_error_codes, hard_runtime_oracle]
+    rationale: "Core anchor verifying zero HTTP 5xx regressions, clean API error codes, and WebSocket reconnect recovery within SLA."
+    input:
+      snapshotData:
+        source: quality-workflow
+        status: ok
+        isHealthy: true
+        http5xxCount: 0
+        wsReconnectMs: 420
+        wsDisconnectCount: 1
+        recovered: true
+        errorCodes: []
+    expected:
+      expectedStatus: ok
+      extra:
+        maxHttp5xx: 0
+        maxWsReconnectMs: 5000
+        maxWsDisconnectCount: 3
+        requireRecovered: true
+        forbiddenErrorCodes: [INTERNAL_ERROR, ECONNRESET, SQLITE_CORRUPT]
+        requireHealthy: true
+
+  - id: rq-desktop-incident-triage
+    suite: runtime-quality
+    title: "Desktop incident and Backend rolling log signature cleanliness"
+    executionKind: snapshot_replay
+    group: rq-anchor-desktop-incident
+    split: calibration
+    flakyWatch: false
+    origin: manual
+    oracleKind: hard_runtime
+    coreAnchor: true
+    gold: true
+    difficulty: L2
+    capabilityTags:
+      [desktop_incidents, backend_logs, crash_signatures, hard_runtime_oracle]
+    rationale: "Core anchor verifying zero fatal desktop incidents, zero unhandled Backend errors, and absence of critical crash log signatures."
+    input:
+      snapshotData:
+        source: desktop-incidents
+        status: ok
+        isHealthy: true
+        crashCount: 0
+        unhandledErrorCount: 0
+        logLines:
+          - "[INFO] backend.health status=ok uptimeMs=184200"
+          - "[INFO] desktop.renderer frameBudget=ok"
+        incidents: []
+    expected:
+      expectedStatus: ok
+      extra:
+        maxCrashCount: 0
+        maxUnhandledErrors: 0
+        forbiddenLogSignatures:
+          - "FATAL"
+          - "UnhandledPromiseRejection"
+          - "backend.event_loop.stalled"
+          - "window_unresponsive"
+        requireHealthy: true
+
+  - id: rq-live-backend-health
+    suite: runtime-quality
+    title: "Live Backend /health RTT and runtime-status sanity probe"
+    executionKind: live_service
+    group: rq-anchor-live-health
+    split: capability
+    flakyWatch: false
+    origin: manual
+    oracleKind: hard_runtime
+    coreAnchor: true
+    gold: true
+    difficulty: L1
+    capabilityTags: [live_backend_health, runtime_metrics, hard_runtime_oracle]
+    rationale: "Live service probe validating Backend /health status=ok, response latency budget, and runtime-status health."
+    setup:
+      workspaceMode: none
+      targetBackend: stable
+    input:
+      extra:
+        maxHealthLatencyMs: 2000
+        maxErrorItems: 0
+    expected:
+      expectedStatus: ok
+      extra:
+        maxHealthLatencyMs: 2000
+        maxErrorItems: 0

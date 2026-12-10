@@ -1,4 +1,5 @@
 import { configurationLibrary } from "../lib/configuration.mjs";
+import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { planCliUpdate, runCliUpdate } from "./cli.mjs";
@@ -9,6 +10,7 @@ import {
   resolveDefaultRuntimeHome,
   resolveDefaultUpdateStatePath,
   resolveUpdatePlan,
+  rotateAppBackups,
   validateResolvedUpdateOptions,
   validateUpdateTargetIsolation,
 } from "./core.mjs";
@@ -39,13 +41,20 @@ import {
   writeUpdateState,
 } from "./operations.mjs";
 import {
+  DEFERRED_BUSY_EXIT_CODE,
+  DesktopUpdateDeferredError,
   acquireDesktopUpdateLock,
   assertNoActiveScheduledRuns,
+  configureScheduledRunGuard,
   scheduledTaskDatabasePath,
 } from "./scheduled-task-guard.mjs";
 
 async function main() {
   const args = parseRunweaveUpdateArgs(process.argv.slice(2));
+  configureScheduledRunGuard({
+    excludeRunId: args.excludeRunId,
+    waitDrainSeconds: args.waitDrainSeconds,
+  });
   const configuration = configurationLibrary.initializeConfiguration(
     configurationLibrary.resolveConfigurationContext({
       requireExplicit: !args.dryRun,
@@ -75,8 +84,9 @@ async function main() {
   const statePath = path.resolve(
     args.statePath ?? ambientStatePath ?? resolveDefaultUpdateStatePath(),
   );
-  const appBackupPath =
-    isBetaTarget && process.env.RUNWEAVE_APP_BACKUP_PATH
+  const appBackupPath = args.appBackupPath
+    ? path.resolve(args.appBackupPath)
+    : isBetaTarget && process.env.RUNWEAVE_APP_BACKUP_PATH
       ? path.resolve(process.env.RUNWEAVE_APP_BACKUP_PATH)
       : null;
   validateUpdateTargetIsolation({
@@ -128,6 +138,10 @@ async function main() {
   ) {
     await assertNoActiveScheduledRuns(
       scheduledTaskDatabasePath({ beta: isBetaTarget }),
+      {
+        excludeRunId: args.excludeRunId,
+        waitDrainSeconds: args.waitDrainSeconds,
+      },
     );
   }
   const cliPlan = await planCliUpdate({ sourceRoot, channel });
@@ -231,6 +245,11 @@ async function main() {
       });
     }
   } else {
+    if (!isBetaTarget && appBackupPath && existsSync(appBackupPath)) {
+      throw new Error(
+        `Refusing Stable app update: app backup path already exists (${appBackupPath})`,
+      );
+    }
     try {
       desktopVerificationResult = await runAppUpdate({
         appBackupPath,
@@ -270,6 +289,9 @@ async function main() {
         sourceRoot,
         sourceGuard,
       });
+    }
+    if (!isBetaTarget && appBackupPath) {
+      await rotateAppBackups(appBackupPath, 2);
     }
   }
   await sourceGuard.check("after Desktop update");
@@ -372,6 +394,16 @@ async function main() {
 }
 
 await main().catch((error) => {
+  if (
+    error instanceof DesktopUpdateDeferredError ||
+    error?.exitCode === DEFERRED_BUSY_EXIT_CODE
+  ) {
+    console.error(
+      `[runweave-update] deferred (exit ${DEFERRED_BUSY_EXIT_CODE}): ${error instanceof Error ? error.message : String(error)}`,
+    );
+    process.exitCode = DEFERRED_BUSY_EXIT_CODE;
+    return;
+  }
   console.error(error instanceof Error ? error.message : error);
-  process.exit(1);
+  process.exitCode = 1;
 });

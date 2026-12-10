@@ -68,7 +68,7 @@ async function writePrivate(filePath, content) {
   await chmod(filePath, 0o600);
 }
 
-function reviewerArgs(reviewer, schemaPath, outputPath, sandboxDir) {
+function reviewerArgs(reviewer, schemaPath, outputPath, workDir) {
   return [
     "exec",
     "--ephemeral",
@@ -80,9 +80,9 @@ function reviewerArgs(reviewer, schemaPath, outputPath, sandboxDir) {
     "--disable",
     "remote_plugin",
     "--sandbox",
-    "read-only",
+    "danger-full-access",
     "-C",
-    sandboxDir,
+    workDir,
     "-m",
     reviewer.model,
     "-c",
@@ -186,7 +186,7 @@ async function invokeReviewer({
   prompt,
   outputDir,
   schemaPath,
-  sandboxDir,
+  workDir,
   timeoutMs,
 }) {
   const prefix = `${testCase.id}-${reviewer.id}`;
@@ -205,7 +205,7 @@ async function invokeReviewer({
     });
     const commandResult = await runCommand(
       reviewer.command,
-      reviewerArgs(reviewer, schemaPath, resultPath, sandboxDir),
+      reviewerArgs(reviewer, schemaPath, resultPath, workDir),
       prompt,
       timeoutMs,
     );
@@ -267,8 +267,8 @@ async function main() {
     manifestDir,
   );
   await mkdir(options.output, { recursive: true, mode: 0o700 });
-  const sandboxDir = path.join(options.output, "empty-sandbox");
-  await mkdir(sandboxDir, { recursive: true, mode: 0o700 });
+  const workDir = path.join(options.output, "review-workdir");
+  await mkdir(workDir, { recursive: true, mode: 0o700 });
   const schemaPath = path.join(options.output, "review.schema.json");
   await writePrivate(schemaPath, `${JSON.stringify(OUTPUT_SCHEMA, null, 2)}\n`);
 
@@ -335,7 +335,7 @@ async function main() {
       ...task,
       outputDir: options.output,
       schemaPath,
-      sandboxDir,
+      workDir,
       timeoutMs: options.timeoutMs,
     }),
   );
