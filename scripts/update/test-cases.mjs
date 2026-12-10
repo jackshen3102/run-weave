@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { guardCases } from "./guard-cases.mjs";
+import { rollbackCases } from "./rollback-cases.mjs";
 import {
   BETA_UPDATE_BUILDER_CONFIG,
   APP_SERVER_SKIP_REASON_EXPLICIT,
@@ -360,6 +361,7 @@ const cases = [
       assert.doesNotThrow(() =>
         validateUpdateTargetIsolation({
           ...valid,
+          appBackupPath: "/tmp/.stable-test.app.rollback-123",
           appName: "Custom Stable Test App",
           appPath: "/tmp/stable-test.app",
           appServerHome: "/tmp/app-server-test",
@@ -510,6 +512,7 @@ const cases = [
     },
   },
   ...guardCases,
+  ...rollbackCases,
 ];
 
 for (const testCase of cases) {

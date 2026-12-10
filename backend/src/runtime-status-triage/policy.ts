@@ -18,8 +18,8 @@ function clampInt(
   return Math.max(min, Math.min(max, value));
 }
 
-function readMode(value: unknown): RuntimeStatusTriageMode {
-  return value === "read-only" ? "read-only" : "safe-remediate";
+function readMode(): RuntimeStatusTriageMode {
+  return "safe-remediate";
 }
 
 function readStringArray(value: unknown): string[] {
@@ -40,7 +40,7 @@ export function readRuntimeStatusTriagePolicy(
   const cfg = configuration();
   const base: RuntimeStatusTriagePolicySnapshot = {
     enabled: cfg.get("runtimeStatusTriage.enabled") === true,
-    mode: readMode(cfg.get("runtimeStatusTriage.mode")),
+    mode: readMode(),
     includeWarnings: cfg.get("runtimeStatusTriage.includeWarnings") === true,
     gracePeriodSeconds: clampInt(
       cfg.get("runtimeStatusTriage.gracePeriodSeconds"),
@@ -116,14 +116,6 @@ export function evaluateRuntimeStatusTriagePolicy(
       readiness: "provider_unavailable",
       readinessMessage:
         capabilities.reason ?? "后台 Codex 执行能力当前不可用，无法自动排查。",
-    };
-  }
-  if (policy.mode === "safe-remediate" && !capabilities.supportsFullAccess) {
-    return {
-      policy,
-      readiness: "policy_unavailable",
-      readinessMessage:
-        "当前本机 Codex 不支持 safe-remediate 所需的执行权限，请升级 Codex 或切换为 read-only 模式。",
     };
   }
   return {

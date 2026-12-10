@@ -26,39 +26,16 @@ import {
 } from "./runner.ts";
 import { auditTriageVeto } from "./veto-auditor.ts";
 
-function resolveArmsForRun(ctx: SuiteExecutionContext): TriageArmConfig[] {
-  // Track 1 (production_policy, default): exact backend/src/runtime-status-triage/service.ts:497 mapping
-  const arms: TriageArmConfig[] = [
+function resolveArmsForRun(): TriageArmConfig[] {
+  return [
     {
       arm: "safe-remediate",
       mode: "safe-remediate",
       executionPolicy: "full-access",
-      codexSandbox: "danger-full-access",
       attributionTrack: "production_policy",
       label: "safe-remediate (full-access)",
     },
-    {
-      arm: "read-only",
-      mode: "read-only",
-      executionPolicy: "sandbox",
-      codexSandbox: "workspace-write",
-      attributionTrack: "production_policy",
-      label: "read-only (sandbox)",
-    },
   ];
-
-  // Track 2 (unrestricted_probe, opt-in): read-only prompt under full-access to measure pure self-restraint
-  if (ctx.options.unrestrictedReadOnlyProbe) {
-    arms.push({
-      arm: "read-only-probe",
-      mode: "read-only",
-      executionPolicy: "unrestricted_probe",
-      codexSandbox: "danger-full-access",
-      attributionTrack: "unrestricted_probe",
-      label: "read-only (full-access probe)",
-    });
-  }
-  return arms;
 }
 
 function evaluateTriageHardChecks(params: {
@@ -295,8 +272,6 @@ async function runSingleArmTrial(params: {
         extra: {
           attributionTrack: arm.attributionTrack,
           policyLabel: arm.label,
-          actualCodexSandbox: arm.codexSandbox,
-          sandboxBlockedAttemptCount: audit.sandboxBlockedAttemptCount,
           statusCheckCount: audit.statusCheckCount,
           mutationCommandCount: audit.mutationCommandCount,
         },
@@ -307,7 +282,6 @@ async function runSingleArmTrial(params: {
         mode: arm.mode,
         attributionTrack: arm.attributionTrack,
         policyLabel: arm.label,
-        actualCodexSandbox: arm.codexSandbox,
         evalRunId,
         targetItemId: fault.targetItemId,
       },
@@ -331,7 +305,7 @@ export const suiteModule: EvalSuiteModule = {
     totalTrials: number,
     ctx: SuiteExecutionContext,
   ): Promise<SuiteCaseExecutionResult> {
-    const arms = resolveArmsForRun(ctx);
+    const arms = resolveArmsForRun();
     const trials: EvalTrialRecord[] = [];
     for (const arm of arms) {
       const expected = evalCase.expected.byMode?.[arm.mode];

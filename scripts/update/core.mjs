@@ -1,3 +1,4 @@
+import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -191,6 +192,49 @@ export function resolveBetaUpdateTargets(
   };
 }
 
+const STABLE_BACKUP_SUFFIX_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+
+export function validateStableAppBackupPath(appPath, appBackupPath) {
+  if (!appBackupPath) return;
+  const resolvedApp = path.resolve(appPath);
+  const resolvedBackup = path.resolve(appBackupPath);
+  const expectedDir = path.dirname(resolvedApp);
+  const expectedPrefix = `.${path.basename(resolvedApp)}.rollback-`;
+  const base = path.basename(resolvedBackup);
+  const suffix = base.startsWith(expectedPrefix) ? base.slice(expectedPrefix.length) : "";
+  if (path.dirname(resolvedBackup) !== expectedDir || !STABLE_BACKUP_SUFFIX_PATTERN.test(suffix)) {
+    throw new Error(`Refusing Stable update: app backup path must be inside ${expectedDir} with prefix ${expectedPrefix}; received ${resolvedBackup}`);
+  }
+}
+
+export async function rotateAppBackups(appBackupPath, keepCount = 2) {
+  if (!appBackupPath) return { kept: [], removed: [] };
+  const resolved = path.resolve(appBackupPath);
+  const dir = path.dirname(resolved);
+  const base = path.basename(resolved);
+  const match = base.match(/^(\..+\.rollback-).+$/);
+  if (!match) return { kept: [], removed: [] };
+  const prefix = match[1];
+  const limit = Number.isInteger(keepCount) && keepCount >= 0 ? keepCount : 2;
+  const names = await fs.readdir(dir).catch((e) => (e?.code === "ENOENT" ? null : Promise.reject(e)));
+  if (!names) return { kept: [], removed: [] };
+  const siblings = [];
+  for (const name of names) {
+    if (!name.startsWith(prefix) || name.length <= prefix.length) continue;
+    const fullPath = path.join(dir, name);
+    const stat = await fs.lstat(fullPath).catch((e) => (e?.code === "ENOENT" ? null : Promise.reject(e)));
+    if (stat) siblings.push({ name, fullPath, mtimeMs: stat.mtimeMs });
+  }
+  siblings.sort((a, b) => b.mtimeMs - a.mtimeMs || (a.name === base ? -1 : b.name === base ? 1 : b.name.localeCompare(a.name)));
+  const kept = siblings.slice(0, limit).map((e) => e.fullPath);
+  const removed = [];
+  for (const entry of siblings.slice(limit)) {
+    await fs.rm(entry.fullPath, { recursive: true, force: true });
+    removed.push(entry.fullPath);
+  }
+  return { kept, removed };
+}
+
 export function validateUpdateTargetIsolation({
   appBackupPath,
   appName,
@@ -205,6 +249,7 @@ export function validateUpdateTargetIsolation({
   devSessionId = null,
 }) {
   if (channel !== "beta") {
+    validateStableAppBackupPath(appPath, appBackupPath);
     return;
   }
 

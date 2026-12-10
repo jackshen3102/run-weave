@@ -41,6 +41,8 @@ Daily Record 的[浏览来源接入计划](./skills/daily-record-browser.testpla
 原生 iOS 使用[手机专项计划](./app/ios-development-resources.testplan.yaml)，
 产品边界见[开发资源合同](../architecture/development-resources.md)。
 
+全权闭环自进化系统（含零沙箱全权定时任务、线上多源数据回流活体评测与代谢、全权 worktree 修复、严格 Git PR 自动合并、独立进程自动部署及四件套回滚/Revert PR）统一使用[全权闭环自进化系统验收](./platform/autonomous-evolution-loop.testplan.yaml)（`AEL-001`–`AEL-008`），取代原 `full-access` 与 `harness-self-evolution` 两份旧计划；架构边界见[Harness 故障与修复验证](../quality/quality-harness.md#harness-故障与修复验证)。
+
 ## 终端状态防劣化与全真评测
 
 终端状态验收与防劣化回归以[终端状态防劣化与全真场景评测计划](./terminal/runtime/terminal-state-eval-and-parity.testplan.yaml)为统一合同，严格零单元测试，分为三层并接入持续门禁与 `rw eval`：

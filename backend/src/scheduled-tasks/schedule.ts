@@ -20,6 +20,18 @@ export function validateSchedule(schedule: TaskSchedule): void {
     }
     return;
   }
+  if (schedule.kind === "interval") {
+    if (
+      !Number.isInteger(schedule.everyMinutes) ||
+      schedule.everyMinutes < 15 ||
+      schedule.everyMinutes > 1440
+    ) {
+      throw new ScheduleValidationError(
+        "everyMinutes must be an integer between 15 and 1440",
+      );
+    }
+    return;
+  }
   if (!LOCAL_TIME.test(schedule.localTime)) {
     throw new ScheduleValidationError("localTime must use HH:mm");
   }
@@ -52,6 +64,15 @@ export function nextOccurrences(
   if (schedule.kind === "once") {
     const runAt = new Date(schedule.runAt);
     return runAt.getTime() > after.getTime() ? [runAt.toISOString()] : [];
+  }
+  if (schedule.kind === "interval") {
+    const stepMs = schedule.everyMinutes * 60_000;
+    const first = Math.floor(after.getTime() / stepMs) * stepMs + stepMs;
+    const results: string[] = [];
+    for (let index = 0; index < limit; index += 1) {
+      results.push(new Date(first + index * stepMs).toISOString());
+    }
+    return results;
   }
 
   const [hour, minute] = schedule.localTime.split(":").map(Number) as [
@@ -106,6 +127,10 @@ export function latestOccurrence(
     return Date.parse(schedule.runAt) <= through.getTime()
       ? schedule.runAt
       : null;
+  }
+  if (schedule.kind === "interval") {
+    const stepMs = schedule.everyMinutes * 60_000;
+    return new Date(Math.floor(through.getTime() / stepMs) * stepMs).toISOString();
   }
   const [hour, minute] = schedule.localTime.split(":").map(Number) as [
     number,

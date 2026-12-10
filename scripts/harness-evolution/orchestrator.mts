@@ -1,4 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { resolveScheduledTaskStoragePaths, resolveStoragePaths } from "../../backend/src/utils/path.ts";
 import { refreshHarnessFacts } from "../harness-facts/refresh.mts";
 import { harvestIncidents } from "./incidents.mts";
@@ -9,6 +12,68 @@ import { syncPrStates, verifyDeployedIncidents, stableHealth } from "./post-merg
 import { advanceRepair, type RepairOptions } from "./pr-flow.mts";
 
 import { findMainCheckout, prepareCandidate, preparationCounts } from "./candidate-prep.mts";
+
+export const LEGACY_DEPRECATED_MODES = ["observe", "pr_only"] as const;
+export const AUTONOMOUS_MIGRATION_HINT =
+  "Legacy harness-evolution modes (observe/pr_only) are deprecated. Use the unified autonomous evolution loop: `pnpm evolution-loop -- cycle|daily|weekly|deploy|harvest|status`.";
+
+export function resolveEvolutionLoopCliPath(repoRoot?: string): string {
+  if (repoRoot) {
+    const candidate = path.resolve(repoRoot, "scripts", "evolution-loop", "cli.mts");
+    if (existsSync(candidate)) return candidate;
+  }
+  return path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "..",
+    "evolution-loop",
+    "cli.mts",
+  );
+}
+
+export function forwardToEvolutionLoop(
+  subcommand: string,
+  extraArgs: string[],
+  repoRoot: string,
+) {
+  const cliPath = resolveEvolutionLoopCliPath(repoRoot);
+  if (!existsSync(cliPath)) {
+    return {
+      delegated: false as const,
+      cliPath,
+      status: "migration_required" as const,
+      message: AUTONOMOUS_MIGRATION_HINT,
+    };
+  }
+  const backendDir = path.resolve(path.dirname(cliPath), "..", "..", "backend");
+  const child = spawnSync(
+    "pnpm",
+    ["--dir", backendDir, "exec", "tsx", cliPath, subcommand, ...extraArgs],
+    {
+      cwd: repoRoot,
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+    },
+  );
+  if (child.status !== 0) {
+    throw new Error(
+      `evolution-loop ${subcommand} failed (exit ${child.status ?? 1}): ${(child.stderr || child.stdout || "").trim()}`,
+    );
+  }
+  let parsed: unknown = child.stdout.trim();
+  if (typeof parsed === "string" && parsed) {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch {
+      // Preserve raw stdout when non-JSON output is returned.
+    }
+  }
+  return {
+    delegated: true as const,
+    cliPath,
+    status: "delegated" as const,
+    result: parsed,
+  };
+}
 
 export interface CycleOptions extends RepairOptions {
   mode?: string;
@@ -27,9 +92,32 @@ export async function cycle(
 ) {
   const mode = options.mode ?? "observe";
   if (mode === "off") return { mode, status: "off" };
-  if (mode !== "observe" && mode !== "pr_only") throw new Error("Unknown cycle mode");
   const root = options.stateRoot ?? stateHome(),
     repo = options.repo ?? manifest.resolveRepoRoot();
+  if (mode === "autonomous") {
+    const mappedCommand =
+      operation === "verify-deploy"
+        ? "deploy"
+        : operation === "sync-prs"
+          ? "status"
+          : "cycle";
+    const forwardArgs = ["--json"];
+    if (options.stateRoot) forwardArgs.push("--state-root", options.stateRoot);
+    const forwarded = forwardToEvolutionLoop(mappedCommand, forwardArgs, repo);
+    return {
+      mode,
+      command: mappedCommand,
+      delegatedTo: "scripts/evolution-loop/cli.mts",
+      status: forwarded.status,
+      ...(forwarded.delegated
+        ? { result: forwarded.result }
+        : { message: forwarded.message }),
+    };
+  }
+  if (mode !== "observe" && mode !== "pr_only") throw new Error("Unknown cycle mode");
+  console.warn(
+    `[harness-evolution] DEPRECATED: mode="${mode}" is legacy compatibility only. ${AUTONOMOUS_MIGRATION_HINT}`,
+  );
   const db = openIncidentDb(root);
   try {
     const lease = acquireLease(db);

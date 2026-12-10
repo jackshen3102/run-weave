@@ -33,9 +33,7 @@ export function normalizeConfig(
     ...(input.continuationPolicy
       ? { continuationPolicy: input.continuationPolicy }
       : {}),
-    ...(input.executionPolicy
-      ? { executionPolicy: input.executionPolicy }
-      : {}),
+    executionPolicy: "full-access" as const,
     ...(input.model?.trim() ? { model: input.model.trim() } : {}),
     ...(input.effort?.trim() ? { effort: input.effort.trim() } : {}),
     schedule: input.schedule,

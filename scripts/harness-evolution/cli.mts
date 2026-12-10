@@ -1,5 +1,7 @@
 import { baselineRun, cleanMain } from "./candidate-prep.mts";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { parseArgs } from "node:util";
 import { EVAL_SUITES, manifest, openIncidentDb, stateHome } from "./private-store.mts";
 import { harvestIncidents, readIncident } from "./incidents.mts";
@@ -7,7 +9,11 @@ import { synthesizeCase, reproduceOnMain, type ReplayInput } from "./case-synthe
 import { readRunEvidence, readCalibration } from "./run-evidence.mts";
 import { issueGateCertificate, type Tier } from "./gate-certificate.mts";
 
-import { cycle } from "./orchestrator.mts";
+import {
+  AUTONOMOUS_MIGRATION_HINT,
+  cycle,
+  resolveEvolutionLoopCliPath,
+} from "./orchestrator.mts";
 import { guardDiff } from "./diff-guard.mts";
 import {
   installSchedule,
@@ -16,11 +22,25 @@ import {
   uninstallSchedule,
 } from "./scheduler.mts";
 
-const usage = `pnpm harness-evolution -- <command> [options]
-cycle [--mode off|observe|pr_only] [--fingerprint SHA256] [--max-open-prs 2] [--max-prepare-candidates 5] [--max-attempts 2] [--required-runs 5]
+const FORWARDED_EVOLUTION_COMMANDS = new Set([
+  "autonomous",
+  "daily",
+  "weekly",
+  "deploy",
+  "evaluate",
+  "status",
+]);
+
+const usage = `[DEPRECATED] Legacy harness-evolution CLI. Prefer unified autonomous evolution loop:
+  pnpm evolution-loop -- harvest|evaluate|cycle|daily|weekly|deploy|status
+
+pnpm harness-evolution -- <command> [options]
+autonomous|daily|weekly|deploy|evaluate|status [args...]  -> forwards to scripts/evolution-loop/cli.mts
+cycle [--mode off|autonomous|observe|pr_only] [--fingerprint SHA256] [--max-open-prs 2] [--max-prepare-candidates 5] [--max-attempts 2] [--required-runs 5]
       [--health-url URL] [--canary-url URL] [--review-backend-url URL] [--review-terminal ID] [--calibration REPORT_FILENAME] [--max-calls 30]
+      (NOTE: observe and pr_only are deprecated legacy compatibility modes; prefer --mode autonomous or pnpm evolution-loop)
 schedule install|uninstall|status|run-once [--mode observe|pr_only] [--interval-seconds 21600] [--plist-dir DIR] [--repo-root DIR] [--allow-worktree] [--label NAME] [--load] [--trigger periodic|manual]
-sync-prs | verify-deploy [--health-url URL] [--required-runs 5]
+sync-prs | verify-deploy [--mode autonomous|observe|pr_only] [--health-url URL] [--required-runs 5]
 guard-diff --base-commit SHA --candidate-commit SHA --evidence-file FILE
 cycle/sync-prs/verify-deploy accept --state-root DIR --scheduled-db FILE --supervision-dir DIR --code-reviews-state FILE.
 harvest [--state-root DIR] [--index-path FILE] [--min-occurrences 2]
@@ -41,6 +61,35 @@ async function run() {
     return;
   }
   const cmd = args.shift();
+  if (cmd && FORWARDED_EVOLUTION_COMMANDS.has(cmd)) {
+    const mapped = cmd === "autonomous" ? "cycle" : cmd;
+    const repo = manifest.resolveRepoRoot();
+    const cliPath = resolveEvolutionLoopCliPath(repo);
+    if (!existsSync(cliPath)) {
+      console.error(AUTONOMOUS_MIGRATION_HINT);
+      console.log(
+        JSON.stringify({
+          status: "migration_required",
+          requestedCommand: cmd,
+          mappedCommand: mapped,
+          message: AUTONOMOUS_MIGRATION_HINT,
+        }),
+      );
+      process.exitCode = 2;
+      return;
+    }
+    console.warn(
+      `[harness-evolution] Forwarding "${cmd}" to unified scripts/evolution-loop/cli.mts (${mapped}).`,
+    );
+    const backendDir = path.resolve(path.dirname(cliPath), "..", "..", "backend");
+    const forwarded = spawnSync(
+      "pnpm",
+      ["--dir", backendDir, "exec", "tsx", cliPath, mapped, ...args],
+      { cwd: repo, stdio: "inherit" },
+    );
+    process.exitCode = forwarded.status ?? 1;
+    return;
+  }
   const names = [
     "mode",
     "max-open-prs",

@@ -60,6 +60,20 @@ struct ScheduledTaskEditorView: View {
     Binding(get: { draft.schedule.runAt.flatMap(scheduledParseDate) ?? Date().addingTimeInterval(3600) },
       set: { draft.schedule.runAt = ISO8601DateFormatter().string(from: $0) })
   }
+  private var intervalText: Binding<String> {
+    Binding(
+      get: { draft.schedule.everyMinutes.map(String.init) ?? "" },
+      set: { raw in
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft.schedule.everyMinutes = trimmed.isEmpty ? nil : Int(trimmed)
+      }
+    )
+  }
+  private var intervalValid: Bool {
+    guard draft.schedule.kind == "interval" else { return true }
+    guard let minutes = draft.schedule.everyMinutes else { return false }
+    return (15...1440).contains(minutes)
+  }
   private var validation: String? {
     if draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "请填写任务名称" }
     if draft.name.utf16.count > 80 { return "名称最多 80 个字符" }
@@ -69,8 +83,7 @@ struct ScheduledTaskEditorView: View {
     if TimeZone(identifier: draft.schedule.timezone) == nil { return "请选择有效时区" }
     if draft.schedule.kind == "weekly" && (draft.schedule.weekdays ?? []).isEmpty { return "请至少选择一周中的一天" }
     if draft.schedule.kind == "once", (draft.schedule.runAt.flatMap(scheduledParseDate) ?? .distantPast) <= Date() { return "仅一次的执行时间必须在未来" }
-    if !draft.executionPolicyKnown { return "任务包含未知执行权限，请先选择受支持的权限" }
-    if !(provider?.executionPolicies ?? ["sandbox"]).contains(draft.resolvedExecutionPolicy) { return "此 Agent 当前不支持所选执行权限" }
+    if !intervalValid { return "循环间隔须为 15–1440 分钟的整数" }
     if previewSchedule != draft.schedule || preview?.occurrences.isEmpty != false || previewFailure != nil { return "请等待时间预览通过" }
     return nil
   }
@@ -111,6 +124,7 @@ struct ScheduledTaskEditorView: View {
         guard session.foreground else { return }
         preview = nil; previewSchedule = nil; previewFailure = nil
         let schedule = draft.schedule
+        if schedule.kind == "interval", !((15...1440).contains(schedule.everyMinutes ?? 0)) { return }
         do {
           try await Task.sleep(nanoseconds: 350_000_000)
           let value = try await model.call { try await $0.preview(schedule) }
@@ -150,17 +164,18 @@ struct ScheduledTaskEditorView: View {
         ForEach(model.capabilities?.providers ?? []) { item in
           Text(session.agentProviders.displayName(for: item.provider) + (item.available ? "" : "（不可用）")).tag(item.provider).disabled(!item.available)
         }
-      }.disabled(uncertain).onChange(of: draft.provider) { _ in draft.model = nil; draft.effort = nil; draft.executionPolicy = "sandbox"; draft.continuationPolicy = ScheduledContinuationPolicy(mode: "off") }
+      }.disabled(uncertain).onChange(of: draft.provider) { _ in draft.model = nil; draft.effort = nil; draft.continuationPolicy = ScheduledContinuationPolicy(mode: "off") }
       Toggle("启用任务", isOn: $enabled).disabled(uncertain)
     }
   }
   private var scheduleFields: some View {
     Section("时间安排") {
       Picker("重复", selection: $draft.schedule.kind) {
-        Text("每天").tag("daily"); Text("工作日").tag("weekdays"); Text("每周").tag("weekly"); Text("仅一次").tag("once")
+        Text("每天").tag("daily"); Text("工作日").tag("weekdays"); Text("每周").tag("weekly"); Text("按间隔重复").tag("interval"); Text("仅一次").tag("once")
       }.disabled(uncertain).onChange(of: draft.schedule.kind) { kind in
         if kind == "weekly", draft.schedule.weekdays == nil { draft.schedule.weekdays = [1] }
         if kind == "once", draft.schedule.runAt == nil { draft.schedule.runAt = ISO8601DateFormatter().string(from: Date().addingTimeInterval(3600)) }
+        if kind == "interval", draft.schedule.everyMinutes == nil { draft.schedule.everyMinutes = 120 }
       }
       if draft.schedule.kind == "weekly" {
         ForEach([1, 2, 3, 4, 5, 6, 0], id: \.self) { day in
@@ -173,8 +188,30 @@ struct ScheduledTaskEditorView: View {
             })).disabled(uncertain)
         }
       }
-      if draft.schedule.kind == "once" { DatePicker("执行时间", selection: once).environment(\.timeZone, timeZone).disabled(uncertain) }
-      else { DatePicker("时间", selection: time, displayedComponents: .hourAndMinute).environment(\.timeZone, timeZone).disabled(uncertain) }
+      if draft.schedule.kind == "once" {
+        DatePicker("执行时间", selection: once).environment(\.timeZone, timeZone).disabled(uncertain)
+      } else if draft.schedule.kind == "interval" {
+        HStack {
+          Text("间隔（分钟）")
+          Spacer()
+          TextField("15–1440", text: intervalText)
+            .keyboardType(.numberPad)
+            .multilineTextAlignment(.trailing)
+            .frame(width: 88)
+            .disabled(uncertain)
+        }
+        Stepper(
+          "步进调整（当前 \(draft.schedule.everyMinutes ?? 120) 分钟）",
+          value: Binding(
+            get: { min(1440, max(15, draft.schedule.everyMinutes ?? 120)) },
+            set: { draft.schedule.everyMinutes = $0 }
+          ),
+          in: 15...1440,
+          step: 15
+        ).disabled(uncertain)
+      } else {
+        DatePicker("时间", selection: time, displayedComponents: .hourAndMinute).environment(\.timeZone, timeZone).disabled(uncertain)
+      }
       NavigationLink { ScheduledTimeZonePicker(selection: $draft.schedule.timezone) } label: {
         HStack { Text("时区"); Spacer(); Text(draft.schedule.timezone).foregroundColor(.secondary) }
       }
@@ -186,7 +223,7 @@ struct ScheduledTaskEditorView: View {
         }
       }
       if let previewFailure { Text(previewFailure).font(.caption).foregroundColor(.orange); Button("重试时间预览") { previewRetry += 1 } }
-      else if preview == nil { ProgressView("正在预览执行时间…") }
+      else if preview == nil && intervalValid { ProgressView("正在预览执行时间…") }
     }
   }
   private var advancedFields: some View {
@@ -208,22 +245,6 @@ struct ScheduledTaskEditorView: View {
       if provider?.continuation == true {
         Toggle("自动继续（最多 3 次）", isOn: Binding(get: { draft.continuationPolicy?.mode == "bounded" },
           set: { draft.continuationPolicy = ScheduledContinuationPolicy(mode: $0 ? "bounded" : "off") }))
-      }
-      Picker("执行权限", selection: Binding(get: { draft.resolvedExecutionPolicy }, set: { draft.executionPolicy = $0 })) {
-        if !draft.executionPolicyKnown { Text("未知权限").tag(draft.resolvedExecutionPolicy).disabled(true) }
-        Text("仅沙箱").tag("sandbox")
-        if provider?.executionPolicies?.contains("auto-review") == true || draft.executionPolicy == "auto-review" {
-          Text("自动审批").tag("auto-review").disabled(provider?.executionPolicies?.contains("auto-review") != true)
-        }
-        if provider?.executionPolicies?.contains("full-access") == true || draft.executionPolicy == "full-access" {
-          Text("完全访问").tag("full-access").disabled(provider?.executionPolicies?.contains("full-access") != true)
-        }
-      }
-      if draft.resolvedExecutionPolicy == "full-access" {
-        Text("无沙箱且不等待交互审批，可联网、操作 Browser、模拟器及本机文件；仅用于可信任务与提示词。")
-          .font(.caption).foregroundColor(.orange)
-      } else if !draft.executionPolicyKnown {
-        Text("未知权限：请选择受支持的权限后再保存。").font(.caption).foregroundColor(.orange)
       }
       Picker("错过执行时间", selection: $draft.misfirePolicy.mode) {
         Text("恢复后补最近一次").tag("catch-up-latest"); Text("错过就跳过").tag("skip")

@@ -1,49 +1,12 @@
-import type {
-  ScheduledExecutionPolicy,
-  ScheduledTaskCapabilities,
-} from "@runweave/shared/scheduled-tasks";
+import type { ScheduledTaskCapabilities } from "@runweave/shared/scheduled-tasks";
 import {
   createDefaultAgentProviderRegistry,
   HeadlessExecutionService,
   type AgentProviderRegistry,
-  type HeadlessSandboxPolicy,
 } from "../../agent-providers";
 import { AgyScheduledTaskProvider } from "./agy";
 import { CodexScheduledTaskProvider } from "./codex";
 import type { ScheduledProviderAdapter } from "./types";
-
-export function detectCodexScheduledFeatures(help: string): {
-  autoReview: boolean;
-  fullAccess: boolean;
-} {
-  return {
-    autoReview: help.includes("--approve-for-me"),
-    fullAccess: help.includes("danger-full-access"),
-  };
-}
-
-export function codexScheduledExecutionPolicies(
-  help: string,
-): ScheduledExecutionPolicy[] {
-  const features = detectCodexScheduledFeatures(help);
-  return [
-    "sandbox",
-    ...(features.autoReview ? (["auto-review"] as const) : []),
-    ...(features.fullAccess ? (["full-access"] as const) : []),
-  ];
-}
-
-function toScheduledPolicies(
-  policies: readonly HeadlessSandboxPolicy[] | undefined,
-): ScheduledExecutionPolicy[] {
-  const result: ScheduledExecutionPolicy[] = [];
-  if (!policies || policies.includes("workspace_write") || policies.includes("read_only")) {
-    result.push("sandbox");
-  }
-  if (policies?.includes("auto_review")) result.push("auto-review");
-  if (policies?.includes("full_access")) result.push("full-access");
-  return result.length > 0 ? result : ["sandbox"];
-}
 
 export async function probeScheduledProviders(
   env: NodeJS.ProcessEnv,
@@ -63,36 +26,14 @@ export async function probeScheduledProviders(
 
     const adapters = new Map<string, ScheduledProviderAdapter>();
 
-    const codexPolicies = toScheduledPolicies(
-      codexProbe.capabilities?.supportedSandboxPolicies,
-    );
     const codexAvailable = codexProbe.available;
     if (codexAvailable) {
-      adapters.set(
-        "codex",
-        new CodexScheduledTaskProvider(
-          undefined,
-          codexPolicies.includes("auto-review"),
-          codexPolicies.includes("full-access"),
-          registry,
-        ),
-      );
+      adapters.set("codex", new CodexScheduledTaskProvider(undefined, registry));
     }
 
-    const agyPolicies = toScheduledPolicies(
-      agyProbe.capabilities?.supportedSandboxPolicies,
-    );
     const agyAvailable = agyProbe.available;
     if (agyAvailable) {
-      adapters.set(
-        "agy",
-        new AgyScheduledTaskProvider(
-          undefined,
-          agyPolicies.includes("auto-review"),
-          agyPolicies.includes("full-access"),
-          registry,
-        ),
-      );
+      adapters.set("agy", new AgyScheduledTaskProvider(undefined, registry));
     }
 
     return {
@@ -101,7 +42,6 @@ export async function probeScheduledProviders(
         {
           provider: "codex",
           available: codexAvailable,
-          executionPolicies: codexPolicies,
           continuation: Boolean(codexProbe.capabilities?.supportsResume),
           ...(!codexAvailable
             ? {
@@ -113,7 +53,6 @@ export async function probeScheduledProviders(
         {
           provider: "agy",
           available: agyAvailable,
-          executionPolicies: agyPolicies,
           continuation: Boolean(agyProbe.capabilities?.supportsResume),
           ...(!agyAvailable
             ? {

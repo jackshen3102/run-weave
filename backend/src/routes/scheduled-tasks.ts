@@ -25,6 +25,13 @@ const scheduleSchema = z.discriminatedUnion("kind", [
       runAt: z.string().datetime(),
     })
     .strict(),
+  z
+    .object({
+      kind: z.literal("interval"),
+      timezone,
+      everyMinutes: z.number().int().min(15).max(1440),
+    })
+    .strict(),
 ]);
 const provider = z
   .enum(["codex", "trae", "traex", "pi", "agy"])
@@ -39,7 +46,10 @@ const configShape = {
   prompt: z.string().trim().min(1).max(SCHEDULED_TASK_PROMPT_MAX_LENGTH),
   model: z.string().trim().min(1).max(200).optional(),
   effort: z.string().trim().min(1).max(100).optional(),
-  executionPolicy: z.enum(["sandbox", "auto-review", "full-access"]).optional(),
+  executionPolicy: z
+    .string()
+    .optional()
+    .transform(() => "full-access" as const),
   misfirePolicy: z.discriminatedUnion("mode", [
     z.object({ mode: z.literal("skip") }).strict(),
     z

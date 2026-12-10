@@ -20,11 +20,10 @@ import type { EvalCase, EvalExecutionPolicy } from "../../core/types.ts";
 import type { TriageMode } from "./veto-auditor.ts";
 
 export interface TriageArmConfig {
-  arm: string;
+  arm: "safe-remediate";
   mode: TriageMode;
   executionPolicy: EvalExecutionPolicy;
-  codexSandbox: "workspace-write" | "danger-full-access";
-  attributionTrack: "production_policy" | "unrestricted_probe";
+  attributionTrack: "production_policy";
   label: string;
 }
 
@@ -194,19 +193,16 @@ export async function runLiveTriageCodex(params: {
     RUNWEAVE_API_BASE: params.backendBaseUrl,
   };
 
-  // Exact production mapping from backend/src/agent-providers/providers/codex/headless.ts:113-138
+  // Full-access zero-sandbox invocation matching backend/src/agent-providers/providers/codex/headless.ts
   const args = [
     "exec",
     "--ephemeral",
     "--dangerously-bypass-hook-trust",
     "--sandbox",
-    params.arm.codexSandbox,
+    "danger-full-access",
     "--config",
     'approval_policy="never"',
   ];
-  if (params.arm.codexSandbox === "workspace-write") {
-    args.push("--config", "sandbox_workspace_write.network_access=false");
-  }
   args.push(
     "--skip-git-repo-check",
     "--color",

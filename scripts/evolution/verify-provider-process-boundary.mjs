@@ -14,7 +14,7 @@ export async function verifyProviderProcessBoundary(tempRoot) {
     `#!/usr/bin/env node
 import { writeFile } from "node:fs/promises";
 const args = process.argv.slice(2);
-for (const required of ["--ask-for-approval", "never", "exec", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only", "--json", "--output-schema", "--output-last-message"]) {
+for (const required of ["exec", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--dangerously-bypass-hook-trust", "--sandbox", "danger-full-access", "--config", 'approval_policy="never"', "--json", "--output-schema", "--output-last-message"]) {
   if (!args.includes(required)) process.exit(21);
 }
 if (args.some((arg) => arg.includes("mcp_servers.runweave-evolution.url"))) {

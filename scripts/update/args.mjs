@@ -1,17 +1,31 @@
+function parseNonNegativeInteger(name, rawValue) {
+  if (typeof rawValue !== "string" || !/^\d+$/.test(rawValue)) {
+    throw new Error(`${name} must be a non-negative integer; received ${rawValue}`);
+  }
+  const value = Number.parseInt(rawValue, 10);
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`${name} must be a non-negative integer; received ${rawValue}`);
+  }
+  return value;
+}
+
 export function parseRunweaveUpdateArgs(argv) {
   const result = {
+    appBackupPath: null,
     appPath: null,
     configurationInstance: null,
     configurationRoot: null,
     appServerHome: null,
     appServerMode: "auto",
     dryRun: false,
+    excludeRunId: null,
     mode: "auto",
     noRestart: false,
     runtimeHome: null,
     sourceRoot: process.cwd(),
     statePath: null,
     verifyDesktop: false,
+    waitDrainSeconds: 0,
   };
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -91,6 +105,40 @@ export function parseRunweaveUpdateArgs(argv) {
     }
     if (arg.startsWith("--runtime-home=")) {
       result.runtimeHome = arg.slice("--runtime-home=".length);
+      continue;
+    }
+    if (arg === "--app-backup-path") {
+      result.appBackupPath = readValue("--app-backup-path");
+      continue;
+    }
+    if (arg.startsWith("--app-backup-path=")) {
+      const value = arg.slice("--app-backup-path=".length);
+      if (!value) throw new Error("--app-backup-path requires a value");
+      result.appBackupPath = value;
+      continue;
+    }
+    if (arg === "--exclude-run-id") {
+      result.excludeRunId = readValue("--exclude-run-id");
+      continue;
+    }
+    if (arg.startsWith("--exclude-run-id=")) {
+      const value = arg.slice("--exclude-run-id=".length);
+      if (!value) throw new Error("--exclude-run-id requires a value");
+      result.excludeRunId = value;
+      continue;
+    }
+    if (arg === "--wait-drain-seconds") {
+      result.waitDrainSeconds = parseNonNegativeInteger(
+        "--wait-drain-seconds",
+        readValue("--wait-drain-seconds"),
+      );
+      continue;
+    }
+    if (arg.startsWith("--wait-drain-seconds=")) {
+      result.waitDrainSeconds = parseNonNegativeInteger(
+        "--wait-drain-seconds",
+        arg.slice("--wait-drain-seconds=".length),
+      );
       continue;
     }
     if (arg === "--state-path") {

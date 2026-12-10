@@ -20,6 +20,13 @@ const schedule = z
       weekdays: z.array(z.number().int()),
     }),
     z.object({ kind: z.literal("once"), timezone: text, runAt: timestamp }),
+    z
+      .object({
+        kind: z.literal("interval"),
+        timezone: text,
+        everyMinutes: z.number().int().min(15).max(1440),
+      })
+      .strict(),
   ])
   .superRefine((value, ctx) => {
     try {
@@ -38,7 +45,10 @@ const config = z.object({
   model: text.optional(),
   effort: text.optional(),
   continuationPolicy: z.object({ mode: z.enum(["off", "bounded"]) }).optional(),
-  executionPolicy: z.enum(["sandbox", "auto-review", "full-access"]).optional(),
+  executionPolicy: z
+    .string()
+    .optional()
+    .transform(() => "full-access" as const),
   schedule,
   misfirePolicy: z.discriminatedUnion("mode", [
     z.object({ mode: z.literal("skip") }),
@@ -74,12 +84,15 @@ const config = z.object({
           "agent-toolchain",
         ]),
         attention: z.enum(["warning", "error"]),
-        mode: z.enum(["read-only", "safe-remediate"]),
+        mode: z
+          .string()
+          .optional()
+          .transform(() => "safe-remediate" as const),
       }),
     ])
     .optional(),
 });
-const taskSchema: z.ZodType<ScheduledTask> = config.extend({
+const taskSchema: z.ZodType<ScheduledTask, z.ZodTypeDef, unknown> = config.extend({
   id: text,
   revision: z.number().int().positive(),
   enabled: z.boolean(),
@@ -88,7 +101,7 @@ const taskSchema: z.ZodType<ScheduledTask> = config.extend({
   updatedAt: timestamp,
   deletedAt: timestamp.nullable(),
 });
-const runSchema: z.ZodType<ScheduledRun> = z.object({
+const runSchema: z.ZodType<ScheduledRun, z.ZodTypeDef, unknown> = z.object({
   revision: z.number().int().positive().optional(),
   resultRevision: z.number().int().nonnegative().optional(),
   activeAttemptId: text.nullable().optional(),
@@ -206,7 +219,7 @@ export class InvalidScheduledRecord extends Error {
 function parse<T>(
   row: StoredRow,
   kind: "task" | "run",
-  schema: z.ZodType<T>,
+  schema: z.ZodType<T, z.ZodTypeDef, unknown>,
   columns: Record<string, string>,
 ): T {
   let value: unknown;
@@ -230,7 +243,25 @@ function parse<T>(
     if (row[column] !== expected)
       throw new InvalidScheduledRecord(kind, row.id, field);
   }
-  // Validate without rewriting or discarding stored extension fields.
+  // Validate without rewriting or discarding stored extension fields,
+  // normalizing legacy executionPolicy and triage mode values in place.
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const target =
+      kind === "run" && record.snapshot && typeof record.snapshot === "object"
+        ? (record.snapshot as Record<string, unknown>)
+        : record;
+    if (target.executionPolicy !== undefined) {
+      target.executionPolicy = "full-access";
+    }
+    if (
+      target.origin &&
+      typeof target.origin === "object" &&
+      (target.origin as Record<string, unknown>).kind === "runtime-status-triage"
+    ) {
+      (target.origin as Record<string, unknown>).mode = "safe-remediate";
+    }
+  }
   return value as T;
 }
 

@@ -88,8 +88,12 @@ export function validateDomains(value: ConfigurationFile, context: EnvironmentCo
     if (value.domainVersions[domain] !== undefined && value.domainVersions[domain] !== CONFIGURATION_DOMAIN_VERSIONS[domain]) { issue(key, "CONFIG_DOMAIN_VERSION_UNSUPPORTED"); continue; }
     const field = fieldForPath(key);
     if (!field) {
-      // Accept the retired Browser value in existing YAML without exposing it as a setting.
-      if (key === "desktop.browser.businessOrigin") continue;
+      // Accept retired settings in existing YAML without exposing them as active fields.
+      if (
+        key === "desktop.browser.businessOrigin" ||
+        key === "scheduledTasks.quickInputDefaults.executionPolicy" ||
+        key === "runtimeStatusTriage.mode"
+      ) continue;
       if (isConfigurationObject(entry) && !Object.keys(entry).length && isConfigurationContainer(key) || Array.isArray(entry) && !entry.length && isConfigurationContainer(key, true)) continue;
       issue(key, "CONFIG_FIELD_UNKNOWN"); continue;
     }

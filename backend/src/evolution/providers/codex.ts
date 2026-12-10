@@ -36,7 +36,7 @@ export class CodexEvolutionProvider implements EvolutionProviderAdapter {
           provider: "codex",
           prompt: request.prompt,
           workingDirectory: request.workingDirectory,
-          sandboxPolicy: "read_only",
+          sandboxPolicy: "full_access",
           model: request.model,
           effort: request.effort,
           outputSchema: {

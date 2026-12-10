@@ -520,7 +520,7 @@ export async function runAgentRoleLiveCase(
         trialIndex,
         totalTrials,
         executionKind: evalCase.executionKind,
-        executionPolicy: "sandbox",
+        executionPolicy: "full-access",
         startedAt,
         finishedAt: new Date().toISOString(),
         passed,

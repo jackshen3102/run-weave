@@ -51,7 +51,7 @@ export async function runCodex(
       "--ephemeral",
       "--skip-git-repo-check",
       "--sandbox",
-      "read-only",
+      "danger-full-access",
       "--json",
       "--color",
       "never",

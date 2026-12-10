@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import {
+  emptyConfiguration,
+  initializeConfiguration,
+} from "../../../packages/config-node/src/index.ts";
 import type {
   RuntimeStatusItem,
   RuntimeStatusReport,
@@ -57,7 +61,6 @@ class FakeDispatcher implements TriageRunDispatcher {
   capabilities = {
     enabled: true,
     codexAvailable: true,
-    supportsFullAccess: true,
     reason: undefined as string | undefined,
   };
 
@@ -138,6 +141,20 @@ async function main(): Promise<void> {
   };
 
   try {
+    const configRoot = path.join(dir, "config");
+    await mkdir(configRoot, { recursive: true, mode: 0o700 });
+    const configContext = {
+      kind: "dev" as const,
+      instanceId: "triage-verify",
+      configRoot,
+    };
+    await writeFile(
+      path.join(configRoot, "settings.yaml"),
+      JSON.stringify(emptyConfiguration(configContext)),
+      { mode: 0o600 },
+    );
+    initializeConfiguration(configContext);
+
     const registry = new RuntimeStatusRegistry("test-node");
     let currentReports: RuntimeStatusReport[] = [];
     registry.registerProvider("test-source", () => currentReports[0]!);
@@ -173,11 +190,11 @@ async function main(): Promise<void> {
     assert.equal(service.getSnapshot().readiness, "model_required");
     assert.equal(dispatcher.started.length, 0);
 
-    // 2. Policy unavailable refuses silent downgrade
+    // 2. Provider unavailable vs ready (always safe-remediate / full-access)
     policy = { ...policy, model: "gpt-5.4", mode: "safe-remediate" };
-    dispatcher.capabilities.supportsFullAccess = false;
-    assert.equal(service.getSnapshot().readiness, "policy_unavailable");
-    dispatcher.capabilities.supportsFullAccess = true;
+    dispatcher.capabilities.codexAvailable = false;
+    assert.equal(service.getSnapshot().readiness, "provider_unavailable");
+    dispatcher.capabilities.codexAvailable = true;
     assert.equal(service.getSnapshot().readiness, "ready");
 
     // 3. Grace period self-heal + flapping guard (RSAT-002)

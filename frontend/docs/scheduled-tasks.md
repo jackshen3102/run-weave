@@ -22,12 +22,9 @@ Web、共享 DTO 与 Backend 已接通 `/api/scheduled-tasks`。Backend 使用�
 通过同等持久执行与恢复门禁前保持不可用。
 快捷指令可将任何已保存内容提交给后台 Codex，不按命令前缀或输入模式过滤；每条指令可保存 `backgroundRuntime`（默认 `headless` 纯后台，可选 `terminal` 临时终端），单次启动也支持覆盖。同一条指令在同一项目中
 已有未结束运行时返回现有运行 ID。入队只表示已接受，具体命令仍须以运行结果判断是否完成。
-快捷指令后台运行的执行权限默认是 `full-access`，无需额外配置权限；如已显式保存其他
-`scheduledTasks.quickInputDefaults.executionPolicy`，则遵循该配置。后台模型仍须显式选择。
+快捷指令后台运行与所有普通定时任务统一采用全权执行（`full-access`），无需配置权限档位。后台模型仍须显式选择。
 在 Stable（`TERMINAL_TMUX_SHUTDOWN_POLICY=preserve`）下，`terminal`（临时终端）快捷指令运行依托持久 `tmux` 跨桌面/Backend 重启存活：桌面自更新或 Backend 重启时，旧 Backend 正常退出不中断该临时终端，新 Backend 启动后自动认领续管并在完成后自动回收终端、回写结果与发送通知；更新门禁放行已登记跨重启租约的临时终端运行（`headless` 纯后台运行仍绑定当前 Backend 进程，活跃时更新器继续等待其完成），并以单实例更新锁阻止并发桌面更新。
-sandbox、自动审批及 `headless` 快捷指令后台运行使用 `codex exec --json`，尚不支持结构化权限等待与人工接管，
-可按本机 CLI 能力提供自动审批或完全访问，但都不提供运行中的人工审批通道。`terminal` 快捷指令运行在原项目/Worktree 下静默新建专用 `tmux` 终端（`activate: false`），复用定时任务免升级检查、免审批与跳过 Hook 信任启动参数，原样发送指令正文，并在 `agent_idle` 后通过旁路 `TaskSupervisionClassifier` 核对完成度：仅高置信 `completed`（或确认中断的主动停止）自动回收终端，`continue` 在同一临时终端内续跑（最多 3 次），`blocked`、`hold`（不确定）、报错或终端内人工输入接管（`takenOver`）均遵循“宁留勿删”保留原终端并持久化 `terminalBinding(ready)`。执行失败时保留已知 thread，不通过匹配回复文本伪造 `waiting`。
-该能力缺口独立于后台执行与普通终端恢复，不得把后者的成功计作权限接管验收通过。
+`headless` 后台运行使用 `codex exec --json`，不等待交互式审批；`terminal` 快捷指令运行在原项目/Worktree 下静默新建专用 `tmux` 终端（`activate: false`），复用定时任务免升级检查、免审批与跳过 Hook 信任启动参数，原样发送指令正文，并在 `agent_idle` 后通过旁路 `TaskSupervisionClassifier` 核对完成度：仅高置信 `completed`（或确认中断的主动停止）自动回收终端，`continue` 在同一临时终端内续跑（最多 3 次），`blocked`、`hold`（不确定）、报错或终端内人工输入接管（`takenOver`）均遵循“宁留勿删”保留原终端并持久化 `terminalBinding(ready)`。执行失败时保留已知 thread，不通过匹配回复文本伪造 `waiting`。
 
 真实验收使用隔离 Dev Session、真实 provider 与 Playwright CLI，入口见下方测试计划。
 静态检查、格式校验和历史通过记录都不能替代受影响行为的浏览器回归。
@@ -53,15 +50,14 @@ sandbox、自动审批及 `headless` 快捷指令后台运行使用 `codex exec 
 
 ## 无项目任务与旧库迁移
 
-普通任务使用系统管理的每运行私有工作目录，不继承进入表单时的项目；描述指定操作目标，
-不会自动扩大 sandbox。目录与 thread 保存在 executionContext，继续和恢复保持原位置，缺失时明确拒绝。
-创建终端时使用显式 cwd，终端展示归属不再是任务执行条件。任务权限、队列和额度保持原语义。
+普通任务使用系统管理的每运行私有工作目录，不继承进入表单时的项目；描述指定操作目标。目录与 thread 保存在 executionContext，继续和恢复保持原位置，缺失时明确拒绝。
+创建终端时使用显式 cwd，终端展示归属不再是任务执行条件。任务队列和额度保持原语义。
 
 Web、iOS、CLI 协同使用 taskContextVersion 2；变更请求必须带新版协议头。
 iOS 快捷后台入口也在读取运行和发送启动请求前预检协议；旧 Backend 显示升级提示并禁用后台按钮，
 仍可管理快捷指令，不能先启动运行再依靠响应解码发现版本不兼容。
 旧库需要用户核对迁移预览后显式转换，迁移后的旧日程保持暂停。回执要求重启 Backend，
-客户端不自行迁移、填假项目或提高权限。操作合同见 [定时任务 CLI](../../docs/cli/scheduled-task-cli.md#旧项目任务的显式迁移)。
+客户端不自行迁移或填假项目。操作合同见 [定时任务 CLI](../../docs/cli/scheduled-task-cli.md#旧项目任务的显式迁移)。
 
 ## 接入边界
 
@@ -73,8 +69,7 @@ iOS 快捷后台入口也在读取运行和发送启动请求前预检协议；�
 - 列表、详情和进度仅在可见且在线时每 3 秒刷新；来源标签只按需读取。
   运行输出接口必须返回消费位置 `nextCursor`（EOF 也返回），输出非空时游标必须前进。
   Web 展示缓存最多保留 256 KiB 文本，完整历史由 Backend 持有。
-- 表单使用服务器 preview，不计算下一次调度。一次性时间显式输入 UTC，并按所选 IANA
-  时区预览。创建和立即运行重试复用幂等键；修改与删除带 `expectedRevision`。
+- 表单使用服务器 preview，不计算下一次调度。支持 `daily`（每天）、`weekdays`（工作日）、`weekly`（每周）、`interval`（按间隔重复，范围 `15–1440` 分钟，如 `120` 表示每 2 小时）和 `once`（仅一次，显式输入 UTC 并按所选 IANA 时区预览）。创建和立即运行重试复用幂等键；修改与删除带 `expectedRevision`。
   冲突保留原草稿，不擅自用新 revision 覆盖他人配置。
 - 普通任务不配置项目或 Worktree；列表没有项目筛选。返回时通过连接隔离的一次性导航选择
   恢复父项目、实际项目、session 和 panel；不向 Backend 发送停止或删除。
@@ -82,8 +77,7 @@ iOS 快捷后台入口也在读取运行和发送启动请求前预检协议；�
   打开接口返回普通终端标识；Web 等待 Backend attachment 明确 ready 后，经现有路由进入终端，
   不将 command_submitted 当作恢复成功。恢复失败/超时留在记录页供重试；后台受阻任务可直接在详情回复，无需先恢复终端。
   原执行目录或 thread 历史缺失时拒绝恢复；ready 要求本次恢复的 thread 与 cwd 证据。
-  恢复命令显式传入该次运行快照的模型、推理强度和执行权限，不读取任务的新配置，也不继承
-  本机全局权限覆盖。确认使用当前 pane 的前台 Codex：受管 TUI 核对本次 operation 与主会话身份；
+  恢复命令显式传入该次运行快照的模型与推理强度，不读取任务的新配置。确认使用当前 pane 的前台 Codex：受管 TUI 核对本次 operation 与主会话身份；
   官方 CLI 核对真实 argv、cwd 及可写打开的原会话历史文件身份，允许同时打开其他历史文件，不要求空闲恢复追加设置事件。
   确认恢复后推进终端空闲状态，保留已收到的运行状态；受管 TUI 必须显示原主会话且已可输入或运行中。
   定时任务通过短命令加载临时启动脚本，避免 shell 初始化期间的长输入截断；退出后保留原交互 shell。
@@ -93,24 +87,18 @@ iOS 快捷后台入口也在读取运行和发送启动请求前预检协议；�
 - 运行摘要渲染经过净化的 Markdown，禁用原始 HTML；仅 http/https 链接可在新窗口打开。
   不加载摘要中的图片或脚本。受控文件引用没有下载 URL 时只展示标签，不拼接本地路径。
 
-## 执行权限与结果
+## 全权执行与结果
 
-- 任务的 `executionPolicy` 随配置版本保存，并冻结到每次运行快照。未配置的旧任务继续使用
-  `sandbox`：工作区普通文件可写，Git 元数据与命令联网受限，不能申请提权。
-- `auto-review` 保留 Codex workspace-write 沙箱，由 Codex 自动审查需要额外权限的操作；
-  不是无限制执行。Backend 从本机 `codex exec --help` 检测可用性，旧 CLI 不支持时拒绝该模式。
-  参考 [Codex 自动审批](https://learn.chatgpt.com/docs/agent-approvals-security)。
-- `full-access` 使用 `danger-full-access` 且不等待交互审批，不设置 workspace-write 命令禁网；
-  可联网并操作 Browser、共享模拟器和本机文件，只适用于可信任务与提示词。Backend 仅在本机
-  `codex exec --help` 同时支持结构化结果与该沙箱模式时发布能力，不支持时明确拒绝而不降级。
-  普通定时任务（含立即运行）的该模式使用专用 Runweave 普通终端运行 Codex 交互界面；
+- 所有定时任务与快捷指令后台运行均统一全权执行（`full-access`），不设权限分级与前端权限选择器；历史持久化数据或旧客户端传入的旧 `executionPolicy` 字段由服务端静默兼容归一化为 `full-access`。
+- 后台 Codex 固定使用 `danger-full-access` 且不等待交互审批，可联网并操作 Browser、共享模拟器和本机文件。
+  普通定时任务（含立即运行）使用专用 Runweave 普通终端运行 Codex 交互界面；
   每轮启动新终端，确认原生业务轮次结束并读取结果后自动关闭。停止、超时、启动失败同样回收本轮终端。
   停止时先中断原生轮次；中断未确认则保留终端和 stopping 状态，不宣称已停止，也不允许同任务再执行。
   在线桌面自动打开新终端；管理页有未保存编辑时保留离开保护，重连补发的历史创建事件不抢焦点。
-  自动继续在新终端恢复同一 thread，保留原目录、模型、权限和累计预算；快捷指令后台运行按快照中的 `origin.backgroundRuntime` 选择 `headless` 后台适配器或 `terminal` 受监督临时终端适配器。
+  自动继续在新终端恢复同一 thread，保留原目录、模型和累计预算；快捷指令后台运行按快照中的 `origin.backgroundRuntime` 选择 `headless` 后台适配器或 `terminal` 受监督临时终端适配器。
   用户在执行终端输入或切换 Agent/对话时停止自动管理并保留该终端，不再自动续接或关闭用户已接管的会话。
-  所有模式都不修改用户全局 Codex 配置。
-- 权限只有上述单一档位。Browser、模拟器、Git 或其它工具是否执行由任务提示词、仓库规则和已安装
+  不修改用户全局 Codex 配置。
+- Browser、模拟器、Git 或其它工具是否执行由任务提示词、仓库规则和已安装
   Skill 决定，不存在独立能力开关，Backend 也不解析提示词来预先申请资源。
 - Codex 后台适配器使用 JSON Schema 返回 `outcome`、`summary`、`reason` 和可空的 `recovery`。只有完整退出并返回有效的
   `succeeded` 才记录 completed；blocked / failed 按下方自动继续策略进入 waiting 或 failed，保留具体原因。
@@ -126,7 +114,7 @@ iOS 快捷后台入口也在读取运行和发送启动请求前预检协议；�
 - 提示词要求 Browser 或 iOS UI 时必须分别按 `toolkit:playwright-cli` 或 `toolkit:agent-device` 完成真实
   操作和证据核对；Browser、模拟器池、登录或系统权限不可用时报告 blocked，不用代码阅读、构建或
   HTTP 探测冒充 UI 成功。模拟器 lease 由任务按共享池 Skill 申请和释放，Backend 不代为持有。
-- 点击立即运行成功后进入本次记录，直接查看进度、错误和权限快照。
+- 点击立即运行成功后进入本次记录，直接查看进度、错误和配置快照。
 
 ## 后台自动继续
 
@@ -143,11 +131,11 @@ Backend 额外探测 `codex exec resume` 能力；不可用时明确拒绝，不
 相同剩余工作建议反复出现时也使用退避。执行时长和输出大小累计共用首次领取时的额度。
 等待释放全局执行槽，但同任务仍视为未结束；重启只恢复已经持久化的待续接，无法确认的在途执行保留 interrupted/owner_unresolved。
 
-每轮沿用同一 run ID、thread ID、原目录和模型/权限快照。SQLite 原子领取并记录独立 attempt、
+每轮沿用同一 run ID、thread ID、原目录和模型快照。SQLite 原子领取并记录独立 attempt、
 开始/结束时间、输出游标、摘要和结果。详情提供「每轮进展」「立即继续」「停止自动继续」；
 立即继续只提前已有等待，不增加次数，不复活历史失败，服务明确指定的最早恢复时间仍生效。
 接口为 `POST /runs/:runId/continue`，要求 `expectedRevision` 与 `Idempotency-Key`。
-带 `reply` 时表示真实用户回复：允许未归档、未被终端接管且有原会话的 failed/cancelled 运行重入队列，沿用 run/thread、执行权限及累计预算；用户回复不消耗自动续接次数，也不重置其上限或恢复窗口。回复和自动提示分开构造，回复保存在对应 attempt，重复请求不重复执行，旧 revision 或同 key 不同回复拒绝。
+带 `reply` 时表示真实用户回复：允许未归档、未被终端接管且有原会话的 failed/cancelled 运行重入队列，沿用 run/thread 及累计预算；用户回复不消耗自动续接次数，也不重置其上限或恢复窗口。回复和自动提示分开构造，回复保存在对应 attempt，重复请求不重复执行，旧 revision 或同 key 不同回复拒绝。
 `needs-input` 明确显示等待回复原因，详情提供直接回复框。Agent 可在 recovery.confirmation 中返回具体待确认事项；Web/iOS 展示完整事项后提供“允许并继续”，发送该事项的明确确认，不能仅发送泛泛的“继续”，也不能自动把等待变成授权。已被用户明确回答的问题不重复询问，开放性问题仍需要具体回答。其他可恢复的失败提供主动“重试”；无法安全自动重试、额度耗尽和终端接管均显示原因。
 停止与领取串行；等待时接管到终端先持久取消自动继续。已有终端绑定不自动拉回后台。
 

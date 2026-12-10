@@ -1,0 +1,102 @@
+version: 1
+name: 全权闭环自进化系统验收
+description: >
+  验证 Runweave 全权闭环自进化系统在无沙箱与无人工权限卡点下，完成线上多源真实数据回流活体评测集、
+  全权自主修复、经 Git PR 自动合并进 main、独立进程自动更新部署并核销线上结果，以及新版本探活失败时自动回滚并回流故障。
+  所有破坏性验证在受控隔离副本或专用验收分支上执行，不得破坏用户现有生产数据；格式校验通过不代表行为验收通过。
+cases:
+  - id: AEL-001
+    name: 定时任务与后台 Provider 彻底消除沙箱与权限拦截
+    required: true
+    description: >
+      定时任务与 headless Provider 运行时不再构造任何沙箱或审批降级参数，旧任务历史字段兼容加载且统一全权执行。
+    preconditions:
+      - 当前仓库已完成 Phase 1 代码改动并启动隔离 Backend，配置可记录 Codex 与 AGY 实际启动 argv 的探测桩或真实 CLI。
+      - 测试数据库中预置一条携带历史 executionPolicy=sandbox 的旧任务、一条携带 executionPolicy=auto-review 的旧任务，以及一条未携带该字段的新任务。
+    steps:
+      - 查询定时任务列表与详情接口；确认三条任务均可正常加载，不因历史字段报 400 或校验失败。
+      - 依次触发三条任务运行并检查 Provider 实际构造的 argv；确认 Codex 均包含 danger-full-access 与 never approval 且不包含 workspace-write、read-only 或 approve-for-me，AGY 均包含 dangerously-skip-permissions 且不包含 sandbox 或 mode auto。
+      - 在 Web 页面与 iOS 端分别打开新建与编辑定时任务界面（Web 使用 toolkit:playwright-cli 附着受控页面，iOS 使用 toolkit:agent-device）；确认表单与详情页不再展示执行权限或沙箱选择器，保存新任务成功。
+  - id: AEL-002
+    name: 线上多源真实数据自动回流为可执行活体评测题
+    required: true
+    description: >
+      采集管线只读消费多源线上库并自动生成可执行活体评测 Case 与客观真值，覆盖多条赛道且不再停留在人工草稿文件。
+    preconditions:
+      - 准备包含真实脱敏样本的独立状态根目录，内含 quality-workflow、perf-telemetry、activity、task-supervision、scheduled-tasks、code_review 与 experience 样本数据。
+      - 临时活体评测目录初始仅包含 1 条人工 user-cases.yaml 用例，无预置 living-cases.yaml。
+    steps:
+      - 运行进化引擎采集与回流命令指向临时状态根目录；确认退出码为 0，并输出各数据源新增水位与抽取统计。
+      - 检查临时进化账本 ledger.sqlite 与活体评测目录；确认至少 4 条赛道已自动生成独立的 living-cases.yaml（原有人工 user-cases.yaml 未被覆盖），每条 Case 带有客观断言或客观真值元数据，未产生需要人工填补的 TODO 留出集阻塞项。
+      - 立即对自动生成的活体题集执行评测回放运行；确认所有自动回流题与人工用例均被 loadMergedCases 合并加载并产出结构化 pass/fail 结果，无 schema 校验失败或解析异常。
+  - id: AEL-003
+    name: 真实线上分布抽样与题库自动代谢淘汰不膨胀
+    required: true
+    description: >
+      分布抽样按近期真实流量补充活体评测切片，长期稳定且线上无复发的历史题自动降温归档，核心高危锚点保持常驻。
+    preconditions:
+      - 临时活体评测库中预置一组超期且连续 10 轮通过、线上 30 天无复发的普通回归题，一组带 core_anchor 标记的核心题，以及一批近 7 天新产生的真实成功/慢路径样本。
+    steps:
+      - 运行每周代谢与分布换血任务，指定题库活跃配额上限；确认命令退出码为 0。
+      - 检查 ledger.sqlite 与活体评测清单；确认近期真实流量样本已抽样入库，满足淘汰条件的旧普通题状态转为 archived 且不再进入日常热评测集，活跃题总数不超过配额上限。
+      - 核对 core_anchor 题状态；确认核心高危锚点仍保持 active，未被误淘汰。
+  - id: AEL-004
+    name: 全权自主修复允许修改产品与评测代码且无沙箱限制
+    required: true
+    description: >
+      修复引擎在独立 worktree 中以全权模式运行，可实际执行构建与复现命令并同时修正产品代码及对应评测断言盲区，使失败用例从红转绿。
+    preconditions:
+      - 准备隔离临时 Git 仓库与对应的已复现失败活体 Case，基线提交上该 Case 稳定失败。
+      - 进化引擎已配置为自动闭环模式，关闭所有沙箱与 protected_evaluator 禁改限制。
+    steps:
+      - 针对该失败指纹运行单轮修复阶段；确认修复 Worker 启动参数不含 --sandbox read-only 或 workspace-write，且可在 worktree 内自由读写文件并执行本地构建/验证命令。
+      - 确认修复完成后 worktree 中产生干净提交（包含所需产品码或评测器修复），在候选提交上重跑该活体 Case 稳定通过且无新增核心锚点回归。
+      - 检查该故障在 ledger.sqlite 中的状态；确认已推进到待交付 PR 阶段，未因缺失人工 Review 终端或人工留出集校准而被拦截。
+  - id: AEL-005
+    name: 自动合码严格走 Git PR 路径且禁止直推 main
+    required: true
+    description: >
+      修复验证通过后必须推送独立特性分支、创建非 Draft Git PR、跟进检查通过后自动合并进目标主分支，严禁直接推送或提交到 main。
+    preconditions:
+      - 准备可推拉与创建/合并 PR 的受控测试 GitHub 仓库（或专用验收目标分支）以及一条已完成本地验证的候选修复 worktree。
+      - 本机 gh 认证有效，目标仓库配置基础 CI check。
+    steps:
+      - 触发进化引擎的 PR 交付阶段；确认其在独立特性分支推送远端并创建非 Draft PR，主分支本地与远端均未发生直推提交。
+      - 观察引擎自动轮询远端 CI 状态并在必要时同步 rebase；确认检查全部通过后自动执行 gh pr merge --squash --match-head-commit，未等待人工审批。
+      - 调用 gh pr view 校验该 PR；确认 state 为 MERGED、mergeCommit 与目标主分支最新提交一致，且本次临时 worktree 已清理干净。
+  - id: AEL-006
+    name: 独立进程自动部署更新并在跨重启后核销版本身份
+    required: true
+    description: >
+      PR 合并后，独立于 Backend 进程树的部署器同步干净 main 并调用统一更新器完成部署重启，探活核对运行版本与合并提交一致。
+    preconditions:
+      - 准备受控本地更新目标环境（隔离 runtimeHome、statePath 与测试端口，避免影响日常 Stable 会话）及已合并的新提交。
+      - 目标环境的定时任务库中模拟存在触发本次部署的自身 runId（验证 --exclude-run-id 放行而不自锁）。
+    steps:
+      - 从独立进程触发部署器执行自动更新；确认其未因触发自身的 runId 被 scheduled-task-guard 阻塞，顺利完成构建、切换并重启目标服务。
+      - 部署器拉取目标 /health 与 desktop-verification 状态；确认 sourceRevision 包含刚合并的 commit、sourceDirty 为 false。
+      - 检查 ledger.sqlite 的 deployments 表与对应 issue 状态；确认发布记录写入完整且该 issue 转入 deployed_observing，随后注入新版本下连续健康运行数据，确认自动核销为 verified。
+  - id: AEL-007
+    name: 新版本探活失败时自动回滚四件套、冻结坏提交并回流 P0 故障
+    required: true
+    description: >
+      部署器在新版本启动崩溃或 30 秒内探活失败时，依据部署前自主快照自动回滚 Runtime/App/App Server/CLI 与 state.json，
+      冻结坏提交防止重复部署，自动发起 Revert PR 并将崩溃日志写入 P0 故障队列，无需人工介入。
+    preconditions:
+      - 准备受控本地更新目标环境，已存在健康运行中的基线版本、带时间戳备份路径与四件套发布记录。
+      - 构造一个会在启动时立即异常退出或导致 /health 不可达的故障候选构建。
+    steps:
+      - 触发部署器部署该故障构建；确认部署前已快照四件套锚点至 deployments.rollback_anchor_json，并在探活超时窗口内准确检出启动失败。
+      - 观察部署器调用 rollback-stable.mjs 自动回滚；确认服务在回滚后恢复健康，/health 返回基线版本修订号，deployments 表状态为 rolled_back，deploy_control 记录 frozen_bad_commit 阻止再次部署该坏提交。
+      - 查询 ledger.sqlite 的 issues 表与自动创建的 Revert PR；确认同批次 deploying issue 均转为 rollback_triggered，自动新增关联崩溃日志的 P0 故障条目，且自动发起了标准 Revert PR（非直推 main）。
+  - id: AEL-008
+    name: 线上指标恶化或问题复发自动触发重开与单根因防死循环退避
+    required: true
+    description: >
+      上线观察期内若同指纹故障复发或北极星指标显著恶化，自动重开为高优回归；同一根因连续修复失败达到上限时自动进入冷却退避，不阻塞其他问题推进。
+    preconditions:
+      - 临时 ledger.sqlite 中包含一条处于 deployed_observing 的已上线 issue，以及一条待修且始终无法通过验证的故障 issue B 与一条可正常修复的 issue C。
+    steps:
+      - 为已上线 issue 注入一条上线时间戳之后的同指纹失败信号并运行采集循环；确认该 issue 状态自动由 deployed_observing 转为 reopened_regression 并提升队列优先级。
+      - 连续运行修复循环针对 issue B 达到最大失败次数（3 次）；确认 issue B 自动转为 cooled_down 并记录冷却截止时间与策略升级标记。
+      - 紧接着执行下一轮修复循环；确认调度器跳过冷却中的 issue B，自动拾取并推进 issue C，整条流水线持续运转未卡死。

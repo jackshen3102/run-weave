@@ -2,15 +2,11 @@ import {
   toLegacyTraeProviderId,
   type AgentProviderId,
 } from "@runweave/shared/agent-providers";
-import type {
-  ScheduledExecutionPolicy,
-  ScheduledTaskProvider,
-} from "@runweave/shared/scheduled-tasks";
+import type { ScheduledTaskProvider } from "@runweave/shared/scheduled-tasks";
 import {
   createDefaultAgentProviderRegistry,
   HeadlessExecutionService,
   type AgentProviderRegistry,
-  type HeadlessSandboxPolicy,
 } from "../../agent-providers";
 import { verifyScheduledHeadlessResult } from "../../task-contract";
 import { ScheduledTaskError } from "../errors";
@@ -52,14 +48,6 @@ function pickScheduledRuntimeEnv(
   return picked;
 }
 
-function mapExecutionPolicy(
-  policy: ScheduledExecutionPolicy | undefined,
-): HeadlessSandboxPolicy {
-  if (policy === "full-access") return "full_access";
-  if (policy === "auto-review") return "auto_review";
-  return "workspace_write";
-}
-
 export function finalizeHeadlessScheduledResult(params: {
   provider: ScheduledTaskProvider;
   threadId: string;
@@ -87,8 +75,6 @@ export class HeadlessScheduledTaskAdapter implements ScheduledProviderAdapter {
     provider: AgentProviderId,
     private readonly options: {
       binary?: string;
-      autoReviewSupported?: boolean;
-      fullAccessSupported?: boolean;
       requireTurnCompleted?: boolean;
       buildEnv: (
         source: NodeJS.ProcessEnv,
@@ -106,18 +92,6 @@ export class HeadlessScheduledTaskAdapter implements ScheduledProviderAdapter {
     request: ScheduledProviderRequest,
   ): Promise<ScheduledProviderResult> {
     if (request.signal.aborted) throw new Error("provider_cancelled");
-    if (
-      request.executionPolicy === "auto-review" &&
-      !this.options.autoReviewSupported
-    ) {
-      throw new Error("execution_policy_unavailable");
-    }
-    if (
-      request.executionPolicy === "full-access" &&
-      !this.options.fullAccessSupported
-    ) {
-      throw new Error("execution_policy_unavailable");
-    }
 
     const ownsRegistry = !this.options.registry;
     const registry =
@@ -149,7 +123,7 @@ export class HeadlessScheduledTaskAdapter implements ScheduledProviderAdapter {
           provider: this.canonicalProvider,
           prompt: scheduledPrompt(request.prompt, request.runId),
           workingDirectory: request.workingDirectory,
-          sandboxPolicy: mapExecutionPolicy(request.executionPolicy),
+          sandboxPolicy: "full_access",
           model: request.model,
           effort: request.effort,
           outputSchema: {

@@ -21,13 +21,16 @@ import {
 } from "../../components/ui/dialog";
 import { TaskModelSettings } from "./model-settings";
 import { useScheduledApi, useRefreshTasks, scheduledKeys } from "./queries";
-import {
-  displayTime,
-  executionPolicyLabel,
-  fieldClass,
-  isKnownExecutionPolicy,
-  RequestError,
-} from "./presentation";
+import { displayTime, fieldClass, RequestError } from "./presentation";
+
+function isValidIntervalSchedule(schedule: TaskSchedule): boolean {
+  return (
+    schedule.kind !== "interval" ||
+    (Number.isInteger(schedule.everyMinutes) &&
+      schedule.everyMinutes >= 15 &&
+      schedule.everyMinutes <= 1440)
+  );
+}
 
 export function TaskEditor({
   task,
@@ -55,7 +58,6 @@ export function TaskEditor({
     prompt: task?.prompt ?? "",
     model: task?.model ?? "",
     effort: task?.effort ?? "",
-    executionPolicy: task?.executionPolicy,
     continuationPolicy: task?.continuationPolicy ?? {
       mode:
         !task &&
@@ -79,17 +81,13 @@ export function TaskEditor({
   const provider = capabilities.providers.find(
     (item) => item.provider === draft.provider,
   );
-  const selectedExecutionPolicy = draft.executionPolicy ?? "sandbox";
-  const executionPolicyAvailable =
-    isKnownExecutionPolicy(selectedExecutionPolicy) &&
-    (provider?.executionPolicies ?? ["sandbox"]).includes(
-      selectedExecutionPolicy,
-    );
   const schedule = useDebounce(draft.schedule, { wait: 350 });
   const preview = useQuery({
     queryKey: [...scheduledKeys.all(scope), "preview", schedule],
     queryFn: ({ signal }) => api.preview(schedule, signal),
-    enabled: schedule.kind !== "once" || Boolean(schedule.runAt),
+    enabled:
+      (schedule.kind !== "once" || Boolean(schedule.runAt)) &&
+      isValidIntervalSchedule(schedule),
     staleTime: 0,
   });
   const save = useMutation({
@@ -132,13 +130,17 @@ export function TaskEditor({
     const timezone = draft.schedule.timezone;
     const localTime =
       "localTime" in draft.schedule ? draft.schedule.localTime : "09:00";
+    const everyMinutes =
+      draft.schedule.kind === "interval" ? draft.schedule.everyMinutes : 120;
     change(
       "schedule",
       kind === "once"
         ? { kind, timezone, runAt: "" }
-        : kind === "weekly"
-          ? { kind, timezone, localTime, weekdays: [1] }
-          : { kind, timezone, localTime },
+        : kind === "interval"
+          ? { kind, timezone, everyMinutes }
+          : kind === "weekly"
+            ? { kind, timezone, localTime, weekdays: [1] }
+            : { kind, timezone, localTime },
     );
   };
   const submit = useMemoizedFn((event: React.FormEvent) => {
@@ -151,12 +153,8 @@ export function TaskEditor({
       setValidationError("请至少选择一个运行日期。");
       return;
     }
-    if (!executionPolicyAvailable) {
-      setValidationError(
-        isKnownExecutionPolicy(selectedExecutionPolicy)
-          ? "当前 Agent 不支持所选执行权限。"
-          : "任务包含未知执行权限，请先选择受支持的权限。",
-      );
+    if (!isValidIntervalSchedule(draft.schedule)) {
+      setValidationError("循环间隔须为 15–1440 分钟的整数。");
       return;
     }
     if (
@@ -222,7 +220,6 @@ export function TaskEditor({
                     .value as CreateScheduledTaskRequest["provider"],
                   model: "",
                   effort: "",
-                  executionPolicy: "sandbox",
                   continuationPolicy: { mode: "off" },
                 }))
               }
@@ -272,54 +269,6 @@ export function TaskEditor({
           </label>
           <section className="grid gap-3 rounded-lg border p-3">
             <label className="grid gap-1 text-sm">
-              执行权限
-              <select
-                className={fieldClass}
-                value={selectedExecutionPolicy}
-                onChange={(e) =>
-                  change(
-                    "executionPolicy",
-                    e.target
-                      .value as CreateScheduledTaskRequest["executionPolicy"],
-                  )
-                }
-              >
-                {!isKnownExecutionPolicy(selectedExecutionPolicy) ? (
-                  <option value={String(selectedExecutionPolicy)} disabled>
-                    未知权限
-                  </option>
-                ) : null}
-                <option value="sandbox">仅沙箱</option>
-                <option
-                  value="auto-review"
-                  disabled={
-                    !provider?.executionPolicies?.includes("auto-review")
-                  }
-                >
-                  自动审批
-                </option>
-                <option
-                  value="full-access"
-                  disabled={
-                    !provider?.executionPolicies?.includes("full-access")
-                  }
-                >
-                  完全访问
-                </option>
-              </select>
-            </label>
-            <p className="text-xs text-muted-foreground">
-              {selectedExecutionPolicy === "full-access"
-                ? "无沙箱且不等待交互审批，可联网、操作 Browser、模拟器及本机文件；仅用于可信任务与提示词。"
-                : selectedExecutionPolicy === "auto-review"
-                  ? "保留沙箱，Git 写入、联网等越界操作由 Codex 自动审查；拒绝或无法审批时记录为受阻。"
-                  : selectedExecutionPolicy === "sandbox"
-                    ? "可修改工作区普通文件；Git 元数据写入和命令联网受限。需要创建 Worktree、提交或拉取时，可选择自动审批。"
-                    : `${executionPolicyLabel(selectedExecutionPolicy)}：请选择受支持的权限后再保存。`}
-            </p>
-          </section>
-          <section className="grid gap-3 rounded-lg border p-3">
-            <label className="grid gap-1 text-sm">
               时间规则
               <select
                 className={fieldClass}
@@ -331,6 +280,7 @@ export function TaskEditor({
                 <option value="daily">每天</option>
                 <option value="weekdays">工作日</option>
                 <option value="weekly">每周</option>
+                <option value="interval">按间隔重复</option>
                 <option value="once">仅一次</option>
               </select>
             </label>
@@ -351,6 +301,36 @@ export function TaskEditor({
                 />
                 <span className="text-xs text-muted-foreground">
                   下方预览按所选时区显示。
+                </span>
+              </label>
+            ) : draft.schedule.kind === "interval" ? (
+              <label className="grid gap-1 text-sm">
+                重复间隔（分钟，15–1440）
+                <Input
+                  type="number"
+                  required
+                  min={15}
+                  max={1440}
+                  step={1}
+                  value={
+                    Number.isFinite(draft.schedule.everyMinutes) &&
+                    draft.schedule.everyMinutes > 0
+                      ? draft.schedule.everyMinutes
+                      : ""
+                  }
+                  onChange={(e) =>
+                    change("schedule", {
+                      kind: "interval",
+                      timezone: draft.schedule.timezone,
+                      everyMinutes:
+                        e.target.value === ""
+                          ? Number.NaN
+                          : Number(e.target.value),
+                    })
+                  }
+                />
+                <span className="text-xs text-muted-foreground">
+                  支持 15–1440 分钟（例如 120 表示每 2 小时执行一次）。
                 </span>
               </label>
             ) : (
@@ -411,7 +391,9 @@ export function TaskEditor({
               />
             </label>
             <div aria-live="polite" className="text-xs text-muted-foreground">
-              {preview.isFetching || schedule !== draft.schedule ? (
+              {!isValidIntervalSchedule(draft.schedule) ? (
+                "循环间隔须为 15–1440 分钟的整数。"
+              ) : preview.isFetching || schedule !== draft.schedule ? (
                 "正在计算…"
               ) : preview.data ? (
                 <>
@@ -489,10 +471,7 @@ export function TaskEditor({
             <Button
               type="submit"
               disabled={
-                save.isPending ||
-                !capabilities.enabled ||
-                !provider?.available ||
-                !executionPolicyAvailable
+                save.isPending || !capabilities.enabled || !provider?.available
               }
             >
               {save.isPending ? "正在保存…" : "保存任务"}

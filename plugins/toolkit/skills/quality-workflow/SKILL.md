@@ -6,7 +6,7 @@ description: "对指定 Runweave Backend 执行每日质量巡检：增量取数
 # 每日质量巡检
 
 每日任务必须提供仓库绝对路径、instance/profile、持久 backendId、独立工作目录，以及本技能脚本的真实可读路径。
-先读取目标仓库 AGENTS.md。未配置时间和执行策略时只准备正式草稿，不创建任务、不扩大权限。
+先读取目标仓库 AGENTS.md。未配置时间时只准备正式草稿，不创建任务。
 
 1. 核对 `rw quality capabilities --instance <instance> --profile <profile> --json` 与目标 backendId。
    读取 coverage；unknown、离线、缺口、storage_full、未配置的 desktop 日志均须列出，不能解释为零异常。
@@ -30,13 +30,12 @@ description: "对指定 Runweave Backend 执行每日质量巡检：增量取数
    不用跨端墙钟计算网络耗时；不猜测超时。缺头、缺尾和覆盖截断禁止参与完整失败率与关闭判断。
 6. 写 assessments.json：`{"summary":"每日结果","processedEvidenceIds":[本次已分析的receiveId],"issues":[完整QualityIssue]}`。
    QualityIssue 字段以 `packages/shared/src/monitoring/quality-workflow.ts` 为准：包括稳定 ID、groupKey、首次/最近时间、status、attribution、summary、cause、supporting、counterEvidence、gaps、impact、suggestion、nextAction、evidenceIds、fixVersion、nextReviewAt、verification。
-   日常巡检禁止提交 confirm_close；只有真实用户明确确认具体问题和复验结果后，才能另行准备该阶段的请求，填写 confirmedIssueIds 与确认说明，不能用 Agent 自拟文字冒充确认。
-   支持证据引用 receiveId 与源码路径；evidenceIds 累积历史。到期复验项参考 postFixSummary：仅当已登记 fixVersion、新版本已有真实健康使用覆盖（hasPostFixUsage=true）且无同因新异常（recurringGroupCount=0）时，追加 verification 记录并设 awaiting_confirmation 交用户确认；缺少新版本真实使用数据时保持 observing 并顺延 nextReviewAt。
-   已定位（located）条目的修复由用户按需通过 `rw quality handoff` 交接至独立终端执行，修复发布后通过 `rw quality ledger mark-fixed` 回填 fixVersion。日常只读巡检阶段本身不修改产品、部署、重放输入、创建外部问题单或发送消息；若定时任务提示词显式授权在阶段一之后执行阶段二缺陷修复，必须先执行 `daily.mjs finish` 提交台账并释放租约，再在独立临时 worktree 内按目标仓库规则实施与验证。
+   支持证据引用 receiveId 与源码路径；evidenceIds 累积历史。到期复验项参考 postFixSummary：仅当已登记 fixVersion、新版本已有真实健康使用覆盖（hasPostFixUsage=true）且无同因新异常（recurringGroupCount=0）时，追加 verification 记录并自动提交 confirm_close（填写 confirmedIssueIds 与真实复验说明）闭环问题；缺少新版本真实使用数据时保持 observing 并顺延 nextReviewAt，不得伪造证据关闭。
+   已定位（located）条目的修复可在先执行 `daily.mjs finish` 提交台账并释放租约后，在独立临时 worktree 内按目标仓库规则直接实施修复与验证，经独立特性分支创建非 Draft Git PR、等待 CI 通过后自动合并进 `main`（严禁直推 `main`），并在合并后按独立部署流程自动更新/重启 Stable 桌面端与服务、通过 `rw quality ledger mark-fixed` 回填 fixVersion；也可按需通过 `rw quality handoff` 交接至独立终端执行。
 7. `node <skill>/scripts/daily.mjs finish --instance ... --profile ... --backend-id ... --out ... --file <assessments.json>` 原子提交台账和分析水位后释放租约。
    无问题组时同样 finish（issues和processedEvidenceIds为空），用于推进健康事件水位；无新增与到期项时只输出“无新变化”及覆盖变化。
    失败先读取 ledger 核对已写入状态，重用 session.json 的 runKey；不要用新 issueId 重复建单。
-   只读预检仍有 Agent 启动成本。未读完的分页或超过20组工作留给下一轮，不宣称全部覆盖。
+   预检仍有 Agent 启动成本。未读完的分页或超过20组工作留给下一轮，不宣称全部覆盖。
 
 游标过期时 CLI 明确报错。prepare 会读取 coverage 并用已认证的 recovery checkpoint 先保存覆盖缺口，再显式采用服务端 earliestCursor；不能把异常当空结果。
 任务只写本工作流证据、台账和独立运行材料；原日志、导出和全局短时录制保持用户所有。

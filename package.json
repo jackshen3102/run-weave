@@ -123,6 +123,7 @@
     "daily-record": "node packages/daily-record/dist/cli.cjs",
     "browser-history": "node packages/browser-history/dist/cli.cjs",
     "harness-evolution": "pnpm --dir backend exec tsx ../scripts/harness-evolution/cli.mts",
+    "evolution-loop": "pnpm --dir backend exec tsx ../scripts/evolution-loop/cli.mts",
     "harness-facts:refresh": "pnpm --dir backend exec tsx ../scripts/harness-facts/refresh.mts",
     "eval:typecheck": "pnpm --dir backend exec tsc --noEmit -p ../evals/tsconfig.json",
     "eval:integrity": "node ./scripts/quality/eval-integrity.mjs",

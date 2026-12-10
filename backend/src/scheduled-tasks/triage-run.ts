@@ -23,15 +23,10 @@ export async function startRuntimeStatusTriageRun(args: {
   input: StartRuntimeStatusTriageRunInput;
   store: ScheduledTaskStore;
   requireProvider: (provider: string) => void;
-  requireExecutionPolicy: (
-    provider: string,
-    policy: ScheduledExecutionPolicy,
-  ) => void;
   wake: () => void;
 }): Promise<ScheduledRun> {
   const { input, store } = args;
   args.requireProvider("codex");
-  args.requireExecutionPolicy("codex", input.executionPolicy);
 
   let catalog;
   try {
@@ -62,7 +57,7 @@ export async function startRuntimeStatusTriageRun(args: {
     prompt: input.prompt,
     model: input.model,
     ...(effort ? { effort } : {}),
-    executionPolicy: input.executionPolicy,
+    executionPolicy: "full-access",
     continuationPolicy: { mode: "off" },
     schedule: { kind: "once", timezone: "UTC", runAt: now },
     misfirePolicy: { mode: "skip" },
@@ -81,7 +76,7 @@ export async function startRuntimeStatusTriageRun(args: {
         mode: input.origin.mode,
         model: input.model,
         effort: effort ?? null,
-        executionPolicy: input.executionPolicy,
+        executionPolicy: "full-access",
       }),
     )
     .digest("hex");

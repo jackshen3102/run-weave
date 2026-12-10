@@ -91,11 +91,7 @@ export interface ModelCatalogFacet {
   };
 }
 
-export type HeadlessSandboxPolicy =
-  | "read_only"
-  | "workspace_write"
-  | "auto_review"
-  | "full_access";
+export type HeadlessSandboxPolicy = "full_access";
 
 export type NormalizedHeadlessEvent =
   | { kind: "thread_started"; threadId: string }

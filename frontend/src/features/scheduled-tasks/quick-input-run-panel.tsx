@@ -33,7 +33,6 @@ import { useRun, useScheduledApi } from "./queries";
 import {
   displayTime,
   displayDuration,
-  executionPolicyLabel,
   RequestError,
   safeArtifactUrl,
 } from "./presentation";
@@ -388,8 +387,7 @@ export function QuickInputRunDetail({
         <p className="mt-2">
           {quickInputRunRuntimeLabel(run)} ·{" "}
           {run.snapshot.model || "默认模型"} ·{" "}
-          {run.snapshot.effort || "默认推理"} ·{" "}
-          {executionPolicyLabel(run.snapshot.executionPolicy)}
+          {run.snapshot.effort || "默认推理"}
         </p>
         <p className="mt-2 whitespace-pre-wrap break-words">
           {run.snapshot.prompt}

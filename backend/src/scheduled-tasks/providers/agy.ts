@@ -27,14 +27,10 @@ export class AgyScheduledTaskProvider implements ScheduledProviderAdapter {
 
   constructor(
     binary?: string,
-    autoReviewSupported = false,
-    fullAccessSupported = false,
     registry?: AgentProviderRegistry,
   ) {
     this.adapter = new HeadlessScheduledTaskAdapter("agy", {
       binary,
-      autoReviewSupported,
-      fullAccessSupported,
       requireTurnCompleted: false,
       buildEnv: agyScheduledEnvironment,
       registry,

@@ -7,18 +7,17 @@ import type {
   ScheduledTask,
 } from "@runweave/shared/scheduled-tasks";
 import { ScheduledTaskRuntime } from "../../../backend/src/scheduled-tasks/runtime";
-import {
-  codexScheduledExecutionPolicies,
-  detectCodexScheduledFeatures,
-} from "../../../backend/src/scheduled-tasks/providers/capabilities";
+import { agyScheduledArgs } from "../../../backend/src/scheduled-tasks/providers/agy-resume";
 import { codexScheduledEnvironment } from "../../../backend/src/scheduled-tasks/providers/codex";
 import { codexScheduledArgs } from "../../../backend/src/scheduled-tasks/providers/codex-options";
 import type { TerminalSessionManager } from "../../../backend/src/terminal/manager/manager";
 import {
   latestOccurrence,
   nextOccurrences,
+  validateSchedule,
 } from "../../../backend/src/scheduled-tasks/schedule";
 import { ScheduledTaskStore } from "../../../backend/src/scheduled-tasks/storage/store";
+import { parseRun, parseTask } from "../../../backend/src/scheduled-tasks/storage/validation";
 
 import { verifyProjectMigration } from "./project-migration";
 import { verifyProjectIndependent, verifyPreviousBlocker } from "./project-independent";
@@ -71,47 +70,67 @@ async function main(): Promise<void> {
 }
 
 async function verifyFullAccess(): Promise<void> {
-  assert.deepEqual(codexScheduledArgs({}), [
-    "--dangerously-bypass-hook-trust",
-    "--sandbox",
-    "workspace-write",
-    "--config",
-    'approval_policy="never"',
-    "--config",
-    "sandbox_workspace_write.network_access=false",
-  ]);
-  assert.deepEqual(codexScheduledArgs({ executionPolicy: "auto-review" }), [
-    "--dangerously-bypass-hook-trust",
-    "--approve-for-me",
-    "--config",
-    "sandbox_workspace_write.network_access=false",
-  ]);
-  assert.deepEqual(codexScheduledArgs({ executionPolicy: "full-access" }), [
+  const baseArgs = [
     "--dangerously-bypass-hook-trust",
     "--sandbox",
     "danger-full-access",
     "--config",
     'approval_policy="never"',
+  ];
+  assert.deepEqual(codexScheduledArgs({}), baseArgs);
+  assert.deepEqual(codexScheduledArgs({ model: "gpt-5.4", effort: "high" }), [
+    ...baseArgs,
+    "--model",
+    "gpt-5.4",
+    "--config",
+    'model_reasoning_effort="high"',
   ]);
+  assert.deepEqual(agyScheduledArgs({}), ["--dangerously-skip-permissions"]);
   assert.deepEqual(
-    detectCodexScheduledFeatures(
-      "--output-schema <FILE> --approve-for-me --sandbox <MODE> danger-full-access",
-    ),
-    { autoReview: true, fullAccess: true },
+    agyScheduledArgs({ model: "gemini-3.8-flash-low", effort: "medium" }),
+    ["--dangerously-skip-permissions", "--model", "gemini-3.8-flash-low", "--effort", "medium"],
   );
-  assert.deepEqual(detectCodexScheduledFeatures("--output-schema <FILE>"), {
-    autoReview: false,
-    fullAccess: false,
-  });
-  assert.deepEqual(
-    codexScheduledExecutionPolicies(
-      "--output-schema <FILE> --approve-for-me danger-full-access",
-    ),
-    ["sandbox", "auto-review", "full-access"],
-  );
-  assert.deepEqual(codexScheduledExecutionPolicies("--output-schema <FILE>"), [
-    "sandbox",
-  ]);
+
+  // Legacy persisted tasks and runs normalize retired policy and triage mode values cleanly.
+  const baseTask = taskFixture();
+  for (const retiredPolicy of ["sandbox", "auto-review"]) {
+    const parsedTask = parseTask({
+      id: baseTask.id,
+      revision: baseTask.revision,
+      name: baseTask.name,
+      enabled: 1,
+      next_run_at: baseTask.nextRunAt,
+      deleted_at: null,
+      payload_json: JSON.stringify({
+        ...baseTask,
+        executionPolicy: retiredPolicy,
+        origin: {
+          kind: "runtime-status-triage",
+          incidentId: "inc-1",
+          itemId: "app-server.process",
+          sourceId: "app-server",
+          capabilityId: "app-server",
+          attention: "error",
+          mode: "read-only",
+        },
+      }),
+    });
+    assert.equal(parsedTask.executionPolicy, "full-access");
+    assert.equal(parsedTask.origin?.kind === "runtime-status-triage" ? parsedTask.origin.mode : null, "safe-remediate");
+    const baseRun = runFixture(baseTask, "scheduled");
+    const parsedRun = parseRun({
+      id: baseRun.id,
+      task_id: baseRun.taskId,
+      status: baseRun.status,
+      trigger_kind: baseRun.trigger,
+      scheduled_for: baseRun.scheduledFor,
+      payload_json: JSON.stringify({
+        ...baseRun,
+        snapshot: { ...baseRun.snapshot, executionPolicy: retiredPolicy },
+      }),
+    });
+    assert.equal(parsedRun.snapshot.executionPolicy, "full-access");
+  }
 
   const source: NodeJS.ProcessEnv = {
     KEEP_ME: "yes",
@@ -222,6 +241,29 @@ async function verifyTime(): Promise<void> {
       expected,
     );
   }
+
+  // Interval schedule validation and deterministic UTC epoch-multiple alignment.
+  validateSchedule({ kind: "interval", timezone: "Asia/Shanghai", everyMinutes: 15 });
+  validateSchedule({ kind: "interval", timezone: "UTC", everyMinutes: 1440 });
+  for (const bad of [
+    { kind: "interval" as const, timezone: "UTC", everyMinutes: 14 },
+    { kind: "interval" as const, timezone: "UTC", everyMinutes: 1441 },
+    { kind: "interval" as const, timezone: "UTC", everyMinutes: 30.5 },
+    { kind: "interval" as const, timezone: "Invalid/Zone", everyMinutes: 60 },
+  ]) assert.throws(() => validateSchedule(bad));
+  const every2h = { kind: "interval" as const, timezone: "Asia/Shanghai", everyMinutes: 120 };
+  assert.deepEqual(nextOccurrences(every2h, new Date("2026-09-21T01:30:00.000Z"), 3), [
+    "2026-09-21T02:00:00.000Z", "2026-09-21T04:00:00.000Z", "2026-09-21T06:00:00.000Z",
+  ]);
+  assert.deepEqual(nextOccurrences(every2h, new Date("2026-09-21T02:00:00.000Z"), 2), [
+    "2026-09-21T04:00:00.000Z", "2026-09-21T06:00:00.000Z",
+  ]);
+  assert.equal(latestOccurrence(every2h, new Date("2026-09-21T02:00:00.000Z")), "2026-09-21T02:00:00.000Z");
+  assert.equal(latestOccurrence(every2h, new Date("2026-09-21T03:59:59.000Z")), "2026-09-21T02:00:00.000Z");
+  assert.equal(
+    latestOccurrence({ kind: "interval", timezone: "UTC", everyMinutes: 15 }, new Date("2026-09-21T01:22:10.000Z")),
+    "2026-09-21T01:15:00.000Z",
+  );
 }
 
 async function verifyDedupe(): Promise<void> {

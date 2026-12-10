@@ -85,7 +85,7 @@ export class QuickInputTerminalScheduledTaskProvider
     };
     checkCancelled();
     if (!request.source || !this.options.tmuxService) {
-      throw new Error("execution_policy_unavailable");
+      throw new Error("provider_unavailable");
     }
     const initialTurnCount = await this.prepareInitialTurnCount(request);
     checkCancelled();

@@ -25,6 +25,7 @@ import {
   HarnessAnomaliesSection,
   OtherAnomaliesSection,
 } from "../features/daily-overview/overview-sections";
+import { EvolutionLoopSection } from "../features/daily-overview/evolution-loop-section";
 import { QualityHandoffDialog } from "../features/daily-overview/quality-handoff-dialog";
 import { useSuijiAnomalies } from "../features/daily-overview/use-suiji-anomalies";
 import {
@@ -172,6 +173,10 @@ function DailyOverviewContent(
       data.qualityAnomalies.openIssues.length +
       (data.qualityAnomalies.overdueObservingCount ?? 0) +
       (data.harnessAnomalies ? Math.max(1, data.harnessAnomalies.items.length) : 0) +
+      (data.evolutionLoop
+        ? data.evolutionLoop.cooledDownAlerts.length +
+          (data.evolutionLoop.frozenBadCommit ? 1 : 0)
+        : 0) +
       (data.qualityAnomalies.storageFull ? 1 : 0) +
       suiji.anomalies.length
     : 0;
@@ -416,6 +421,10 @@ function DailyOverviewContent(
                     "所有启用定时任务、质量巡检记录及已连接采集源均无待处理异常，正常流水项已自动隐藏。"}
                 </p>
               </section>
+            ) : null}
+
+            {data.evolutionLoop ? (
+              <EvolutionLoopSection evolution={data.evolutionLoop} />
             ) : null}
 
             <AiAnomaliesSection

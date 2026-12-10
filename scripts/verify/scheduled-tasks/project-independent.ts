@@ -21,7 +21,7 @@ const requireBackend = createRequire(new URL("../../../backend/package.json", im
 export async function verifyProjectIndependent(store: ScheduledTaskStore): Promise<void> {
   const manager = { getProject: () => { throw new Error("ordinary task queried a project"); } } as unknown as TerminalSessionManager;
   const capabilities: ScheduledTaskCapabilities = { taskContextVersion: 2, enabled: true,
-    providers: [{ provider: "codex", available: true, executionPolicies: ["sandbox", "full-access"], continuation: true }],
+    providers: [{ provider: "codex", available: true, continuation: true }],
     limits: { maxConcurrentRuns: 2, timeoutMs: 10000, maxOutputBytes: 10000 } };
   const service = new ScheduledTaskService(store, manager, capabilities);
   const express = requireBackend("express") as typeof import("express");
@@ -65,6 +65,17 @@ export async function verifyProjectIndependent(store: ScheduledTaskStore): Promi
     assert.equal((await request(`/${task.id}`, { enabled: true, expectedRevision: task.revision }, "old-client", "1", "PATCH")).status, 409);
     assert.equal((await store.getTask(task.id))!.enabled, false);
     assert.equal((await fetch(base + "?projectId=old")).status, 400);
+    // Legacy executionPolicy strings are accepted and normalized to full-access; interval schedules validate and preview.
+    const legacyPolicy = "sandbox";
+    const legacyCreated = await request("", { ...draft, name: "legacy policy compat", executionPolicy: legacyPolicy, schedule: { kind: "interval", timezone: "Asia/Shanghai", everyMinutes: 120 } }, "create-interval-compat");
+    assert.equal(legacyCreated.status, 201);
+    const intervalTask = await legacyCreated.json();
+    assert.equal(intervalTask.executionPolicy, "full-access");
+    assert.equal(intervalTask.schedule.kind, "interval");
+    const intervalPreview = await request("/preview", { schedule: { kind: "interval", timezone: "UTC", everyMinutes: 120 } });
+    assert.equal(intervalPreview.status, 200);
+    assert.equal((await intervalPreview.json()).occurrences.length, 3);
+    assert.equal((await request("/preview", { schedule: { kind: "interval", timezone: "UTC", everyMinutes: 10 } })).status, 400);
     service.attachRuntime(runtime);
     await runtime.initialize();
     const first = await service.start(task.id, "run-once");

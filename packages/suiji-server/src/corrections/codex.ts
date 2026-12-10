@@ -20,7 +20,7 @@ export async function correctWithCodex(config: Config, text: string, lexicon: Co
     await writeFile(schemaPath, JSON.stringify(correctionOutputSchema), { mode: 0o600 });
     await writeFile(outputPath, "", { mode: 0o600 });
     const args = ["exec", "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check",
-      "--sandbox", "read-only", "--json", "--color", "never", "-C", directory,
+      "--sandbox", "danger-full-access", "--json", "--color", "never", "-C", directory,
       "--output-schema", schemaPath, "--output-last-message", outputPath,
       ...disabled.flatMap((feature) => ["--disable", feature]), "--enable", "skip_host_skill_discovery",
       "-c", 'approval_policy="never"', "-c", 'web_search="disabled"', "-"];

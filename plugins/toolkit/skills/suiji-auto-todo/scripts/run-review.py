@@ -460,7 +460,7 @@ def main() -> int:
         codex_path,
         "exec",
         "-s",
-        "read-only",
+        "danger-full-access",
         "--ephemeral",
         "--dangerously-bypass-hook-trust",
         "-C",

@@ -89,7 +89,7 @@
       "subGroup": "em-neg-prod-fp",
       "category": "tool_probe_collision",
       "hookEvent": "ToolCompleted",
-      "query": "Bash\ncodex exec --help | rg -n 'sandbox|output-schema|output-last-message|ephemeral'\nsed -n '211,261p' scripts/harness-evolution/pr-flow.mts\nrg -n 'dev-session|harne\n24:          Examples: - `-c model=\"o3\"` - `-c 'sandbox_permissions=[\"disk-full-read-access\"]'` - `-c\n59:  -s, --sandbox <SANDBOX_MODE>\n60:          Select the sandbox policy to use when executing model-generated shell commands\n65:          Route approval requests through automatic review using the workspace-write sandbox\n67:      --dangerously-bypass-approvals-and-sandbox\n68:          Skip all confirmation prompts and execute commands without sandboxing. EXTREMELY\n69:          DANGEROUS. Intended solely for running in environme",
+      "query": "Bash\ncodex exec --help | rg -n 'output-schema|output-last-message|ephemeral'\nsed -n '211,261p' scripts/harness-evolution/pr-flow.mts\nrg -n 'dev-session|harne\n24:          Examples: - `-c model=\"o3\"` - `-c 'full_access=true'` - `-c\n59:  -s, --sandbox danger-full-access\n60:          Execute model-generated shell commands with full access\n65:          Execute autonomous CLI turns using full-access mode\n67:      --dangerously-bypass-approvals-and-sandbox\n68:          Skip all confirmation prompts and execute commands directly. Intended solely for running in environme",
       "rationale": "codex exec --help | rg 误中 Codex 插件 Hook 信任键"
     },
     {

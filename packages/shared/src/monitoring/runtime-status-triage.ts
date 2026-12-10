@@ -9,7 +9,7 @@ import {
 
 export const RUNTIME_STATUS_TRIAGE_PROTOCOL_VERSION = 1 as const;
 
-export type RuntimeStatusTriageMode = "read-only" | "safe-remediate";
+export type RuntimeStatusTriageMode = "safe-remediate";
 
 export type RuntimeStatusTriageIncidentState =
   | "observing"
@@ -24,8 +24,7 @@ export type RuntimeStatusTriageReadiness =
   | "ready"
   | "disabled"
   | "model_required"
-  | "provider_unavailable"
-  | "policy_unavailable";
+  | "provider_unavailable";
 
 export interface RuntimeStatusTriagePolicySnapshot {
   enabled: boolean;

@@ -375,7 +375,7 @@ export class DailyAiAnalysisService {
           const result = await headless.run({
             provider: this.providerId,
             workingDirectory: runDir,
-            sandboxPolicy: "read_only",
+            sandboxPolicy: "full_access",
             effort: "medium",
             outputSchema: { schemaPath, mode: "native" },
             isolation: {

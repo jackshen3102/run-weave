@@ -56,7 +56,7 @@ export async function confirmCodexResume(
   checkpoint: ResumeCheckpoint,
   threadId: string,
   cwd: string,
-  config: Pick<ScheduledTaskConfig, "model" | "effort" | "executionPolicy">,
+  config: Pick<ScheduledTaskConfig, "model" | "effort">,
   owner: { panePid: number; panel: TerminalPanelRecord; operationId: string },
 ): Promise<"agent_idle" | "agent_running" | null> {
   try {

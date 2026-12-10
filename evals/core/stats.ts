@@ -135,8 +135,12 @@ export function groupedBootstrapDiffCI95(
   return [round4(lo), round4(hi)];
 }
 
+function normalizeExecutionPolicy(raw: unknown): EvalExecutionPolicy {
+  return raw === "full-access" ? "full-access" : "none";
+}
+
 function caseArmKey(t: EvalTrialRecord): string {
-  return `${t.suite}::${t.caseId}::${t.arm ?? "default"}::${t.executionPolicy ?? "none"}`;
+  return `${t.suite}::${t.caseId}::${t.arm ?? "default"}::${normalizeExecutionPolicy(t.executionPolicy)}`;
 }
 
 function groupValidTrialsByCaseAndIndex(
@@ -534,7 +538,7 @@ export function computeFourDimensionSummary(
       split: first.split,
       flakyWatch: first.flakyWatch,
       arm: first.arm,
-      executionPolicy: first.executionPolicy,
+      executionPolicy: normalizeExecutionPolicy(first.executionPolicy),
       trials: n,
       passes: c,
       passAt1: n > 0 ? computePassAtK(n, c, 1) : 0,
@@ -573,7 +577,7 @@ export function computeFourDimensionSummary(
       (p) =>
         p.caseId === first.caseId &&
         p.arm === first.arm &&
-        p.executionPolicy === first.executionPolicy,
+        p.executionPolicy === normalizeExecutionPolicy(first.executionPolicy),
     );
     if (!summaryItem) continue;
     for (const tag of first.capabilityTags) {
@@ -597,7 +601,7 @@ export function computeFourDimensionSummary(
   for (const entry of classifiedTrials) {
     const t = entry.trial;
     const arm = t.arm ?? "default";
-    const policy: EvalExecutionPolicy = t.executionPolicy ?? "none";
+    const policy = normalizeExecutionPolicy(t.executionPolicy);
     const key = policy === "none" ? arm : `${arm} (${policy})`;
     const list = armPolicyGroups.get(key) ?? [];
     list.push(entry);
@@ -611,7 +615,7 @@ export function computeFourDimensionSummary(
     byArmPolicy.push({
       key,
       arm: first.arm ?? "default",
-      executionPolicy: first.executionPolicy ?? "none",
+      executionPolicy: normalizeExecutionPolicy(first.executionPolicy),
       totalCases: validList.length,
       passedCases: passedCount,
       passRate: validList.length > 0 ? round4(passedCount / validList.length) : 0,

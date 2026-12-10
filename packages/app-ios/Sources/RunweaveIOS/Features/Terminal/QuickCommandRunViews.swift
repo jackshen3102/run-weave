@@ -187,7 +187,7 @@ struct QuickCommandRunDetail: View {
         .accessibilityIdentifier("quick-command-run-output")
         DisclosureGroup("本次执行配置") {
           VStack(alignment: .leading, spacing: 8) {
-            Text("\(run.runtimeLabel) · \(run.snapshot.model ?? "默认模型") · \(TerminalAgentSettingsModel.effortLabel(run.snapshot.effort)) · \(run.snapshot.executionPolicyLabel)")
+            Text("\(run.runtimeLabel) · \(run.snapshot.model ?? "默认模型") · \(TerminalAgentSettingsModel.effortLabel(run.snapshot.effort))")
             RunweaveMarkdownView(run.snapshot.prompt, density: .compact, preserveSingleLineBreaks: true)
           }.font(.caption).padding(.top, 8)
         }.font(.caption).foregroundColor(.secondary)

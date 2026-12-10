@@ -2,7 +2,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { settingText } from "@runweave/config-node";
 import { parseTerminalChildProjectId } from "@runweave/shared/terminal/project-context";
 import type {
-  ScheduledExecutionPolicy,
   ScheduledQuickInputBackgroundRuntime,
   ScheduledRun,
   ScheduledTask,
@@ -27,10 +26,6 @@ export async function startQuickInputRun(args: {
   requireContinuation: (
     provider: string,
     policy: ScheduledTask["continuationPolicy"],
-  ) => void;
-  requireExecutionPolicy: (
-    provider: string,
-    policy: ScheduledExecutionPolicy,
   ) => void;
   wake: () => void;
 }): Promise<ScheduledRun> {
@@ -92,19 +87,6 @@ export async function startQuickInputRun(args: {
       "Parent project is unavailable",
     );
   args.requireProvider("codex");
-  const executionPolicy =
-    settingText("scheduledTasks.quickInputDefaults.executionPolicy")?.trim() ||
-    "full-access";
-  if (!["sandbox", "auto-review", "full-access"].includes(executionPolicy))
-    throw new ScheduledTaskError(
-      "config_required",
-      409,
-      "Background execution policy is invalid",
-    );
-  args.requireExecutionPolicy(
-    "codex",
-    executionPolicy as ScheduledExecutionPolicy,
-  );
   const continuationMode =
     settingText("scheduledTasks.quickInputDefaults.continuationMode")?.trim() ||
     "bounded";
@@ -156,7 +138,7 @@ export async function startQuickInputRun(args: {
     prompt: input.data,
     model,
     ...(effort ? { effort } : {}),
-    executionPolicy: executionPolicy as ScheduledExecutionPolicy,
+    executionPolicy: "full-access",
     continuationPolicy,
     schedule: { kind: "once", timezone: "UTC", runAt: now },
     misfirePolicy: { mode: "skip" },

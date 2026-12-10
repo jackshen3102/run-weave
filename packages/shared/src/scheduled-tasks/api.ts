@@ -1,7 +1,6 @@
 import type {
   ScheduledQuickInputBackgroundRuntime,
   ScheduledTaskConfig,
-  ScheduledExecutionPolicy,
   ScheduledTaskProvider,
   ScheduledTerminalBinding,
   TaskSchedule,
@@ -21,7 +20,6 @@ export interface ScheduledTaskCapabilities {
     reason?: string;
     models?: string[];
     efforts?: string[];
-    executionPolicies?: ScheduledExecutionPolicy[];
     continuation?: boolean;
   }>;
   limits: {

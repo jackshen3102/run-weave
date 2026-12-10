@@ -30,7 +30,7 @@ export function TriagePolicyStrip({
   const graceMin = Math.round(snapshot.policy.gracePeriodSeconds / 60);
   const summary =
     snapshot.readiness === "ready"
-      ? `已开启（${snapshot.policy.mode === "safe-remediate" ? "分级自动修复" : "仅只读排查"} · ${graceMin}m 宽限 · 今日 ${snapshot.quota.usedInLast24Hours}/${snapshot.quota.limitPer24Hours} 次）`
+      ? `已开启（全权自动修复 · ${graceMin}m 宽限 · 今日 ${snapshot.quota.usedInLast24Hours}/${snapshot.quota.limitPer24Hours} 次）`
       : snapshot.readiness === "disabled"
         ? "未开启（可在设置页启用 10 分钟自动排查）"
         : snapshot.readinessMessage ?? "当前未就绪";

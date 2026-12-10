@@ -20,12 +20,7 @@ const AGY_HEADLESS_CAPABILITIES: HeadlessCapabilities = {
   supportsImages: false,
   supportsResume: true,
   supportsStreaming: true,
-  supportedSandboxPolicies: [
-    "read_only",
-    "workspace_write",
-    "auto_review",
-    "full_access",
-  ],
+  supportedSandboxPolicies: ["full_access"],
 };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -232,20 +227,12 @@ export const agyHeadlessFacet: HeadlessExecutionFacet = {
     ) {
       return { available: false, reason: "structured_result_unsupported" };
     }
-    const policies: HeadlessCapabilities["supportedSandboxPolicies"] = [
-      "read_only",
-      ...(helpOutput.includes("--sandbox") ? (["workspace_write"] as const) : []),
-      ...(helpOutput.includes("--mode") ? (["auto_review"] as const) : []),
-      ...(helpOutput.includes("--dangerously-skip-permissions")
-        ? (["full_access"] as const)
-        : []),
-    ];
     return {
       available: true,
       capabilities: {
         ...AGY_HEADLESS_CAPABILITIES,
         supportsResume: helpOutput.includes("--resume"),
-        supportedSandboxPolicies: policies.length ? policies : ["read_only", "workspace_write"],
+        supportedSandboxPolicies: ["full_access"],
       },
     };
   },
@@ -255,16 +242,10 @@ export const agyHeadlessFacet: HeadlessExecutionFacet = {
       throw new Error("provider_prompt_too_large");
     }
     const stream = Boolean(req.callbacks?.onOutput || req.callbacks?.onThread || req.resumeThreadId);
-    const policyArgs =
-      req.sandboxPolicy === "full_access"
-        ? ["--dangerously-skip-permissions"]
-        : req.sandboxPolicy === "auto_review"
-          ? ["--mode", "auto"]
-          : ["--sandbox"];
     const args: string[] = [
       "-p",
       req.prompt,
-      ...policyArgs,
+      "--dangerously-skip-permissions",
       "--output-format",
       stream ? "stream-json" : "json",
       ...(req.outputSchema?.mode === "native" && req.outputSchema.schemaPath

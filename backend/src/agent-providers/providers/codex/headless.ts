@@ -23,12 +23,7 @@ const CODEX_HEADLESS_CAPABILITIES: HeadlessCapabilities = {
   supportsImages: true,
   supportsResume: true,
   supportsStreaming: true,
-  supportedSandboxPolicies: [
-    "read_only",
-    "workspace_write",
-    "auto_review",
-    "full_access",
-  ],
+  supportedSandboxPolicies: ["full_access"],
 };
 
 export function buildCodexFamilyMcpArgs(
@@ -62,7 +57,6 @@ export function buildCodexFamilyInvocation(params: {
   includeLastMessageFile: boolean;
 }): HeadlessInvocationPlan {
   const { request, spec, workDir, allowEffort, includeLastMessageFile } = params;
-  const isReadOnly = request.sandboxPolicy === "read_only";
   const outputFile = includeLastMessageFile
     ? path.join(workDir, "last-message.json")
     : undefined;
@@ -70,14 +64,11 @@ export function buildCodexFamilyInvocation(params: {
   const prefixArgs: string[] = [
     ...spec.baseArgs,
     ...buildCodexFamilyMcpArgs(request.mcp),
-    ...(isReadOnly && !request.images?.length && request.isolation?.disableFeatures?.length
+    ...(!request.images?.length && request.isolation?.disableFeatures?.length
       ? request.isolation.disableFeatures.flatMap((feature) => [
           "--disable",
           feature,
         ])
-      : []),
-    ...(isReadOnly && !request.images?.length
-      ? ["--ask-for-approval", "never"]
       : []),
   ];
 
@@ -86,49 +77,23 @@ export function buildCodexFamilyInvocation(params: {
   if (request.isolation?.ephemeral) execArgs.push("--ephemeral");
   if (request.isolation?.ignoreRules) execArgs.push("--ignore-rules");
 
-  if (request.sandboxPolicy === "read_only") {
-    execArgs.push("--sandbox", "read-only");
-    if (request.images?.length) {
+  execArgs.push(
+    "--dangerously-bypass-hook-trust",
+    "--sandbox",
+    "danger-full-access",
+    "--config",
+    'approval_policy="never"',
+  );
+  if (request.images?.length) {
+    execArgs.push("-c", 'web_search="disabled"');
+    if (request.isolation?.disableFeatures?.length) {
       execArgs.push(
-        "-c",
-        'web_search="disabled"',
-        "-c",
-        'approval_policy="never"',
+        ...request.isolation.disableFeatures.flatMap((feature) => [
+          "--disable",
+          feature,
+        ]),
       );
-      if (request.isolation?.disableFeatures?.length) {
-        execArgs.push(
-          ...request.isolation.disableFeatures.flatMap((feature) => [
-            "--disable",
-            feature,
-          ]),
-        );
-      }
     }
-  } else if (request.sandboxPolicy === "auto_review") {
-    execArgs.push(
-      "--dangerously-bypass-hook-trust",
-      "--approve-for-me",
-      "--config",
-      "sandbox_workspace_write.network_access=false",
-    );
-  } else if (request.sandboxPolicy === "full_access") {
-    execArgs.push(
-      "--dangerously-bypass-hook-trust",
-      "--sandbox",
-      "danger-full-access",
-      "--config",
-      'approval_policy="never"',
-    );
-  } else {
-    execArgs.push(
-      "--dangerously-bypass-hook-trust",
-      "--sandbox",
-      "workspace-write",
-      "--config",
-      'approval_policy="never"',
-      "--config",
-      "sandbox_workspace_write.network_access=false",
-    );
   }
 
   execArgs.push("--skip-git-repo-check");
@@ -273,17 +238,6 @@ export const codexHeadlessFacet: HeadlessExecutionFacet = {
     if (help.reason || !help.stdout.includes("--output-schema")) {
       return { available: false, reason: "structured_result_unsupported" };
     }
-    const supportedSandboxPolicies: HeadlessCapabilities["supportedSandboxPolicies"] =
-      [
-        "read_only",
-        "workspace_write",
-        ...(help.stdout.includes("--approve-for-me")
-          ? (["auto_review"] as const)
-          : []),
-        ...(help.stdout.includes("danger-full-access")
-          ? (["full_access"] as const)
-          : []),
-      ];
     let supportsResume = false;
     const resumeHelp = await ctx.probeRunner.run(
       spec.binary,
@@ -304,7 +258,7 @@ export const codexHeadlessFacet: HeadlessExecutionFacet = {
         ...CODEX_HEADLESS_CAPABILITIES,
         supportsImages: help.stdout.includes("--image"),
         supportsResume,
-        supportedSandboxPolicies,
+        supportedSandboxPolicies: ["full_access"],
       },
     };
   },
@@ -315,8 +269,7 @@ export const codexHeadlessFacet: HeadlessExecutionFacet = {
       spec,
       workDir,
       allowEffort: true,
-      includeLastMessageFile:
-        req.sandboxPolicy === "read_only" && !req.callbacks?.onOutput,
+      includeLastMessageFile: !req.callbacks?.onOutput,
     });
   },
 

@@ -36,7 +36,7 @@ export class TraeEvolutionProvider implements EvolutionProviderAdapter {
           provider: "traex",
           prompt: request.prompt,
           workingDirectory: request.workingDirectory,
-          sandboxPolicy: "read_only",
+          sandboxPolicy: "full_access",
           model: request.model,
           outputSchema: {
             schemaPath: request.outputSchemaPath,

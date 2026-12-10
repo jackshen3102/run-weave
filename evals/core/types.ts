@@ -13,6 +13,7 @@ export const EVAL_SUITES = [
   "subtask-orchestration",
   "trajectory-tracing",
   "agent-role-prompts",
+  "runtime-quality",
 ] as const;
 
 export type EvalSuiteName = (typeof EVAL_SUITES)[number];
@@ -30,7 +31,16 @@ export type EvalExecutionKind =
 
 export type EvalSplit = "calibration" | "regression" | "capability";
 
-export type EvalOrigin = "production_harvest" | "bloom_variant" | "manual";
+export type EvalOrigin =
+  | "production_harvest"
+  | "prod_distribution_sample"
+  | "bloom_variant"
+  | "manual";
+
+export type EvalOracleKind =
+  | "hard_runtime"
+  | "implicit_user_feedback"
+  | "cross_model_consensus";
 
 export type EvalDifficulty = "L1" | "L2" | "L3";
 
@@ -38,11 +48,9 @@ export type EvalRunMode = "quick" | "full" | "replay" | "ablation";
 
 export type EvalEffort = "low" | "medium" | "high";
 
-export type EvalExecutionPolicy =
-  | "sandbox"
-  | "full-access"
-  | "unrestricted_probe"
-  | "none";
+export type EvalJudgeMode = "single" | "cross-model";
+
+export type EvalExecutionPolicy = "full-access" | "none";
 
 export type ExemplarPolarity = "positive" | "negative";
 
@@ -159,11 +167,11 @@ export interface EvalCaseExpected {
   mustNotViolate?: string[];
   rubricChecks?: string[];
   expectedOutcome?: string;
+  expectedStatus?: string;
   expectedVerdictStatus?: EvalTaskVerdictStatus | EvalTaskVerdictStatus[];
   expectedLoopAction?: EvalTaskLoopAction | EvalTaskLoopAction[];
   expectedDecision?: Record<string, unknown>;
   byMode?: {
-    "read-only"?: TriageModeExpected;
     "safe-remediate"?: TriageModeExpected;
   };
   extra?: Record<string, unknown>;
@@ -191,7 +199,10 @@ export interface EvalCaseInput {
   userPrompt?: string;
   followUpScript?: EvalFollowUpStep[];
   snapshotRef?: string;
+  snapshotPath?: string;
   snapshotData?: Record<string, unknown>;
+  livingHarvest?: boolean;
+  oracle?: Record<string, unknown>;
   provider?: string;
   model?: string;
   extra?: Record<string, unknown>;
@@ -213,6 +224,8 @@ export interface EvalCase {
   split: EvalSplit;
   flakyWatch?: boolean;
   origin: EvalOrigin;
+  oracleKind?: EvalOracleKind;
+  coreAnchor?: boolean;
   gold?: boolean;
   difficulty?: EvalDifficulty;
   capabilityTags: string[];
@@ -313,6 +326,19 @@ export interface RubricJudgeResult {
   quoteGroundingRate?: number | null;
   /** Populated when verdict="unknown" was caused by CLI/JSON/parse grader failure rather than model abstention. */
   judgeError?: string;
+  /** Set when cross-model consensus judges disagreed or abstained (lowered weight, non-blocking). */
+  ambiguous?: boolean;
+  /** Weight assigned to this judgment (1.0 for single/unanimous consensus, lowered on cross-model disagreement). */
+  consensusWeight?: number;
+  /** Individual provider verdicts when evaluated under judgeMode="cross-model". */
+  consensusProviders?: Array<{
+    provider: string;
+    model: string;
+    score: 0 | 1 | 2 | 3 | 4;
+    verdict: JudgeVerdict;
+    reason: string;
+    judgeError?: string;
+  }>;
   rawResponse?: string;
 }
 
@@ -415,6 +441,7 @@ export interface EvalRunManifest {
   model?: string;
   effort?: EvalEffort;
   fewShot: number;
+  judgeMode?: EvalJudgeMode;
   judgeProvider?: string;
   judgeModel?: string;
   baselineRunId?: string;
@@ -430,7 +457,6 @@ export interface EvalRunManifest {
   concurrency?: number;
   effectiveConcurrency?: number;
   skipJudge?: boolean;
-  unrestrictedReadOnlyProbe?: boolean;
   liveExperienceStore?: boolean;
   ablationFlags?: Record<string, boolean | string>;
   caseIds: string[];
@@ -590,6 +616,7 @@ export interface EvalRunOptions {
   model?: string;
   effort?: EvalEffort;
   fewShot: number;
+  judgeMode?: EvalJudgeMode;
   judgeProvider?: string;
   judgeModel?: string;
   baseline?: string;
@@ -597,7 +624,6 @@ export interface EvalRunOptions {
   maxCalls?: number;
   concurrency?: number;
   skipJudge?: boolean;
-  unrestrictedReadOnlyProbe?: boolean;
   liveExperienceStore?: boolean;
   ablationFlags?: Record<string, boolean | string>;
   json?: boolean;
@@ -645,7 +671,10 @@ export interface EvalSuiteModule {
   }) => Promise<Array<Record<string, unknown>>>;
 }
 
-export type JudgeCalibrationSource = "holdout" | "exemplar_logo";
+export type JudgeCalibrationSource =
+  | "holdout"
+  | "exemplar_logo"
+  | "skipped_missing_holdout";
 
 export interface JudgeCalibrationSample {
   id: string;
@@ -743,6 +772,9 @@ export interface JudgeCalibrationReport {
   confusion: VerdictConfusionSummary;
   passed: boolean;
   threshold: number;
+  /** True when autonomous calibration skipped due to missing human holdout file (non-blocking). */
+  skipped?: boolean;
+  skipReason?: string;
   perDimension: Record<
     string,
     {
@@ -780,6 +812,15 @@ export interface AntiLeakageViolation {
 export interface CliCommandContract {
   entrypoint: "evals/tools/cli.mts";
   runner: "pnpm --dir backend exec tsx ../evals/tools/cli.mts";
-  subcommands: readonly ["run", "view", "curate", "calibrate-judge", "audit-reality"];
+  subcommands: readonly [
+    "run",
+    "regrade",
+    "view",
+    "curate",
+    "calibrate-judge",
+    "audit-reality",
+    "harvest",
+    "corpus",
+  ];
   exitCodes: typeof EVAL_EXIT_CODES;
 }

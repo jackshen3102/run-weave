@@ -3,7 +3,10 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { parseRunweaveUpdateArgs } from "./core.mjs";
 import {
+  DEFERRED_BUSY_EXIT_CODE,
+  DesktopUpdateDeferredError,
   acquireDesktopUpdateLock,
   assertNoActiveScheduledRuns,
 } from "./scheduled-task-guard.mjs";
@@ -136,6 +139,178 @@ export const guardCases = [
 
         const second = await acquireDesktopUpdateLock(lockPath);
         await second.release();
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: "argument parser handles exclude-run-id, wait-drain-seconds, and app-backup-path",
+    run() {
+      const parsed = parseRunweaveUpdateArgs([
+        "--exclude-run-id",
+        "run-trigger-1",
+        "--wait-drain-seconds=60",
+        "--app-backup-path",
+        "/Applications/.Runweave.app.rollback-dep1",
+      ]);
+      assert.equal(parsed.excludeRunId, "run-trigger-1");
+      assert.equal(parsed.waitDrainSeconds, 60);
+      assert.equal(
+        parsed.appBackupPath,
+        "/Applications/.Runweave.app.rollback-dep1",
+      );
+
+      const inline = parseRunweaveUpdateArgs([
+        "--exclude-run-id=run-trigger-2",
+        "--wait-drain-seconds",
+        "0",
+        "--app-backup-path=/Applications/.Runweave.app.rollback-dep2",
+      ]);
+      assert.equal(inline.excludeRunId, "run-trigger-2");
+      assert.equal(inline.waitDrainSeconds, 0);
+      assert.equal(
+        inline.appBackupPath,
+        "/Applications/.Runweave.app.rollback-dep2",
+      );
+
+      assert.throws(
+        () => parseRunweaveUpdateArgs(["--wait-drain-seconds", "-5"]),
+        /non-negative integer/,
+      );
+      assert.throws(
+        () => parseRunweaveUpdateArgs(["--wait-drain-seconds=abc"]),
+        /non-negative integer/,
+      );
+      assert.throws(
+        () => parseRunweaveUpdateArgs(["--exclude-run-id="]),
+        /requires a value/,
+      );
+    },
+  },
+  {
+    name: "scheduled task guard honors excludeRunId without bypassing other runs or command_runs",
+    async run() {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rw-update-exclude-"));
+      const dbPath = path.join(dir, "scheduled-tasks.sqlite");
+      const execSql = (sql) => {
+        const res = spawnSync("/usr/bin/sqlite3", [dbPath, sql], {
+          encoding: "utf8",
+        });
+        assert.equal(res.status, 0, res.stderr);
+      };
+      try {
+        execSql(`
+          CREATE TABLE scheduled_runs (
+            id TEXT PRIMARY KEY,
+            status TEXT NOT NULL,
+            owner_id TEXT,
+            owner_pid INTEGER,
+            payload_json TEXT NOT NULL
+          );
+          CREATE TABLE command_runs (
+            id TEXT PRIMARY KEY,
+            status TEXT NOT NULL
+          );
+          INSERT INTO scheduled_runs (id, status, owner_id, payload_json) VALUES
+            ('trigger-run', 'running', 'owner-1', '{"id":"trigger-run","executionLease":null}');
+        `);
+        await assert.rejects(
+          () => assertNoActiveScheduledRuns(dbPath),
+          (error) => {
+            assert.ok(error instanceof DesktopUpdateDeferredError);
+            assert.equal(error.exitCode, DEFERRED_BUSY_EXIT_CODE);
+            assert.equal(error.code, "deferred_busy");
+            assert.match(error.message, /trigger-run:running/);
+            return true;
+          },
+        );
+        await assert.doesNotReject(() =>
+          assertNoActiveScheduledRuns(dbPath, { excludeRunId: "trigger-run" }),
+        );
+
+        execSql(`
+          INSERT INTO scheduled_runs (id, status, owner_id, payload_json) VALUES
+            ('other-run', 'running', 'owner-2', '{"id":"other-run","executionLease":null}');
+        `);
+        await assert.rejects(
+          () => assertNoActiveScheduledRuns(dbPath, { excludeRunId: "trigger-run" }),
+          (error) => {
+            assert.ok(error instanceof DesktopUpdateDeferredError);
+            assert.equal(error.exitCode, 75);
+            assert.match(error.message, /other-run:running/);
+            return true;
+          },
+        );
+
+        execSql(`DELETE FROM scheduled_runs WHERE id = 'other-run';`);
+        execSql(`INSERT INTO command_runs (id, status) VALUES ('trigger-run', 'running');`);
+        await assert.rejects(
+          () => assertNoActiveScheduledRuns(dbPath, { excludeRunId: "trigger-run" }),
+          (error) => {
+            assert.ok(error instanceof DesktopUpdateDeferredError);
+            assert.equal(error.exitCode, 75);
+            assert.equal(error.blockerKind, "command_runs");
+            assert.match(error.message, /trigger-run:running/);
+            return true;
+          },
+        );
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: "scheduled task guard waits for drain and exits 75 when timeout expires",
+    async run() {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rw-update-drain-"));
+      const dbPath = path.join(dir, "scheduled-tasks.sqlite");
+      const execSql = (sql) => {
+        const res = spawnSync("/usr/bin/sqlite3", [dbPath, sql], {
+          encoding: "utf8",
+        });
+        assert.equal(res.status, 0, res.stderr);
+      };
+      try {
+        execSql(`
+          CREATE TABLE scheduled_runs (
+            id TEXT PRIMARY KEY,
+            status TEXT NOT NULL,
+            owner_id TEXT,
+            owner_pid INTEGER,
+            payload_json TEXT NOT NULL
+          );
+          INSERT INTO scheduled_runs (id, status, owner_id, payload_json) VALUES
+            ('draining-run', 'running', 'owner-1', '{"id":"draining-run","executionLease":null}');
+        `);
+        const timer = setTimeout(() => {
+          execSql(`UPDATE scheduled_runs SET status = 'completed' WHERE id = 'draining-run';`);
+        }, 120);
+        try {
+          await assert.doesNotReject(() =>
+            assertNoActiveScheduledRuns(dbPath, {
+              waitDrainSeconds: 2,
+              pollIntervalMs: 40,
+            }),
+          );
+        } finally {
+          clearTimeout(timer);
+        }
+
+        execSql(`UPDATE scheduled_runs SET status = 'running' WHERE id = 'draining-run';`);
+        await assert.rejects(
+          () =>
+            assertNoActiveScheduledRuns(dbPath, {
+              waitDrainSeconds: 1,
+              pollIntervalMs: 50,
+            }),
+          (error) => {
+            assert.ok(error instanceof DesktopUpdateDeferredError);
+            assert.equal(error.exitCode, 75);
+            assert.equal(error.code, "deferred_busy");
+            return true;
+          },
+        );
       } finally {
         await fs.rm(dir, { recursive: true, force: true });
       }

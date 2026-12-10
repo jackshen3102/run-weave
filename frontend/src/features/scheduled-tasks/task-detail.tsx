@@ -16,7 +16,6 @@ import { TaskActions } from "./task-actions";
 import {
   displayTime,
   displayDuration,
-  executionPolicyLabel,
   misfirePolicyLabel,
   RequestError,
   safeArtifactUrl,
@@ -206,8 +205,6 @@ export function RunRecord({
           <p className="mt-1">
             模型：{run.snapshot.model || "默认"} · 推理：
             {run.snapshot.effort || "默认"}
-            {" · 权限："}
-            {executionPolicyLabel(run.snapshot.executionPolicy)}
           </p>
           <p className="mt-2 whitespace-pre-wrap break-words">
             {run.snapshot.prompt}
@@ -276,10 +273,6 @@ export function TaskDetail({
           {task.data.origin?.kind === "quick-input" ? null : (
             <p className="mt-2 text-sm">{scheduleLabel(task.data.schedule)}</p>
           )}
-          <p className="mt-2 text-sm text-muted-foreground">
-            执行权限：
-            {executionPolicyLabel(task.data.executionPolicy)}
-          </p>
           {task.data.origin?.kind === "quick-input" ? null : (
             <p className="mt-2 text-sm text-muted-foreground">
               {task.data.enabled

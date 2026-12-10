@@ -23,22 +23,23 @@ scripts/dev-session    开发会话与 Beta 生命周期
 
 ## 目录职责
 
-| 目录                                  | 当前职责                                                              | 首要入口                                                       |
-| ------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `frontend/`                           | Web UI 与 Electron renderer                                           | `frontend/src/App.tsx`                                         |
-| `backend/`                            | 本机 HTTP/WebSocket、Terminal、Activity、Evolution                    | `backend/src/index.ts`                                         |
-| `electron/`                           | 桌面窗口、IPC、内嵌 Browser、Backend 连接与更新；Linux/Windows 为预览 | `electron/src/main.ts`                                         |
-| `packages/app-ios/`                   | 独立 Swift iOS 应用，通过 Backend HTTP/WS 工作                        | [原生包入口](../../packages/app-ios/README.md)                 |
-| `app-server/`                         | 独立事件中心、Thread 状态投影和实时消费                               | `app-server/src/index.ts`                                      |
-| `packages/shared/`                    | 跨运行时纯 TypeScript 合同                                            | `packages/shared/package.json#exports`                         |
-| `packages/common/`                    | Web 终端与图片基础能力                                                | `packages/common/AGENTS.md`                                    |
-| `packages/browser-annotation/`        | Browser 与隔离 HTML 评审共用的纯 DOM 圈选、页内编辑器与样式           | [实现边界](../../packages/browser-annotation/README.md)        |
-| `packages/browser-history/`           | 本机浏览记录、Native Messaging 接收器与只读材料 CLI                   | [记录合同](../../packages/browser-history/README.md)           |
-| `packages/browser-history-extension/` | Chrome / Edge 共用 MV3 采集扩展                                       | [安装入口](../../packages/browser-history-extension/README.md) |
-| `packages/runweave-cli/`              | `rw` CLI                                                              | `packages/runweave-cli/src/index.ts`                           |
-| `packages/runweave-mcp/`              | 个人 full-access 调查 MCP；本机文件、现有 Backend API 与命令执行      | [运行与 Tunnel 接入](../../packages/runweave-mcp/README.md)    |
-| `scripts/dev-session/`                | Dev Session / Beta Pool 控制面                                        | `scripts/dev-session/cli.mjs`                                  |
-| `plugins/toolkit/`                    | Runweave 项目技能与 hooks                                             | `plugins/toolkit/.codex-plugin/plugin.json`                    |
+| 目录                                  | 当前职责                                                              | 首要入口                                                                 |
+| ------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `frontend/`                           | Web UI 与 Electron renderer                                           | `frontend/src/App.tsx`                                                   |
+| `backend/`                            | 本机 HTTP/WebSocket、Terminal、Activity、Evolution                    | `backend/src/index.ts`                                                   |
+| `electron/`                           | 桌面窗口、IPC、内嵌 Browser、Backend 连接与更新；Linux/Windows 为预览 | `electron/src/main.ts`                                                   |
+| `packages/app-ios/`                   | 独立 Swift iOS 应用，通过 Backend HTTP/WS 工作                        | [原生包入口](../../packages/app-ios/README.md)                           |
+| `app-server/`                         | 独立事件中心、Thread 状态投影和实时消费                               | `app-server/src/index.ts`                                                |
+| `packages/shared/`                    | 跨运行时纯 TypeScript 合同                                            | `packages/shared/package.json#exports`                                   |
+| `packages/common/`                    | Web 终端与图片基础能力                                                | `packages/common/AGENTS.md`                                              |
+| `packages/browser-annotation/`        | Browser 与隔离 HTML 评审共用的纯 DOM 圈选、页内编辑器与样式           | [实现边界](../../packages/browser-annotation/README.md)                  |
+| `packages/browser-history/`           | 本机浏览记录、Native Messaging 接收器与只读材料 CLI                   | [记录合同](../../packages/browser-history/README.md)                     |
+| `packages/browser-history-extension/` | Chrome / Edge 共用 MV3 采集扩展                                       | [安装入口](../../packages/browser-history-extension/README.md)           |
+| `packages/runweave-cli/`              | `rw` CLI                                                              | `packages/runweave-cli/src/index.ts`                                     |
+| `packages/runweave-mcp/`              | 个人 full-access 调查 MCP；本机文件、现有 Backend API 与命令执行      | [运行与 Tunnel 接入](../../packages/runweave-mcp/README.md)              |
+| `scripts/dev-session/`                | Dev Session / Beta Pool 控制面                                        | `scripts/dev-session/cli.mjs`                                            |
+| `scripts/evolution-loop/`             | 全权闭环自进化引擎（线上采集、活体评测代谢、PR 修复交付与独立部署）   | [质量与自进化合同](../quality/quality-harness.md#harness-故障与修复验证) |
+| `plugins/toolkit/`                    | Runweave 项目技能与 hooks                                             | `plugins/toolkit/.codex-plugin/plugin.json`                              |
 
 改动某个目录前继续读其就近 `AGENTS.md`；完整清单以
 `git ls-files '**/AGENTS.md' 'AGENTS.md'` 为准。
@@ -99,27 +100,28 @@ HTML 与资源整版原子发布和回退，不使用 SPA 首页 fallback。
 
 关键操作阶段、Clarity 回放关联与本地诊断导出见[客户端操作诊断](./client-action-diagnostics.md)。
 
-| 任务                                    | 文档                                                                                                                              |
-| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| 网络拓扑、Backend 与 Electron 连接      | [network-topology.md](./network-topology.md)                                                                                      |
-| SSH 远程项目、多连接归属和 Browser 通道 | [ssh-remote-projects.md](./ssh-remote-projects.md)                                                                                |
-| 开发测试资源占用与手动释放              | [development-resources.md](./development-resources.md)                                                                            |
-| 跨运行时状态来源、聚合与安全边界        | [runtime-status.md](./runtime-status.md)                                                                                          |
-| App 移动端连接、页面和安全边界          | [app-mobile.md](./app-mobile.md)                                                                                                  |
-| Mac 局域网远控、独立 Host 与来源边界    | [remote-desktop.md](./remote-desktop.md)                                                                                          |
-| App Server 总体架构                     | [app-server-architecture.md](./app-server-architecture.md)                                                                        |
-| App Server Event Center 与 Work History | [app-server-event-center.md](./app-server-event-center.md)                                                                        |
-| Mac 电量、手机提醒与统一未读总数        | [device-monitor.md](./device-monitor.md)                                                                                          |
-| 通用 APNs 通知接口、订阅与投递          | [推送服务](../../packages/push-gateway/README.md)                                                                                 |
-| 本机系统资源监控                        | [system-monitor.md](./system-monitor.md)                                                                                          |
-| 每日异常大盘与 AI 基线分析              | [Web/Backend 验收](../testing/platform/daily-overview.testplan.yaml)、[iOS 验收](../testing/app/ios-daily-overview.testplan.yaml) |
+| 任务                                    | 文档                                                                                                                                                      |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 网络拓扑、Backend 与 Electron 连接      | [network-topology.md](./network-topology.md)                                                                                                              |
+| SSH 远程项目、多连接归属和 Browser 通道 | [ssh-remote-projects.md](./ssh-remote-projects.md)                                                                                                        |
+| 开发测试资源占用与手动释放              | [development-resources.md](./development-resources.md)                                                                                                    |
+| 跨运行时状态来源、聚合与安全边界        | [runtime-status.md](./runtime-status.md)                                                                                                                  |
+| App 移动端连接、页面和安全边界          | [app-mobile.md](./app-mobile.md)                                                                                                                          |
+| Mac 局域网远控、独立 Host 与来源边界    | [remote-desktop.md](./remote-desktop.md)                                                                                                                  |
+| App Server 总体架构                     | [app-server-architecture.md](./app-server-architecture.md)                                                                                                |
+| App Server Event Center 与 Work History | [app-server-event-center.md](./app-server-event-center.md)                                                                                                |
+| Mac 电量、手机提醒与统一未读总数        | [device-monitor.md](./device-monitor.md)                                                                                                                  |
+| 通用 APNs 通知接口、订阅与投递          | [推送服务](../../packages/push-gateway/README.md)                                                                                                         |
+| 本机系统资源监控                        | [system-monitor.md](./system-monitor.md)                                                                                                                  |
+| 每日异常大盘与 AI 基线分析              | [Web/Backend 验收](../testing/platform/daily-overview.testplan.yaml)、[iOS 验收](../testing/app/ios-daily-overview.testplan.yaml)                         |
+| 全权闭环自进化飞轮、活体评测与自动部署  | [Harness 故障与修复验证](../quality/quality-harness.md#harness-故障与修复验证)、[自进化验收](../testing/platform/autonomous-evolution-loop.testplan.yaml) |
 
-每日大盘（Web/Electron `/daily-overview`、原生 iOS `DailyOverviewView`）遵循仅报异常原则。Backend `/api/daily-overview` 返回异常定时任务、未闭环质量问题、超期观察数与存储满告警。Web 另展示本机 Harness 索引的评测、校准、待处理事件和索引活度异常，每次最多列出两项明细。距索引上次成功刷新超过 36 小时会告警，正常项仅计入 `filteredNormalCounts`。`DailyAiAnalysisService` 每日北京时间 `04:00` 后及手动单飞触发（`POST /api/daily-overview/analyze`），通过只读 Codex 对比近 7 日运行摘要、耗时与操作延迟基线并持久化 `daily-overview/ai-analysis.json`。Web 通过 `SuijiConnectionProvider` 只读合并随记 `partial` 缺报日期与异常采集连接，Backend 不保存随记凭据。
+每日大盘（Web/Electron `/daily-overview`、原生 iOS `DailyOverviewView`）遵循仅报异常原则。Backend `/api/daily-overview` 返回异常定时任务、未闭环质量问题、超期观察数、存储满告警，以及读取自 `~/.runweave/evolution-loop/ledger.sqlite` 的自进化飞轮单屏战报字段 `evolutionLoop`（`DailyEvolutionLoopOverview`）。Web 另展示本机 Harness 索引的评测、校准、待处理事件和索引活度异常（每次最多两项明细，距索引上次成功刷新超过 36 小时告警，正常项计入 `filteredNormalCounts`），并通过 `EvolutionLoopSection` 呈现近 24h 回流活题、10 条 `EVAL_SUITES`（含 `runtime-quality`）活体覆盖、已自动合并 PR、最近自动部署/回滚与 `frozenBadCommit` 冻结横幅、5 项北极星指标 7 日趋势及熔断冷却项（纯观测战报，不设人工审批按钮）。`DailyAiAnalysisService` 每日北京时间 `04:00` 后及手动单飞触发（`POST /api/daily-overview/analyze`），通过无沙箱 Codex 对比近 7 日运行摘要、耗时与操作延迟基线并持久化 `daily-overview/ai-analysis.json`。Web 通过 `SuijiConnectionProvider` 只读合并随记 `partial` 缺报日期与异常采集连接，Backend 不保存随记凭据。
 AI 延迟分析只纳入近 24 小时有样本的客户端。失败运行的基线包含 `errorCode` 和截断后的
 `errorMessage`，用于区分服务中断和执行失败。Web 将只读观察、内容不可用或采集预算限制视为
 覆盖状态，仍检查连接错误和超过 36 小时未成功的连接。
 
-Harness 索引、修复 PR 与部署后的验证边界见 [Harness 故障与修复验证](../quality/quality-harness.md#harness-故障与修复验证)。
+全权自进化闭环（`scripts/evolution-loop/`）、10 条 `EVAL_SUITES`（含新增 `runtime-quality`）加独立 `terminal-state` 活体评测、Git PR 自动合并与独立部署回滚边界见 [Harness 故障与修复验证](../quality/quality-harness.md#harness-故障与修复验证) 与 [全权闭环自进化系统验收](../testing/platform/autonomous-evolution-loop.testplan.yaml)。
 
 ### Terminal
 
@@ -173,7 +175,7 @@ CLI 探测成功不等同当前会话就绪，未验证的 Claude 操作保持�
 MCP 每个进程首次会话工具调用尝试更新一次；没有启动预扫描、文件监听或定时扫描。
 来源、资源预算和证据定位统一见[会话搜索合同](../cli/session-search.md)。
 
-普通定时任务不绑定项目，每次运行使用系统分配的私有目录；Task 不保存项目，Run 的 executionContext 冻结执行位置。
+普通定时任务不绑定项目，每次运行使用系统分配的私有目录；Task 不保存项目，Run 的 executionContext 冻结执行位置。所有定时任务与后台运行统一采用全权执行（`full-access`，无沙箱/权限分级，历史 `executionPolicy` 字段静默归一化），并原生支持 `interval` 间隔周期（`15–1440` 分钟，直接托管每 2 小时自进化飞轮，取代外部 LaunchAgent）。
 旧项目任务须显式预览并迁移，旧日程迁移后暂停，操作与协议版本见 [定时任务 CLI](../cli/scheduled-task-cli.md)。
 
 快捷指令的“后台运行”接入现有定时任务的 task/run 存储与有界并发队列，支持在快捷指令上选择“纯后台”（`headless`，默认）或“临时终端”（`terminal`）两种运行方式，也支持单次运行覆盖。Backend 校验已保存指令、
