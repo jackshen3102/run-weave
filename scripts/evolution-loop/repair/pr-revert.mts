@@ -81,7 +81,7 @@ export async function shipRevertPr(
       }
     }
 
-    const pushRes = await runGit(wt.worktreeDir, ["push", "-u", "origin", branchName], gitRunner);
+    const pushRes = await runGit(wt.worktreeDir, ["push", "-u", "--force-with-lease", "origin", branchName], gitRunner);
     if (pushRes.exitCode !== 0) {
       return {
         status: "failed", branchName, prNumber: null, prUrl: null, mergeCommitSha: null, recoveredIssues: [],

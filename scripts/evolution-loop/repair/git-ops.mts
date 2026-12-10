@@ -24,7 +24,7 @@ export type CommandRunner = (
 
 export const defaultCommandRunner: CommandRunner = (bin, args, options) =>
   new Promise((resolve) => {
-    execFile(
+    const child = execFile(
       bin,
       args,
       {
@@ -53,6 +53,10 @@ export const defaultCommandRunner: CommandRunner = (bin, args, options) =>
         });
       },
     );
+    // Close piped stdin immediately so non-interactive CLIs (e.g. `codex exec`)
+    // that read piped stdin until EOF do not block until timeout.
+    child.stdin?.on("error", () => {});
+    child.stdin?.end();
   });
 
 export function runGit(
