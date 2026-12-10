@@ -26,6 +26,7 @@ import { runStatusCommand } from "./commands/status.js";
 import { runConfigCommand } from "./commands/config.js";
 import { runAgentProfileCommand } from "./commands/agent-profile.js";
 import { runResearchMcpCommand } from "./commands/research-mcp.js";
+import { runRemoteDesktopCommand } from "./commands/remote-desktop.js";
 import { runEvalCommand } from "./commands/eval.js";
 
 export async function runCli(
@@ -118,6 +119,10 @@ export async function runCli(
       await runResearchMcpCommand(subcommand, args, io);
       return 0;
     }
+    if (group === "remote-desktop") {
+      await runRemoteDesktopCommand(subcommand, args, io);
+      return 0;
+    }
     if (group === "activity") {
       await runActivityCommand(subcommand, args, io);
       return 0;
@@ -164,7 +169,7 @@ export async function runCli(
       return 0;
     }
     io.stderr.write(
-      "Usage: rw [--version|version] | rw health [options] | rw status [options] | rw <server|config|agent-profile|session-search|quality|activity|trajectory|app|app-server|research-mcp|auth|browser|eval|evolution|experience|knowledge|feishu|project|quick-input|scheduled-task|screen-recording|terminal> <command> [options]\n",
+      "Usage: rw [--version|version] | rw health [options] | rw status [options] | rw <server|config|agent-profile|session-search|quality|activity|trajectory|app|app-server|research-mcp|remote-desktop|auth|browser|eval|evolution|experience|knowledge|feishu|project|quick-input|scheduled-task|screen-recording|terminal> <command> [options]\n",
     );
     return 2;
   } catch (error) {

@@ -72,3 +72,17 @@ pnpm configuration:docs:check
 动态占位字段仍通过 CLI 的实际路径管理。
 
 运行异常自动排查配置归属 `runtimeStatusTriage` 域（`apply: reload`），其中 `runtimeStatusTriage.mode`（`read-only` / `safe-remediate`）限制本机修改；启用、宽限时间、冷却、配额和排查模型可在「设置 → 电脑状态 → 运行状态」或通过 `rw config set` + `rw config reload` 管理。
+
+## RemoteDesk 本机共享管理
+
+macOS 本机已安装固定路径 `/Applications/RemoteDesk.app`（`com.runweave.remote-host`）时，可通过 `rw remote-desktop` 检查与启停局域网共享，无需人工点击窗口按钮：
+
+```bash
+rw remote-desktop status --json
+rw remote-desktop start [--interface <网卡名>] [--restart] --json
+rw remote-desktop stop --json
+```
+
+- **本机作用域与安全边界**：仅支持 macOS 本机执行，不提供远程网络管理接口，不修改系统权限、配对授权或 Keychain，不使用界面自动化或强杀进程。非固定安装路径或多实例冲突时拒绝操作；存在 `~/.runweave/remote-host/update.lock` 更新锁时拒绝并发操作。
+- **幂等启动**：`start` 发现本机共享已在目标网卡正常运行且未传 `--restart` 时直接返回 `alreadyRunning: true`，不中断当前手机会话。进程已打开但共享未开启、或未启动时，正常退出旧实例后通过 `/Applications/RemoteDesk.app` 既有的 `--start-service` 与一次性回执合同在后台拉起监听；首次未保存默认网卡时须显式传 `--interface <网卡名>`。
+- **与中转状态的关系**：`start` 成功仅证明本机局域网监听已就绪（`remoteSessionVerified: false`），不代表手机画面或控制已验证；若 Runweave 桌面端已启用 `RemoteDesk 中转`（如远端 devbox 中转），桌面端会按约 15 秒周期自动读取 `local-host.json` 重建并验证 TLS 中转，随后可通过 `rw status --json` 复验。

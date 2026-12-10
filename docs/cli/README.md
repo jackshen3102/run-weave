@@ -24,6 +24,7 @@
 | 定时任务创建与编辑、按需运行、输出及快捷指令创建与执行    | [scheduled-task-cli.md](./scheduled-task-cli.md)                                                                                                         |
 | Browser Profile、网页工具、人工协助、下载取回与代理控制   | [browser-profile.md](./browser-profile.md)                                                                                                               |
 | 个人调查 MCP 常驻安装、停用与运行状态                     | [Research MCP 部署](../deployment/runweave-research-mcp.md)                                                                                              |
+| 本机 macOS RemoteDesk 共享状态检查与免点击启停            | [服务管理 · RemoteDesk](./service-management.md#remotedesk-本机共享管理)                                                                                 |
 
 命令、参数、JSON 输出或退出码变化时，同一改动内更新对应文档。
 

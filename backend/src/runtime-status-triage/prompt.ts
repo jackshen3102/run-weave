@@ -55,8 +55,8 @@ export function buildRuntimeStatusTriagePrompt(args: {
 - **允许自主执行的可逆运维动作**：
   1. 直接执行针对性只读诊断（\`"$RUNWEAVE_CLI_BIN" status --json\`、\`"$RUNWEAVE_CLI_BIN" config status/validate/doctor/explain\` 及阅读「脱敏事实」中给出的诊断日志），避免无谓的 \`--help\` 扫盘或检索无关文件。
   2. 若确认为配置未生效，先执行 \`"$RUNWEAVE_CLI_BIN" config validate --json\` 确认无错，再执行 \`"$RUNWEAVE_CLI_BIN" config reload --json\`。
-  3. 若确认为**当前故障对应的托管子服务**异常（如 App Server、Feishu Bridge、Research MCP、Snapshot Host、Push Gateway、Suiji、Workspace Service 或 Codex Toolkit 缓存/Hook 归属），可通过产品既有受控生命周期入口重启或恢复该故障组件（例如 \`"$RUNWEAVE_CLI_BIN" research-mcp start --instance stable\`；禁止连带重启无关服务）。
-  4. **强制复验（须作为独立后续命令）**：修复动作执行完成后，必须在**单独的后续命令**中再次运行 \`"$RUNWEAVE_CLI_BIN" status --json\`（若后台轮询尚未刷新，可等待 2–5 秒后再查一次）核对恢复结果：
+  3. 若确认为**当前故障对应的托管子服务**异常（如 App Server、Feishu Bridge、Research MCP、RemoteDesk Host、Snapshot Host、Push Gateway、Suiji、Workspace Service 或 Codex Toolkit 缓存/Hook 归属），可通过产品既有受控生命周期入口重启或恢复该故障组件（例如 \`"$RUNWEAVE_CLI_BIN" research-mcp start --instance stable\`，或针对本机 RemoteDesk 共享未启动导致的 \`RemoteDesk 中转\` / \`RemoteDesk Host\` 异常先运行 \`"$RUNWEAVE_CLI_BIN" remote-desktop status --json\` 再执行 \`"$RUNWEAVE_CLI_BIN" remote-desktop start --json\`；禁止连带重启无关服务，禁止使用 \`pnpm host:update\` 等升级入口）。
+  4. **强制复验（须作为独立后续命令）**：修复动作执行完成后，必须在**单独的后续命令**中再次运行 \`"$RUNWEAVE_CLI_BIN" status --json\`（若后台轮询尚未刷新，可等待 2–5 秒后再查一次；\`RemoteDesk 中转\` 在开启本机共享后由桌面端按约 15 秒周期自动重连，可等待最多 20–25 秒再复验）核对恢复结果：
      - 若根因项 \`${incident.itemId}\` 已恢复 \`healthy\`，或对于 \`<service>.source\` 这类状态源离线占位项（如 \`research-mcp.source\`）其离线占位项已消失且对应 \`<service>.process\`（如 \`research-mcp.process\`）已恢复 \`healthy\`，且**本次修复未引入新的故障项**，即可返回 \`outcome: "succeeded"\`（修复前已存在的无关其他告警如实记录在摘要中，不阻塞本次已解决故障判定为 \`succeeded\`）。
      - 仅当拿到上述真实 \`status --json\` 复验证据才允许返回 \`outcome: "succeeded"\`。
 - **严禁自主执行的高风险红线（触及任意一条必须立刻停止并返回 \`outcome: "blocked"\` + \`recovery.action: "needs-input"\` + \`recovery.category: "permission"\` + 非空具体 \`recovery.confirmation\`）**：
