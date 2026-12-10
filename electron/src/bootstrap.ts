@@ -6,6 +6,9 @@ import {
   prepareInitialConfiguration,
 } from "@runweave/config-node";
 import { resolveDesktopConfigurationContext } from "./desktop/configuration-context.js";
+import { installSocketTypeOfServiceGuard } from "./desktop/process-guards.js";
+
+installSocketTypeOfServiceGuard();
 
 async function bootstrap(): Promise<void> {
   const context = resolveDesktopConfigurationContext();

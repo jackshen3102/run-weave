@@ -268,6 +268,7 @@ export class RemoteAccessChannel {
       throw new Error("RELAY_DISCONNECTED: 中转通道已断开，正在恢复");
     const fetchHealth = async (base: string) => {
       const response = await fetch(`${base}/health`, {
+        headers: { connection: "close" },
         signal: AbortSignal.timeout(4000),
         redirect: "error",
       });
@@ -290,7 +291,11 @@ export class RemoteAccessChannel {
       phase = "relay-probe";
       const probe = await fetch(
         `${this.address}/runweave-relay-probe/${this.probe}`,
-        { signal: AbortSignal.timeout(4000), redirect: "error" },
+        {
+          headers: { connection: "close" },
+          signal: AbortSignal.timeout(4000),
+          redirect: "error",
+        },
       );
       if (!probe.ok || (await probe.text()) !== this.probe)
         throw new RemoteAccessVerificationError(

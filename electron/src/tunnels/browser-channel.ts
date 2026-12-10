@@ -49,7 +49,10 @@ export class BrowserChannel {
       );
       this.check();
       const caps = await fetch(`${this.base}/api/remote/capabilities`, {
-        headers: { Authorization: `Bearer ${this.token}` },
+        headers: {
+          Authorization: `Bearer ${this.token}`,
+          connection: "close",
+        },
         signal: AbortSignal.timeout(5000),
         redirect: "error",
       });
@@ -107,6 +110,7 @@ export class BrowserChannel {
           headers: {
             "content-type": "application/json",
             Authorization: `Bearer ${this.token}`,
+            connection: "close",
           },
           body: JSON.stringify({
             protocolVersion: 2,
@@ -161,6 +165,7 @@ export class BrowserChannel {
         headers: {
           "content-type": "application/json",
           Authorization: `Bearer ${this.token}`,
+          connection: "close",
         },
         body: JSON.stringify({ bindingId: this.binding.id }),
         signal: AbortSignal.timeout(5000),
@@ -184,7 +189,10 @@ export class BrowserChannel {
         `${this.base}/api/desktop-browser/bindings/${encodeURIComponent(binding.id)}`,
         {
           method: "DELETE",
-          headers: { Authorization: `Bearer ${this.token}` },
+          headers: {
+            Authorization: `Bearer ${this.token}`,
+            connection: "close",
+          },
           signal: AbortSignal.timeout(1000),
           redirect: "error",
         },
