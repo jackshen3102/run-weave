@@ -225,7 +225,7 @@ export function extractExperienceAnchors(
     if (trimmed.length >= 3 && trimmed.length <= 200) errorPhrases.add(trimmed);
   }
   const phraseRegex =
-    /\b(?:[A-Z][A-Za-z]*Error:\s*[^\n"'`]{4,90}|SQLITE_[A-Z0-9_]+|ERR_[A-Z0-9_]+|E(?:NOENT|ACCES|ADDRINUSE|CONNREFUSED|PERM|TIMEDOUT)|[a-z][a-z0-9]*(?:_[a-z0-9]+){2,6})\b/gu;
+    /\b(?:[A-Z][A-Za-z]*Error:\s*[^\n"'`]{4,90}|SQLITE_[A-Z0-9_]+|ERR_[A-Z0-9_]+|[A-Z]{2,}(?:_[A-Z0-9]+)*_(?:FAILED|ERROR|TIMEOUT|DENIED|UNAVAILABLE|UNTRUSTED|INCOMPATIBLE|MISMATCH|INVALID|BLOCKED|BUSY|CONFLICT|EXPIRED|REJECTED)|[a-z][a-z0-9]*(?:_[a-z0-9]+)+_(?:failed|error|timeout|denied|unavailable|untrusted|incompatible|mismatch|invalid|blocked|busy|conflict|expired|rejected|unconfirmed))\b/gu;
   for (const match of fullCorpus.match(phraseRegex) ?? []) {
     if (errorPhrases.size >= 8) break;
     const cleaned = match.trim();
@@ -362,11 +362,14 @@ export function classifyExperienceTier(
   feedbackReceipts: readonly ExperienceFeedback[] = [],
   revisionCount = 1,
 ): ExperienceTier {
+  // Only explicit agent_report receipts count toward promotion or bypassing static probation;
+  // weak auto_trajectory observations must never promote unverified or noisy records into L0_hot.
   const usedSucceeded = feedbackReceipts.filter(
     (item) =>
       item.id === record.id &&
       item.decision === "used" &&
-      item.result === "succeeded",
+      item.result === "succeeded" &&
+      item.attribution !== "auto_trajectory",
   ).length;
 
   if (usedSucceeded === 0) {

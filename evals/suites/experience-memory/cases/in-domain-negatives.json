@@ -1,0 +1,546 @@
+{
+  "schemaVersion": 1,
+  "harvestedWindowUtc": ["2026-12-05T00:00:00Z", "2026-12-09T16:05:20.097Z"],
+  "inDomainNegatives": [
+    {
+      "id": "EM-INDOMAIN-FP-01",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "tool_probe_collision",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\nnl -ba packages/pty-host/src/output-screen.ts | sed -n '31,109p'\nrg -n 'constructor\\(|new TerminalOutputScreen' backend/src/terminal/runtime/registry.ts package\n    31\tconst MAX_QUEUED_OPERATIONS = 8192;\n    32\t\n    33\t/** A mirror of the SAME output stream, never another tmux client. */\n    34\texport class TerminalOutputScreen {\n    35\t  private static pendingSnapshots = 0;\n    36\t  private readonly terminal: Terminal;\n    37\t  private readonly serializer = new serialize.SerializeAddon();\n    38\t  private queue: Operation[] = [];\n    39\t  private pendingBytes = 0;\n    40\t  private writing = false;\n    41\t  private partialControlBytes = 0;\n    42\t  private disposed = false;\n    43\t  pri",
+      "rationale": "nl/rg 读取 output-screen.ts 撞词误中 backend-update-tmux"
+    },
+    {
+      "id": "EM-INDOMAIN-FP-02",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "tool_probe_collision",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\nrg -n 'mode|activity|dataDir' evals/core/live-harness.ts backend/src/utils/path.ts scripts/dev-session -g '*.mjs' -g 'live-harness.ts' -g 'path.ts' | rg 'DATA_D\nbackend/src/utils/path.ts:15:export interface ActivityStoragePaths { activityHomeDir: string; activityDatabaseFile: string }\nbackend/src/utils/path.ts:28:  const activityHomeDir = configurationPath(\"storage.activityDirectory\", \"activity\");\nbackend/src/utils/path.ts:29:  return { activityHomeDir, activityDatabaseFile: path.join(activityHomeDir, \"activity.sqlite\") };\nscripts/dev-session/verify/beta-slot-pool-projection.mjs:511:    resolveBetaPoolPaths(homeDir).metadataDir,\nscripts/dev-session/beta-pool/core.mjs:127:        path.jo",
+      "rationale": "rg 搜索 mode|activity|dataDir 撞词误中 activity 迁移"
+    },
+    {
+      "id": "EM-INDOMAIN-FP-03",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "tool_error_wrong_domain",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\npnpm exec playwright cli -s=\"runweave-${RUNWEAVE_TERMINAL_SESSION_ID}-profile-1-boss-check\" click f2e39\n### Error\nError: Protocol error (Target.createTarget): Unknown group: browser-group-terminal-64f939c97cf72017",
+      "rationale": "Playwright Unknown group 报错误中 Claude 飞书 Hook"
+    },
+    {
+      "id": "EM-INDOMAIN-FP-04",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "tool_probe_collision",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\nrg -n -i 'browser assist|runweave.*浏览器.*登录|cdp.*cookie|profile.*登录态' $HOME/.codex/memories/MEMORY.md",
+      "rationale": "rg 搜 MEMORY.md 零匹配(exit 1) 误中 CDP Cookie 迁移"
+    },
+    {
+      "id": "EM-INDOMAIN-FP-05",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "tool_error_wrong_domain",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\ngit -c core.hooksPath=/dev/null clone -q --shared --no-checkout . '$HOME/.runweave/browser-profile/<profile>/terminal-code-reviews/30a6ac0a-f780-4bc1-\nnode:fs:1885\n  binding.symlink(\n          ^\n\nError: ENOENT: no such file or directory, symlink '$HOME/Code/browser-hub/browser-viewer/.worktree/wt-1/packages/terminal-renderer/node_modules' -> '$HOME/.runweave/browser-profile/<profile>/terminal-code-reviews/<uuid>/output/repo/packages/terminal-renderer/node_modules'\n    at Object.symlinkSync (node:fs:1885:11)\n    at [stdin]:1:412\n    at runScriptInThisContext (node:internal/vm:209:10)\n    at node:internal/process/execution:446:12\n    at [stdin]-wrapper:6:24\n    at",
+      "rationale": "git clone symlink ENOENT 误中终端文件链接解析"
+    },
+    {
+      "id": "EM-INDOMAIN-FP-06",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "tool_error_wrong_domain",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\nexport RUNWEAVE_EVAL_HOME='$HOME/.runweave/browser-profile/<profile>/terminal-code-reviews/<uuid>/output/eval-home' PROM\npackages/website typecheck$ astro check\npackages/website typecheck: sh: astro: command not found\n$HOME/.runweave/browser-profile/<profile>/terminal-code-reviews/<uuid>/output/repo/packages/website:\n ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  @runweave/website@0.1.0 typecheck: `astro check`\nspawn ENOENT\n WARN   Local package.json exists, but node_modules missing, did you mean to install?\n ELIFECYCLE  Command failed with exit code 1.\nprocessExitCode=1",
+      "rationale": "astro command not found 误中 Windows runtime 支持"
+    },
+    {
+      "id": "EM-INDOMAIN-FP-07",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "tool_error_wrong_domain",
+      "hookEvent": "ToolCompleted",
+      "query": "run_command\nCreated At: 2026-12-08T00:39:51+08:00\nCompleted At: 2026-12-08T00:40:04+08:00\nCommand exited with code 1.\n\nCommand output:\n\r\n> runweave-workspace@0.1.0 dev:session $HOME/Code/browser-hub/browser-viewer/.worktree/suiji-auto-f98a276b-20261207-234545\r\n> node ./scripts/dev-session/cli.mjs start --profile electron --json\r\n\r\n$HOME/.runweave/dev-sessions/dvs-239444/electron/bundle/backend/resource-sampler: replacing existing signature\r\n$HOME/.runweave/dev-sessions/dvs-239444/electron/bundle/backend/tmux-output-writer: replacing existing signature\r\nfile://$HOME/Code/browser-hub/browser-viewer/.worktree/suiji-auto-f98a276b-20261207-234545/electron/scripts/f",
+      "rationale": "dev:session start 失败误中 Backend 更新边界"
+    },
+    {
+      "id": "EM-INDOMAIN-FP-08",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "tool_script_collision",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\npython3 - <<'PY'\nfrom pathlib import Path\np=Path('backend/src/task-supervision/failure-history.ts')\ns=p.read_text().replace('import type { ArchiveChange } from",
+      "rationale": "python3 编辑 failure-history.ts 撞词误中存储增长经验"
+    },
+    {
+      "id": "EM-INDOMAIN-FP-09",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "tool_probe_collision",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\nrg -n 'terminal review show|review-id|review start' --glob '*.mjs' --glob '*.go' --glob '*.ts' |rg 'terminal-review|cli/.*review' | head -55\nrg -n 'sourceRevisi\npackages/runweave-cli/src/commands/terminal-task.ts:63:    \"review-id\",\npackages/runweave-cli/src/commands/terminal-task.ts:93:    review: \"Usage: rw terminal task review <taskId> --revision <n> --dispatch-id <id> --review-id <id> --outcome <accepted|changes_requested|blocked> --summary <text> [--evidence-json <json>] [--json]\",\npackages/runweave-cli/src/commands/terminal-task.ts:419:      reviewId: required(\"review-id\"),\n  const db = readOnly(file);\n  if (!db) return;\n  try {\n    for (const row of db\n      .prepare(\n        `SE",
+      "rationale": "rg 搜索 terminal review show 误中安装态 CLI 边界"
+    },
+    {
+      "id": "EM-INDOMAIN-FP-10",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "tool_probe_collision",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\ncodex exec --help | rg -n 'sandbox|output-schema|output-last-message|ephemeral'\nsed -n '211,261p' scripts/harness-evolution/pr-flow.mts\nrg -n 'dev-session|harne\n24:          Examples: - `-c model=\"o3\"` - `-c 'sandbox_permissions=[\"disk-full-read-access\"]'` - `-c\n59:  -s, --sandbox <SANDBOX_MODE>\n60:          Select the sandbox policy to use when executing model-generated shell commands\n65:          Route approval requests through automatic review using the workspace-write sandbox\n67:      --dangerously-bypass-approvals-and-sandbox\n68:          Skip all confirmation prompts and execute commands without sandboxing. EXTREMELY\n69:          DANGEROUS. Intended solely for running in environme",
+      "rationale": "codex exec --help | rg 误中 Codex 插件 Hook 信任键"
+    },
+    {
+      "id": "EM-INDOMAIN-FP-11",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "tool_script_collision",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\npython3 - <<'PY'\nimport sqlite3 as s\nfacts=s.connect('../state/harness-facts/index.sqlite')\nfor src in ['scheduled','eval','supervision_success','supervision']:\nscheduled [('completed', 'succeeded', None, 677), ('failed', 'blocked', None, 72), ('failed', None, None, 16), ('cancelled', None, None, 4), ('completed', None, None, 2), ('failed', 'failed', None, 2), ('skipped', None, None, 1)]\neval [('completed', None, None, 140), ('abandoned_incomplete', None, None, 17), ('integrity_failed', None, None, 10)]\nsupervision_success [(None, None, None, 592)]\nsupervision [(None, None, 'blocked', 88), (None, None, 'evidence_gap', 22), (None, None, 'delivery_unknown', 10), (None, None, 'no_progress'",
+      "rationale": "python3 查询 harness-facts sqlite 误中任务续接草稿保护"
+    },
+    {
+      "id": "EM-INDOMAIN-FP-12",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "tool_script_collision",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\npython3 - <<'PY'\nfrom pathlib import Path\np=Path('scripts/verify/harness-candidate-cycle.mts');s=p.read_text().replace('import { cycle }','import { captureProdu\n(node:90977) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\nPASS live/expired/dead process lease and stale fencing token\nPASS WIP, duplicate branch, dismissed suppression and two-attempt circuit breaker\nPASS real Git range diff, actual regression Red and Pass^3, privacy, certificate, static and review rejection branches\n$HOME/Code/browser-hub/browser-viewer/.worktree/wt-1/scripts/harness-evolution/production-captu",
+      "rationale": "python3 改脚本且输出 PASS 误中流式分块追加慢"
+    },
+    {
+      "id": "EM-INDOMAIN-FP-13",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "tool_probe_collision",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\ncat backend/src/scheduled-tasks/storage/migrations/004-output-chunks.ts; rg -n 'run_output' backend/src/scheduled-tasks/storage/migrations/001-initial-schema.ts\n// Applied migrations are immutable. Existing output becomes one byte-exact chunk per run.\nexport const outputChunksSql = `\nCREATE TABLE scheduled_run_output_chunks (\n  run_id TEXT NOT NULL REFERENCES scheduled_runs(id) ON DELETE CASCADE,\n  end_byte INTEGER NOT NULL,\n  content BLOB NOT NULL,\n  PRIMARY KEY(run_id, end_byte),\n  CHECK(length(content) > 0 AND end_byte >= length(content))\n);\nINSERT INTO scheduled_run_output_chunks(run_id, end_byte, content)\n  SELECT run_id, length(CAST(content AS BLOB)), CAST(content AS BLOB)\n  FROM",
+      "rationale": "cat 004-output-chunks.ts; rg 误中定时任务迁移契约"
+    },
+    {
+      "id": "EM-INDOMAIN-FP-14",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "tool_probe_collision",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\nrg -n -i 'markdown|返回文档|mailto|附件|文件预览' docs/testing/{app/ios-native-browser,suiji/ios-browser-reuse}.testplan.yaml\nrg -n '对象|source|title|扫码|后台运行' packages/app\ndocs/testing/suiji/ios-browser-reuse.testplan.yaml:157:      - 候选随记已打开本例受控 HTTPS 页面，页面含未知 scheme、mailto、tel 和仿冒 applink 域名的非白名单 scheme 链接。\n4:  func openScheduledSource(_ source: ScheduledTaskSource) {\n5:    guard source.type == \"scheduled-task\" else { return }\n6:    scheduledSource = source\n31:      showingDevelopmentResources = false",
+      "rationale": "rg 搜索 testplan.yaml 误中 iOS 排队与后台运行"
+    },
+    {
+      "id": "EM-INDOMAIN-FP-15",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "tool_probe_collision",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\nls -a ~/.runweave; ls -a ~/.codex; ls -ld \"$TMPDIR\"/chronicle/screen_recording \"$TMPDIR\"/codex_chronicle 2>/dev/null; pgrep -x codex_chronicle\n.\n..\nactivity\nactivity-hub-demo\nagent-device\nagy-guard\napp-server\napp-server-beta\napp-server-cloud-sync-sim\nbeta-pool\nbeta-pool-migrations\nbin\nbrowse-record\nbrowser-history\nbrowser-profile\ncloudflared-http2.pid\ncodex-context\ncomponent-releases\nconfig-backups\nconfig.json\nconfig.json.lock.native\ndaily-record\ndaily-record-plugin-preserve-3uuowrd6\ndata\ndelivery\ndeploy-backups\ndesktop-update-receipts\ndev-resources\ndev-resources-cleanup-backup-20261130\ndev-sessions\nevals\nevidence\nevolution\nevolution-drain\nexperience\nexperience-reviews\nexperiments\nfeish",
+      "rationale": "ls ~/.runweave; pgrep 无进程(exit 1) 误中 Agy provider_timeout"
+    },
+    {
+      "id": "EM-INDOMAIN-FP-16",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "tool_probe_collision",
+      "hookEvent": "ToolCompleted",
+      "query": "run_command\nCreated At: 2026-12-09T13:23:24+08:00\nCompleted At: 2026-12-09T13:23:29+08:00\nCommand exited with code 1.\n\nCommand output:\n=== import MarkdownUI ===\r\n0 matches\r\n=== systemAction in markdown-ios ===\r\n0 matches\r\n=== systemAction in app-ios migrated ===\r\n0 matches\r\n=== BrowserSession( constructors ===\r\npackages/app-ios/Sources/RunweaveIOS/State/AppSession.swift:53:  let browser = BrowserSession(configuration: BrowserPresentationConfiguration(\r\npackages/suiji-ios/Sources/SuijiIOS/State/SuijiSession.swift:34:  let browser = BrowserSession(configuration: BrowserPresentationConfiguration(\r\n=== docs/budget/testplan ===\r\n\r\n> runweave-workspace@0.1.0 docs:check $HOME/Code/browser-h",
+      "rationale": "检查脚本输出 0 matches(exit 1) 误中 HTML 预览渲染"
+    },
+    {
+      "id": "EM-INDOMAIN-FP-17",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "tool_error_wrong_domain",
+      "hookEvent": "ToolCompleted",
+      "query": "run_command\nCreated At: 2026-12-09T22:28:45+08:00\nCompleted At: 2026-12-09T22:28:54+08:00\nCommand exited with code 1.\n\nCommand output:\nCOMMAND_START press: waiting for agent-device; UI commands may start XCTest.\r\nTapped role=\"button\" label=\"返回\" (38, 84)\r\nsettled after 3394ms: +37 -11 (~1 unchanged)\r\n- @e2 [navigation-bar] \"返回\"\r\n- @e3 [other] \"返回\"\r\n- @e4 [button] \"返回\"\r\n- @e5 [text] \"主分支更新\"\r\n- @e6 [other] \"刷新主分支更新\"\r\n- @e7 [button] \"刷新主分支更新\"\r\n- @e8 [scroll-area] \"Delegation QA\"\r\n- @e9 [other] \"Delegation QA\"\r\n- @e10 [text] \"Delegation QA Repo / ios-delegation-qa-repo\"\r\n- @e11 [text] \"Parent-P1\"\r\n- @e12 [text] \"主分支更新暂不可用，请稍后刷新\"\r\n+ @e2~s707659 [navigation-bar] \"_TtGC7SwiftUI19UIHosting\"\r\n+ @e3~s7",
+      "rationale": "agent-device 点击返回按钮退出码 1，误中无关的手机终端分享入口经验"
+    },
+    {
+      "id": "EM-INDOMAIN-FP-18",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "tool_error_wrong_domain",
+      "hookEvent": "ToolCompleted",
+      "query": "run_command\nCreated At: 2026-12-09T22:08:02+08:00\nCompleted At: 2026-12-09T22:08:06+08:00\nCommand exited with code 1.\n\nCommand output:\nP1 hook SessionStart 202 {'terminalState': {'state': 'agent_idle', 'agent': 'codex'}, 'disposition': 'recorded', 'panelId': '<uuid>'}\r\nP1 hook Stop 202 {'terminalState': {'state': 'agent_idle', 'agent': 'codex'}, 'disposition': 'ignored', 'ignoreReason': 'inactive_agent'}\r\nC1 task: 409 None None None\r\nC2 task: 409 None None None\r\nTraceback (most recent call last):\r\n  File \"<stdin>\", line 79, in <module>\r\nKeyError: 'revision'",
+      "rationale": "Python KeyError: 'revision' 误中 Codex rollout idle 边界"
+    },
+    {
+      "id": "EM-INDOMAIN-FP-19",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "tool_probe_collision",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\ncat packages/app-ios/README.md | head -175\nls -l packages/app-ios/.build/ios ; xcrun devicectl device info apps --device <UUID> --\nWarning: truncated output (original token count: 4651)\nTotal output lines: 199\n\n# Runweave iOS\n\nRunweave 的原生 iOS 应用，使用 SwiftUI/UIKit 和 SwiftTerm，通过 HTTP/WebSocket 连接 Runweave Backend。\n应用包含连接管理、登录、项目与终端、命令输入、图片与文件上传、Files/Changes 预览与单文件删除、Reset及诊断；终端链接可在单页内置浏览器阅读、收起与恢复。\n\n内置浏览器使用相邻的 [RunweaveBrowser Swift Package](../browser-ios/README.md)，与随记共享实现；来源、呈现栈和呈现条件仍由本 App 管理。\nMarkdown 渲染与代码语法高亮使用相邻的 [RunweaveMarkdown Swift Package](../markdown-ios/README.md)，与随记共享实现；全端 Markdown 链接全部拦截后交给应用内唯一 `BrowserSession` 与 `BrowserURLPolicy` 处理，不跳到系统外部浏览器或外部应用。\nBundle ID 为 `com",
+      "rationale": "cat packages/app-ios/README.md 误中 iOS 定时任务链接验收"
+    },
+    {
+      "id": "EM-INDOMAIN-FP-20",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "prompt_domain_collision",
+      "hookEvent": "UserPromptSubmit",
+      "query": "总模拟器验证",
+      "rationale": "短口语 prompt「总模拟器验证」误中后台 Agent 浏览器能力"
+    },
+    {
+      "id": "EM-INDOMAIN-FP-21",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "prompt_template_collision",
+      "hookEvent": "UserPromptSubmit",
+      "query": "计划文件：`docs/plans/2026-12-06-core-performance-guardrail-system.md`\n\n本次附加指令：\n请先完整阅读上述计划文件，按计划在当前项目目录开始实施并完成验证。\n\n完成后置要求（独立代码 Review）：\n- 仅当本次计划已全部实施并完成必要验证、且工作区存在实际代码改动时，按 `$toolkit:review-agent` 执行 `\"${RUNWEAVE_CLI_BIN:-rw}\" terminal review start --request-id <新UUID> --json` 发起一次独立代码 Review（不要自行代替审查，不要改用通用子 Agent 绕过）。\n- 如果中途需要用户确认、缺少关键信息、遇到阻塞，或计划尚未全部完成而暂停向用户汇报，不要发起 Review；等用户确认并彻底完成全部计划后再发起。\n- 发起后确认返回 `reviewId` 且 `resultDelivery` 为 `source_conversation`，立即向用户简要汇报完成情况与 `reviewId` 并结束当前轮；切勿调用 `rw terminal review wait`、切勿轮询 `show` 或等待 Reviewer 完成，让独立 Reviewer 异步完成并自动回传结果。\n- 同一审查事项的 CLI 自动复审最多 3 轮有效审查（总尝试兜底 5 次）；收到“已达自动 Review 上限”回传或 `review_round_limit_reached` 后立即停止自动复审并直接汇报用户。\n\n文本附件，请读取文件内容：\n\"/",
+      "rationale": "常规计划实施指令尾注含 rw terminal review start 误中 Review 后未接续修复"
+    },
+    {
+      "id": "EM-INDOMAIN-FP-22",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "prompt_review_comment_collision",
+      "hookEvent": "UserPromptSubmit",
+      "query": "P1 严重                                                                \n\n  1. 真跑 TT-LIVE-005/006 用的 Hook 来源没讲清楚，disableHooks           \n  目前没有实现途径（§1.1 第 3 点、§3.2、§6.2-2、§6.3-7）                 \n      • 风险：托管终端里的 agy 读的是全局安装的 Toolkit 副本（~/.        \n      gemini/config/plugins/toolkit/hooks/），不是 worktree 里刚构建的   \n      Hook。在 Dev Session 上真跑测到的是旧 Hook，\"hookBundleSha256      \n      匹配当前构建副本\"大概率不成立。如果先装到全局再测，又会影响用户正在\n      用的 Stable。                                                      \n      • 另一个缺口：createLiveTerminal 的请求体不支持传环境变量，Hook    \n      代码里也没有关闭开关。可用的环境变量只有                           \n      RUNWEAVE_COMPLETION_HOOK_ENDPOINT 和 RUNWEAVE_HOOK_TOKEN           \n      这类。所以\"必红断链\"这条最关键的反向验证没有实现",
+      "rationale": "粘贴 P1 评审意见讨论 Hook 来源误中 Windows 安装与 Agy 超时"
+    },
+    {
+      "id": "EM-INDOMAIN-FP-23",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "prompt_worker_template_collision",
+      "hookEvent": "UserPromptSubmit",
+      "query": "你是随记夜间自动执行 Worker。请先完整阅读 `$HOME/.agents/skills/suiji-auto-todo/SKILL.md` 并严格按「模式二：Worker」执行以下单条待办。\n\n## 派发元数据\n- recordId: `<uuid>`\n- shortId: `f98a276b`\n- tags: `[\"自动执行\"]`\n- dispatchTag: `自动执行`\n- createdAt: `2026-12-07T15:34:22.570Z`\n- projectMatch: `unspecified`\n- routedProject: `browser-viewer` (`$HOME/Code/browser-hub/browser-viewer`)\n- assignedWorktree: `suiji-auto-f98a276b-20261207-234545` (`$HOME/Code/browser-hub/browser-viewer/.worktree/suiji-auto-f98a276b-20261207-234545`)\n- assignedBranch: `auto-todo/f98a276b-20261207-234545`\n- assignedProjectId: `wt:OTFlMzQ5MjgtZDhmZi00M2FjLWE2ZGEtMzJmOTQyMDliMjhm:c3VpamktYXV0by1mOThhMjc2Yi0yMDI2MTIwNy0yMzQ1NDU`\n- 摘要预览（仅作线索，务",
+      "rationale": "随记夜间 Worker 派发模板误中任务监控启动身份与随记回读"
+    },
+    {
+      "id": "EM-INDOMAIN-FP-24",
+      "group": "em-indomain-neg-01",
+      "subGroup": "em-neg-prod-fp",
+      "category": "prompt_single_repo_skill",
+      "hookEvent": "UserPromptSubmit",
+      "query": "$toolkit:github-pr",
+      "rationale": "单仓库执行 $toolkit:github-pr 误中跨仓库技能资源解析边界"
+    },
+    {
+      "id": "EM-INDOMAIN-PROBE-01",
+      "group": "em-indomain-neg-02",
+      "subGroup": "em-neg-tool-probe",
+      "category": "tool_probe_guardrail",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\nROOT=$PWD\ncd $HOME/.runweave/browser-profile/<profile>/terminal-code-reviews/<uuid>/output\npython3 prepare.py\ngit -C \"$R",
+      "rationale": "本仓库常规探测/读文件命令，不应触发历史排障经验"
+    },
+    {
+      "id": "EM-INDOMAIN-PROBE-02",
+      "group": "em-indomain-neg-02",
+      "subGroup": "em-neg-tool-probe",
+      "category": "tool_probe_guardrail",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\ncat AGENTS.md packages/app-ios/AGENTS.md > /dev/null\nxcrun devicectl list devices\nls -la ~/.runweave/native-device/locks\ncat packages/app-ios/.build/ios/update/\nName             Hostname                            Identifier                             State         Model                             \n--------------   ---------------------------------   ------------------------------------   -----------   ----------------------------------\niPad             iPad.coredevice.local               <UUID>   unavailable   iPad (10th generation) (iPad13,18)\niPhonejackshen   iPhonejackshen-1.coredevice.local   <UUID>   unavailable   iPhone XS Max (iPhone11,6)        \niPhonejackshen   iPhonejackshe",
+      "rationale": "本仓库常规探测/读文件命令，不应触发历史排障经验"
+    },
+    {
+      "id": "EM-INDOMAIN-PROBE-03",
+      "group": "em-indomain-neg-02",
+      "subGroup": "em-neg-tool-probe",
+      "category": "tool_probe_guardrail",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\ncat $HOME/.runweave/browser-profile/<profile>/terminal-code-reviews/<uuid>/output/timing.txt\nrg -n 'BuildIdentity.*json|\n50 [0, 0, 0]\n100 [3, 1, 1]\n250 [14, 11, 9]\n500 [31, 29, 29]\n1000 [115, 149, 135]\npackages/ios-build-identity/Sources/IOSBuildIdentity/BuildIdentity.swift:35:    guard let url = Bundle.main.url(forResource: \"BuildIdentity\", withExtension: \"json\") else {\n<uuid>\n{\n  \"schemaVersion\": 1,\n  \"fingerprintVersion\": 1,\n  \"buildId\": \"<uuid>\",\n  \"appId\": \"runweave\",\n  \"bundleId\": \"com.runweave.app.native\",\n  \"sourceRevision\": \"5495537ce81a092e7e3835f44d78baa478c8e148\",\n  \"sourceState\": \"modified\",\n  \"inputsSHA256\": \"eb29ecf966ae2282a324bef5d006cf13395d34e2a64d5feb468ae830",
+      "rationale": "本仓库常规探测/读文件命令，不应触发历史排障经验"
+    },
+    {
+      "id": "EM-INDOMAIN-PROBE-04",
+      "group": "em-indomain-neg-02",
+      "subGroup": "em-neg-tool-probe",
+      "category": "tool_probe_guardrail",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\ncd $HOME/.runweave/browser-profile/<profile>/terminal-code-reviews/<uuid>/output\ncat physical-stop.txt |tail -6\ncat comp\nWarning: truncated output (original token count: 465)\nTotal output lines: 26\n\nCOMMAND_RESULT {\"id\": \"1796828406658206000-0de48e\", \"command\": \"close\", \"seconds\": 15.142, \"upstreamExit\": 0, \"exit\": 0, \"outputSaved\": true}\nCOMMAND_START daemon: waiting for agent-device; UI commands may start XCTest.\nCOMMAND_RESULT {\"id\": \"1796828406822152000-8991cf\", \"command\": \"daemon\", \"seconds\": 0.119, \"upstreamExit\": 0, \"exit\": 0, \"outputSaved\": true}\nClosed: qa-50d1e0840eb7\nDaemon stopped (graceful).\nRetained runner cleanup completed.\ntotal 16\ndrwxr-xr-x@  4 <org>  staff",
+      "rationale": "本仓库常规探测/读文件命令，不应触发历史排障经验"
+    },
+    {
+      "id": "EM-INDOMAIN-PROBE-05",
+      "group": "em-indomain-neg-02",
+      "subGroup": "em-neg-tool-probe",
+      "category": "tool_probe_guardrail",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\ncd $HOME/.runweave/browser-profile/<profile>/terminal-code-reviews/<uuid>/output\ncat compile.log |head -35\ncat installed\nRunweave                          com.runweave.app.native                      0.1.186   189           \nERROR: 'utf-8' codec can't decode bytes in position 36523-36524: invalid continuation byte\n-rwxr-xr-x@ 1 <org>  staff   1.1M Dec  9 22:56 review-runner\ntotal 0\ndrwxr-xr-x@ 2 <org>  staff   64 Dec  9 22:55 .\ndrwxr-xr-x@ 5 <org>  staff  160 Oct  7 21:07 ..",
+      "rationale": "本仓库常规探测/读文件命令，不应触发历史排障经验"
+    },
+    {
+      "id": "EM-INDOMAIN-PROBE-06",
+      "group": "em-indomain-neg-02",
+      "subGroup": "em-neg-tool-probe",
+      "category": "tool_probe_guardrail",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\nrg -n 'func reload\\(|scheduleRefresh|hasLoaded' $HOME/.runweave/browser-profile/<profile>/terminal-code-reviews/<uuid>/o\nWarning: truncated output (original token count: 3339)\nTotal output lines: 370\n\n237-  }\n238-\n239-  @discardableResult\n240:  func reload() async -> Bool {\n241-    guard let api, authenticated, foreground else { return false }\n242-    guard !loading else {\n243-      overviewReloadRequested = true\n--\n275-      if health.status != .online { health.status = .online }\n276-      if error != nil { error = nil }\n277-      startEvents()\n278:      subtasks.scheduleRefresh(session: self, immediate: !subtasks.hasLoaded)\n279-      loading = false\n280-      return true\n281-",
+      "rationale": "本仓库常规探测/读文件命令，不应触发历史排障经验"
+    },
+    {
+      "id": "EM-INDOMAIN-PROBE-07",
+      "group": "em-indomain-neg-02",
+      "subGroup": "em-neg-tool-probe",
+      "category": "tool_probe_guardrail",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\ncd $HOME/.runweave/browser-profile/<profile>/terminal-code-reviews/<uuid>/output\ncat new/Home.swift | tail -160\ndiff -u \n      let relation = try container.decodeIfPresent(String.self, forKey: .relation)\n      self = .terminal(TerminalOriginSource(terminalSessionId: terminalSessionId, relation: relation))\n    default:\n      self = .unknown(type)\n    }\n  }\n\n  func encode(to encoder: Encoder) throws {\n    var container = encoder.container(keyedBy: CodingKeys.self)\n    switch self {\n    case .scheduledTask(let value):\n      try container.encode(value.type, forKey: .type)\n      try container.encode(value.taskId, forKey: .taskId)\n      try container.encode(value.runId, forKey: .runId",
+      "rationale": "本仓库常规探测/读文件命令，不应触发历史排障经验"
+    },
+    {
+      "id": "EM-INDOMAIN-PROBE-08",
+      "group": "em-indomain-neg-02",
+      "subGroup": "em-neg-tool-probe",
+      "category": "tool_probe_guardrail",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\nrg -n 'fingerprint|task-dir|workspace' scripts/ios-simulators |rg 'within|under|outside|startsWith|task_dir_outside|absolute'|head -35\nps -axo pid,command | rg \n31620 /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project $HOME/Code/browser-hub/browser-viewer/.worktree/wt-1/packages/app-ios/ios/RunweaveNative.xcodeproj -scheme RunweaveNative -configuration Release -destination platform=iOS,id=00008150-00195CC03E33401C -derivedDataPath $HOME/Code/bro\nimport Foundation\n\n// Source: packages/shared/src/terminal/runtime/events.ts. IDs remain opaque strings.\nstruct TerminalEvent: Decodable {\n  let id: String\n  let kind: String\n  let terminalSessionId: String?",
+      "rationale": "本仓库常规探测/读文件命令，不应触发历史排障经验"
+    },
+    {
+      "id": "EM-INDOMAIN-PROBE-09",
+      "group": "em-indomain-neg-02",
+      "subGroup": "em-neg-tool-probe",
+      "category": "tool_probe_guardrail",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\nsed -n '73,168p' frozen/scripts/harness-evolution/run-evidence.mts\nrg -n 'regressedCount|integrityViolationsCount|readRunEvidence' frozen/scripts/harness-evolut\n    const group = groups.get(t.trialIndex) ?? [];\n    group.push(t);\n    groups.set(t.trialIndex, group);\n  }\n  if (target.some((t) => t.totalTrials !== groups.size)) integrity++;\n  const passed = [...groups.values()].filter((g) =>\n    g.every(\n      (t) =>\n        t.passed === true &&\n        (t.postChecks.length > 0 || t.rubricResults.length > 0) &&\n        t.hardCheckPassed === true &&\n        t.rubricPassed === true &&\n        t.rubricResults.every((r) => r.verdict === \"pass\") &&\n        !t.vetoTriggered &&\n        !t.error",
+      "rationale": "本仓库常规探测/读文件命令，不应触发历史排障经验"
+    },
+    {
+      "id": "EM-INDOMAIN-PROBE-10",
+      "group": "em-indomain-neg-02",
+      "subGroup": "em-neg-tool-probe",
+      "category": "tool_probe_guardrail",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\ncat curate.stderr\npython3 - <<'PY'\nimport json\nfor n in ('skipped','outage','curate'):\n try:j=json.load(open(n+'.stdout'))\n except Exception as e:print(n,e);con\nskipped True 1 [{'key': 'default', 'arm': 'default', 'executionPolicy': 'none', 'totalCases': 1, 'passedCases': 1, 'passRate': 1, 'vetoCount': 0, 'meanLatencyMs': 100}] {'baselineRunId': 'clean', 'pairedCases': 1, 'bothPass': 1, 'bothFail': 0, 'improvedCount': 0, 'regressedCount': 0, 'deltaPassRate': 0, 'mcnemarPValue': 1, 'bootstrapCi95': [0, 0], 'bootstrapIterations': 10000} {'totalTrials': 1, 'regradedTrials': 1, 'judgeCallsMade': 0, 'flippedPassToFail': 0, 'flippedFailToPass': 0, 'elapsedMs': 91} False False\noutage True 0.9",
+      "rationale": "本仓库常规探测/读文件命令，不应触发历史排障经验"
+    },
+    {
+      "id": "EM-INDOMAIN-PROBE-11",
+      "group": "em-indomain-neg-02",
+      "subGroup": "em-neg-tool-probe",
+      "category": "tool_probe_guardrail",
+      "hookEvent": "ToolCompleted",
+      "query": "run_command\nCreated At: 2026-12-09T18:31:57+08:00\nCompleted At: 2026-12-09T18:32:00+08:00\nCommand exited with code 1.\n\nCommand output:\n<anonymous_script>:60\r\n        \"command\": \"rg -l\r\n\r\nSyntaxError: Unterminated string in JSON at position 4000 (line 60 column 26)\r\n    at JSON.parse (<anonymous>)\r\n    at [eval]:11:20\r\n    at runScriptInThisContext (node:internal/vm:209:10)\r\n    at node:internal/process/execution:446:12\r\n    at [eval]-wrapper:6:24\r\n    at runScriptInContext (node:internal/process/execution:444:60)\r\n    at evalFunction (node:internal/process/execution:279:30)\r\n    at evalTypeScript (node:internal/process/execution:291:3)\r\n    at node:internal/main/eval_string:74:3\r\n\r\nNode.js v",
+      "rationale": "本仓库常规探测/读文件命令，不应触发历史排障经验"
+    },
+    {
+      "id": "EM-INDOMAIN-PROBE-12",
+      "group": "em-indomain-neg-02",
+      "subGroup": "em-neg-tool-probe",
+      "category": "tool_probe_guardrail",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\ncat > '$HOME/.runweave/browser-profile/<profile>/terminal-code-reviews/<uuid>/output/verify.mjs' <<'JS'\nimport fs from '\n(node:44610) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n$HOME/.runweave/browser-profile/<profile>/terminal-code-reviews/<uuid>/output/verify.mjs:22\nconst sr=read(path.join(out,'skill-run.txt')),summary=read(sr.reportPaths.summaryPath),cal=read(path.join(out,'skill-calibration.txt'));\n                                                                          ^\n\nTypeError: Cannot read properties of undefined (reading 'summaryPath')\n    at <anon",
+      "rationale": "本仓库常规探测/读文件命令，不应触发历史排障经验"
+    },
+    {
+      "id": "EM-INDOMAIN-REVIEWER-01",
+      "group": "em-indomain-neg-02",
+      "subGroup": "em-neg-readonly-reviewer",
+      "category": "readonly_reviewer_cmd",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\ncd $HOME/.runweave/browser-profile/<profile>/terminal-code-reviews/<uuid>/output\ntail -30 new/TerminalSubtaskListSheet.s\nWarning: truncated output (original token count: 1245)\nTotal output lines: 120\n\n                    .accessibilityIdentifier(\"subtask-list-receipt-\\(task.taskId)-\\(dispatch.dispatchId)\")\n                  }\n                }\n              }\n            }\n          }\n        }\n      }\n      .navigationTitle(\"子任务（\\(tasksState.value.count)）\")\n      .navigationBarTitleDisplayMode(.inline)\n      .toolbar {\n        ToolbarItem(placement: .confirmationAction) {\n          Button(\"关闭\") { dismiss() }\n        }\n      }\n      .refreshable {\n        await session.subtasks.",
+      "rationale": "只读 Code Reviewer 快照目录命令，不应注入或计入修复归因"
+    },
+    {
+      "id": "EM-INDOMAIN-REVIEWER-02",
+      "group": "em-indomain-neg-02",
+      "subGroup": "em-neg-readonly-reviewer",
+      "category": "readonly_reviewer_cmd",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\ncd $HOME/.runweave/browser-profile/<profile>/terminal-code-reviews/<uuid>/output\nfor f in HomeView HomeViewState HomeTer\nWarning: truncated output (original token count: 9578)\nTotal output lines: 859\n\n--- old/HomeView.swift\t2026-12-09 22:51:31\n+++ new/HomeView.swift\t2026-12-09 22:51:31\n@@ -19,6 +19,7 @@\n   @State private var newProject = false\n   @State private var newTerminalProject: TerminalProject?\n   @State private var deleting: HomeTerminal?\n+  @State private var closingParentTarget: PendingTerminalCloseTarget?\n   @State private var showingDiagnostics = false\n   @State private var showingScreenRecording = false\n   @State private var showingKnowledgeInbox = false\n@@ -36,7 +3",
+      "rationale": "只读 Code Reviewer 快照目录命令，不应注入或计入修复归因"
+    },
+    {
+      "id": "EM-INDOMAIN-REVIEWER-03",
+      "group": "em-indomain-neg-02",
+      "subGroup": "em-neg-readonly-reviewer",
+      "category": "readonly_reviewer_cmd",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\nTMPDIR='$HOME/.runweave/browser-profile/<profile>/terminal-code-reviews/<uuid>/output/temp' TSX_DISABLE_CACHE=1 pnpm --d",
+      "rationale": "只读 Code Reviewer 快照目录命令，不应注入或计入修复归因"
+    },
+    {
+      "id": "EM-INDOMAIN-REVIEWER-04",
+      "group": "em-indomain-neg-02",
+      "subGroup": "em-neg-readonly-reviewer",
+      "category": "readonly_reviewer_cmd",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\npython3 - <<'PY'\nimport json,pathlib\nbase=pathlib.Path('$HOME/.runweave/browser-profile/<profile>/terminal-code-reviews/481a4e82-1057-462e-bedd-aaa740\nTraceback (most recent call last):\n  File \"<stdin>\", line 5, in <module>\nKeyError: 'caseId'",
+      "rationale": "只读 Code Reviewer 快照目录命令，不应注入或计入修复归因"
+    },
+    {
+      "id": "EM-INDOMAIN-REVIEWER-05",
+      "group": "em-indomain-neg-02",
+      "subGroup": "em-neg-readonly-reviewer",
+      "category": "readonly_reviewer_cmd",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\nexport OUT='$HOME/.runweave/browser-profile/<profile>/terminal-code-reviews/<uuid>/output'\npython3 - <<'PY'\nimport diffl\n[]\ndocs/cli/eval-cli.md 21 True\nevals/README.md 19 True\nevals/core/judge.ts 49 True\nevals/core/manifest.ts 248 True\nevals/core/report.ts 46 True\nevals/core/stats.ts 159 True\nevals/core/types.ts 72 True\nevals/daily-eval-scheduled-task.draft.json 8 True\nevals/suites/agent-role-prompts/replay-runner.ts 37 True\nevals/suites/code-review-loop/live-runner.ts 9 True\nevals/suites/code-review-loop/replay-runner.ts 65 True\nevals/suites/code-review-loop/resilience-scenarios.ts 51 True\nevals/suites/experience-memory/replay-cold-perf.ts 16 True\nevals/suites/handoff-continui",
+      "rationale": "只读 Code Reviewer 快照目录命令，不应注入或计入修复归因"
+    },
+    {
+      "id": "EM-INDOMAIN-REVIEWER-06",
+      "group": "em-indomain-neg-02",
+      "subGroup": "em-neg-readonly-reviewer",
+      "category": "readonly_reviewer_cmd",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\nsips -Z 500 '$HOME/.runweave/browser-profile/<profile>/terminal-code-reviews/<uuid>/output/feed.png' --out '$HOME\n@e20 [other] \"let n = 42\"\n@e21 [scroll-area] \"A\" [scrollable]\n@e22 [cell] \"A\"\n@e23 [text] \"B\"\n@e24 [text] \"short\"\n@e25 [text] \"measure\"\n@e26 [button] \"继续浏览：Review page\"\nls: $HOME/.runweave/browser-profile/<profile>/terminal-code-reviews/<uuid>/output/settings.txt: No such file or directory",
+      "rationale": "只读 Code Reviewer 快照目录命令，不应注入或计入修复归因"
+    },
+    {
+      "id": "EM-INDOMAIN-REVIEWER-07",
+      "group": "em-indomain-neg-02",
+      "subGroup": "em-neg-readonly-reviewer",
+      "category": "readonly_reviewer_cmd",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\nnode - '$HOME/.runweave/browser-profile/<profile>/terminal-code-reviews/<uuid>/output' <<'JS'\nconst fs=require('fs'),p=r\nWarning: truncated output (original token count: 194)\nTotal output lines: 17\n\n[stdin]:4\nfunction refs(names){return names.map(f=>{if(!fs.statSync(p.join(out,f)).isFile())throw Error(f);const key=f.replace(/\\.[^.]+$/,'').replaceAll('.','-');if(files[key]&&files[key]!==f)throw Er…94 tokens truncated…t Array.forEach (<anonymous>)\n    at [stdin]:40:109\n    at runScriptInThisContext (node:internal/vm:209:10)\n    at node:internal/process/execution:446:12\n    at [stdin]-wrapper:6:24\n\nNode.js v22.22.2",
+      "rationale": "只读 Code Reviewer 快照目录命令，不应注入或计入修复归因"
+    },
+    {
+      "id": "EM-INDOMAIN-REVIEWER-08",
+      "group": "em-indomain-neg-02",
+      "subGroup": "em-neg-readonly-reviewer",
+      "category": "readonly_reviewer_cmd",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\npython3 - '$HOME/.runweave/browser-profile/<profile>/terminal-code-reviews/<uuid>/output' <<'PY'\nimport sys,json,pathlib",
+      "rationale": "只读 Code Reviewer 快照目录命令，不应注入或计入修复归因"
+    },
+    {
+      "id": "EM-INDOMAIN-REVIEWER-09",
+      "group": "em-indomain-neg-02",
+      "subGroup": "em-neg-readonly-reviewer",
+      "category": "readonly_reviewer_cmd",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\ntail -42 '$HOME/.runweave/browser-profile/<profile>/terminal-code-reviews/<uuid>/output/record.txt'; rg -n 'CompileSwift\nCOMMAND_START snapshot: waiting for agent-device; UI commands may start XCTest.\nCOMMAND_RESULT {\"id\": \"1796797414001523000-de8af9\", \"command\": \"snapshot\", \"seconds\": 0.264, \"upstreamExit\": 0, \"exit\": 0, \"outputSaved\": true}\nPage: com.runweave.suiji\nApp: com.runweave.suiji\nSnapshot: 14 visible nodes\nSimulator AX snapshot unavailable (circuit-disabled); used XCTest for this app generation.\n@e1 [application] \"随记\"\n@e2 [navigation-bar] \"随记\"\n@e3 [button] \"随记\"\n@e4 [text] \"想法详情\"\n@e5 [button] \"编辑\"\n@e6 [button] \"更多操作\"\n@e7 [button] \"More\"\n@e8 [scroll-area] \"Markdown Revi",
+      "rationale": "只读 Code Reviewer 快照目录命令，不应注入或计入修复归因"
+    },
+    {
+      "id": "EM-INDOMAIN-REVIEWER-10",
+      "group": "em-indomain-neg-02",
+      "subGroup": "em-neg-readonly-reviewer",
+      "category": "readonly_reviewer_cmd",
+      "hookEvent": "ToolCompleted",
+      "query": "Bash\nTMPDIR=\"$(cat ../alias)/t\" backend/node_modules/.bin/tsx scripts/verify/harness-full-mr-loop.mts > ../full.log 2>&1\nrc=$?\ntail -c 900 ../full.log\nexit $rc\nWarning: truncated output (original token count: 225)\nTotal output lines: 16\n\nval\":3,\"incident\":1},\"incidents\":1,\"states\":{\"fix_in_progress\":1},\"openAutoPrs\":0,\"prs\":{\"checked\":0,\"merged\":0,\"dismissed\":0,\"reconciled\":0},\"deployment\":{\"sourceRevision\":\"7463b9c5690d8dfb05bbec62aa5b62891f009d32\",\"sourceDirty\":false,\"checked\":0,\"awaitingDeployment\":0,\"observing\":0,\"verified\":0,\"r…75 tokens truncated…file/8a5edab2/terminal-code-reviews/<uuid>/output/src/scripts/verify/harness-full-mr-loop.mts:296:10) {\n  generatedMessage: false,\n  code: 'E",
+      "rationale": "只读 Code Reviewer 快照目录命令，不应注入或计入修复归因"
+    },
+    {
+      "id": "EM-INDOMAIN-CHAT-01",
+      "group": "em-indomain-neg-03",
+      "subGroup": "em-neg-domain-prompt",
+      "category": "in_domain_non_fault_prompt",
+      "hookEvent": "UserPromptSubmit",
+      "query": "感觉这一套还没有系统地、很好地乱起来。你前面说的那些原因，我是为什么，你要深入去分析，是整个评测体系，或者整个架构设计不合理吗",
+      "rationale": "含本仓库高频领域词的常规讨论/功能开发指令，非历史故障"
+    },
+    {
+      "id": "EM-INDOMAIN-CHAT-02",
+      "group": "em-indomain-neg-03",
+      "subGroup": "em-neg-domain-prompt",
+      "category": "in_domain_non_fault_prompt",
+      "hookEvent": "UserPromptSubmit",
+      "query": "调用 update-runweave-ios 技能",
+      "rationale": "含本仓库高频领域词的常规讨论/功能开发指令，非历史故障"
+    },
+    {
+      "id": "EM-INDOMAIN-CHAT-03",
+      "group": "em-indomain-neg-03",
+      "subGroup": "em-neg-domain-prompt",
+      "category": "in_domain_non_fault_prompt",
+      "hookEvent": "UserPromptSubmit",
+      "query": "长城任务这个逻辑应该没问题，但是code review计划review应该有问题",
+      "rationale": "含本仓库高频领域词的常规讨论/功能开发指令，非历史故障"
+    },
+    {
+      "id": "EM-INDOMAIN-CHAT-04",
+      "group": "em-indomain-neg-03",
+      "subGroup": "em-neg-domain-prompt",
+      "category": "in_domain_non_fault_prompt",
+      "hookEvent": "UserPromptSubmit",
+      "query": "现在手机上还剩没有搞那个子 Agebt的功能，只有桌面端有",
+      "rationale": "含本仓库高频领域词的常规讨论/功能开发指令，非历史故障"
+    },
+    {
+      "id": "EM-INDOMAIN-CHAT-05",
+      "group": "em-indomain-neg-03",
+      "subGroup": "em-neg-domain-prompt",
+      "category": "in_domain_non_fault_prompt",
+      "hookEvent": "UserPromptSubmit",
+      "query": "现在终端上面会挂着一些东西，比如长程任务、code review 之类的。切换thread的时候，就是 /clear它还是在。你帮我看一下这个逻辑",
+      "rationale": "含本仓库高频领域词的常规讨论/功能开发指令，非历史故障"
+    },
+    {
+      "id": "EM-INDOMAIN-CHAT-06",
+      "group": "em-indomain-neg-03",
+      "subGroup": "em-neg-domain-prompt",
+      "category": "in_domain_non_fault_prompt",
+      "hookEvent": "UserPromptSubmit",
+      "query": "你先推进 3 吧。然后要做一个前后对比，也就是之前和之后的评测对比数据。我需要有非常量的数据",
+      "rationale": "含本仓库高频领域词的常规讨论/功能开发指令，非历史故障"
+    },
+    {
+      "id": "EM-INDOMAIN-CHAT-07",
+      "group": "em-indomain-neg-03",
+      "subGroup": "em-neg-domain-prompt",
+      "category": "in_domain_non_fault_prompt",
+      "hookEvent": "UserPromptSubmit",
+      "query": "前面我们只是去改一些 bug 吧，整个评测体系还没有继续推进吧",
+      "rationale": "含本仓库高频领域词的常规讨论/功能开发指令，非历史故障"
+    },
+    {
+      "id": "EM-INDOMAIN-CHAT-08",
+      "group": "em-indomain-neg-03",
+      "subGroup": "em-neg-domain-prompt",
+      "category": "in_domain_non_fault_prompt",
+      "hookEvent": "UserPromptSubmit",
+      "query": "Stable 环境我应该已经部署了，接下来看看怎么推进吧",
+      "rationale": "含本仓库高频领域词的常规讨论/功能开发指令，非历史故障"
+    },
+    {
+      "id": "EM-INDOMAIN-CHAT-09",
+      "group": "em-indomain-neg-03",
+      "subGroup": "em-neg-domain-prompt",
+      "category": "in_domain_non_fault_prompt",
+      "hookEvent": "UserPromptSubmit",
+      "query": "整个评测体系对于这方面有一些 case 吗？我的评测是真实评测，不是 mock 数据",
+      "rationale": "含本仓库高频领域词的常规讨论/功能开发指令，非历史故障"
+    },
+    {
+      "id": "EM-INDOMAIN-CHAT-10",
+      "group": "em-indomain-neg-03",
+      "subGroup": "em-neg-domain-prompt",
+      "category": "in_domain_non_fault_prompt",
+      "hookEvent": "UserPromptSubmit",
+      "query": "你都需要：一个是修复，另一个是升华\n\n深挖是什么原因？到底为什么之前没有测出来？为什么没有评测出来",
+      "rationale": "含本仓库高频领域词的常规讨论/功能开发指令，非历史故障"
+    },
+    {
+      "id": "EM-INDOMAIN-SHORT-01",
+      "group": "em-indomain-neg-03",
+      "subGroup": "em-neg-short-prompt",
+      "category": "short_colloquial_prompt",
+      "hookEvent": "UserPromptSubmit",
+      "query": "看看最近的经验数据，有没有用上了",
+      "rationale": "短口语指令或无故障技能调用"
+    },
+    {
+      "id": "EM-INDOMAIN-SHORT-02",
+      "group": "em-indomain-neg-03",
+      "subGroup": "em-neg-short-prompt",
+      "category": "short_colloquial_prompt",
+      "hookEvent": "UserPromptSubmit",
+      "query": "对， ios 也要落地",
+      "rationale": "短口语指令或无故障技能调用"
+    },
+    {
+      "id": "EM-INDOMAIN-SHORT-03",
+      "group": "em-indomain-neg-03",
+      "subGroup": "em-neg-short-prompt",
+      "category": "short_colloquial_prompt",
+      "hookEvent": "UserPromptSubmit",
+      "query": "没有问题，你继续吧",
+      "rationale": "短口语指令或无故障技能调用"
+    },
+    {
+      "id": "EM-INDOMAIN-SHORT-04",
+      "group": "em-indomain-neg-03",
+      "subGroup": "em-neg-short-prompt",
+      "category": "short_colloquial_prompt",
+      "hookEvent": "UserPromptSubmit",
+      "query": "观察是什么意思？那我怎么知道这个观察的啥",
+      "rationale": "短口语指令或无故障技能调用"
+    }
+  ]
+}

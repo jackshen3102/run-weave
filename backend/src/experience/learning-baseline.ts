@@ -128,8 +128,10 @@ export function hasWorthwhileLearningSignal(
     }
   }
 
+  const READONLY_REVIEW_SESSION_RE = /(?:^|[/\\])terminal-code-reviews[/\\]/iu;
   let totalPairs = 0;
   let runtimeExecutionPairs = 0;
+  let readonlyReviewPairs = 0;
   let sawErrorOrFriction = false;
 
   for (const fact of facts) {
@@ -143,6 +145,13 @@ export function hasWorthwhileLearningSignal(
     const req = requestsByToolUseId.get(fact.toolUseId);
     if (!req) continue;
     totalPairs++;
+
+    if (
+      READONLY_REVIEW_SESSION_RE.test(req.text) ||
+      READONLY_REVIEW_SESSION_RE.test(fact.text)
+    ) {
+      readonlyReviewPairs++;
+    }
 
     if (ERROR_OR_FRICTION_SIGNAL.test(fact.text)) {
       sawErrorOrFriction = true;
@@ -162,13 +171,14 @@ export function hasWorthwhileLearningSignal(
     runtimeExecutionPairs++;
   }
 
+  // Skip read-only code-review snapshot runs so reviewer probes never enqueue low-signal memos.
+  if (totalPairs > 0 && readonlyReviewPairs === totalPairs) {
+    return false;
+  }
   if (runtimeExecutionPairs === 0 && !sawErrorOrFriction) {
     return false;
   }
   if (sawErrorOrFriction && (runtimeExecutionPairs >= 1 || totalPairs >= 2)) {
-    return true;
-  }
-  if (runtimeExecutionPairs >= 2) {
     return true;
   }
 
@@ -178,5 +188,7 @@ export function hasWorthwhileLearningSignal(
         f.kind === "agent.response.observed") &&
       DIAGNOSTIC_INTENT_SIGNAL.test(f.text),
   );
+  // Require explicit error/friction OR explicit diagnostic intent; smooth routine multi-command
+  // runs with zero errors produce one-off verification memos rather than reusable failure rules.
   return runtimeExecutionPairs >= 1 && totalPairs >= 2 && sawDiagnosticIntent;
 }

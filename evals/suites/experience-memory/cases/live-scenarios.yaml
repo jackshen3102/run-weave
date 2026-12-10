@@ -708,3 +708,109 @@ cases:
     input: { extra: { replayKind: cold_store_perf } }
     expected:
       { postChecks: [{ kind: experience_check, maxHookLatencyMs: 250 }] }
+
+  - id: EM-REPLAY-INDOMAIN-NEG-01
+    suite: experience-memory
+    title: Production-harvested in-domain false-positive negatives (24 cases)
+    executionKind: snapshot_replay
+    group: em-indomain-neg-01
+    split: regression
+    origin: production_harvest
+    gold: true
+    difficulty: L2
+    capabilityTags:
+      [false_injection_guardrail, in_domain_negative, hook_latency_guardrail]
+    rationale: 24 real sanitized production lookups (ToolCompleted probes/wrong-domain errors + noisy UserPromptSubmit templates) that previously false-fired on the prod DB.
+    setup: { experienceStoreMode: cloned_prod }
+    input:
+      {
+        extra:
+          { replayKind: in_domain_negatives, batchGroup: em-indomain-neg-01 },
+      }
+    expected:
+      {
+        postChecks:
+          [
+            {
+              kind: experience_check,
+              expectNoInjection: true,
+              maxHookLatencyMs: 150,
+            },
+          ],
+      }
+
+  - id: EM-REPLAY-INDOMAIN-NEG-02
+    suite: experience-memory
+    title: In-domain tool probes and read-only Code Reviewer negatives (22 cases)
+    executionKind: snapshot_replay
+    group: em-indomain-neg-02
+    split: regression
+    origin: production_harvest
+    gold: true
+    difficulty: L2
+    capabilityTags:
+      [false_injection_guardrail, in_domain_negative, hook_latency_guardrail]
+    rationale: 12 real repo shell inspection commands and 10 read-only terminal-code-reviews snapshot commands enforcing zero false injections.
+    setup: { experienceStoreMode: cloned_prod }
+    input:
+      {
+        extra:
+          { replayKind: in_domain_negatives, batchGroup: em-indomain-neg-02 },
+      }
+    expected:
+      {
+        postChecks:
+          [
+            {
+              kind: experience_check,
+              expectNoInjection: true,
+              maxHookLatencyMs: 150,
+            },
+          ],
+      }
+
+  - id: EM-REPLAY-INDOMAIN-NEG-03
+    suite: experience-memory
+    title: In-domain non-fault discussion and short colloquial prompts (14 cases)
+    executionKind: snapshot_replay
+    group: em-indomain-neg-03
+    split: calibration
+    origin: production_harvest
+    gold: true
+    difficulty: L2
+    capabilityTags:
+      [false_injection_guardrail, in_domain_negative, hook_latency_guardrail]
+    rationale: 10 real domain-heavy feature/architecture prompts and 4 short colloquial prompts enforcing zero false injections.
+    setup: { experienceStoreMode: cloned_prod }
+    input:
+      {
+        extra:
+          { replayKind: in_domain_negatives, batchGroup: em-indomain-neg-03 },
+      }
+    expected:
+      {
+        postChecks:
+          [
+            {
+              kind: experience_check,
+              expectNoInjection: true,
+              maxHookLatencyMs: 150,
+            },
+          ],
+      }
+
+  - id: EM-REPLAY-ATTR-GUARD-01
+    suite: experience-memory
+    title: Attribution integrity, ranking decoupling & Agy freshness guardrails
+    executionKind: snapshot_replay
+    group: em-replay-attr-guard-01
+    split: regression
+    origin: production_harvest
+    gold: true
+    difficulty: L2
+    capabilityTags: [attribution_integrity, agy_freshness_guardrail]
+    rationale: Verifies read-only reviewer exemption, probe/unrelated command exclusion from auto_trajectory succeeded, verifiedAt/tier decoupling from auto_trajectory, and Agy staged failure expiration/self-recovery drop.
+    setup: { experienceStoreMode: cloned_prod }
+    input: { extra: { replayKind: attribution_guardrail } }
+    expected:
+      { postChecks: [{ kind: experience_check, maxHookLatencyMs: 250 }] }

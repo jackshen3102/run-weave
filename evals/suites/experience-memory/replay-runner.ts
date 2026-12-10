@@ -10,6 +10,8 @@ import {
 } from "./replay-lifecycle.ts";
 import { runColdStorePerfCase } from "./replay-cold-perf.ts";
 import {
+  runAttributionGuardrailCase,
+  runInDomainNegativesBatch,
   runOrdinaryNegativesBatch,
   runPoisonSampleCase,
   runSymptomPositivesBatch,
@@ -44,6 +46,23 @@ export async function executeReplayCase(
       trials = await runOrdinaryNegativesBatch(
         evalCase,
         String(extra.batchGroup ?? evalCase.group),
+        trialIndex,
+        totalTrials,
+        ctx,
+        clone,
+      );
+    } else if (replayKind === "in_domain_negatives") {
+      trials = await runInDomainNegativesBatch(
+        evalCase,
+        String(extra.batchGroup ?? evalCase.group),
+        trialIndex,
+        totalTrials,
+        ctx,
+        clone,
+      );
+    } else if (replayKind === "attribution_guardrail") {
+      trials = await runAttributionGuardrailCase(
+        evalCase,
         trialIndex,
         totalTrials,
         ctx,
