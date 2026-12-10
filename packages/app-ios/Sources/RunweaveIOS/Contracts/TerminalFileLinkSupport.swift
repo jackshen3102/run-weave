@@ -8,7 +8,7 @@ import Foundation
 // The Files browser still supports generic text; terminal detection is conservative.
 private let terminalFileLinkExtensions: Set<String> = [
   "png", "jpg", "jpeg", "gif", "webp", "avif", "mp4", "m4v", "mov", "webm",
-  "ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "md", "mdx",
+  "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "json", "md", "mdx",
   "css", "scss", "less", "html", "htm", "xml", "svg", "yaml", "yml",
   "py", "pyi", "go", "rs", "rb", "java", "kt", "swift", "c", "cpp", "h", "hpp",
   "cs", "sh", "bash", "zsh", "sql", "graphql", "gql", "toml", "dockerfile",
