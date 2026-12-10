@@ -28,6 +28,8 @@ const IMAGE_PREVIEW_EXTENSIONS = new Set([
 const EXTENSION_LANGUAGE_MAP: Record<string, string> = {
   ".ts": "typescript",
   ".tsx": "typescriptreact",
+  ".mts": "typescript",
+  ".cts": "typescript",
   ".js": "javascript",
   ".jsx": "javascriptreact",
   ".mjs": "javascript",

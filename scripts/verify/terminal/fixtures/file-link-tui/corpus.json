@@ -62,7 +62,10 @@
       "src/core/pipeline.py",
       "frontend/src/components/terminal/preview/search/quick-search.tsx",
       "scripts/ios-simulators/pool.py",
-      "scripts/ios-simulators/pool.previous.json"
+      "scripts/ios-simulators/pool.previous.json",
+      "scripts/evolution-loop/cli.mts",
+      "scripts/evolution-loop/migrate-schedules.mts",
+      "scripts/evolution-loop/helper.cts"
     ],
     "homeFiles": [
       "Code/managed-agents/kernel/README.md",
@@ -3597,6 +3600,79 @@
         ],
         "matchKind": "project-fallback",
         "noAutoOpen": true
+      }
+    },
+    {
+      "id": "b6-mts-file-url-line-range",
+      "phase": 1,
+      "category": "B6",
+      "source": "agy",
+      "screenLines": [
+        "file://{{project}}/scripts/evolution-loop/migrate-schedules.mts#L73-L100"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 3
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "file://{{project}}/scripts/evolution-loop/migrate-schedules.mts#L73-L100",
+        "path": "{{project}}/scripts/evolution-loop/migrate-schedules.mts",
+        "line": 73,
+        "column": 1,
+        "noContext": true
+      },
+      "resolve": {
+        "candidates": ["scripts/evolution-loop/migrate-schedules.mts"],
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "b7-mts-narrow-hard-wrap",
+      "phase": 2,
+      "category": "B7",
+      "source": "agy",
+      "cols": 43,
+      "screenLines": [
+        "  脚本自己不输出人话摘要：scripts/evolut",
+        "  ion-loop/cli.mts:381-392 不管加不加 --"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 12
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "scripts/evolution-loop/cli.mts:381-392",
+        "path": "scripts/evolution-loop/cli.mts",
+        "line": 381,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["scripts/evolution-loop/cli.mts"],
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "b6-cts-relative-line",
+      "phase": 1,
+      "category": "B6",
+      "source": "agy",
+      "screenLines": ["  参见：scripts/evolution-loop/helper.cts:18。"],
+      "tap": {
+        "row": 0,
+        "col": 15
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "scripts/evolution-loop/helper.cts:18",
+        "path": "scripts/evolution-loop/helper.cts",
+        "line": 18,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["scripts/evolution-loop/helper.cts"],
+        "matchKind": "direct"
       }
     }
   ]
