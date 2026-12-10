@@ -7702,6 +7702,14 @@
     "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；writeFile(tempPath)"
   },
   {
+    "file": "packages/runweave-cli/src/remote-desktop/macos-host.ts",
+    "kind": "file-io",
+    "expression": "readFileSync(options.receiptPath)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取 CLI 私有临时目录中的一次性 RemoteDesk 启动回执，核对请求 ID、安装路径和进程身份。"
+  },
+  {
     "file": "packages/runweave-cli/src/server/context.ts",
     "kind": "file-io",
     "expression": "readFileSync(file)",
