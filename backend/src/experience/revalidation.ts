@@ -9,12 +9,14 @@ import type {
 import { z } from "zod";
 import type { EvolutionProviderAdapter } from "../evolution/providers/types";
 import { extractExperienceAnchors } from "./anchors";
+import { retireStaleInsufficientCandidates } from "./candidate-lifecycle";
 import { recordToFtsRow } from "./fts-index";
 import {
   createCodexExperienceBinding,
   isExperienceProviderAutoMode,
   resolveExperienceProviderBinding,
   runStructuredExperiencePrompt,
+  shouldFallbackExperienceAgyError,
 } from "./provider-binding";
 import {
   assembleRevalidationDiff,
@@ -364,6 +366,7 @@ export async function runRepositorySleepRevalidation(params: {
 }): Promise<number> {
   const { service, cwd, signal, providerOverride, maxBatch = 3 } = params;
   const scope = await service.scope(cwd);
+  sweepStaleInsufficientCandidatesOncePerDay(scope.directory);
   const head = await readRepositoryRevision(scope.root);
   if (!head) return 0;
 
@@ -502,9 +505,7 @@ export async function runRepositorySleepRevalidation(params: {
         isExperienceProviderAutoMode() &&
         binding.provider.provider === "agy" &&
         !signal.aborted &&
-        error instanceof Error &&
-        (error.message === "provider_timeout" ||
-          error.message === "provider_prompt_too_large")
+        shouldFallbackExperienceAgyError(error)
       ) {
         decision = await runStructuredExperiencePrompt({
           schema: providerRevalidationSchema,
@@ -558,4 +559,20 @@ export async function runRepositorySleepRevalidation(params: {
             : { verdict: "uncertain", reason: boundedReason },
     );
   }
+}
+
+const CANDIDATE_HYGIENE_INTERVAL_MS = 86_400_000;
+
+function sweepStaleInsufficientCandidatesOncePerDay(directory: string): void {
+  const now = Date.now();
+  const lastAt = withExperienceStore(
+    directory,
+    (store) =>
+      store.get<{ at: number }>("sleep-watermarks", "candidate-hygiene-v1")?.at ?? 0,
+  );
+  if (now - lastAt < CANDIDATE_HYGIENE_INTERVAL_MS) return;
+  retireStaleInsufficientCandidates(directory, undefined, now);
+  withExperienceStore(directory, (store) =>
+    store.put("sleep-watermarks", "candidate-hygiene-v1", { at: now }),
+  );
 }

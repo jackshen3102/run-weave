@@ -19,6 +19,7 @@ import {
   createCodexExperienceBinding,
   isExperienceProviderAutoMode,
   resolveExperienceProviderBinding,
+  shouldFallbackExperienceAgyError,
   type ExperienceProviderBinding,
 } from "./provider-binding";
 import {
@@ -506,14 +507,13 @@ export class ExperienceLearningAnalysis {
         return await run();
       } catch (error) {
         if (signal.aborted) throw error;
-        // If auto-selected Agy hits timeout or argv size limit, perform one fallback call via Codex.
+        // If auto-selected Agy hits timeout, argv limit, or non-zero exit (e.g. geo/auth),
+        // perform one fallback call via Codex.
         if (
           !this.providerOverride &&
           isExperienceProviderAutoMode() &&
           activeBinding.provider.provider === "agy" &&
-          error instanceof Error &&
-          (error.message === "provider_timeout" ||
-            error.message === "provider_prompt_too_large")
+          shouldFallbackExperienceAgyError(error)
         ) {
           await rm(path.join(directory, "last-message.json"), { force: true });
           activeBinding = createCodexExperienceBinding();

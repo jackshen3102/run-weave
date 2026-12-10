@@ -112,15 +112,8 @@ export function isTrivialProbeCommand(command: string): boolean {
   });
 }
 
-export function extractCommandSignatureTokens(command: string): Set<string> {
+function extractSingleSegmentSignatureTokens(targetCommand: string): Set<string> {
   const out = new Set<string>();
-  const trimmed = command.trim();
-  if (!trimmed) return out;
-  const execSegments = trimmed
-    .split(/&&|\|\||;|\n/u)
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0 && !SHELL_SETUP_SEGMENT_RE.test(part));
-  const targetCommand = execSegments[execSegments.length - 1] ?? trimmed;
   const cleaned = targetCommand
     .replace(/\b[A-Z_][A-Z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s]+)/gu, " ")
     .replace(VALUE_TAKING_SCOPE_FLAG_RE, " ")
@@ -157,9 +150,35 @@ export function extractCommandSignatureTokens(command: string): Set<string> {
   return out;
 }
 
+function extractCommandSegmentTokenSets(command: string): Array<Set<string>> {
+  const trimmed = command.trim();
+  if (!trimmed) return [];
+  const execSegments = trimmed
+    .split(/&&|\|\||;|\n/u)
+    .map((part) => part.trim())
+    .filter(
+      (part) =>
+        part.length > 0 &&
+        !SHELL_SETUP_SEGMENT_RE.test(part) &&
+        !isTrivialProbeCommand(part),
+    );
+  const targetSegments = execSegments.length > 0 ? execSegments : [trimmed];
+  return targetSegments
+    .map((seg) => extractSingleSegmentSignatureTokens(seg))
+    .filter((tokens) => tokens.size > 0);
+}
+
+export function extractCommandSignatureTokens(command: string): Set<string> {
+  const out = new Set<string>();
+  for (const segTokens of extractCommandSegmentTokenSets(command)) {
+    for (const tok of segTokens) out.add(tok);
+  }
+  return out;
+}
+
 /**
- * Require a succeeding PostToolUse command to be non-trivial and share target/subcommand
- * context with the failed command before crediting automatic error resolution.
+ * Require a succeeding PostToolUse command to be non-trivial and cover every executable
+ * segment of the failed command before crediting automatic error resolution.
  */
 export function isRelatedToolRecovery(
   failedCommand: string,
@@ -169,17 +188,19 @@ export function isRelatedToolRecovery(
   if (succ && isTrivialProbeCommand(succ)) return false;
   const fail = failedCommand.trim();
   if (!fail || !succ) return true;
-  const failTokens = extractCommandSignatureTokens(fail);
+  const failSegments = extractCommandSegmentTokenSets(fail);
   const succTokens = extractCommandSignatureTokens(succ);
-  if (failTokens.size === 0 || succTokens.size === 0) {
+  if (failSegments.length === 0 || succTokens.size === 0) {
     const failPrefix = fail.split(/\s+/u).slice(0, 2).join(" ").toLowerCase();
     const succPrefix = succ.split(/\s+/u).slice(0, 2).join(" ").toLowerCase();
     return Boolean(failPrefix && succPrefix && failPrefix === succPrefix);
   }
-  for (const tok of failTokens) {
-    if (succTokens.has(tok)) return true;
-  }
-  return false;
+  return failSegments.every((segTokens) => {
+    for (const tok of segTokens) {
+      if (succTokens.has(tok)) return true;
+    }
+    return false;
+  });
 }
 
 export interface ActivePostToolInjection {

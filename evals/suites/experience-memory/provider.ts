@@ -81,11 +81,20 @@ export const suiteModule: EvalSuiteModule = {
             hasLookupExcluded
           ) {
             const rawQuery = typeof parsed.query === "string" ? parsed.query : "";
+            const isToolFailureQuery =
+              /^(?:Bash|run_command|exec_command|shell|command_status|send_command_input|write_stdin)(?:\n|\s)/iu.test(
+                rawQuery,
+              );
+            const hasSessionContext =
+              typeof parsed.terminalSessionId === "string" &&
+              parsed.terminalSessionId.trim().length > 0;
             const channel =
               row.bucket === "lookups"
-                ? /^(?:Bash|run_command|exec_command)\n/u.test(rawQuery)
+                ? isToolFailureQuery
                   ? "tool_failure"
-                  : "prompt_submit"
+                  : hasSessionContext
+                    ? "prompt_submit"
+                    : "explicit_search"
                 : null;
             samples.push({
               bucket: row.bucket,

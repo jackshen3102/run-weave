@@ -25,8 +25,15 @@ export async function executeReplayCase(
 ): Promise<EvalTrialRecord[]> {
   const extra = evalCase.input.extra ?? {};
   const replayKind = String(extra.replayKind ?? "");
+  const mutatesStoreWithSyntheticData =
+    replayKind === "attribution_guardrail" ||
+    replayKind === "poison_sample" ||
+    replayKind === "reconciliation_batch" ||
+    replayKind === "gitdiff_revalidation_batch";
   const clone = await prepareExperienceStoreClone(ctx.repoRoot, {
-    liveExperienceStore: ctx.options.liveExperienceStore,
+    liveExperienceStore: mutatesStoreWithSyntheticData
+      ? false
+      : ctx.options.liveExperienceStore,
     includeQueueStore: replayKind === "cold_store_perf",
     label: evalCase.id,
   });

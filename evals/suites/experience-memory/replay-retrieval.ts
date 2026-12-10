@@ -6,7 +6,12 @@ import {
   classifyExperienceTier,
   detectMemoryPoisoning,
 } from "../../../backend/src/experience/anchors";
+import { isRelatedToolRecovery } from "../../../backend/src/experience/auto-attribution";
 import { recordToFtsRow } from "../../../backend/src/experience/fts-index";
+import {
+  extractToolFailureSearchQuery,
+  isNonFailureToolProbe,
+} from "../../../backend/src/experience/proactive-format";
 import {
   AGY_STAGED_TOOL_FAILURE_TTL_MS,
   ExperienceProactiveInjector,
@@ -484,6 +489,9 @@ export async function runAttributionGuardrailCase(
   ctx: SuiteExecutionContext,
   clone: ClonedExperienceStoreHandle,
 ): Promise<EvalTrialRecord[]> {
+  if (clone.isLiveStore) {
+    throw new Error("runAttributionGuardrailCase requires an isolated store clone");
+  }
   const startedAt = new Date().toISOString();
   const t0 = performance.now();
   const service = new ExperienceService(clone.storage);
@@ -665,7 +673,32 @@ export async function runAttributionGuardrailCase(
     detail: `tierAfterAutoTrajectory=${tierAfterAuto} (expected L1_probation_static)`,
   });
 
-  // Check 4: Agy staged tool failure must be dropped if self-recovered before PreInvocation OR expired past TTL
+  // Check 4: Agy staged tool failure delivers immediately within TTL (positive control),
+  // and must be dropped if self-recovered before PreInvocation OR expired past TTL.
+  const agyImmediateSess = `attr-agy-imm-${ctx.runId}`;
+  await injector.resolve(
+    {
+      terminalSessionId: agyImmediateSess,
+      agent: "agy",
+      hookEvent: "ToolCompleted",
+      toolName: "run_command",
+      toolInput: { CommandLine: "python3 run-cli.py calibrate" },
+      toolExecution: { isError: true, exitCode: 1 },
+      toolResult: "Error: ERR_EVAL_ATTR_RUNTIME_772",
+    },
+    ctx.repoRoot,
+  );
+  const agyImmediateDelivery = await injector.resolve(
+    {
+      terminalSessionId: agyImmediateSess,
+      agent: "agy",
+      hookEvent: "UserPromptSubmit",
+      query: "继续",
+    },
+    ctx.repoRoot,
+  );
+  const agyImmediateOk = Boolean(agyImmediateDelivery?.items.some((i) => i.id === liveId));
+
   const agyRecoveredSess = `attr-agy-rec-${ctx.runId}`;
   await injector.resolve(
     {
@@ -733,8 +766,34 @@ export async function runAttributionGuardrailCase(
   }
   checks.push({
     kind: "experience_check",
-    passed: !agyLateAfterRecovery && !agyExpiredDelivery,
-    detail: `agySelfRecoveredDropped=${!agyLateAfterRecovery}, agyExpiredDropped=${!agyExpiredDelivery}`,
+    passed: agyImmediateOk && !agyLateAfterRecovery && !agyExpiredDelivery,
+    detail: `agyImmediateDelivered=${agyImmediateOk}, agySelfRecoveredDropped=${!agyLateAfterRecovery}, agyExpiredDropped=${!agyExpiredDelivery}`,
+  });
+
+  // Check 5: Chained command recovery requires covering every executable segment of the
+  // failed chain (rerunning only a previously passing sub-command must not credit recovery),
+  // and plain "Error:" / "fatal:" outputs are never dropped by trailing word-boundary bugs.
+  const chainedRetryOk =
+    isRelatedToolRecovery("npm run build && npm run lint", "npm run build && npm run lint") &&
+    !isRelatedToolRecovery("npm run build && npm run lint", "npm run build") &&
+    !isRelatedToolRecovery("npm run build && npm run lint", "npm run lint") &&
+    !isRelatedToolRecovery("npm run build && npm run lint", "npm run test") &&
+    isRelatedToolRecovery("cd backend && npm run build", "npm run build");
+  const sqliteErrorOutput = "Error: no such table: records\n  at eval:1:1\n{ code: 'ERR_SQLITE_ERROR' }";
+  const gitFatalOutput = "fatal: not a git repository (or any of the parent directories): .git";
+  const errorRegexOk =
+    !isNonFailureToolProbe("node -e 'db.prepare()'", sqliteErrorOutput) &&
+    !isNonFailureToolProbe("git merge-base HEAD main", gitFatalOutput) &&
+    extractToolFailureSearchQuery("run_command", "node -e 'db.prepare()'", sqliteErrorOutput).includes(
+      "Error: no such table: records",
+    ) &&
+    extractToolFailureSearchQuery("run_command", "git merge-base HEAD main", gitFatalOutput).includes(
+      "fatal: not a git repository",
+    );
+  checks.push({
+    kind: "experience_check",
+    passed: chainedRetryOk && errorRegexOk,
+    detail: `chainedFirstSegmentRecovery=${chainedRetryOk}, plainErrorAndFatalPreserved=${errorRegexOk}`,
   });
 
   const passed = checks.every((c) => c.passed);
