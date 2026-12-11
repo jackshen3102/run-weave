@@ -3,7 +3,7 @@ import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import type { TerminalOutputDelivery } from "../../../features/terminal/connection/output-recovery";
 import { recordPerfTelemetry } from "../../../features/diagnostic-logs/quality-uploader";
 import type { Terminal } from "@xterm/xterm";
-import { isTerminalAtBottom } from "@runweave/common/terminal";
+import { isTerminalAtBottom, writeTerminalOutput } from "@runweave/common/terminal";
 import type { TerminalModeState } from "@runweave/shared/terminal/websocket";
 import {
   logTerminalPerf,
@@ -249,7 +249,8 @@ export function useTerminalOutputStream({
       if (delivery?.cols && delivery.rows)
         terminal.resize(delivery.cols, delivery.rows);
       const renderStartedAt = performance.now();
-      terminal.write(
+      writeTerminalOutput(
+        terminal,
         `${wrapSynchronizedOutput(nextChunk)}${
           bracketedPasteMode
             ? BRACKETED_PASTE_MODE_ENABLE
@@ -295,7 +296,7 @@ export function useTerminalOutputStream({
     }
 
     const renderStartedAt = performance.now();
-    terminal.write(wrapSynchronizedOutput(deferredOutput), () => {
+    writeTerminalOutput(terminal, wrapSynchronizedOutput(deferredOutput), () => {
       logTerminalPerf("terminal.background-output.rendered", {
         terminalSessionId,
         renderDurationMs: Number(
@@ -353,7 +354,7 @@ export function useTerminalOutputStream({
       terminalFrameRef,
     );
     const renderStartedAt = performance.now();
-    terminal.write(wrapSynchronizedOutput(deferredOutput), () => {
+    writeTerminalOutput(terminal, wrapSynchronizedOutput(deferredOutput), () => {
       logTerminalPerf("terminal.deferred-output.rendered", {
         terminalSessionId,
         renderDurationMs: Number(
@@ -500,7 +501,7 @@ export function useTerminalOutputStream({
               }
               if (!isTerminalAtBottom(terminal)) setHasNewOutputBelow(true);
               const renderStartedAt = performance.now();
-              terminal.write(nextChunk, () => {
+              writeTerminalOutput(terminal, nextChunk, () => {
                 delivery.commit();
                 resolve();
                 if (nextChunk) {
@@ -557,7 +558,7 @@ export function useTerminalOutputStream({
         setHasNewOutputBelow(true);
       }
       const renderStartedAt = performance.now();
-      terminal.write(nextChunk, () => {
+      writeTerminalOutput(terminal, nextChunk, () => {
         const renderedAt = performance.now();
         const sinceLastInputMs =
           lastInputSentAtRef.current === null
