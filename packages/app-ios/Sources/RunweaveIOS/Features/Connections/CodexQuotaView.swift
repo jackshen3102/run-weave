@@ -100,7 +100,17 @@ struct CodexQuotaView: View {
         },
         footer: Text("\(session.connection?.name ?? "当前连接") · Antigravity 模型配额池")
       ) {
-        quotaWindow("每周剩余", value: nil, provider: .agy)
+        if quota.agyLoading && quota.agySnapshot == nil && quota.agyFailure == nil {
+          HStack(spacing: 8) {
+            ProgressView()
+            Text("正在查询 AGY 订阅额度…")
+              .font(.subheadline)
+              .foregroundColor(.secondary)
+          }
+          .padding(.vertical, 4)
+        } else {
+          quotaWindow("每周剩余", value: nil, provider: .agy)
+        }
         if let message = quota.agyFailure ?? quota.agySnapshot?.message {
           Text(message + (quota.agySnapshot?.observedAt != nil ? "；额度为上次记录" : ""))
             .font(.caption)

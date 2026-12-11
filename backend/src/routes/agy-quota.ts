@@ -15,7 +15,7 @@ export function createAgyQuotaRouter(): Router {
     try {
       const snapshot = await readAgyQuota(
         request.query.refresh === "1",
-        AbortSignal.any([controller.signal, AbortSignal.timeout(65_000)]),
+        AbortSignal.any([controller.signal, AbortSignal.timeout(70_000)]),
       );
       if (!controller.signal.aborted) response.json(snapshot);
     } finally {

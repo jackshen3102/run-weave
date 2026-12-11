@@ -206,12 +206,23 @@ struct AgyQuotaSnapshot: Decodable {
   }
 }
 
+private enum QuotaRequestTimeout {
+  /// Matches Web/Desktop (75s) above Backend (70s) and App Server AGY CLI (60s) budgets.
+  static let seconds: TimeInterval = 75
+}
+
 extension APIClient {
   func codexQuota(force: Bool) async throws -> CodexQuotaSnapshot {
-    try await authorized("/api/codex/quota" + (force ? "?refresh=1" : ""))
+    try await authorized(
+      "/api/codex/quota" + (force ? "?refresh=1" : ""),
+      requestTimeout: QuotaRequestTimeout.seconds
+    )
   }
 
   func agyQuota(force: Bool) async throws -> AgyQuotaSnapshot {
-    try await authorized("/api/agy/quota" + (force ? "?refresh=1" : ""))
+    try await authorized(
+      "/api/agy/quota" + (force ? "?refresh=1" : ""),
+      requestTimeout: QuotaRequestTimeout.seconds
+    )
   }
 }

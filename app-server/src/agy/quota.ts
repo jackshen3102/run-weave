@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import os from "node:os";
+import path from "node:path";
 import { ConfigurationError, configuration } from "@runweave/config-node";
 import {
   buildAgyProcessEnvironment,
@@ -19,8 +21,33 @@ export interface AgyQuotaCliRunner {
   runQuotaCommand(): Promise<{ stdout: string; stderr: string }>;
 }
 
-const AGY_QUOTA_TIMEOUT_MS = 45_000;
+const AGY_QUOTA_TIMEOUT_MS = 60_000;
 const AGY_QUOTA_MAX_BUFFER = 2 * 1024 * 1024;
+
+function logQuotaWarning(message: string, fields: Record<string, unknown>): void {
+  console.warn(
+    JSON.stringify({
+      timestamp: new Date().toISOString(),
+      level: "warn",
+      service: "runweave-app-server",
+      message,
+      ...fields,
+    }),
+  );
+}
+
+function appendLocalBinToPath(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const localBin = path.join(os.homedir(), ".local", "bin");
+  const pathKey =
+    Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "PATH";
+  const current = env[pathKey] ?? "";
+  const entries = current.split(path.delimiter).filter(Boolean);
+  if (entries.includes(localBin)) return env;
+  return {
+    ...env,
+    [pathKey]: [...entries, localBin].join(path.delimiter),
+  };
+}
 
 function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -70,19 +97,39 @@ function parseResetTimestamp(rawReset: unknown): number | null {
   return null;
 }
 
-function parseBucketWindow(value: unknown, index: number): AgyQuotaWindow | null {
+function parseBucketWindow(
+  value: unknown,
+  index: number,
+  fallbackWindows?: AgyQuotaWindow[],
+): AgyQuotaWindow | null {
   const data = record(value);
   if (!data) return null;
-  const remainingFraction =
+  const rawName = typeof data.name === "string" ? data.name : "";
+  const rawWindow = typeof data.window === "string" ? data.window : "";
+  const { kind, windowDurationMins, label } = classifyWindow(rawWindow, rawName);
+  const resetsAt = parseResetTimestamp(data.reset_time ?? data.resetsAt);
+  let remainingFraction =
     typeof data.remaining_fraction === "number" && Number.isFinite(data.remaining_fraction)
       ? Math.max(0, Math.min(1, data.remaining_fraction))
       : typeof data.remainingFraction === "number" && Number.isFinite(data.remainingFraction)
         ? Math.max(0, Math.min(1, data.remainingFraction))
         : null;
+  // Proto3 JSON omits float fields equal to 0 (exhausted quota bucket).
+  if (
+    remainingFraction === null &&
+    data.remaining_fraction === undefined &&
+    data.remainingFraction === undefined
+  ) {
+    const matchedFallback = fallbackWindows?.find(
+      (item) => item.kind === kind && (kind !== "other" || item.label === label),
+    );
+    if (matchedFallback) {
+      remainingFraction = Math.max(0, Math.min(1, (100 - matchedFallback.usedPercent) / 100));
+    } else if (rawWindow.trim().length > 0 && resetsAt !== null) {
+      remainingFraction = 0;
+    }
+  }
   if (remainingFraction === null) return null;
-  const rawName = typeof data.name === "string" ? data.name : "";
-  const rawWindow = typeof data.window === "string" ? data.window : "";
-  const { kind, windowDurationMins, label } = classifyWindow(rawWindow, rawName);
   const rawId = typeof data.id === "string" && data.id.trim() ? data.id.trim() : `${kind}-${index}`;
   const usedPercent = Math.max(
     0,
@@ -94,19 +141,24 @@ function parseBucketWindow(value: unknown, index: number): AgyQuotaWindow | null
     kind,
     usedPercent,
     windowDurationMins,
-    resetsAt: parseResetTimestamp(data.reset_time ?? data.resetsAt),
+    resetsAt,
   };
 }
 
-function parseGroup(value: unknown, index: number): AgyQuotaGroup | null {
+function parseGroup(
+  value: unknown,
+  index: number,
+  fallbackByGroup?: Map<string, AgyQuotaWindow[]>,
+): AgyQuotaGroup | null {
   const data = record(value);
   if (!data || typeof data.name !== "string" || !data.name.trim()) return null;
+  const name = data.name.trim();
+  const fallbackWindows = fallbackByGroup?.get(name.toLowerCase());
   const rawBuckets = Array.isArray(data.buckets) ? data.buckets : [];
   const windows = rawBuckets
-    .map((bucket, bucketIndex) => parseBucketWindow(bucket, bucketIndex))
+    .map((bucket, bucketIndex) => parseBucketWindow(bucket, bucketIndex, fallbackWindows))
     .filter((item): item is AgyQuotaWindow => item !== null);
   if (windows.length === 0) return null;
-  const name = data.name.trim();
   const description =
     typeof data.description === "string" && data.description.trim()
       ? data.description.trim()
@@ -195,12 +247,26 @@ class DefaultAgyQuotaCliRunner implements AgyQuotaCliRunner {
   async runQuotaCommand(): Promise<{ stdout: string; stderr: string }> {
     await configuration().reload().catch(() => undefined);
     const { binary } = resolveAgyConfiguration(this.env);
-    const agyEnv = buildAgyProcessEnvironment(this.env);
+    const agyEnv = appendLocalBinToPath(buildAgyProcessEnvironment(this.env));
     return new Promise((resolve, reject) => {
+      const detached = process.platform !== "win32";
       const child = spawn(binary, ["-p", "/quota", "--output-format", "json"], {
+        cwd: os.tmpdir(),
         env: agyEnv,
         stdio: ["ignore", "pipe", "pipe"],
+        detached,
       });
+      const terminate = (signal: NodeJS.Signals) => {
+        if (detached && typeof child.pid === "number") {
+          try {
+            process.kill(-child.pid, signal);
+            return;
+          } catch {
+            // Fall back to signaling the direct child if the process group already exited.
+          }
+        }
+        child.kill(signal);
+      };
       let stdout = "";
       let stderr = "";
       let settled = false;
@@ -211,7 +277,7 @@ class DefaultAgyQuotaCliRunner implements AgyQuotaCliRunner {
         fn();
       };
       const timer = setTimeout(() => {
-        child.kill("SIGKILL");
+        terminate("SIGKILL");
         finish(() => {
           if (stdout.trim()) resolve({ stdout, stderr });
           else reject(Object.assign(new Error("AGY quota command timed out"), { stderr }));
@@ -222,7 +288,7 @@ class DefaultAgyQuotaCliRunner implements AgyQuotaCliRunner {
           stdout += chunk.toString("utf8");
         }
         if (extractJsonObject(stdout)) {
-          child.kill("SIGTERM");
+          terminate("SIGTERM");
           finish(() => resolve({ stdout, stderr }));
         }
       });
@@ -324,27 +390,43 @@ export class AgyQuotaService {
   }
 
   private async collect(): Promise<AgyQuotaSnapshot> {
+    const startedAt = performance.now();
     try {
       const { stdout, stderr } = await this.runner.runQuotaCommand();
       const payload = extractJsonObject(stdout);
       if (!payload) {
         const status = classifyFailureStatus(`${stdout}\n${stderr}`);
+        logQuotaWarning("AGY quota command returned non-JSON output", {
+          status,
+          elapsedMs: Math.round(performance.now() - startedAt),
+        });
         if (status === "not_logged_in" || status === "unsupported") this.clear(status);
         else this.value = { ...this.value, status };
         return this.snapshot();
       }
+      const fallbackGroups =
+        typeof payload.response === "string"
+          ? parseTabSeparatedResponse(payload.response)
+          : [];
+      const fallbackByGroup = new Map<string, AgyQuotaWindow[]>(
+        fallbackGroups.map((group) => [group.name.toLowerCase(), group.windows]),
+      );
       const command = record(payload.command);
       const data = record(command?.data);
       const rawGroups = Array.isArray(data?.groups) ? data.groups : [];
       let groups = rawGroups
-        .map((group, index) => parseGroup(group, index))
+        .map((group, index) => parseGroup(group, index, fallbackByGroup))
         .filter((item): item is AgyQuotaGroup => item !== null);
-      if (groups.length === 0 && typeof payload.response === "string") {
-        groups = parseTabSeparatedResponse(payload.response);
+      if (groups.length === 0 && fallbackGroups.length > 0) {
+        groups = fallbackGroups;
       }
       if (groups.length === 0) {
         const responseText = typeof payload.response === "string" ? payload.response : "";
         const status = classifyFailureStatus(`${responseText}\n${stderr}`);
+        logQuotaWarning("AGY quota response contained no quota groups", {
+          status,
+          elapsedMs: Math.round(performance.now() - startedAt),
+        });
         if (status === "not_logged_in" || status === "unsupported") this.clear(status);
         else this.value = { ...this.value, status };
         return this.snapshot();
@@ -366,6 +448,11 @@ export class AgyQuotaService {
       this.observedMonotonic = performance.now();
     } catch (error) {
       if (error instanceof ConfigurationError) {
+        logQuotaWarning("AGY quota skipped due to invalid configuration", {
+          status: "unsupported",
+          errorCode: error.code,
+          elapsedMs: Math.round(performance.now() - startedAt),
+        });
         this.clear("unsupported");
         return this.snapshot();
       }
@@ -373,6 +460,12 @@ export class AgyQuotaService {
       const stderr = String((error as { stderr?: unknown })?.stderr ?? "");
       const message = error instanceof Error ? error.message : String(error);
       const status = code === "ENOENT" ? "unsupported" : classifyFailureStatus(`${message}\n${stderr}`);
+      logQuotaWarning("AGY quota collection failed", {
+        status,
+        errorCode: code ?? null,
+        errorMessage: message,
+        elapsedMs: Math.round(performance.now() - startedAt),
+      });
       if (status === "not_logged_in" || status === "unsupported") {
         this.clear(status);
       } else {
