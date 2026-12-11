@@ -377,6 +377,7 @@ export class ScheduledTaskDatabase {
   setRunThread(runId: string, ownerId: string, threadId: string) { return this.executions.thread(runId, ownerId, threadId); }
   setRunExecutionLease(runId: string, ownerId: string, executionLease: ScheduledExecutionLease | null) { return this.executions.lease(runId, ownerId, executionLease); }
   adoptRestartableRuns(currentOwnerId: string) { return this.executions.adoptRestartable(currentOwnerId); }
+  listUnconfirmedStoppedRuns(currentOwnerId: string, activeRunIds: string[]) { return this.executions.listUnconfirmedStopped(currentOwnerId, activeRunIds); }
   finishExecution(runId: string, ownerId: string, result: ScheduledExecutionResult) { return this.executions.finish(runId, ownerId, result); }
   advanceContinuations(now: string) { this.executions.advance(now); return true; }
   continueRun(runId: string, revision: number, key: string, now: string, reply?: string) {

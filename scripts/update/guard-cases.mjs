@@ -112,6 +112,17 @@ export const guardCases = [
           () => assertNoActiveScheduledRuns(dbPath),
           /exited-stop:stopping/,
         );
+        execSql(`
+          DELETE FROM scheduled_runs WHERE id = 'exited-stop';
+          INSERT INTO scheduled_runs (id, status, owner_id, owner_pid, payload_json) VALUES
+            ('exited-qi-stop', 'stopping', 'owner-1', 2147483647, '{"terminalBinding":{"error":"provider_stop_unconfirmed"},"executionLease":{"kind":"quick-input-terminal","survivesRestart":true}}');
+        `);
+        await assert.doesNotReject(() => assertNoActiveScheduledRuns(dbPath));
+        execSql(`UPDATE scheduled_runs SET owner_pid = ${process.pid} WHERE id = 'exited-qi-stop';`);
+        await assert.rejects(
+          () => assertNoActiveScheduledRuns(dbPath),
+          /exited-qi-stop:stopping/,
+        );
       } finally {
         await fs.rm(dir, { recursive: true, force: true });
       }

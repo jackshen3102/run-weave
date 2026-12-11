@@ -18,7 +18,6 @@ import {
   evaluateQuickInputTurn,
   type QuickInputTurnClassifier,
 } from "./quick-input-verdict";
-import { stopTerminalChildren, terminalChildren } from "./terminal-processes";
 import type { ScheduledProviderRequest, ScheduledProviderResult } from "./types";
 
 interface ObservedTurnMessage {
@@ -520,61 +519,4 @@ async function evaluateIdleTurn(params: {
       nextPreviousContinuation: evaluated.nextPreviousContinuation,
     },
   };
-}
-
-export async function interruptQuickInputTerminal(params: {
-  manager: TerminalSessionManager;
-  options: TerminalSessionCreationOptions;
-  tmuxService: TmuxService | undefined;
-  sessionId: string;
-  panelId: string;
-  operationId: string;
-  threadId: string;
-  target: ReturnType<typeof buildPaneTarget>;
-  takenOver: () => boolean;
-}): Promise<boolean> {
-  const { manager, tmuxService, sessionId, panelId, operationId, threadId } =
-    params;
-  const session = manager.getSession(sessionId);
-  const panel = manager.getPanel(panelId);
-  if (!session || !panel || !tmuxService) return true;
-  const owned = (): boolean => {
-    const current = resolveConversationTarget(manager, sessionId, panelId).target;
-    return (
-      !params.takenOver() &&
-      manager.matchesPanelAgentOperationGeneration(
-        sessionId,
-        panelId,
-        operationId,
-        "codex",
-      ) &&
-      (!threadId ||
-        !current ||
-        (current.provider === "codex" && current.threadId === threadId))
-    );
-  };
-  if (!owned()) return false;
-  const panePid = await tmuxService.readPaneProcessId(params.target);
-  const children = await terminalChildren(panePid);
-  if (!owned()) return false;
-  await sendInputToSession(
-    manager,
-    {
-      ...params.options,
-      supervisorInput: true,
-      validateSupervisorTarget: () => {
-        if (!owned()) throw new Error("provider_terminal_taken_over");
-      },
-    },
-    session,
-    "\u001b",
-    "raw",
-    undefined,
-    params.target,
-  );
-  if (!owned()) return false;
-  const afterInterrupt = await terminalChildren(panePid);
-  if (!owned()) return false;
-  await stopTerminalChildren([...children, ...afterInterrupt]);
-  return !params.takenOver();
 }

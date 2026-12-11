@@ -191,11 +191,15 @@ struct QuickCommandRunDetail: View {
             RunweaveMarkdownView(run.snapshot.prompt, density: .compact, preserveSingleLineBreaks: true)
           }.font(.caption).padding(.top, 8)
         }.font(.caption).foregroundColor(.secondary)
+        if run.stopUnconfirmed {
+          Text("原终端停止尚未确认，可重试停止或直接关闭对应终端。")
+            .font(.caption).foregroundColor(.orange)
+        }
         if run.active {
-          Button(stopping || run.status == "stopping" ? "正在停止…" : "停止本次运行", role: .destructive) { confirmStop = true }
+          Button(stopping || (run.status == "stopping" && !run.stopUnconfirmed) ? "正在停止…" : (run.stopUnconfirmed ? "重试停止" : "停止本次运行"), role: .destructive) { confirmStop = true }
             .frame(maxWidth: .infinity, minHeight: 44)
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.red.opacity(0.25)))
-            .disabled(!session.canWrite || !polling || stopping || run.status == "stopping")
+            .disabled(!session.canWrite || !polling || stopping || (run.status == "stopping" && !run.stopUnconfirmed))
             .accessibilityIdentifier("quick-command-run-stop")
         }
         if run.canArchive {
@@ -333,6 +337,7 @@ struct QuickCommandRunDetail: View {
         let updated = try await session.withConnection(reportFailure: false) { try await ScheduledTasksService(api: $0).stop(run.id) }
         guard polling, session.generation == epoch else { return }
         run = updated
+        await model.refreshRuns(session)
       } catch {
         if polling, session.generation == epoch, !(error is CancellationError) { failure = displayError(error) }
       }

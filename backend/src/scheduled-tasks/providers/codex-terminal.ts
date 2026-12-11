@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { settingText } from "@runweave/config-node";
+import type { ScheduledRun } from "@runweave/shared/scheduled-tasks";
 import { createTerminalSession, type TerminalSessionCreationOptions } from "../../terminal/application/create-session";
 import { deleteTerminalSession } from "../../terminal/application/delete-session";
 import { prepareTerminalAgent } from "../../terminal/application/agent-preparation";
-import { sendInputToSession } from "../../terminal/application/input-dispatcher";
 import { resolveConversationTarget } from "../../terminal/application/conversation";
 import { buildPaneTarget } from "../../terminal/application/panel-common";
 import type { TerminalSessionManager } from "../../terminal/manager/manager";
@@ -14,7 +14,10 @@ import { AppServerHistoryGateway } from "../../work-history/app-server-history-g
 import { checkpointCodexResume } from "./codex-resume";
 import { codexScheduledArgs } from "./codex-options";
 import { parseScheduledResult, scheduledPrompt } from "./result";
-import { terminalChildren, stopTerminalChildren } from "./terminal-processes";
+import {
+  interruptScheduledTerminal,
+  reconcileScheduledTerminalStop,
+} from "./terminal-stop";
 import type { ScheduledProviderAdapter, ScheduledProviderRequest, ScheduledProviderResult } from "./types";
 
 /** A run owns a fresh terminal for one native Codex turn, never a borrowed TUI. */
@@ -198,28 +201,32 @@ export class CodexTerminalScheduledTaskProvider implements ScheduledProviderAdap
     return result!;
   }
 
+  async reconcileStopped(
+    run: ScheduledRun,
+    options?: { forceStop?: boolean },
+  ): Promise<"stopped" | "taken_over" | "still_running"> {
+    return reconcileScheduledTerminalStop({
+      manager: this.manager,
+      options: this.options,
+      run,
+      forceStop: options?.forceStop,
+    });
+  }
+
   private async interrupt(sessionId: string, panelId: string, operationId: string, threadId: string, takenOver: () => boolean): Promise<boolean> {
     const session = this.manager.getSession(sessionId);
     const panel = this.manager.getPanel(panelId);
     if (!session || !panel || !this.options.tmuxService) return true;
-    const owned = (): boolean => {
-      const current = resolveConversationTarget(this.manager, sessionId, panelId).target;
-      return !takenOver() && this.manager.matchesPanelAgentOperationGeneration(sessionId, panelId, operationId, "codex") &&
-        (!threadId || !current || (current.provider === "codex" && current.threadId === threadId));
-    };
-    if (!owned()) return false;
-    const panePid = await this.options.tmuxService.readPaneProcessId(buildPaneTarget(session, this.options.tmuxService, panel));
-    const children = await terminalChildren(panePid);
-    if (!owned()) return false;
-    // Interrupt the original turn, then stop its private process tree. Native
-    // exec sessions can survive both Escape and removal of the tmux pane.
-    await sendInputToSession(this.manager, { ...this.options, supervisorInput: true,
-      validateSupervisorTarget: () => { if (!owned()) throw new Error("provider_terminal_taken_over"); },
-    }, session, "\u001b", "raw", undefined, buildPaneTarget(session, this.options.tmuxService, panel));
-    if (!owned()) return false;
-    const afterInterrupt = await terminalChildren(panePid);
-    if (!owned()) return false;
-    await stopTerminalChildren([...children, ...afterInterrupt]);
-    return !takenOver();
+    return interruptScheduledTerminal({
+      manager: this.manager,
+      options: this.options,
+      tmuxService: this.options.tmuxService,
+      sessionId,
+      panelId,
+      operationId,
+      threadId,
+      target: buildPaneTarget(session, this.options.tmuxService, panel),
+      takenOver,
+    });
   }
 }

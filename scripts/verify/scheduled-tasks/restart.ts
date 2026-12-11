@@ -63,6 +63,35 @@ export async function verifyRestart(
     assert.equal(settled[0]?.error?.code, "interrupted");
     assert.ok((await store.listAttempts(stoppedRun.id))[0]?.finishedAt);
 
+    const restartableStoppedRun = await store.createManualRun(
+      runFixture(task, "manual"),
+      "restartable-stopped-run",
+      "restartable-stopped-run",
+    );
+    await store.claimNextRun("new-owner", now);
+    await store.setRunOwnerPid(restartableStoppedRun.id, "new-owner", 2_147_483_647);
+    await store.setRunExecutionLease(restartableStoppedRun.id, "new-owner", {
+      kind: "quick-input-terminal",
+      survivesRestart: true,
+      terminalSessionId: "gone-qi-session",
+      panelId: "gone-qi-panel",
+      operationId: "op-gone-qi",
+      initialTurnCount: 0,
+      deadlineAt: Date.now() + 60_000,
+    });
+    await store.putBinding(restartableStoppedRun.id, {
+      terminalSessionId: "gone-qi-session",
+      panelId: "gone-qi-panel",
+      attachmentState: "failed",
+      error: "provider_stop_unconfirmed",
+    });
+    await store.requestRunStop(restartableStoppedRun.id, now);
+    const restartableSettled = await store.recoverInterruptedRuns(now, "new-owner", false, []);
+    assert.equal(restartableSettled[0]?.id, restartableStoppedRun.id);
+    assert.equal(restartableSettled[0]?.status, "failed");
+    assert.equal(restartableSettled[0]?.error?.code, "interrupted");
+    assert.equal(restartableSettled[0]?.executionLease, null);
+
     const liveTask = { ...taskFixture(), id: crypto.randomUUID() };
     await store.createTask(
       liveTask,

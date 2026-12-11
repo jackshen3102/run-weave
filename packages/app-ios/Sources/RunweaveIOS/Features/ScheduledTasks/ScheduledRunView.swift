@@ -68,9 +68,13 @@ struct ScheduledRunView: View {
             .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
         }.frame(maxHeight: 280).padding(8).background(Color.secondary.opacity(0.1)).cornerRadius(8)
       }
+      if run.stopUnconfirmed {
+        Text("原终端停止尚未确认，可重试停止或直接关闭对应终端。")
+          .font(.caption).foregroundColor(.orange)
+      }
       if run.active {
-        Button(stopping || run.status == "stopping" ? "等待执行进程退出…" : "停止本次运行", role: .destructive) { confirmStop = true }
-          .buttonStyle(.borderless).disabled(!model.canWrite || stopping || run.status == "stopping")
+        Button(stopping || (run.status == "stopping" && !run.stopUnconfirmed) ? "等待执行进程退出…" : (run.stopUnconfirmed ? "重试停止" : "停止本次运行"), role: .destructive) { confirmStop = true }
+          .buttonStyle(.borderless).disabled(!model.canWrite || stopping || (run.status == "stopping" && !run.stopUnconfirmed))
       }
       if run.canOpen {
         Button(opening ? "正在恢复对话…" : (run.waitingContinuation ? "停止自动继续并接管到终端" : (run.hasRetainedTerminal ? "进入已保留的执行终端" : "打开对话并继续追问"))) { open() }

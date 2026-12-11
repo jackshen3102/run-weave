@@ -30,6 +30,11 @@ function execute(command: ScheduledTaskWorkerCommand) {
       );
     case "adopt-restartable-runs":
       return database.adoptRestartableRuns(command.currentOwnerId);
+    case "list-unconfirmed-stopped-runs":
+      return database.listUnconfirmedStoppedRuns(
+        command.currentOwnerId,
+        command.activeRunIds,
+      );
     case "finish-execution":
       return database.finishExecution(
         command.runId,

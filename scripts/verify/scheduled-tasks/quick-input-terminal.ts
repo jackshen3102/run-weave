@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { ScheduledRun, ScheduledTask } from "@runweave/shared/scheduled-tasks";
+import type { ScheduledTask } from "@runweave/shared/scheduled-tasks";
 import { QuickInputTerminalScheduledTaskProvider, type QuickInputTurnClassifier } from "../../../backend/src/scheduled-tasks/providers/quick-input-terminal";
 import { ScheduledTaskRuntime } from "../../../backend/src/scheduled-tasks/runtime";
 import { ScheduledTerminalAttachment } from "../../../backend/src/scheduled-tasks/terminal-attachment";
@@ -18,6 +18,10 @@ import { TerminalStateService } from "../../../backend/src/terminal/state/termin
 import { TerminalStateStore } from "../../../backend/src/terminal/state/terminal-state-store";
 import { LowDbTerminalSessionStore } from "../../../backend/src/terminal/store/lowdb-store";
 import { TmuxService } from "../../../backend/src/terminal/tmux/service";
+import {
+  verifyQuickInputTerminalStopRecovery,
+  waitForRunStatus,
+} from "./quick-input-terminal-stop";
 import type { AppServerHistoryGateway } from "../../../backend/src/work-history/app-server-history-gateway";
 // @ts-expect-error ESM helper script outside backend tsconfig
 import { assertNoActiveScheduledRuns } from "../../update/scheduled-task-guard.mjs";
@@ -544,6 +548,23 @@ export async function verifyQuickInputTerminal(
           false,
           "reattached tmux session must be deleted on completion",
         );
+        await runtimePreserve2.dispose();
+        await verifyQuickInputTerminalStopRecovery({
+          store,
+          manager: manager2,
+          terminalOptions: { ...terminalOptions, terminalStateService: terminalStateService2 },
+          tmuxService,
+          socketPath,
+          root,
+          projectId: project.id,
+          succeedTask,
+          history,
+          classifier,
+          preserveProvider: preserveProvider2,
+          setWaitForTakeover: () => {
+            nextVerdictMode = "wait-for-takeover";
+          },
+        });
       } finally {
         await runtimePreserve2.dispose();
         await manager2.dispose();
@@ -561,22 +582,6 @@ export async function verifyQuickInputTerminal(
     await sessionStore.dispose();
     await rm(root, { recursive: true, force: true });
   }
-}
-
-async function waitForRunStatus(
-  store: ScheduledTaskStore,
-  runId: string,
-  predicate: (run: ScheduledRun) => boolean,
-  timeoutMs = 45_000,
-): Promise<ScheduledRun> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const current = await store.getRun(runId);
-    if (current && predicate(current)) return current;
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  const latest = await store.getRun(runId);
-  throw new Error(`Timed out waiting for run ${runId}; latest=${JSON.stringify(latest)}`);
 }
 
 async function waitForNewSession(

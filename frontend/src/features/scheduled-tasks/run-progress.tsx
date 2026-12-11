@@ -47,17 +47,27 @@ export function RunProgress({ run }: { run: ScheduledRun }) {
       void refresh();
     },
   });
+  const stopUnconfirmed =
+    run.status === "stopping" &&
+    run.terminalBinding?.error === "provider_stop_unconfirmed";
   return (
     <div className="mt-3 space-y-3">
       <pre className="max-h-80 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-xs">
         {text || (output.isPending ? "正在读取进度…" : "暂无输出")}
       </pre>
       <RequestError error={output.error ?? stop.error} />
+      {stopUnconfirmed ? (
+        <p className="text-xs text-orange-400">
+          原终端停止尚未确认，可重试停止或直接关闭对应终端。
+        </p>
+      ) : null}
       {isQuickInputRunActive(run) ? (
         <Button
           variant="outline"
           size="sm"
-          disabled={stop.isPending || run.status === "stopping"}
+          disabled={
+            stop.isPending || (run.status === "stopping" && !stopUnconfirmed)
+          }
           onClick={() => {
             if (
               window.confirm("停止本次运行？已经发生的文件或外部操作不会回滚。")
@@ -65,9 +75,11 @@ export function RunProgress({ run }: { run: ScheduledRun }) {
               stop.mutate();
           }}
         >
-          {stop.isPending || run.status === "stopping"
+          {stop.isPending || (run.status === "stopping" && !stopUnconfirmed)
             ? "等待执行进程退出…"
-            : "停止本次运行"}
+            : stopUnconfirmed
+              ? "重试停止"
+              : "停止本次运行"}
         </Button>
       ) : null}
     </div>

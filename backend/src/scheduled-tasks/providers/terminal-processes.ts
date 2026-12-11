@@ -35,6 +35,7 @@ export async function terminalChildren(panePid: number): Promise<OwnedTerminalPr
 
 /** Remember birth identity before closing the TUI, since exec children can reparent. */
 export async function stopTerminalChildren(children: OwnedTerminalProcess[]): Promise<void> {
+  if (children.length === 0) return;
   const expected = new Map(children.map(child => [child.pid, child.identity]));
   const live = async () => (await processes()).filter(row => expected.get(row.pid) === row.identity);
   const signal = (rows: OwnedTerminalProcess[], value: NodeJS.Signals): void => {
