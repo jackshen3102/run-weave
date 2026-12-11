@@ -6,6 +6,7 @@ public struct BrowserScreen: View {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @Environment(\.colorSchemeContrast) private var contrast
+  @State private var controlsHidden = false
   private let returnLabel: String?
   public init(browser: BrowserSession, returnLabel: String? = nil) {
     self.browser = browser
@@ -22,12 +23,20 @@ public struct BrowserScreen: View {
         webContent(page)
           .overlay(alignment: .bottom) {
             navigationControls(page)
-              .padding(.horizontal, 16).padding(.vertical, 12)
+              .padding(.horizontal, 16).padding(.vertical, 10)
+              .opacity(controlsHidden ? 0 : 1)
+              .offset(y: controlsHidden ? 76 : 0)
+              .allowsHitTesting(!controlsHidden)
+              .animation(.easeOut(duration: 0.2), value: controlsHidden)
           }
       }
     }
     .background(chrome.ignoresSafeArea())
     .modifier(BrowserPromptPresenter(browser: browser, active: true))
+    .onChange(of: browser.page?.navigationRevision) { _ in controlsHidden = false }
+    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+      controlsHidden = false
+    }
     .onChange(of: scenePhase) { phase in
       if phase != .active {
         browser.page?.cancelJavaScriptDialog()
@@ -131,7 +140,9 @@ public struct BrowserScreen: View {
 
   private func webContent(_ page: BrowserPage) -> some View {
     ZStack {
-      BrowserWebView(page: page, bottomContentInset: 76)
+      BrowserWebView(page: page, bottomContentInset: 64, onControlsHiddenChange: { hidden in
+        if controlsHidden != hidden { controlsHidden = hidden }
+      })
         // Extend the webpage to the screen edge; floating controls keep their safe-area layout.
         .ignoresSafeArea(.container, edges: .bottom)
       if let failure = page.failure {
@@ -222,7 +233,7 @@ public struct BrowserScreen: View {
 
   private func toolbarIcon(_ name: String) -> some View {
     Image(systemName: name)
-      .frame(width: 52, height: 52)
+      .frame(width: 44, height: 44)
       .contentShape(Rectangle())
   }
 

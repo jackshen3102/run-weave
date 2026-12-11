@@ -338,7 +338,9 @@ struct TerminalScreen: View {
     .sheet(isPresented: $showingSupervision, onDismiss: resumePresentation) {
       TaskSupervisionSheet(session: session, model: supervision, terminalTitle: title)
     }
-    .sheet(isPresented: $showingInfo, onDismiss: resumePresentation) { TerminalInfoView(terminalID: details.id).mobileAnalyticsScreen(.terminalInfo) }
+    .sheet(isPresented: $showingInfo, onDismiss: resumePresentation) {
+      TerminalInfoView(terminalID: details.id, cwd: details.cwd).mobileAnalyticsScreen(.terminalInfo)
+    }
     .sheet(isPresented: $showingDiagnostics, onDismiss: resumePresentation) { DiagnosticsView(session: session).mobileAnalyticsScreen(.diagnostics) }
     .sheet(item: $snapshotShare, onDismiss: resumePresentation) { TerminalSnapshotShareSheet(url: $0.url).mobileAnalyticsScreen(.share) }
     .onChange(of: session.generation) { _ in
@@ -447,20 +449,37 @@ struct TerminalScreen: View {
   }
 
   private var chat: some View {
-    VStack(spacing: 0) {
-      if session.health.status == .offline { Text("本地电脑暂时不可用").foregroundColor(.orange) }
-      if let failure = actionFailure ?? controller.failure {
-        Text(failure).font(.caption).foregroundColor(.red)
+    TerminalHostView(
+      surface: controller.surface,
+      localHistory: controller.localHistory,
+      covered: composerViewportCovered || subtaskViewportCovered || subtaskOverlayCovered
+        || sideChat.visible || showingConversation
+    )
+    .frame(minHeight: 24)
+    .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 64)
+    .ignoresSafeArea(.container, edges: .bottom)
+    .overlay(alignment: .top) {
+      let hasTransientBanner = session.health.status == .offline
+        || (actionFailure ?? controller.failure) != nil
+        || controller.notice != nil
+      if hasTransientBanner {
+        VStack(alignment: .leading, spacing: 4) {
+          if session.health.status == .offline {
+            Text("本地电脑暂时不可用").font(.caption).foregroundColor(.orange)
+          }
+          if let failure = actionFailure ?? controller.failure {
+            Text(failure).font(.caption).foregroundColor(.red)
+          }
+          if let notice = controller.notice {
+            Text(notice).font(.caption).foregroundColor(.orange)
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 12).padding(.top, 6)
+        .allowsHitTesting(false)
       }
-      if let notice = controller.notice { Text(notice).font(.caption).foregroundColor(.orange) }
-      TerminalHostView(
-        surface: controller.surface,
-        localHistory: controller.localHistory,
-        covered: composerViewportCovered || subtaskViewportCovered || subtaskOverlayCovered
-          || sideChat.visible || showingConversation
-      ).frame(minHeight: 24)
-        .padding(.horizontal, 12).padding(.top, 8)
-        .ignoresSafeArea(.container, edges: .bottom)
     }
     .overlay(alignment: .bottom) {
       terminalDock
@@ -476,11 +495,13 @@ struct TerminalScreen: View {
   }
 
   private var terminalDock: some View {
-    VStack(spacing: 0) {
+    VStack(spacing: 6) {
       if let failure = sideChat.failure, !sideChat.visible {
         Text(failure).font(.caption).foregroundColor(.red).frame(maxWidth: .infinity, alignment: .leading)
           .padding(.horizontal, 16)
       }
+      TerminalReturnToBottomRow(controller: controller, canWrite: session.canWrite)
+        .padding(.horizontal, 16)
       HStack(spacing: 0) {
         TerminalReadingButtons(sideChat: sideChat, expectedTarget: $expectedConversation, isPresented: $showingConversation)
         if presentation.value.state?.state == "agent_running" {
@@ -498,13 +519,12 @@ struct TerminalScreen: View {
       .foregroundColor(TerminalAppearance.accent)
       .padding(4).terminalGlass(in: Capsule())
       .frame(maxWidth: .infinity)
-      .modifier(TerminalReturnToBottomOverlay(controller: controller, canWrite: session.canWrite))
       .padding(.horizontal, 16)
       if quickActionsVisible {
         TerminalQuickActionBar(mode: $quickActionMode, visible: $quickActionsVisible,
           enabled: quickActionsEnabled, sending: sendingInstantReply,
           sendShortcut: { if quickActionsEnabled { controller.sendRaw($0) } }, sendReply: sendInstantReply)
-          .background(TerminalAppearance.background)
+          .background(.ultraThinMaterial)
       }
     }
     .frame(maxWidth: .infinity)

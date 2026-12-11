@@ -9,6 +9,8 @@ struct SideChatView: View {
   let terminalID: String
   @State private var context = false
   @State private var ending = false
+  @State private var selectionText: String?
+  @State private var copiedMessageID: String?
   @State private var messageViewport: CGFloat = 0
   @State private var messageFrames: [Int: CGRect] = [:]
   @State private var pinnedToBottom = true
@@ -41,23 +43,26 @@ struct SideChatView: View {
           }.font(.caption).padding(.horizontal)
         }
         if let failure = model.failure { Text(failure).font(.caption).foregroundColor(.red).padding(.horizontal) }
-        if model.pending != nil {
+        if model.pending != nil && !model.writing {
           HStack {
-            Text("正在核对操作结果…")
+            Text("操作结果待核对…")
             Button("查询操作") { Task { await model.queryOperation(); await model.refresh() } }
               .accessibilityIdentifier("side-chat-query-operation")
-          }.font(.caption).padding(.vertical, 6)
+          }.font(.caption).padding(.horizontal).padding(.vertical, 6)
         }
         messageList
         if let turn = model.snapshot?.currentTurn, let label = turnLabel(turn.state) {
-          HStack {
+          HStack(spacing: 6) {
+            if ["accepted", "running"].contains(turn.state) {
+              ProgressView().controlSize(.mini)
+            }
             Text(label).foregroundColor(.secondary)
             Spacer()
             if ["accepted", "running"].contains(turn.state) {
               Button("停止") { Task { await model.stop() } }
                 .disabled(model.stale || model.pending != nil).accessibilityIdentifier("side-chat-stop")
             }
-          }.font(.caption).padding(.horizontal).padding(.vertical, 4)
+          }.font(.caption).padding(.horizontal).padding(.vertical, 6)
         }
         if let status = model.snapshot?.sideChat.status, ["ended", "unavailable", "ending"].contains(status) {
           Text(status == "ended" ? "旁聊已结束。记录和本机未发送文字仍可查看、复制。" : status == "ending" ? "正在结束旁聊…" : "旁聊分支不可用。已收消息和草稿已保留。")
@@ -83,6 +88,15 @@ struct SideChatView: View {
         Button("取消", role: .cancel) {}
       } message: { Text("当前回答会停止。结束后保留记录，下次进入会建立新的旁聊。") }
       .sheet(isPresented: $context) { if let source = model.snapshot?.sideChat.source { SideChatContextView(source: source) } }
+      .sheet(isPresented: Binding(get: { selectionText != nil }, set: { if !$0 { selectionText = nil } })) {
+        if let selectionText {
+          NavigationView {
+            ConversationSelectableText(text: selectionText)
+              .navigationTitle("选择文本").navigationBarTitleDisplayMode(.inline)
+              .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { self.selectionText = nil } } }
+          }.navigationViewStyle(.stack).clarityMask()
+        }
+      }
     }
     .navigationViewStyle(.stack)
     .interactiveDismissDisabled()
@@ -120,8 +134,33 @@ struct SideChatView: View {
                      let label = turnLabel(state) {
                     Text(label).font(.caption).foregroundColor(.secondary)
                   }
+                  if !message.text.isEmpty {
+                    HStack(spacing: 14) {
+                      Button {
+                        UIPasteboard.general.string = message.text
+                        copiedMessageID = message.id
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        Task {
+                          try? await Task.sleep(nanoseconds: 1_500_000_000)
+                          if copiedMessageID == message.id { copiedMessageID = nil }
+                        }
+                      } label: {
+                        Label(copiedMessageID == message.id ? "已复制" : "复制",
+                          systemImage: copiedMessageID == message.id ? "checkmark" : "doc.on.doc")
+                      }
+                      Button {
+                        model.dismissEditor?()
+                        selectionText = message.text
+                      } label: {
+                        Label("选择文本", systemImage: "selection.pin.in.out")
+                      }
+                    }
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .padding(.top, 2)
+                  }
                 }
-                .frame(maxWidth: message.role == "user" ? max(0, (viewport.size.width - 32) * 0.8) : .infinity, alignment: .trailing)
+                .frame(maxWidth: message.role == "user" ? max(0, (viewport.size.width - 32) * 0.8) : .infinity, alignment: message.role == "user" ? .trailing : .leading)
               }.id(message.id)
                 .background(GeometryReader { geometry in
                   Color.clear.preference(key: SideChatMessageFrames.self,
@@ -130,15 +169,35 @@ struct SideChatView: View {
             }
           }.padding()
         }
+        .interactiveScrollDismissesKeyboard()
+        .onTapGesture { model.dismissEditor?() }
         .coordinateSpace(name: "side-chat-message-viewport")
+        .overlay(alignment: .bottomTrailing) {
+          if !pinnedToBottom, let last = model.snapshot?.messages.last {
+            Button {
+              withAnimation(.easeOut(duration: 0.2)) { scroll.scrollTo(last.id, anchor: .bottom) }
+            } label: {
+              Label("最新", systemImage: "arrow.down")
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(.regularMaterial, in: Capsule())
+                .shadow(radius: 2)
+            }
+            .padding(12)
+          }
+        }
         .background(GeometryReader { geometry in
           Color.clear.onAppear {
             messageViewport = geometry.size.height
             presentVisibleAnswers(frames: messageFrames, height: geometry.size.height)
           }
-            .onChange(of: geometry.size.height) {
-              messageViewport = $0
-              presentVisibleAnswers(frames: messageFrames, height: $0)
+            .onChange(of: geometry.size.height) { newHeight in
+              let shrank = newHeight < messageViewport - 20
+              messageViewport = newHeight
+              presentVisibleAnswers(frames: messageFrames, height: newHeight)
+              if shrank, pinnedToBottom, let last = model.snapshot?.messages.last {
+                DispatchQueue.main.async { scroll.scrollTo(last.id, anchor: .bottom) }
+              }
             }
         })
         .onPreferenceChange(SideChatMessageFrames.self) { frames in
@@ -151,9 +210,12 @@ struct SideChatView: View {
         .onAppear {
           if let last = model.snapshot?.messages.last { DispatchQueue.main.async { scroll.scrollTo(last.id, anchor: .bottom) } }
         }
-        // Capture whether the old list was at the bottom before the new rows change its geometry.
-        .onReceive(model.$snapshot.map { $0?.messages.last?.id }.removeDuplicates()) { id in
-          guard let id, !initialScrollDone || pinnedToBottom else { return }
+        // Track both new messages and streaming text growth on the last message.
+        .onReceive(model.$snapshot.map { snapshot -> String? in
+          guard let last = snapshot?.messages.last else { return nil }
+          return "\(last.id):\(last.text.count)"
+        }.removeDuplicates()) { _ in
+          guard let id = model.snapshot?.messages.last?.id, !initialScrollDone || pinnedToBottom else { return }
           initialScrollDone = true
           DispatchQueue.main.async { scroll.scrollTo(id, anchor: .bottom) }
         }

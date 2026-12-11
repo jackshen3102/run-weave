@@ -5,6 +5,7 @@ import UIKit
 struct RuntimeVersionsView: View {
   @Environment(\.dismiss) private var dismiss
   @ObservedObject var session: AppSession
+  var embedded = false
   @State private var snapshot: RuntimeVersionSnapshot?
   @State private var snapshotGeneration: Int?
   @State private var failure: String?
@@ -45,49 +46,59 @@ struct RuntimeVersionsView: View {
   }()
 
   var body: some View {
-    NavigationView {
-      Form {
-        Section(header: Text("当前手机"), footer: Text("此手机上运行的 App 版本。")) {
-          versionRow("iOS App", facts: appFacts)
+    Group {
+      if embedded {
+        formContent
+      } else {
+        NavigationView {
+          formContent
+            .toolbar { Button("关闭") { dismiss() } }
         }
-        Section(header: Text(session.connection.map { "当前电脑 · " + $0.name } ?? "当前电脑"),
-          footer: Text("服务上报的运行版本；CLI 为这台电脑可调用的 rw。")) {
-          if session.authenticated {
-            ForEach(components.filter { $0.0 != "electron.process" || item($0.0) != nil }, id: \.0) { id, label in
-              versionRow(label, facts: item(id)?.versionFacts ?? [],
-                historical: item(id)?.historical == true || failure != nil,
-                missingValue: snapshot == nil ? (loading ? "查询中…" : "无法查询") : "未上报")
-            }
-          } else {
-            Text("登录电脑后可查看服务版本。").foregroundColor(.secondary)
-          }
-        }
+        .navigationViewStyle(.stack)
+      }
+    }
+    .task(id: loadKey) { await load(loadKey) }
+  }
+
+  private var formContent: some View {
+    Form {
+      Section(header: Text("当前手机"), footer: Text("此手机上运行的 App 版本。")) {
+        versionRow("iOS App", facts: appFacts)
+      }
+      Section(header: Text(session.connection.map { "当前电脑 · " + $0.name } ?? "当前电脑"),
+        footer: Text("服务上报的运行版本；CLI 为这台电脑可调用的 rw。")) {
         if session.authenticated {
-          Section {
-            if let failure {
-              Text(failure + (hasReportedVersions ? "；已显示的服务版本为上次记录。" : ""))
-                .foregroundColor(.orange)
-            }
-            if let backend = item("backend.process"), !backend.versionFacts.contains(where: { $0.id == "runtime-version.number" }) {
-              Text("当前电脑端尚未上报完整组件版本，请更新电脑端后刷新。")
-                .font(.caption).foregroundColor(.secondary)
-            }
-            if let snapshot {
-              Text("更新于 \(Date(timeIntervalSince1970: snapshot.generatedAt / 1000).formatted(date: .abbreviated, time: .standard))")
-                .font(.caption).foregroundColor(.secondary)
-            }
-            Button { reload += 1 } label: {
-              if loading { HStack { ProgressView(); Text("正在更新…") } }
-              else { Text("刷新") }
-            }.disabled(loading || !session.foreground)
+          ForEach(components.filter { $0.0 != "electron.process" || item($0.0) != nil }, id: \.0) { id, label in
+            versionRow(label, facts: item(id)?.versionFacts ?? [],
+              historical: item(id)?.historical == true || failure != nil,
+              missingValue: snapshot == nil ? (loading ? "查询中…" : "无法查询") : "未上报")
           }
+        } else {
+          Text("登录电脑后可查看服务版本。").foregroundColor(.secondary)
         }
       }
-      .navigationTitle("组件版本").navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("关闭") { dismiss() } }
+      if session.authenticated {
+        Section {
+          if let failure {
+            Text(failure + (hasReportedVersions ? "；已显示的服务版本为上次记录。" : ""))
+              .foregroundColor(.orange)
+          }
+          if let backend = item("backend.process"), !backend.versionFacts.contains(where: { $0.id == "runtime-version.number" }) {
+            Text("当前电脑端尚未上报完整组件版本，请更新电脑端后刷新。")
+              .font(.caption).foregroundColor(.secondary)
+          }
+          if let snapshot {
+            Text("更新于 \(Date(timeIntervalSince1970: snapshot.generatedAt / 1000).formatted(date: .abbreviated, time: .standard))")
+              .font(.caption).foregroundColor(.secondary)
+          }
+          Button { reload += 1 } label: {
+            if loading { HStack { ProgressView(); Text("正在更新…") } }
+            else { Text("刷新") }
+          }.disabled(loading || !session.foreground)
+        }
+      }
     }
-    .navigationViewStyle(.stack)
-    .task(id: loadKey) { await load(loadKey) }
+    .navigationTitle("组件版本").navigationBarTitleDisplayMode(.inline)
   }
 
   private func item(_ id: String) -> RuntimeVersionSnapshot.Item? {

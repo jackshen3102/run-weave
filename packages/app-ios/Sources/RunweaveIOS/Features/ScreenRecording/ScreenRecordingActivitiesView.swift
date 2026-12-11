@@ -60,43 +60,101 @@ struct ScreenRecordingActivitiesView: View {
 }
 @available(iOS 17.0, *)
 struct ScreenRecordingActivityDetail: View {
+    private struct PlaybackTarget: Identifiable, Hashable {
+        let id: String
+        let range: ScreenRecordingRange
+        let revision: String
+        let captureID: String
+
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+        func hash(into hasher: inout Hasher) { hasher.combine(id) }
+    }
+
     @ObservedObject var session: AppSession
     let card: ScreenAnalysisCard
     let evidence: [ScreenAnalysisEvidence]
     var openConversation: (TerminalConversation.Target) -> Void
     @State private var openingConversation = false
-    @State private var playback: ScreenRecordingView?
-    @State private var revision = ""
-    @State private var captureID: String?
+    @State private var resolvingCaptureID: String?
+    @State private var playbackTarget: PlaybackTarget?
     @State private var message = ""
     private var online: Bool { session.authenticated && session.foreground && session.health.status == .online }
+    private var linkedEvidence: [ScreenAnalysisEvidence] {
+        evidence.filter { card.evidenceIDs.contains($0.id) }
+    }
     var body: some View {
         List {
             if online {
-                Text(card.title).font(.title2)
-                Text(card.summary); Text(card.detail)
-                Text("事实状态：\(card.state)").font(.caption)
-                ForEach(Array(card.spans.enumerated()),id: \.offset) { _, span in
-                    Text("\(time(span.startMs))–\(time(span.endMs))" + (span.actor == "agent" ? " · 后台执行" : ""))
+                Section("事项概述") {
+                    Text(card.title).font(.title3.bold())
+                    Text(card.summary).font(.subheadline)
+                    if !card.detail.isEmpty { Text(card.detail).font(.body).textSelection(.enabled) }
+                    Text("事实状态：\(stateLabel(card.state))").font(.caption).foregroundStyle(.secondary)
                 }
-                ForEach(evidence.filter { card.evidenceIDs.contains($0.id) },id: \.id) { item in
-                    if let capture = item.captureID {
-                        Button("查看 \(time(item.occurredAtMs)) 的画面证据") { Task { await resolve(capture) } }
-                    } else if item.source == "agent", let provider = item.provider, let thread = item.threadID {
-                        Button("打开 \(time(item.occurredAtMs)) 的 Agent 会话") {
-                            Task { await resolveConversation(provider: provider, thread: thread) }
-                        }.disabled(openingConversation)
+                if !card.spans.isEmpty {
+                    Section("时间段") {
+                        ForEach(Array(card.spans.enumerated()), id: \.offset) { _, span in
+                            Text("\(time(span.startMs))–\(time(span.endMs))" + (span.actor == "agent" ? " · 后台执行" : ""))
+                                .font(.subheadline.monospacedDigit())
+                        }
                     }
                 }
-                if let playback, let api = session.api {
-                    NavigationLink("打开原始画面") {
-                        ScreenRecordingPlaybackView(session: session,api: api,range: playback.timelineRange ?? playback.range,revision: revision,timeZone: "Asia/Shanghai",initialCaptureID: captureID)
+                if !linkedEvidence.isEmpty {
+                    Section("关联证据") {
+                        ForEach(linkedEvidence, id: \.id) { item in
+                            if let capture = item.captureID {
+                                Button {
+                                    Task { await resolve(capture) }
+                                } label: {
+                                    HStack {
+                                        Label("查看 \(time(item.occurredAtMs)) 的画面证据", systemImage: "photo")
+                                        Spacer()
+                                        if resolvingCaptureID == capture {
+                                            ProgressView().controlSize(.small)
+                                        } else {
+                                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }.disabled(resolvingCaptureID != nil)
+                            } else if item.source == "agent", let provider = item.provider, let thread = item.threadID {
+                                Button {
+                                    Task { await resolveConversation(provider: provider, thread: thread) }
+                                } label: {
+                                    HStack {
+                                        Label("打开 \(time(item.occurredAtMs)) 的 Agent 会话", systemImage: "bubble.left.and.bubble.right")
+                                        Spacer()
+                                        if openingConversation { ProgressView().controlSize(.small) }
+                                    }
+                                }.disabled(openingConversation)
+                            }
+                        }
                     }
                 }
-                if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
-            } else { Text("当前连接不可用") }
-        }.navigationTitle("事项详情").clarityMask()
-        .onChange(of: online) { _, available in if !available { playback = nil; captureID = nil } }
+                if !message.isEmpty {
+                    Section { Text(message).foregroundStyle(.orange) }
+                }
+            } else {
+                Text("当前连接不可用")
+            }
+        }
+        .navigationTitle("事项详情")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $playbackTarget) { target in
+            if let api = session.api {
+                ScreenRecordingPlaybackView(session: session, api: api, range: target.range, revision: target.revision, timeZone: "Asia/Shanghai", initialCaptureID: target.captureID)
+            }
+        }
+        .clarityMask()
+        .onChange(of: online) { _, available in if !available { playbackTarget = nil } }
+    }
+    private func stateLabel(_ state: String) -> String {
+        switch state {
+        case "confirmed": return "已确认"
+        case "inferred": return "推断"
+        case "partial": return "部分覆盖"
+        case "unverified": return "待核实"
+        default: return state
+        }
     }
     private func resolveConversation(provider: String, thread: String) async {
         guard online, !openingConversation, let api = session.api else { return }
@@ -122,14 +180,20 @@ struct ScreenRecordingActivityDetail: View {
         return f.string(from: Date(timeIntervalSince1970: Double(ms)/1000))
     }
     private func resolve(_ id: String) async {
-        guard let api = session.api, online else { return }; let generation = session.generation
+        guard let api = session.api, online, resolvingCaptureID == nil else { return }
+        let generation = session.generation
+        resolvingCaptureID = id
+        message = ""
+        defer { if resolvingCaptureID == id { resolvingCaptureID = nil } }
         do {
             let target = try await api.screenAnalysisResolve(captureID: id)
             guard let rangeID = target["rangeID"], let rev = target["catalogRevision"] else { return }
-            let value = try await api.screenOpen(rangeID: rangeID,catalogRevision: rev)
+            let value = try await api.screenOpen(rangeID: rangeID, catalogRevision: rev)
             await api.screenClose(viewID: value.viewID)
             guard !Task.isCancelled, generation == session.generation, online else { return }
-            revision = rev; captureID = id; playback = value; message = ""
-        } catch { if generation == session.generation { playback = nil; message = "画面证据已过期或不可用，文字事项保留" } }
+            playbackTarget = PlaybackTarget(id: "\(id):\(rev)", range: value.timelineRange ?? value.range, revision: rev, captureID: id)
+        } catch {
+            if generation == session.generation { message = "画面证据已过期或不可用，文字事项保留" }
+        }
     }
 }

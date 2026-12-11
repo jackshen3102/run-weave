@@ -8,8 +8,6 @@ struct ConnectionSettingsView: View {
   @ObservedObject var session: AppSession
   let codexQuota: CodexQuotaStore
   @State private var showingBuildIdentity = false
-  @State private var showingCodexQuota = false
-  @State private var showingVersions = false
   @State private var resetForecast: CodexResetForecast?
   @State private var resetForecastLoading = true
   @State private var resetForecastFailed = false
@@ -33,14 +31,23 @@ struct ConnectionSettingsView: View {
             NavigationLink {
               ConnectionDetailView(store: store, session: session,
                 connectionID: connection.id, onFinish: { dismiss() })
-            } label: { Label("电脑设置", systemImage: "desktopcomputer") }
-          }
-          Button { showingCodexQuota = true } label: {
-            Label {
-              Text("订阅额度").foregroundStyle(Color.primary)
-            } icon: {
-              Image(systemName: "chart.bar")
+            } label: { Label("连接详情与设置", systemImage: "desktopcomputer") }
+            NavigationLink {
+              ConnectionRoutesView(store: store, session: session,
+                resolver: ConnectionRouteResolver.forComputer(connection), onLoginRequired: { dismiss() })
+            } label: {
+              HStack {
+                Label("连接线路", systemImage: "network")
+                Spacer()
+                Text(connection.automatic ? "自动选择" : "手动指定").foregroundColor(.secondary)
+              }
             }
+          }
+          NavigationLink {
+            CodexQuotaView(session: session, quota: codexQuota, embedded: true)
+              .mobileAnalyticsScreen(.codexQuota)
+          } label: {
+            Label("订阅额度", systemImage: "chart.bar")
           }.disabled(!session.authenticated)
             .accessibilityIdentifier("codex-quota-open")
           NavigationLink {
@@ -75,7 +82,9 @@ struct ConnectionSettingsView: View {
           .accessibilityIdentifier("codex-reset-forecast-open")
         }
         Section {
-          Button { showingVersions = true } label: { Label("组件版本", systemImage: "number") }
+          NavigationLink {
+            RuntimeVersionsView(session: session, embedded: true)
+          } label: { Label("组件版本", systemImage: "number") }
           Button { showingBuildIdentity = true } label: { Label("关于 Runweave", systemImage: "info.circle") }
             .accessibilityHint("查看版本与构建信息")
         }
@@ -92,10 +101,6 @@ struct ConnectionSettingsView: View {
     .preferredColorScheme(theme == "light" ? .light : .dark)
     .task { await refreshResetForecast() }
     .sheet(isPresented: $showingBuildIdentity) { BuildIdentityView().mobileAnalyticsScreen(.buildInfo) }
-    .sheet(isPresented: $showingCodexQuota) {
-      CodexQuotaView(session: session, quota: codexQuota).mobileAnalyticsScreen(.codexQuota)
-    }
-    .sheet(isPresented: $showingVersions) { RuntimeVersionsView(session: session) }
   }
 
   private func resetProbability(_ title: String, value: Double?, identifier: String) -> some View {

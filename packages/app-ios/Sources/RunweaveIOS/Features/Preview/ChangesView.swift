@@ -70,6 +70,7 @@ struct ChangesView: View {
         }
       }
 
+      ScrollViewReader { scrollProxy in
       List {
         if model.scope == "working" {
           ForEach(["staged", "working"], id: \.self) { kind in
@@ -175,6 +176,9 @@ struct ChangesView: View {
                   let isSelected = commit.oid == branchCommits.selectedCommitOid
                   Button {
                     model.selectCommit(commit.oid)
+                    withAnimation(.easeOut(duration: 0.25)) {
+                      scrollProxy.scrollTo("commit-files-section", anchor: .top)
+                    }
                   } label: {
                     VStack(alignment: .leading, spacing: 3) {
                       HStack {
@@ -205,8 +209,14 @@ struct ChangesView: View {
               }
             }
             if let selectedCommitOid = branchCommits.selectedCommitOid {
-              Section(header: Text("提交 \(selectedCommitOid.prefix(7)) 变更文件 · 只读")) {
-                if branchCommits.files.isEmpty {
+              Section {
+                if model.commitsLoading {
+                  HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在读取提交变更…").font(.caption).foregroundColor(.secondary)
+                  }
+                }
+                if branchCommits.files.isEmpty && !model.commitsLoading {
                   Text("此提交在当前项目目录下无文件变更")
                     .foregroundColor(.secondary)
                 } else {
@@ -230,12 +240,19 @@ struct ChangesView: View {
                     }
                   }
                 }
+              } header: {
+                HStack(spacing: 6) {
+                  Text("提交 \(selectedCommitOid.prefix(7)) 变更文件 · 只读")
+                  if model.commitsLoading { ProgressView().controlSize(.small) }
+                }
               }
+              .id("commit-files-section")
             }
           }
         }
       }
       .refreshable { await model.refreshActiveScope(force: true) }
+      }
     }
     .modifier(PreviewMutationConfirmation(model: model, target: $mutation))
     .onChange(of: model.mutationRevision) { _ in viewed.removeAll() }

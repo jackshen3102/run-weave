@@ -91,16 +91,31 @@ struct ConversationReaderView: View {
             if model.data?.turns.isEmpty != false {
               VStack(spacing: 12) {
                 Text(model.loading ? "正在读取会话…" : emptyText).foregroundColor(.secondary)
+                if !model.loading, model.targetChanged {
+                  Button("读取当前会话") { model.reopen() }
+                    .buttonStyle(.borderedProminent)
+                } else if !model.loading, model.failure != nil, model.data == nil {
+                  Button("重新读取") { anchor.captureForRefresh(); model.refresh() }
+                    .buttonStyle(.borderedProminent)
+                }
               }.frame(maxWidth: .infinity).padding(.vertical, 48)
             }
           }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
             .background(ConversationScrollProbe(anchor: anchor).frame(width: 0, height: 0))
         }.accessibilityIdentifier("conversation-scroll")
+          .refreshable {
+            if model.targetChanged { model.reopen() }
+            else { anchor.captureForRefresh(); model.refresh() }
+          }
           .onPreferenceChange(ConversationMessageFrames.self) { anchor.update($0) }
         HStack {
           Text(status).font(.caption2).foregroundColor(.secondary)
           Spacer()
-          Button { anchor.latest() } label: { Label("回到最新", systemImage: "arrow.down") }.font(.caption)
+          Button { anchor.latest(animated: !UIAccessibility.isReduceMotionEnabled) } label: {
+            Label("回到最新", systemImage: "arrow.down")
+          }
+          .font(.caption)
+          .disabled(model.data?.turns.isEmpty != false)
         }.padding(16).background(TerminalAppearance.panel)
       }
       .background(TerminalAppearance.background)
@@ -110,7 +125,7 @@ struct ConversationReaderView: View {
         ToolbarItem(placement: .navigationBarTrailing) {
           Button {
             if model.targetChanged { model.reopen(); return }
-            anchor.capture(); model.refresh()
+            anchor.captureForRefresh(); model.refresh()
           } label: {
             if model.loading { ProgressView() } else { Image(systemName: "arrow.clockwise") }
           }.disabled(model.loading).accessibilityLabel(model.targetChanged ? "读取当前会话" : "刷新").accessibilityIdentifier("conversation-refresh")
@@ -143,7 +158,7 @@ struct ConversationReaderView: View {
           refreshing: model.loading,
           onRefresh: {
             if model.targetChanged { model.reopen(); return }
-            anchor.capture(); model.refresh()
+            anchor.captureForRefresh(); model.refresh()
           },
           onRequestHandoff: metricsHandoffSource.map { source in
             { pendingHandoffFromMetrics = source }

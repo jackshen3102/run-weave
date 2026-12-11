@@ -17,6 +17,7 @@ struct RemoteDesktopCover: View {
       orientationActionTitle: orientation.actionTitle,
       isChangingOrientation: orientation.isChanging,
       onRotate: orientation.toggle,
+      onReconnect: { coordinator.reconnectPresentation(presentation.id) },
       maskTextEntry: { AnyView($0.clarityMask()) })
     .background(RemoteDesktopOrientationBridge(controller: orientation))
     .preferredColorScheme(.dark)

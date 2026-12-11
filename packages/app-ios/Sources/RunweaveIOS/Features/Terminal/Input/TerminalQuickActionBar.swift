@@ -55,21 +55,40 @@ struct TerminalQuickActionsExpandButton: View {
   }
 }
 
-struct TerminalReturnToBottomOverlay: ViewModifier {
+struct TerminalReturnToBottomRow: View {
   @ObservedObject var controller: SessionController
+  @ObservedObject private var localHistory: LocalHistoryScrollController
   let canWrite: Bool
 
-  func body(content: Content) -> some View {
-    content
-      .overlay(alignment: .trailing) {
-        if controller.scrolledBack {
-          Button { controller.returnToBottom() } label: {
-            Image(systemName: "arrow.down").frame(width: 44, height: 44)
-              .terminalGlass(in: Circle()).contentShape(Circle())
+  init(controller: SessionController, canWrite: Bool) {
+    self.controller = controller
+    self.localHistory = controller.localHistory
+    self.canWrite = canWrite
+  }
+
+  var body: some View {
+    if controller.scrolledBack {
+      HStack {
+        Spacer(minLength: 0)
+        Button { controller.returnToBottom() } label: {
+          HStack(spacing: 6) {
+            if localHistory.hasPendingOutput {
+              Circle().fill(Color.orange).frame(width: 7, height: 7)
+            }
+            Image(systemName: "arrow.down").font(.subheadline.weight(.semibold))
+            Text(localHistory.hasPendingOutput ? "有新输出" : "回到底部")
+              .font(.caption.weight(.semibold))
           }
-          .accessibilityLabel("回到底部").accessibilityIdentifier("terminal-return-to-bottom")
-          .disabled(!controller.canReturnToBottomLocally && (!canWrite || !controller.canSend))
+          .foregroundColor(TerminalAppearance.accent)
+          .padding(.horizontal, 12)
+          .frame(minWidth: 44, minHeight: 36)
+          .terminalGlass(in: Capsule())
+          .contentShape(Capsule())
         }
+        .accessibilityLabel(localHistory.hasPendingOutput ? "有新输出，回到底部" : "回到底部")
+        .accessibilityIdentifier("terminal-return-to-bottom")
+        .disabled(!controller.canReturnToBottomLocally && (!canWrite || !controller.canSend))
       }
+    }
   }
 }

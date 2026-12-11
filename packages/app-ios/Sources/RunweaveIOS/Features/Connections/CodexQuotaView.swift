@@ -17,45 +17,24 @@ struct CodexQuotaView: View {
   @ObservedObject var session: AppSession
   @ObservedObject var quota: CodexQuotaStore
   var preferredProvider: String? = nil
+  var embedded = false
 
   private var agyFirst: Bool {
     preferredProvider != "codex"
   }
 
   var body: some View {
-    NavigationView {
-      Form {
-        if agyFirst {
-          agySections
-          codexSections
-        } else {
-          codexSections
-          agySections
+    Group {
+      if embedded {
+        formContent
+      } else {
+        NavigationView {
+          formContent
+            .toolbar { Button("关闭") { dismiss() } }
         }
-        Section {
-          Button {
-            quota.refresh(session: session, force: true)
-          } label: {
-            if quota.loading {
-              HStack {
-                ProgressView()
-                Text("正在更新…")
-              }
-            } else {
-              Text("刷新")
-            }
-          }
-          .disabled(quota.loading || !session.authenticated || !session.foreground)
-          Text("仅打开或手动刷新时查询，不会持续监控。进度条竖线表示当前时间点的匀速消耗基准。")
-            .font(.caption)
-            .foregroundColor(.secondary)
-        }
+        .navigationViewStyle(.stack)
       }
-      .navigationTitle("订阅额度")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("关闭") { dismiss() } }
     }
-    .navigationViewStyle(.stack)
     .onAppear {
       if session.authenticated, session.foreground { quota.refresh(session: session) }
     }
@@ -63,6 +42,38 @@ struct CodexQuotaView: View {
     .onChange(of: session.generation) { _ in dismiss() }
     .onChange(of: session.authenticated) { if !$0 { quota.reset(); dismiss() } }
     .onChange(of: session.foreground) { if !$0 { quota.cancel() } }
+  }
+
+  private var formContent: some View {
+    Form {
+      if agyFirst {
+        agySections
+        codexSections
+      } else {
+        codexSections
+        agySections
+      }
+      Section {
+        Button {
+          quota.refresh(session: session, force: true)
+        } label: {
+          if quota.loading {
+            HStack {
+              ProgressView()
+              Text("正在更新…")
+            }
+          } else {
+            Text("刷新")
+          }
+        }
+        .disabled(quota.loading || !session.authenticated || !session.foreground)
+        Text("仅打开或手动刷新时查询，不会持续监控。进度条竖线表示当前时间点的匀速消耗基准。")
+          .font(.caption)
+          .foregroundColor(.secondary)
+      }
+    }
+    .navigationTitle("订阅额度")
+    .navigationBarTitleDisplayMode(.inline)
   }
 
   @ViewBuilder

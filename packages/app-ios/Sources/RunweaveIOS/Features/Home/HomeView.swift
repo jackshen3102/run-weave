@@ -29,6 +29,7 @@ struct HomeView: View {
   @State private var moving: HomeTerminal?
   @State private var initializedGeneration: Int?
   @State private var visibleConversationCounts: [String: Int] = [:]
+  @State private var confirmingLogout = false
 
   init(session: AppSession, manageConnections: @escaping () -> Void = {}) {
     self.session = session
@@ -300,26 +301,60 @@ struct HomeView: View {
     .toolbar {
       ToolbarItem(placement: .navigationBarTrailing) {
         Menu {
-          Button("每日大盘") { session.showingDailyOverview = true }
-            .accessibilityIdentifier("daily-overview-entry")
-          Button("会话搜索") { showingSessionSearch = true }.accessibilityIdentifier("session-search-entry")
-          Button("自进化") { showingKnowledgeInbox = true }
-            .accessibilityIdentifier("knowledge-inbox-entry")
-          Button("屏幕记录") { showingScreenRecording = true }.accessibilityIdentifier("screen-recording-entry")
-          Button("Mac 桌面") { remoteDesktop.managingHosts = true }
-            .accessibilityIdentifier("remote-desktop-hosts")
-          Button("开发资源") { session.showingDevelopmentResources = true }
-            .accessibilityIdentifier("development-resources-entry")
-          Button("耗电监控") { session.showingEnergyMonitor = true }
-          Button("定时任务") { session.showingScheduledTasks = true }
-          Button("新增项目") { newProject = true }.disabled(!session.canWrite)
-          Button("刷新") { Task { await refreshHome() } }
-          Button("诊断") { showingDiagnostics = true }
-          Button("Logout", role: .destructive) { Task { await session.logout() } }
+          Section("工作台") {
+            Button { session.showingDailyOverview = true } label: {
+              Label("每日大盘", systemImage: "chart.bar.doc.horizontal")
+            }.accessibilityIdentifier("daily-overview-entry")
+            Button { showingSessionSearch = true } label: {
+              Label("会话搜索", systemImage: "magnifyingglass")
+            }.accessibilityIdentifier("session-search-entry")
+            Button { showingKnowledgeInbox = true } label: {
+              Label("自进化", systemImage: "sparkles")
+            }.accessibilityIdentifier("knowledge-inbox-entry")
+            Button { session.openScheduledTasks() } label: {
+              Label("定时任务", systemImage: "clock.arrow.circlepath")
+            }
+          }
+          Section("电脑与资源") {
+            Button { remoteDesktop.managingHosts = true } label: {
+              Label("Mac 桌面", systemImage: "display")
+            }.accessibilityIdentifier("remote-desktop-hosts")
+            Button { showingScreenRecording = true } label: {
+              Label("屏幕记录", systemImage: "record.circle")
+            }.accessibilityIdentifier("screen-recording-entry")
+            Button { session.openDevelopmentResources() } label: {
+              Label("开发资源", systemImage: "cpu")
+            }.accessibilityIdentifier("development-resources-entry")
+            Button { session.openEnergyMonitor() } label: {
+              Label("耗电监控", systemImage: "bolt")
+            }
+          }
+          Section("项目与维护") {
+            Button { newProject = true } label: {
+              Label("新增项目", systemImage: "folder.badge.plus")
+            }.disabled(!session.canWrite)
+            Button { Task { await refreshHome() } } label: {
+              Label("刷新", systemImage: "arrow.clockwise")
+            }
+            Button { showingDiagnostics = true } label: {
+              Label("诊断", systemImage: "stethoscope")
+            }
+          }
+          Section {
+            Button(role: .destructive) { confirmingLogout = true } label: {
+              Label("退出登录", systemImage: "rectangle.portrait.and.arrow.right")
+            }
+          }
         } label: {
           Image(systemName: "ellipsis.circle")
-        }.accessibilityLabel("Home actions")
+        }.accessibilityLabel("首页操作")
       }
+    }
+    .confirmationDialog("退出当前电脑登录？", isPresented: $confirmingLogout, titleVisibility: .visible) {
+      Button("退出登录", role: .destructive) { Task { await session.logout() } }
+      Button("取消", role: .cancel) {}
+    } message: {
+      Text("将清除这台电脑在本机的登录状态，电脑上的项目与终端不会关闭。")
     }
     .fullScreenCover(item: $branchUpdatesTarget) { target in
       BranchUpdatesView(session: session, terminalID: target.id, cwd: target.cwd,

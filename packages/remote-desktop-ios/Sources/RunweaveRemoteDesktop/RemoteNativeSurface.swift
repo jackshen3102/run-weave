@@ -210,8 +210,9 @@ final class RemoteSurfaceUIView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func tapPoint(_ gesture: UIGestureRecognizer) -> CGPoint? {
-        guard session?.state == .controllable, let direct = normalized(gesture.location(in: self)) else { return nil }
-        return inputMode == .direct ? direct : cursor
+        guard session?.state == .controllable else { return nil }
+        if inputMode == .trackpad { return cursor }
+        return normalized(gesture.location(in: self))
     }
     @objc private func singleTap(_ gesture: UITapGestureRecognizer) {
         guard let point = tapPoint(gesture) else { return }
@@ -271,14 +272,31 @@ final class RemoteSurfaceUIView: UIView, UIGestureRecognizerDelegate {
     }
     @objc private func scrollRemote(_ gesture: UIPanGestureRecognizer) {
         defer { gesture.setTranslation(.zero, in: self) }
-        guard gesture.state == .changed, session?.state == .controllable,
-              let point = normalized(gesture.location(in: self)), pinch.state != .changed else { return }
+        guard gesture.state == .changed, session?.state == .controllable, pinch.state != .changed else { return }
+        let target: CGPoint
+        if inputMode == .trackpad {
+            target = cursor
+        } else if let point = normalized(gesture.location(in: self)) {
+            target = point
+        } else {
+            return
+        }
         let translation = gesture.translation(in: self)
-        session?.scroll(at: inputMode == .direct ? point : cursor, deltaX: -translation.x, deltaY: -translation.y)
+        session?.scroll(at: target, deltaX: -translation.x, deltaY: -translation.y)
     }
     @objc private func zoomViewport(_ gesture: UIPinchGestureRecognizer) {
         guard gesture.state == .changed else { return }
-        zoom = min(max(zoom * gesture.scale, 1), 3); gesture.scale = 1; setNeedsLayout()
+        let oldZoom = zoom
+        let newZoom = min(max(oldZoom * gesture.scale, 1), 3)
+        let ratio = newZoom / max(oldZoom, 0.001)
+        let center = CGPoint(x: bounds.midX, y: visibleBounds.midY)
+        let anchor = gesture.location(in: self)
+        offset.x = (offset.x - (anchor.x - center.x)) * ratio + (anchor.x - center.x)
+        offset.y = (offset.y - (anchor.y - center.y)) * ratio + (anchor.y - center.y)
+        zoom = newZoom
+        if newZoom <= 1.001 { offset = .zero }
+        gesture.scale = 1
+        setNeedsLayout()
     }
     @objc private func panViewport(_ gesture: UIPanGestureRecognizer) {
         guard gesture.state == .changed else { return }

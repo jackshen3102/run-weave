@@ -7,50 +7,30 @@ struct ConnectionAddView: View {
   @ObservedObject var session: AppSession
   let onMobileLogin: () -> Void
   let onConnected: () -> Void
-
-  var body: some View {
-    NavigationView {
-      List {
-        ConnectionAddActions(disabled: store.storageError != nil, store: store, session: session,
-          onMobileLogin: onMobileLogin, onConnected: onConnected)
-        if let error = store.storageError { Text(error).foregroundColor(.red) }
-      }
-      .listStyle(.insetGrouped)
-      .navigationTitle("添加连接").navigationBarTitleDisplayMode(.inline)
-      .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("关闭") { dismiss() } } }
-    }.navigationViewStyle(.stack)
-  }
-}
-
-/// Shared by the empty picker and the add page, so first use does not hide scanning behind another tap.
-struct ConnectionAddActions: View {
-  let disabled: Bool
-  @ObservedObject var store: ConnectionStore
-  @ObservedObject var session: AppSession
-  let onMobileLogin: () -> Void
-  let onConnected: () -> Void
+  var embedded = false
   @State private var scanning = false
   @State private var manual = false
   @State private var manualAfterScan = false
 
   var body: some View {
-    Section {
-      VStack(spacing: 16) {
-        Image(systemName: "laptopcomputer.and.iphone").font(.system(size: 44)).foregroundColor(.secondary)
-        Text("连接你的电脑").font(.title2.bold())
-        Text("在电脑端打开「当前连接 → 连接手机」二维码")
-          .font(.subheadline).foregroundColor(.secondary).multilineTextAlignment(.center)
-        Button { scanning = true } label: {
-          Label("扫码连接电脑", systemImage: "qrcode.viewfinder")
-            .font(.headline).frame(maxWidth: .infinity, minHeight: 36)
-        }.buttonStyle(.borderedProminent).disabled(disabled)
-          .accessibilityIdentifier("connection-scan")
-      }.frame(maxWidth: .infinity).padding(.vertical, 20)
+    if embedded {
+      content
+    } else {
+      NavigationView {
+        content
+          .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("关闭") { dismiss() } } }
+      }.navigationViewStyle(.stack)
     }
-    Section {
-      Button { manual = true } label: { Label("手动输入地址", systemImage: "link") }
-        .disabled(disabled).accessibilityIdentifier("connection-manual-add")
+  }
+
+  private var content: some View {
+    List {
+      ConnectionAddActions(disabled: store.storageError != nil,
+        onScan: { scanning = true }, onManual: { manual = true })
+      if let error = store.storageError { Text(error).foregroundColor(.red) }
     }
+    .listStyle(.insetGrouped)
+    .navigationTitle("添加连接").navigationBarTitleDisplayMode(.inline)
     .sheet(isPresented: $manual) {
       ConnectionEditorView(store: store, connectionID: nil) {
         manual = false
@@ -65,6 +45,33 @@ struct ConnectionAddActions: View {
         onMobileLogin()
         onConnected()
       }.mobileAnalyticsScreen(.mobileLogin)
+    }
+  }
+}
+
+/// Shared by the empty picker and the add page, so first use does not hide scanning behind another tap.
+struct ConnectionAddActions: View {
+  let disabled: Bool
+  let onScan: () -> Void
+  let onManual: () -> Void
+
+  var body: some View {
+    Section {
+      VStack(spacing: 16) {
+        Image(systemName: "laptopcomputer.and.iphone").font(.system(size: 44)).foregroundColor(.secondary)
+        Text("连接你的电脑").font(.title2.bold())
+        Text("在电脑端打开「当前连接 → 连接手机」二维码")
+          .font(.subheadline).foregroundColor(.secondary).multilineTextAlignment(.center)
+        Button(action: onScan) {
+          Label("扫码连接电脑", systemImage: "qrcode.viewfinder")
+            .font(.headline).frame(maxWidth: .infinity, minHeight: 36)
+        }.buttonStyle(.borderedProminent).disabled(disabled)
+          .accessibilityIdentifier("connection-scan")
+      }.frame(maxWidth: .infinity).padding(.vertical, 20)
+    }
+    Section {
+      Button(action: onManual) { Label("手动输入地址", systemImage: "link") }
+        .disabled(disabled).accessibilityIdentifier("connection-manual-add")
     }
   }
 }

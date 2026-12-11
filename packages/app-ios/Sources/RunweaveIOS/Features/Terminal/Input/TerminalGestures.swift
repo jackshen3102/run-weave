@@ -369,12 +369,8 @@ final class TerminalGestures: NSObject, UIGestureRecognizerDelegate {
             localHistoryHandoffActive = true
             localHistoryPendingDeltaY = 0
           }
-        } else if localHistoryPendingDeltaY <= -14 {
-          if beginLocalHistoryScroll?(abs(localHistoryPendingDeltaY)) == true {
-            localHistoryGestureMultiplier = -1
-            localHistoryHandoffActive = true
-            localHistoryPendingDeltaY = 0
-          }
+        } else if localHistoryPendingDeltaY < 0 {
+          localHistoryPendingDeltaY = 0
         }
       } else {
         move(dy, phase: "direct")

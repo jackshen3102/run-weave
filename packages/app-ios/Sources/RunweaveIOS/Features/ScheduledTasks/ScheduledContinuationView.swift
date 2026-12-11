@@ -8,6 +8,7 @@ struct ScheduledContinuationView: View {
   @State private var reply = ""
   @State private var requestReply: String?
   @State private var busy = false
+  @State private var loadingAttempts = false
   @State private var failure: String?
   @State private var expanded = false
   @State private var attempts: [ScheduledRun.Attempt] = []
@@ -32,19 +33,42 @@ struct ScheduledContinuationView: View {
         if run.replyUnavailable == nil {
           if let confirmation = state?.recovery?.confirmation {
             Text("待确认：\(confirmation)").font(.caption)
-            Button("允许并继续") { change(stop: false, reply: "确认：\(confirmation)。允许按上述事项继续。") }
-              .disabled(busy || !active || !session.canWrite)
+            Button {
+              change(stop: false, reply: "确认：\(confirmation)。允许按上述事项继续。")
+            } label: {
+              if busy {
+                HStack(spacing: 6) { ProgressView().controlSize(.small); Text("提交中…") }
+              } else {
+                Text("允许并继续")
+              }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(busy || !active || !session.canWrite)
           }
           if #available(iOS 16.0, *) {
             TextField("直接回复 Agent，补充范围、条件及说明", text: $reply, axis: .vertical).lineLimit(2...5).textFieldStyle(.roundedBorder)
           } else {
             TextField("直接回复 Agent，补充范围、条件及说明", text: $reply).textFieldStyle(.roundedBorder)
           }
-          HStack {
-            Button("发送并继续") { change(stop: false, reply: reply.trimmingCharacters(in: .whitespacesAndNewlines)) }
-              .disabled(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || reply.count > 8000)
+          if reply.count > 7500 {
+            Text("\(reply.count) / 8000 字" + (reply.count > 8000 ? "（已超出上限）" : ""))
+              .font(.caption2).foregroundColor(reply.count > 8000 ? .red : .secondary)
+          }
+          HStack(spacing: 10) {
+            Button {
+              change(stop: false, reply: reply.trimmingCharacters(in: .whitespacesAndNewlines))
+            } label: {
+              if busy {
+                HStack(spacing: 6) { ProgressView().controlSize(.small); Text("提交中…") }
+              } else {
+                Text("发送并继续")
+              }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || reply.count > 8000)
             if state?.recovery?.action != "needs-input" {
               Button("重试") { change(stop: false, reply: "请重新核对当前条件，在原授权范围内继续尚未完成的任务。") }
+                .buttonStyle(.bordered)
             }
           }.disabled(busy || !active || !session.canWrite)
         } else if ["failed", "cancelled"].contains(run.status), let reason = run.replyUnavailable {
@@ -58,6 +82,14 @@ struct ScheduledContinuationView: View {
         }
         if let failure { Text(failure).font(.caption).foregroundColor(.red) }
         DisclosureGroup("每轮进展", isExpanded: $expanded) {
+          if loadingAttempts && attempts.isEmpty {
+            HStack(spacing: 8) {
+              ProgressView().controlSize(.small)
+              Text("正在读取每轮进展…").foregroundColor(.secondary)
+            }.padding(.vertical, 4)
+          } else if attempts.isEmpty {
+            Text("暂无每轮进展记录").foregroundColor(.secondary).padding(.vertical, 4)
+          }
           ForEach(attempts) { attempt in
             VStack(alignment: .leading, spacing: 6) {
               Text("第 \(attempt.sequence) 轮 · \(scheduledDate(attempt.startedAt)) · \(attempt.finishedAt == nil ? "执行中" : "已结束")").font(.caption)
@@ -72,6 +104,8 @@ struct ScheduledContinuationView: View {
       .task(id: "\(expanded):\(active):\(run.revision ?? 0)") {
         guard expanded, active else { return }
         let generation = session.generation
+        loadingAttempts = true
+        defer { loadingAttempts = false }
         do {
           let detail = try await session.withConnection(reportFailure: false) { try await ScheduledTasksService(api: $0).run(run.id) }
           guard !Task.isCancelled, session.generation == generation else { return }

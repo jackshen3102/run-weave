@@ -56,6 +56,8 @@ struct ComposerView: View {
   let sideChat: SideChatModel?
   @Environment(\.verticalSizeClass) private var verticalSizeClass
   @State private var failure: String?
+  @State private var queuedNotice = false
+  @State private var queuedNoticeTask: Task<Void, Never>?
   @State private var stopping = false
   @State private var submitting = false
   @State private var showingShortcuts = false
@@ -67,7 +69,7 @@ struct ComposerView: View {
   @ScaledMetric private var minimumVisibleInput: CGFloat = 32
 
   private var hasAccessories: Bool {
-    state.snapshot.inputBusy || state.snapshot.unconfirmedInput || showingShortcuts || failure != nil || !attachments.isEmpty
+    state.snapshot.inputBusy || state.snapshot.unconfirmedInput || showingShortcuts || failure != nil || queuedNotice || !attachments.isEmpty
   }
   private var visibleAccessoryHeight: CGFloat {
     hasAccessories ? min(accessoryHeight, max(0, availableHeight - chromeHeight - minimumVisibleInput)) : 0
@@ -154,6 +156,10 @@ struct ComposerView: View {
                   session.canWrite, controller.canSend, !stopping, !submitting else { return }
                 controller.sendRaw(sequence)
               }
+            }
+            if queuedNotice {
+              Label("已加入队列", systemImage: "checkmark.circle.fill")
+                .font(.caption.weight(.medium)).foregroundColor(.green)
             }
             if let failure {
               Button { showingFailure = true } label: {
@@ -331,7 +337,7 @@ struct ComposerView: View {
   }
 
   private var controls: some View {
-    HStack(spacing: 2) {
+    HStack(spacing: 4) {
       Button {
         showingShortcuts.toggle()
       } label: {
@@ -344,6 +350,24 @@ struct ComposerView: View {
       .accessibilityLabel(showingShortcuts ? "收起快捷键" : "展开快捷键")
       .accessibilityValue(showingShortcuts ? "已展开" : "已收起")
       .accessibilityIdentifier("terminal-shortcuts-toggle")
+      if let key = state.snapshot.queueKey, hasContent, !showStop, !showsResend {
+        Button { submit(queue: true) } label: {
+          Image(systemName: "text.badge.plus")
+            .foregroundColor(TerminalAppearance.accent)
+            .frame(width: 44, height: 44)
+            .background(TerminalAppearance.accent.opacity(0.14))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+        }
+        .accessibilityLabel("排队")
+        .accessibilityIdentifier("terminal-composer-queue-button")
+        .accessibilityHint(
+          key == .tab
+            ? "使用 Tab 加入 Agent 原生队列"
+            : key == .altM ? "加入 AGY 原生消息队列" : "使用 Alt+Enter 加入 Agent 原生队列"
+        )
+        .disabled(sendDisabled || state.snapshot.inputBusy)
+        .opacity(sendDisabled || state.snapshot.inputBusy ? 0.4 : 1)
+      }
       sendButton
     }
     .buttonStyle(TerminalControlButtonStyle())
@@ -375,7 +399,7 @@ struct ComposerView: View {
   private func submit(queue: Bool = false) {
     guard session.terminal?.id == terminalID, session.terminalController === controller,
       session.canWrite, controller.canSend, !stopping, !submitting else { return }
-    if queue, let committed = textEditor.commitComposition() {
+    if let committed = textEditor.commitComposition() {
       session.setDraft(committed, terminalID: terminalID)
     }
     failure = nil
@@ -400,7 +424,18 @@ struct ComposerView: View {
         } else {
           sendDiagnostics = try await session.sendCommand(terminalID: terminalID, queue: queue)
         }
-        if queue { editing = true } else { onActionSucceeded() }
+        if queue {
+          editing = true
+          UIImpactFeedbackGenerator(style: .light).impactOccurred()
+          queuedNotice = true
+          queuedNoticeTask?.cancel()
+          queuedNoticeTask = Task { @MainActor in
+            do { try await Task.sleep(nanoseconds: 1_500_000_000) } catch { return }
+            queuedNotice = false
+          }
+        } else {
+          onActionSucceeded()
+        }
       } catch {
         if !(error is CancellationError) {
           failure = stop ? displayError(error) : displayInputError(error)

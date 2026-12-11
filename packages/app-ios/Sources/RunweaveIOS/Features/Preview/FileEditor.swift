@@ -18,6 +18,10 @@ struct FileEditor: View {
   let onSaved: (PreviewFile) -> Void
   @State private var baseline: PreviewFile
   @State private var draft: String
+  @State private var dirty = false
+  @State private var tooLarge = false
+  @State private var draftVersion = 0
+  @State private var copiedDraft = false
   @State private var busy = false
   @State private var failure: String?
   @State private var conflict = false
@@ -37,17 +41,17 @@ struct FileEditor: View {
     self.onSaved = onSaved
     _baseline = State(initialValue: target.file)
     _draft = State(initialValue: target.file.content)
+    _tooLarge = State(initialValue: target.file.content.utf8.count > 1024 * 1024)
   }
 
-  private var dirty: Bool { draft != baseline.content }
   private var current: Bool {
     session.generation == target.generation && session.api === target.api && session.authenticated
   }
   private var writable: Bool {
     baseline.base == "project" && !baseline.readonly && baseline.mtimeMs != nil
   }
-  private var tooLarge: Bool { draft.utf8.count > 1024 * 1024 }
   private var canSave: Bool { current && writable && dirty && !tooLarge && !busy }
+  private var fileName: String { (baseline.path as NSString).lastPathComponent }
 
   var body: some View {
     NavigationView {
@@ -67,12 +71,19 @@ struct FileEditor: View {
               .disabled(!canSave)
           }
         }
-        if saved && !dirty { Text("已保存").foregroundColor(.secondary).accessibilityIdentifier("file-editor-saved") }
-        FileEditorText(text: $draft, editable: !busy)
+        if saved && !dirty {
+          Label("已保存", systemImage: "checkmark.circle.fill")
+            .font(.caption.weight(.medium)).foregroundColor(.green)
+            .accessibilityIdentifier("file-editor-saved")
+        }
+        FileEditorText(text: $draft, externalVersion: draftVersion, editable: !busy, onEdited: { updated in
+          dirty = updated != baseline.content
+          tooLarge = updated.utf8.count > 1024 * 1024
+        })
           .clarityMask()
       }
       .padding(.horizontal).padding(.top, 8)
-      .navigationTitle("编辑文件")
+      .navigationTitle(dirty ? "\(fileName) · 未保存" : fileName)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
@@ -86,7 +97,17 @@ struct FileEditor: View {
         }
         ToolbarItem(placement: .bottomBar) {
           HStack {
-            Button("复制草稿") { UIPasteboard.general.string = draft }
+            Button {
+              UIPasteboard.general.string = draft
+              copiedDraft = true
+              UIImpactFeedbackGenerator(style: .light).impactOccurred()
+              Task {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                copiedDraft = false
+              }
+            } label: {
+              Label(copiedDraft ? "已复制草稿" : "复制草稿", systemImage: copiedDraft ? "checkmark" : "doc.on.doc")
+            }
             Spacer()
             Button("重新读取") {
               if dirty { confirmation = .reload } else { reload() }
@@ -103,11 +124,11 @@ struct FileEditor: View {
         case .reload:
           return Alert(title: Text("重新读取磁盘文件？"), message: Text("这会替换当前草稿，未保存的修改将丢失。"),
             primaryButton: .destructive(Text("重新读取")) { reload() },
-            secondaryButton: .cancel())
+            secondaryButton: .cancel(Text("取消")))
         case .overwrite:
           return Alert(title: Text("覆盖磁盘上的修改？"), message: Text("将用当前草稿覆盖文件，其他程序的修改会被替换。"),
             primaryButton: .destructive(Text("覆盖文件")) { save(overwrite: true) },
-            secondaryButton: .cancel())
+            secondaryButton: .cancel(Text("取消")))
         }
       }
     }
@@ -134,8 +155,12 @@ struct FileEditor: View {
         }
         baseline = value
         draft = value.content
+        dirty = false
+        tooLarge = value.content.utf8.count > 1024 * 1024
+        draftVersion += 1
         conflict = false
         saved = true
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
         onSaved(value)
       } catch {
         if case APIError.http(409) = error {
@@ -166,6 +191,9 @@ struct FileEditor: View {
         guard current else { failure = "连接已变化，未替换当前草稿。"; return }
         baseline = value
         draft = value.content
+        dirty = false
+        tooLarge = value.content.utf8.count > 1024 * 1024
+        draftVersion += 1
         conflict = false
         saved = false
         onSaved(value)
@@ -176,7 +204,9 @@ struct FileEditor: View {
 
 private struct FileEditorText: UIViewRepresentable {
   @Binding var text: String
+  let externalVersion: Int
   let editable: Bool
+  let onEdited: (String) -> Void
 
   func makeCoordinator() -> Coordinator { Coordinator(self) }
   func makeUIView(context: Context) -> UITextView {
@@ -195,16 +225,104 @@ private struct FileEditorText: UIViewRepresentable {
     view.keyboardDismissMode = .interactive
     view.accessibilityLabel = "文件内容"
     view.accessibilityIdentifier = "file-editor-content"
+    let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
+    bar.items = [
+      UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil),
+      UIBarButtonItem(title: "收起键盘", style: .done, target: context.coordinator, action: #selector(Coordinator.dismissKeyboard)),
+    ]
+    bar.sizeToFit()
+    view.inputAccessoryView = bar
+    view.text = text
+    context.coordinator.textView = view
+    context.coordinator.appliedVersion = externalVersion
+    context.coordinator.startObservingKeyboard()
     return view
   }
   func updateUIView(_ view: UITextView, context: Context) {
     context.coordinator.parent = self
     view.isEditable = editable
-    if view.text != text { view.text = text }
+    if context.coordinator.appliedVersion != externalVersion {
+      context.coordinator.appliedVersion = externalVersion
+      if view.text != text {
+        let oldSelection = view.selectedRange
+        let oldOffset = view.contentOffset
+        view.text = text
+        let maxLen = (text as NSString).length
+        let loc = min(oldSelection.location, maxLen)
+        let len = min(oldSelection.length, maxLen - loc)
+        view.selectedRange = NSRange(location: loc, length: len)
+        view.setContentOffset(oldOffset, animated: false)
+      }
+    }
   }
   final class Coordinator: NSObject, UITextViewDelegate {
     var parent: FileEditorText
+    weak var textView: UITextView?
+    var appliedVersion = -1
+    private var observers: [NSObjectProtocol] = []
+    private var debounceWork: DispatchWorkItem?
+
     init(_ parent: FileEditorText) { self.parent = parent }
-    func textViewDidChange(_ textView: UITextView) { parent.text = textView.text }
+
+    deinit {
+      debounceWork?.cancel()
+      for observer in observers { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    func startObservingKeyboard() {
+      guard observers.isEmpty else { return }
+      let change = NotificationCenter.default.addObserver(
+        forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main
+      ) { [weak self] note in
+        self?.adjustForKeyboard(note)
+      }
+      let hide = NotificationCenter.default.addObserver(
+        forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        self?.resetInsets()
+      }
+      observers = [change, hide]
+    }
+
+    private func adjustForKeyboard(_ note: Notification) {
+      guard let textView, let endFrame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+      let localFrame = textView.convert(endFrame, from: nil)
+      let overlap = max(0, textView.bounds.intersection(localFrame).height)
+      let bottom = overlap > 0 ? overlap + 12 : 0
+      textView.contentInset.bottom = bottom
+      textView.verticalScrollIndicatorInsets.bottom = bottom
+      if textView.isFirstResponder {
+        textView.scrollRangeToVisible(textView.selectedRange)
+      }
+    }
+
+    private func resetInsets() {
+      guard let textView else { return }
+      textView.contentInset.bottom = 0
+      textView.verticalScrollIndicatorInsets.bottom = 0
+    }
+
+    @objc func dismissKeyboard() {
+      textView?.resignFirstResponder()
+    }
+
+    func textViewDidChange(_ textView: UITextView) {
+      guard textView.markedTextRange == nil else { return }
+      let updated = textView.text ?? ""
+      parent.text = updated
+      debounceWork?.cancel()
+      let work = DispatchWorkItem { [weak self] in
+        self?.parent.onEdited(updated)
+      }
+      debounceWork = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+    }
+
+    func textViewDidEndEditing(_ textView: UITextView) {
+      debounceWork?.cancel()
+      let updated = textView.text ?? ""
+      parent.text = updated
+      parent.onEdited(updated)
+    }
   }
 }

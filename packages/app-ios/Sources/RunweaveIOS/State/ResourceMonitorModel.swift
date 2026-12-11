@@ -13,6 +13,7 @@ final class ResourceMonitorModel: ObservableObject {
   @Published private(set) var data: ResourceMonitorResponse?
   @Published private(set) var loading = false
   @Published private(set) var writing = false
+  @Published private(set) var terminatingProcessID: String?
   @Published private(set) var failure: String?
   @Published private(set) var message: String?
   @Published private(set) var results: [String: ResourceProcessResult] = [:]
@@ -28,7 +29,7 @@ final class ResourceMonitorModel: ObservableObject {
     return (data.sampleAgeMs ?? .infinity) / 1000 + max(0, ProcessInfo.processInfo.systemUptime - receivedAt) > 180
   }
   var canOperate: Bool {
-    current && session.canWrite && failure == nil && !writing && !stale && data?.status == "ok" && data?.canTerminate == true
+    current && session.canWrite && failure == nil && !writing && !loading && terminatingProcessID == nil && !stale && data?.status == "ok" && data?.canTerminate == true
   }
   var apps: [ResourceApp] { data?.snapshot?.apps ?? [] }
   var energyAlerts: [ResourceAlert] { data?.alerts.filter { $0.ruleId == "energy" } ?? [] }
@@ -79,19 +80,27 @@ final class ResourceMonitorModel: ObservableObject {
     confirmation = Confirmation(process: process, force: forceAllowed(process.id),
       hostID: data.hostId, streamID: data.streamId, permissionRevision: data.remoteControl?.revision)
   }
-  func valid(_ pending: Confirmation) -> Bool {
-    guard canOperate, let data, pending.hostID == data.hostId, pending.streamID == data.streamId,
+  func valid(_ pending: Confirmation, ignoreInFlight: Bool = false) -> Bool {
+    let operable = ignoreInFlight
+      ? (current && session.canWrite && failure == nil && !stale && data?.status == "ok" && data?.canTerminate == true)
+      : canOperate
+    guard operable, let data, pending.hostID == data.hostId, pending.streamID == data.streamId,
       pending.permissionRevision == data.remoteControl?.revision,
       let process = data.snapshot?.processes.first(where: { $0.id == pending.process.id }) else { return false }
     return process.actionKind == "terminate" || process.actionKind == "stop_service"
   }
   func confirm(_ pending: Confirmation) async {
     // Re-read the real Backend permission before sending a signal; never retry a write.
+    guard terminatingProcessID == nil, !writing else { return }
     confirmation = nil
-    await refresh()
-    guard valid(pending), let id = pending.process.processInstanceId else { message = "权限或进程状态已变化，请重新选择"; return }
+    terminatingProcessID = pending.process.id
     writing = true
-    defer { writing = false }
+    defer {
+      terminatingProcessID = nil
+      writing = false
+    }
+    await refresh()
+    guard valid(pending, ignoreInFlight: true), let id = pending.process.processInstanceId else { message = "权限或进程状态已变化，请重新选择"; return }
     let requestID = UUID().uuidString
     do {
       let result = try await session.withConnection(reportFailure: false) {

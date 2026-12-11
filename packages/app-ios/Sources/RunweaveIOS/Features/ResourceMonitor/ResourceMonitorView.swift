@@ -4,6 +4,7 @@ struct ResourceMonitorView: View {
   @ObservedObject var session: AppSession
   @StateObject private var model: ResourceMonitorModel
   @State private var appKey: String?
+  @State private var selectedAppName: String?
   @State private var showingSettings = false
   @State private var visible = false
   init(session: AppSession) {
@@ -15,17 +16,23 @@ struct ResourceMonitorView: View {
   var body: some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 16) {
-        if let app = selected { detail(app) } else { overview }
+        if let app = selected {
+          detail(app)
+        } else if appKey != nil {
+          emptyDetail
+        } else {
+          overview
+        }
       }.padding(16)
     }
     .background(Color(uiColor: .systemGroupedBackground))
-    .navigationTitle(selected?.appName ?? "耗电监控")
+    .navigationTitle(appKey != nil ? (selected?.appName ?? selectedAppName ?? "应用详情") : "耗电监控")
     .navigationBarTitleDisplayMode(.inline)
-    .navigationBarBackButtonHidden(selected != nil)
+    .navigationBarBackButtonHidden(appKey != nil)
     .toolbar {
       ToolbarItem(placement: .navigationBarLeading) {
-        if selected != nil {
-          Button { appKey = nil } label: { Label("耗电监控", systemImage: "chevron.left") }
+        if appKey != nil {
+          Button { appKey = nil; selectedAppName = nil } label: { Label("耗电监控", systemImage: "chevron.left") }
         }
       }
       ToolbarItem(placement: .navigationBarTrailing) {
@@ -68,7 +75,7 @@ struct ResourceMonitorView: View {
                 .font(.caption).disabled(!session.canWrite || model.writing)
             }
             Text("近 5 分钟多次检测到高占用").font(.caption).foregroundColor(.secondary)
-            Button("查看进程") { appKey = alert.appKey }
+            Button("查看进程") { appKey = alert.appKey; selectedAppName = alert.appName }
               .font(.caption).disabled(!model.apps.contains { $0.id == alert.appKey })
           }
         }
@@ -79,7 +86,7 @@ struct ResourceMonitorView: View {
       if model.data == nil && model.loading { ProgressView("正在加载…").frame(maxWidth: .infinity) }
       if model.apps.isEmpty && !model.loading { Text("暂无有效采样").font(.subheadline).foregroundColor(.secondary) }
       ForEach(model.apps.prefix(50)) { app in
-        Button { appKey = app.id } label: {
+        Button { appKey = app.id; selectedAppName = app.appName } label: {
           resourceCard {
             HStack(spacing: 12) {
               appIcon(app.appName)
@@ -157,7 +164,25 @@ struct ResourceMonitorView: View {
         }
       }
       if let text = model.message {
-        Text(text).font(.caption).foregroundColor(.secondary).accessibilityIdentifier("resource.action-result")
+        resourceCard {
+          Label(text, systemImage: text.contains("未完成") || text.contains("失败") || text.contains("变化") ? "exclamationmark.triangle" : "checkmark.circle")
+            .font(.caption)
+            .foregroundColor(text.contains("未完成") || text.contains("失败") || text.contains("变化") ? .orange : .green)
+            .accessibilityIdentifier("resource.action-result")
+        }
+      }
+    }
+  }
+  private var emptyDetail: some View {
+    Group {
+      status
+      resourceCard {
+        VStack(alignment: .leading, spacing: 10) {
+          Text("该应用当前已无活跃进程").font(.subheadline.bold())
+          Text("最近一次采样中未再检测到该应用的进程。").font(.caption).foregroundColor(.secondary)
+          Button("返回应用排行") { appKey = nil; selectedAppName = nil }
+            .buttonStyle(.borderedProminent).controlSize(.small)
+        }
       }
     }
   }
@@ -195,7 +220,12 @@ struct ResourceMonitorView: View {
             Text(process.displayName).font(.subheadline.bold())
             Text("PID \(process.pid)\nCPU \(resourceCPU(process.cpuPercent)) · RSS \(resourceMemory(process.memoryMb))").font(.caption2).foregroundColor(.secondary)
           }.frame(maxWidth: .infinity, alignment: .leading)
-          if result?.state == "exited" || result?.state == "already_exited" {
+          if model.terminatingProcessID == process.id {
+            HStack(spacing: 6) {
+              ProgressView().controlSize(.small)
+              Text("正在结束…").font(.caption).foregroundColor(.secondary)
+            }
+          } else if result?.state == "exited" || result?.state == "already_exited" {
             Text("已结束").font(.caption).foregroundColor(.green)
           } else if allowed {
             Button(model.forceAllowed(process.id) ? "强制结束…" : process.actionKind == "stop_service" ? "停止服务" : "结束进程", role: .destructive) { model.select(process) }
