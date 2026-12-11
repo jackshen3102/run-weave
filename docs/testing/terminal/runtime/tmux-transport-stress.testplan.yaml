@@ -80,14 +80,14 @@ cases:
       - 停输出并等待 10 秒 flush，核对实际保留窗口内序号、字节和末尾 marker；低负载下若有截断，记录失败及触发原因。
       - 首次重新 attach 取得当前屏幕，发送唯一输入确认响应，pane 与任务 PID 不变。
   - id: TMTS-008
-    name: 后台 transport 超限有诊断且旧 cursor 失效
+    name: 后台 transport 排空突发积压并诊断强制 reset
     required: true
-    description: 对 1 MiB 配额与两倍强制 reset 边界施压，截断必须留痕并使旧 cursor 失效；停止负载后 transport 排空而非持续占用磁盘。
+    description: 单次积压超过 1 MiB 仍应完整交给录制端，pane 回看保留窗口仍受配额约束。读取期间文件持续增长触发 2 MiB 强制 reset 时，应留痕并使旧 cursor 失效。
     preconditions:
       - 本例独占 watcher 可记录 transport 大小、generation 和当前 cursor，实际配额已从运行版本确认。
       - 驱动能对本例 poller 消费建立受控延迟；不能通过暂停共享生产进程制造积压。
     steps:
-      - 在独占集成 fixture 内暂缓 poller 读取后输出超过 1 MiB，恢复采集；核对 transport-truncated、被跳过范围及旧 cursor 不再可用。
+      - 在独占集成 fixture 内暂缓 poller 读取，输出超过 2 MiB 的带序号数据后停写，再恢复采集；核对录制端收到完整序号与 UTF-8 字节、watcher generation 保持、pane 回看窗口不超配额且排空后文件归零。
       - 在同一 watcher 生命周期继续输出并延迟排空，使已消费后文件继续增长到超过 2 MiB，核对 transport-reset 和 generation 更新；未实际触发分支则记录未覆盖。
       - 停止生成并解除延迟，10 秒内确认后续完整 UTF-8 marker 可采集、transport 排空；分别记录观察到的峰值和截断量，不把阈值当作瞬时磁盘硬上限。
   - id: TMTS-009
