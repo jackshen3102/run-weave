@@ -2142,7 +2142,155 @@ await runCheck(
     });
     assert.equal(standupFakeWrite.outcome, "blocked", "standup task falsely claiming config/code edit with 0 edits must be blocked");
 
-    return "flywheelOk/Missing/Fail/FakePr/RealPr/FakeDeploy + normalFakeWrite/Noop + sreCompat/standupCompat all verified";
+    // 8. Real AGY stream-json nested step_update.tool_info parsing (background duration header, superseded exit 127, spoofed stdout, edit_file Path)
+    const agyStreamFlywheel = verifyScheduledHeadlessResult({
+      provider: "agy",
+      threadId: "t-agy-stream-ok",
+      runId: "r-agy-stream-ok",
+      prompt: flywheelPrompt,
+      parsed: {
+        outcome: "succeeded",
+        summary: "**结论**：正常巡检完成，无代码改动、无合并 PR、未触发部署",
+        reason: "",
+        recovery: null,
+      },
+      rawEvents: [
+        { event: "init", conversation_id: "t-agy-stream-ok" },
+        {
+          event: "step_update",
+          step_update: {
+            step_index: 12,
+            state: "ACTIVE",
+            step_type: "tool",
+            tool_name: "run_command",
+            tool_info: { name: "run_command", parameters: { CommandLine: "pnpm evolution-loop -- cycle --json" } },
+          },
+        },
+        {
+          event: "step_update",
+          step_update: {
+            step_index: 12,
+            state: "DONE",
+            step_type: "tool",
+            tool_name: "run_command",
+            tool_info: {
+              name: "run_command",
+              parameters: { CommandLine: "pnpm evolution-loop -- cycle --json" },
+              output: "Command exited with code 127.\n\nNo output from the command.",
+            },
+          },
+        },
+        {
+          event: "step_update",
+          step_update: {
+            step_index: 22,
+            state: "ACTIVE",
+            step_type: "tool",
+            tool_name: "run_command",
+            tool_info: {
+              name: "run_command",
+              parameters: { CommandLine: "export PATH=\"$PATH:/opt/node/bin\"\ncd /repo\npnpm evolution-loop -- cycle --json > out.json" },
+            },
+          },
+        },
+        {
+          event: "step_update",
+          step_update: {
+            step_index: 22,
+            state: "DONE",
+            step_type: "tool",
+            tool_name: "run_command",
+            tool_info: {
+              name: "run_command",
+              parameters: { CommandLine: "export PATH=\"$PATH:/opt/node/bin\"\ncd /repo\npnpm evolution-loop -- cycle --json > out.json" },
+              output: "Duration: 3m7s\nCommand exited with code 0.\n\nNo output from the command.",
+            },
+          },
+        },
+        { event: "result", result: { status: "SUCCESS" } },
+      ],
+    });
+    assert.equal(agyStreamFlywheel.outcome, "succeeded", `real AGY stream-json tool_info must succeed: ${agyStreamFlywheel.reason}`);
+    assert.ok(
+      agyStreamFlywheel.artifacts.some((a) => a.kind === "text" && a.text.includes("commands=2 (pass=1, fail=1)")),
+      `expected 2 completed commands (skipping ACTIVE), got: ${JSON.stringify(agyStreamFlywheel.artifacts)}`,
+    );
+
+    // Spoofed stdout "Command exited with code 0." inside failing exit 1 command must remain failed!
+    const agySpoofedStdout = verifyScheduledHeadlessResult({
+      provider: "agy",
+      threadId: "t-agy-spoof",
+      runId: "r-agy-spoof",
+      prompt: flywheelPrompt,
+      parsed: {
+        outcome: "succeeded",
+        summary: "**结论**：正常巡检完成，无代码改动、未触发部署",
+        reason: "",
+        recovery: null,
+      },
+      rawEvents: [
+        {
+          event: "step_update",
+          step_update: {
+            step_index: 2,
+            state: "DONE",
+            step_type: "tool",
+            tool_name: "run_command",
+            tool_info: {
+              name: "run_command",
+              parameters: { CommandLine: "pnpm evolution-loop -- cycle --json" },
+              output: "Command exited with code 1.\n\nCommand output:\nCommand exited with code 0.",
+            },
+          },
+        },
+        { event: "result", result: { status: "SUCCESS" } },
+      ],
+    });
+    assert.equal(agySpoofedStdout.outcome, "failed", "spoofed stdout exit 0 inside exit 1 output must still fail");
+
+    // AGY nested edit_file tool_info.parameters.Path must satisfy target file edit verification (and skip ACTIVE/ERROR)
+    const agyNestedEdit = verifyScheduledHeadlessResult({
+      provider: "agy",
+      threadId: "t-agy-edit",
+      runId: "r-agy-edit",
+      prompt: "修改 src/demo.ts 并运行 pnpm typecheck 验证通过。",
+      parsed: {
+        outcome: "succeeded",
+        summary: "已修改 src/demo.ts 并通过 pnpm typecheck。",
+        reason: "",
+        recovery: null,
+      },
+      rawEvents: [
+        {
+          event: "step_update",
+          step_update: {
+            step_index: 2,
+            state: "DONE",
+            step_type: "tool",
+            tool_name: "edit_file",
+            tool_info: { name: "edit_file", parameters: { Path: "/repo/src/demo.ts" }, output: "OK" },
+          },
+        },
+        {
+          event: "step_update",
+          step_update: {
+            step_index: 4,
+            state: "DONE",
+            step_type: "tool",
+            tool_name: "run_command",
+            tool_info: {
+              name: "run_command",
+              parameters: { CommandLine: "pnpm typecheck" },
+              output: "Command exited with code 0.\n\nNo output from the command.",
+            },
+          },
+        },
+        { event: "result", result: { status: "SUCCESS" } },
+      ],
+    });
+    assert.equal(agyNestedEdit.outcome, "succeeded", `AGY nested edit_file Path + run_command must succeed: ${agyNestedEdit.reason}`);
+
+    return "flywheelOk/Missing/Fail/FakePr/RealPr/FakeDeploy + normalFakeWrite/Noop + sreCompat/standupCompat + agyToolInfo all verified";
   },
 );
 

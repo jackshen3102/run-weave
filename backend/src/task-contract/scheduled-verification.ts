@@ -57,6 +57,16 @@ const SHELL_WRITE_OR_DELETE_RE =
 
 const URL_RE = /https?:\/\/[^\s)>"'`，。；]+/g;
 
+const AGY_COMMAND_EXIT_RE =
+  /^(?:Duration:\s*[^\r\n]+\r?\n)?Command exited with code\s+(-?\d+)\b/i;
+
+function firstNonEmptyString(values: readonly unknown[]): string {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -160,25 +170,59 @@ export function extractHeadlessRawEventActions(
       continue;
     }
 
-    // AGY headless step_update / tool_call fallback
+    // AGY headless step_update (real stream-json uses step_update.tool_info.parameters/output; keep flat fallback)
     const step = asRecord(ev.step_update);
     if (step) {
       sawStructuredStream = true;
-      const toolName =
-        typeof step.tool_name === "string" ? step.tool_name.toLowerCase() : "";
-      const filePath =
-        typeof step.path === "string"
-          ? step.path.trim()
-          : typeof step.file_path === "string"
-            ? step.file_path.trim()
-            : "";
-      if (filePath && /(?:write|edit|patch|replace)/.test(toolName) && !editedSet.has(filePath)) {
-        editedSet.add(filePath);
-        editedFiles.push(filePath);
+      const stepState = typeof step.state === "string" ? step.state.toUpperCase() : "";
+      if (stepState && stepState !== "DONE" && stepState !== "ERROR") continue;
+      const toolInfo = asRecord(step.tool_info);
+      const paramsObj = asRecord(toolInfo?.parameters);
+      const toolName = firstNonEmptyString([step.tool_name, toolInfo?.name]).toLowerCase();
+      if (stepState !== "ERROR") {
+        const filePath = firstNonEmptyString([
+          step.path,
+          step.file_path,
+          paramsObj?.Path,
+          paramsObj?.TargetFile,
+          paramsObj?.path,
+          paramsObj?.file_path,
+        ]);
+        if (filePath && /(?:write|edit|patch|replace)/.test(toolName) && !editedSet.has(filePath)) {
+          editedSet.add(filePath);
+          editedFiles.push(filePath);
+        }
       }
-      if (typeof step.command === "string" && step.command.trim()) {
-        const exitCode = typeof step.exit_code === "number" ? step.exit_code : null;
-        commands.push({ command: step.command.trim(), exitCode });
+      const commandStr = firstNonEmptyString([
+        step.command,
+        paramsObj?.CommandLine,
+        paramsObj?.command,
+        paramsObj?.cmd,
+      ]);
+      if (commandStr) {
+        const rawOutput = firstNonEmptyString([toolInfo?.output, step.output]);
+        const errorMsg = firstNonEmptyString([asRecord(toolInfo?.error)?.message]);
+        let exitCode =
+          typeof step.exit_code === "number"
+            ? step.exit_code
+            : typeof step.exitCode === "number"
+              ? step.exitCode
+              : typeof toolInfo?.exit_code === "number"
+                ? toolInfo.exit_code
+                : typeof toolInfo?.exitCode === "number"
+                  ? toolInfo.exitCode
+                  : null;
+        if (exitCode === null && rawOutput) {
+          const match = AGY_COMMAND_EXIT_RE.exec(rawOutput);
+          if (match?.[1]) exitCode = Number(match[1]);
+        }
+        if (exitCode === null && stepState === "ERROR") exitCode = 1;
+        const excerpt = errorMsg || rawOutput;
+        commands.push({
+          command: commandStr,
+          exitCode,
+          ...(exitCode !== 0 && excerpt ? { failedExcerpt: excerpt.slice(0, 240) } : {}),
+        });
       }
     }
   }
