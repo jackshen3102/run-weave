@@ -5,6 +5,8 @@ final class CodexQuotaStore: ObservableObject {
   @Published private(set) var snapshot: CodexQuotaSnapshot?
   @Published private(set) var agySnapshot: AgyQuotaSnapshot?
   @Published private(set) var loading = false
+  @Published private(set) var agyLoading = false
+  @Published private(set) var codexLoading = false
   @Published private(set) var failure: String?
   @Published private(set) var agyFailure: String?
   private var task: Task<Void, Never>?
@@ -27,6 +29,8 @@ final class CodexQuotaStore: ObservableObject {
     task?.cancel()
     task = nil
     loading = false
+    agyLoading = false
+    codexLoading = false
   }
 
   func reset() {
@@ -41,10 +45,19 @@ final class CodexQuotaStore: ObservableObject {
     cancel()
     let epoch = revision
     loading = true
+    agyLoading = true
+    codexLoading = true
     failure = nil
     agyFailure = nil
     task = Task {
-      defer { if epoch == revision { loading = false; task = nil } }
+      defer {
+        if epoch == revision {
+          loading = false
+          agyLoading = false
+          codexLoading = false
+          task = nil
+        }
+      }
       await withTaskGroup(of: Void.self) { group in
         group.addTask { await self.refreshAgy(session: session, force: force, epoch: epoch) }
         group.addTask { await self.refreshCodex(session: session, force: force, epoch: epoch) }
@@ -53,6 +66,7 @@ final class CodexQuotaStore: ObservableObject {
   }
 
   private func refreshAgy(session: AppSession, force: Bool, epoch: Int) async {
+    defer { if epoch == revision { agyLoading = false } }
     do {
       let next = try await session.withConnection(reportFailure: false) { api in
         try await api.agyQuota(force: force)
@@ -76,6 +90,8 @@ final class CodexQuotaStore: ObservableObject {
       }
       if case APIError.http(404) = error {
         agyFailure = "当前 Backend 版本不支持 AGY 额度"
+      } else if (error as? URLError)?.code == .timedOut {
+        agyFailure = "AGY 额度查询超时，请稍后重试"
       } else {
         agyFailure = "AGY 额度更新失败，请确认当前连接已登录后重试"
       }
@@ -83,6 +99,7 @@ final class CodexQuotaStore: ObservableObject {
   }
 
   private func refreshCodex(session: AppSession, force: Bool, epoch: Int) async {
+    defer { if epoch == revision { codexLoading = false } }
     do {
       let next = try await session.withConnection(reportFailure: false) { api in
         try await api.codexQuota(force: force)
@@ -106,6 +123,8 @@ final class CodexQuotaStore: ObservableObject {
       }
       if case APIError.http(404) = error {
         failure = "当前 Backend 版本不支持 Codex 额度"
+      } else if (error as? URLError)?.code == .timedOut {
+        failure = "Codex 额度查询超时，请稍后重试"
       } else {
         failure = "额度更新失败，请确认当前连接已登录后重试"
       }

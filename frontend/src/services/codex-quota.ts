@@ -37,7 +37,7 @@ export async function fetchCodexQuota(
     {
       headers: { Authorization: `Bearer ${token}` },
       cache: "no-store",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(70_000)]),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(75_000)]),
     },
   );
   if (response.status === 404) throw new Error("当前 Backend 版本不支持 Codex 额度");
@@ -57,7 +57,7 @@ export async function fetchAgyQuota(
     {
       headers: { Authorization: `Bearer ${token}` },
       cache: "no-store",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(70_000)]),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(75_000)]),
     },
   );
   if (response.status === 404) throw new Error("当前 Backend 版本不支持 AGY 额度");

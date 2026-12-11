@@ -267,6 +267,7 @@ export function CodexQuotaProvider({
   const [snapshot, setSnapshot] = useState<CodexQuotaSnapshot | null>(null);
   const [agySnapshot, setAgySnapshot] = useState<AgyQuotaSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
+  const [agyLoading, setAgyLoading] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [agyFailure, setAgyFailure] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
@@ -279,6 +280,7 @@ export function CodexQuotaProvider({
     const controller = new AbortController();
     request.current = controller;
     setLoading(true);
+    setAgyLoading(true);
     setFailure(null);
     setAgyFailure(null);
 
@@ -298,7 +300,13 @@ export function CodexQuotaProvider({
       } catch (error) {
         if (controller.signal.aborted) return;
         if (error instanceof HttpError && error.status === 401) throw error;
-        setFailure(error instanceof Error ? error.message : "Codex 额度更新失败");
+        setFailure(
+          (error as { name?: unknown } | null)?.name === "TimeoutError"
+            ? "Codex 额度查询超时，请稍后重试"
+            : error instanceof Error
+              ? error.message
+              : "Codex 额度更新失败",
+        );
       }
     };
 
@@ -318,7 +326,15 @@ export function CodexQuotaProvider({
       } catch (error) {
         if (controller.signal.aborted) return;
         if (error instanceof HttpError && error.status === 401) throw error;
-        setAgyFailure(error instanceof Error ? error.message : "AGY 额度更新失败");
+        setAgyFailure(
+          (error as { name?: unknown } | null)?.name === "TimeoutError"
+            ? "AGY 额度查询超时，请稍后重试"
+            : error instanceof Error
+              ? error.message
+              : "AGY 额度更新失败",
+        );
+      } finally {
+        if (!controller.signal.aborted) setAgyLoading(false);
       }
     };
 
@@ -333,7 +349,10 @@ export function CodexQuotaProvider({
         onUnauthorized();
       }
     } finally {
-      if (!controller.signal.aborted) setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+        setAgyLoading(false);
+      }
     }
   });
 
@@ -401,6 +420,10 @@ export function CodexQuotaProvider({
               />
             ))}
           </div>
+        ) : agyLoading && !agySnapshot && !agyFailure ? (
+          <p className="rounded-lg border border-border/60 bg-card/40 p-3.5 text-sm text-muted-foreground">
+            正在查询 AGY 订阅额度…
+          </p>
         ) : (
           <QuotaWindow title="每周剩余" value={null} provider="agy" nowMs={nowMs} />
         )}

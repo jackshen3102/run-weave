@@ -14,7 +14,7 @@ export function createCodexQuotaRouter(): Router {
     response.once("close", cancel);
     try {
       const snapshot = await readCodexQuota(request.query.refresh === "1",
-        AbortSignal.any([controller.signal, AbortSignal.timeout(65_000)]));
+        AbortSignal.any([controller.signal, AbortSignal.timeout(70_000)]));
       if (!controller.signal.aborted) response.json(snapshot);
     } finally {
       response.off("close", cancel);
