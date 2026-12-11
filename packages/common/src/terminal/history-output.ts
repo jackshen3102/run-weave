@@ -1,3 +1,5 @@
+import { writeTerminalOutput } from "./output-write";
+
 interface HistoryTerminal {
   write(data: string, callback?: () => void): void;
   scrollToBottom(): void;
@@ -77,7 +79,7 @@ export function writeTerminalHistoryOutput({
   }
 
   const normalizedOutput = normalizeTerminalHistoryOutput(output);
-  terminal.write(normalizedOutput, () => {
+  writeTerminalOutput(terminal, normalizedOutput, () => {
     syncSize();
     terminal.scrollToBottom();
   });
