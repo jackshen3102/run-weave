@@ -18,6 +18,22 @@
     "reason": "原子发布当前 App Server profile 的语义缓存索引，属于可重建运行状态，不写入业务配置。"
   },
   {
+    "file": "app-server/src/agy/quota.ts",
+    "kind": "environment",
+    "expression": "env[pathKey]",
+    "count": 1,
+    "category": "system",
+    "reason": "Inspect inherited PATH entries before appending ~/.local/bin fallback when spawning the agy quota CLI."
+  },
+  {
+    "file": "app-server/src/agy/quota.ts",
+    "kind": "environment-forward",
+    "expression": "...env",
+    "count": 1,
+    "category": "system",
+    "reason": "Copy the AGY child process environment before appending ~/.local/bin to PATH for minimal-PATH daemon launches."
+  },
+  {
     "file": "app-server/src/agy/session-reader.ts",
     "kind": "file-io",
     "expression": "readFile(metaPath)",
