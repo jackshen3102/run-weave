@@ -9,6 +9,9 @@ struct ConnectionManager: View {
   var onMobileLogin: () -> Void = {}
   @State private var detailID: String?
   @State private var adding = false
+  @State private var scanning = false
+  @State private var manual = false
+  @State private var manualAfterScan = false
   @State private var failure: String?
 
   var body: some View {
@@ -19,8 +22,8 @@ struct ConnectionManager: View {
         }
         if let failure { Section { Text(failure).foregroundColor(.red) } }
         if store.connections.isEmpty {
-          ConnectionAddActions(disabled: store.storageError != nil, store: store, session: session,
-            onMobileLogin: onMobileLogin, onConnected: { dismiss() })
+          ConnectionAddActions(disabled: store.storageError != nil,
+            onScan: { scanning = true }, onManual: { manual = true })
         } else {
           Section {
             ForEach(store.connections) { connection in
@@ -28,7 +31,10 @@ struct ConnectionManager: View {
             }
           }
           Section {
-            Button { adding = true } label: {
+            NavigationLink(isActive: $adding) {
+              ConnectionAddView(store: store, session: session, onMobileLogin: onMobileLogin,
+                onConnected: { adding = false; dismiss() }, embedded: true)
+            } label: {
               Label {
                 VStack(alignment: .leading, spacing: 4) {
                   Text("添加连接")
@@ -44,7 +50,7 @@ struct ConnectionManager: View {
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .navigationBarTrailing) {
-          if detailID == nil { Button("关闭") { dismiss() } }
+          if detailID == nil && !adding { Button("关闭") { dismiss() } }
         }
       }
     }
@@ -52,10 +58,21 @@ struct ConnectionManager: View {
     .onChange(of: store.connections.map(\.id)) { ids in
       if let detailID, !ids.contains(detailID) { self.detailID = nil }
     }
-    .modifier(ConnectionPickerPresentation(expanded: detailID != nil || store.connections.isEmpty))
-    .sheet(isPresented: $adding) {
-      ConnectionAddView(store: store, session: session, onMobileLogin: onMobileLogin,
-        onConnected: { adding = false; dismiss() })
+    .modifier(ConnectionPickerPresentation(expanded: detailID != nil || adding || store.connections.isEmpty))
+    .sheet(isPresented: $manual) {
+      ConnectionEditorView(store: store, connectionID: nil) {
+        manual = false
+        dismiss()
+      }
+    }
+    .sheet(isPresented: $scanning, onDismiss: {
+      if manualAfterScan { manualAfterScan = false; manual = true }
+    }) {
+      MobileLoginView(store: store, session: session, onManualConnection: { manualAfterScan = true }) {
+        scanning = false
+        onMobileLogin()
+        dismiss()
+      }.mobileAnalyticsScreen(.mobileLogin)
     }
   }
 

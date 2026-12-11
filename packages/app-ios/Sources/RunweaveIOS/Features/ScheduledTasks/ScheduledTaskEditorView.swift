@@ -90,25 +90,45 @@ struct ScheduledTaskEditorView: View {
   var body: some View {
     NavigationView {
       Form {
+        if uncertain {
+          Section {
+            Text("提交结果尚未确认。表单暂时锁定，重试将使用同一请求，避免重复创建。")
+              .foregroundColor(.orange)
+            Button("重试确认本次提交") { submit(retry: true) }.disabled(saving || !session.canWrite)
+          }
+        }
+        if conflict {
+          Section {
+            if let failure { Text(failure).foregroundColor(.red) }
+            Button("加载最新配置，放弃当前草稿") { reloading = true }.disabled(saving)
+          }
+        } else if let failure {
+          Section { Text(failure).foregroundColor(.red) }
+        }
+        if let message = validation, !loading {
+          Section {
+            Label(message, systemImage: "info.circle").font(.caption).foregroundColor(.secondary)
+          }
+        }
         basicFields
         Section("提示词") {
-          TextEditor(text: $draft.prompt).frame(minHeight: 140)
-            .accessibilityLabel("任务提示词").disabled(uncertain).clarityMask()
+          ZStack(alignment: .topLeading) {
+            if draft.prompt.isEmpty {
+              Text("输入定时执行时要交给 Agent 的任务说明…")
+                .foregroundColor(.secondary)
+                .padding(.top, 8).padding(.leading, 4)
+                .allowsHitTesting(false)
+            }
+            TextEditor(text: $draft.prompt).frame(minHeight: 140)
+              .accessibilityLabel("任务提示词").disabled(uncertain).clarityMask()
+          }
         }
         scheduleFields
         Section {
           DisclosureGroup("高级设置") { advancedFields }
         }
-        if let message = validation { Section { Text(message).font(.caption).foregroundColor(.secondary) } }
-        if let failure { Section { Text(failure).foregroundColor(.red) } }
-        if conflict { Section { Button("加载最新配置，放弃当前草稿") { reloading = true }.disabled(saving) } }
-        if uncertain {
-          Section {
-            Text("提交结果尚未确认。表单暂时锁定，重试将使用同一请求，避免重复创建。")
-            Button("重试确认本次提交") { submit(retry: true) }.disabled(saving || !session.canWrite)
-          }
-        }
       }
+      .interactiveScrollDismissesKeyboard()
       .disabled(saving)
       .navigationTitle(task == nil ? "新建定时任务" : "编辑任务")
       .navigationBarTitleDisplayMode(.inline)
@@ -117,6 +137,12 @@ struct ScheduledTaskEditorView: View {
         ToolbarItem(placement: .confirmationAction) {
           Button(saving ? "保存中…" : "保存") { submit() }
             .disabled(saving || loading || uncertain || conflict || validation != nil || !model.canWrite)
+        }
+        ToolbarItemGroup(placement: .keyboard) {
+          Spacer()
+          Button("完成") {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+          }
         }
       }
       .task { await loadOptions() }
@@ -131,8 +157,9 @@ struct ScheduledTaskEditorView: View {
           try Task.checkCancellation(); preview = value; previewSchedule = schedule
         } catch { if !Task.isCancelled { previewFailure = displayError(error) } }
       }
-      .confirmationDialog("放弃未保存修改？", isPresented: $discarding, titleVisibility: .visible) {
+      .confirmationDialog(uncertain ? "提交结果尚未确认，确认关闭？" : "放弃未保存修改？", isPresented: $discarding, titleVisibility: .visible) {
         Button("关闭编辑", role: .destructive) { dismiss() }
+        Button("继续停留", role: .cancel) {}
       } message: { Text(uncertain ? "提交可能已经成功，请回到列表核对，不要重复新建。" : "当前修改将不会保存。") }
       .confirmationDialog("加载最新配置？", isPresented: $reloading, titleVisibility: .visible) {
         Button("放弃草稿并加载", role: .destructive) {

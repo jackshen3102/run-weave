@@ -5,12 +5,16 @@ import WebKit
 
 struct ImagePreview: UIViewRepresentable {
   let image: UIImage
-  func makeCoordinator() -> Coordinator { Coordinator() }
+  var onSingleTap: (() -> Void)? = nil
+
+  func makeCoordinator() -> Coordinator { Coordinator(onSingleTap: onSingleTap) }
   func makeUIView(context: Context) -> UIScrollView {
     let scroll = UIScrollView()
     ClaritySDK.maskView(scroll)
     scroll.minimumZoomScale = 1
     scroll.maximumZoomScale = 5
+    scroll.showsHorizontalScrollIndicator = false
+    scroll.showsVerticalScrollIndicator = false
     scroll.delegate = context.coordinator
     let view = context.coordinator.imageView
     view.contentMode = .scaleAspectFit
@@ -29,17 +33,54 @@ struct ImagePreview: UIViewRepresentable {
       target: context.coordinator, action: #selector(Coordinator.toggleZoom(_:)))
     doubleTap.numberOfTapsRequired = 2
     scroll.addGestureRecognizer(doubleTap)
+    let singleTap = UITapGestureRecognizer(
+      target: context.coordinator, action: #selector(Coordinator.handleSingleTap(_:)))
+    singleTap.numberOfTapsRequired = 1
+    singleTap.require(toFail: doubleTap)
+    scroll.addGestureRecognizer(singleTap)
+    context.coordinator.singleTap = singleTap
+    singleTap.isEnabled = onSingleTap != nil
     return scroll
   }
   func updateUIView(_ view: UIScrollView, context: Context) {
     context.coordinator.imageView.image = image
+    context.coordinator.onSingleTap = onSingleTap
+    context.coordinator.singleTap?.isEnabled = onSingleTap != nil
   }
   final class Coordinator: NSObject, UIScrollViewDelegate {
     let imageView = UIImageView()
+    var onSingleTap: (() -> Void)?
+    weak var singleTap: UITapGestureRecognizer?
+
+    init(onSingleTap: (() -> Void)?) {
+      self.onSingleTap = onSingleTap
+    }
+
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+      let offsetX = max((scrollView.bounds.width - scrollView.contentSize.width) * 0.5, 0)
+      let offsetY = max((scrollView.bounds.height - scrollView.contentSize.height) * 0.5, 0)
+      scrollView.contentInset = UIEdgeInsets(top: offsetY, left: offsetX, bottom: offsetY, right: offsetX)
+    }
+
+    @objc func handleSingleTap(_ recognizer: UITapGestureRecognizer) {
+      guard let scroll = recognizer.view as? UIScrollView, scroll.zoomScale <= 1.05 else { return }
+      onSingleTap?()
+    }
+
     @objc func toggleZoom(_ recognizer: UITapGestureRecognizer) {
-      guard let view = recognizer.view as? UIScrollView else { return }
-      view.setZoomScale(view.zoomScale > 1 ? 1 : 2, animated: true)
+      guard let scroll = recognizer.view as? UIScrollView else { return }
+      if scroll.zoomScale > 1.05 {
+        scroll.setZoomScale(1, animated: true)
+      } else {
+        let targetScale: CGFloat = 2.5
+        let center = recognizer.location(in: imageView)
+        let width = scroll.bounds.width / targetScale
+        let height = scroll.bounds.height / targetScale
+        let rect = CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height)
+        scroll.zoom(to: rect, animated: true)
+      }
     }
   }
 }

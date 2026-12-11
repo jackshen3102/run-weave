@@ -7,6 +7,8 @@ struct TerminalQuestionHandoffView: View {
   let close: () -> Void
   @State private var retry = 0
   @State private var checking = true
+  @State private var openingTerminal = false
+  @State private var openTerminalError: String?
 
   private var activeComputer: Bool { session.connection?.scope == target.connectionScope }
   private var canRead: Bool { activeComputer && session.authenticated && session.health.status == .online }
@@ -21,14 +23,26 @@ struct TerminalQuestionHandoffView: View {
           if checking {
             ProgressView("正在核对原问题…")
           } else {
+            if let error = questions.error {
+              VStack(alignment: .leading, spacing: 8) {
+                Text(error).foregroundStyle(.orange).accessibilityIdentifier("codex-question-handoff-error")
+                Button("重新检查") { retry += 1 }
+                  .buttonStyle(.bordered).accessibilityIdentifier("codex-question-handoff-retry")
+              }
+            }
             switch questions.notificationStatus {
             case .pending:
-              if let request = questions.response?.requests.first, let terminalID = questions.notificationTerminalID {
+              if let requests = questions.response?.requests, !requests.isEmpty, let terminalID = questions.notificationTerminalID {
                 Text("原任务的问题").font(.headline)
-                TerminalQuestionForm(questions: questions, request: request, canEdit: canRead, canWrite: canRead && session.canWrite) {
-                  guard canRead, session.canWrite, let api = session.api else { return }
-                  Task { await questions.submit(api: api, terminalID: terminalID, request: request) }
+                ForEach(requests) { request in
+                  TerminalQuestionForm(questions: questions, request: request, canEdit: canRead, canWrite: canRead && session.canWrite) {
+                    guard canRead, session.canWrite, let api = session.api else { return }
+                    Task { await questions.submit(api: api, terminalID: terminalID, request: request) }
+                  }
                 }
+              } else {
+                Text("当前没有待回答的结构化问题，请回原终端核对。")
+                  .foregroundStyle(.secondary)
               }
             case .closed:
               Text(questions.notificationResolved ? "问题已处理" : "问题已结束")
@@ -41,22 +55,52 @@ struct TerminalQuestionHandoffView: View {
                   .foregroundStyle(.secondary)
               } else {
                 Text("暂时无法核对").font(.title2.bold()).accessibilityIdentifier("codex-question-handoff-state")
-                Button("重新检查") { retry += 1 }
-                  .buttonStyle(.borderedProminent).accessibilityIdentifier("codex-question-handoff-retry")
+                if questions.error == nil {
+                  Button("重新检查") { retry += 1 }
+                    .buttonStyle(.borderedProminent).accessibilityIdentifier("codex-question-handoff-retry")
+                }
               }
             }
             if questions.notificationSubmissionNeedsCheck {
               Text("提交状态待核对，答案草稿已保留。").foregroundStyle(.secondary)
                 .accessibilityIdentifier("codex-question-handoff-submit-unconfirmed")
             }
+            if let openTerminalError {
+              Text(openTerminalError).font(.caption).foregroundStyle(.red)
+            }
             if let terminalID = questions.notificationTerminalID {
-              Button("回原终端查看") {
-                guard canRead else { return }
+              let prominent = questions.notificationStatus == .closed
+                || (questions.notificationStatus == .unavailable && questions.notificationTerminalOnly)
+              let terminalButton = Button {
+                guard canRead, !openingTerminal else { return }
+                openingTerminal = true
+                openTerminalError = nil
                 Task {
+                  defer { openingTerminal = false }
                   await openTerminal(terminalID, panelID: questions.notificationPanelID, focusPanel: true)
-                  if activeComputer, session.terminal?.id == terminalID { close() }
+                  if activeComputer, session.terminal?.id == terminalID {
+                    close()
+                  } else {
+                    openTerminalError = "暂时无法打开原终端，请稍后重试或关闭后手动进入。"
+                  }
                 }
-              }.disabled(!canRead).accessibilityIdentifier("codex-question-handoff-terminal")
+              } label: {
+                if openingTerminal {
+                  HStack(spacing: 8) {
+                    ProgressView()
+                    Text("正在打开原终端…")
+                  }
+                } else {
+                  Text("回原终端查看")
+                }
+              }
+              .disabled(!canRead || openingTerminal)
+              .accessibilityIdentifier("codex-question-handoff-terminal")
+              if prominent {
+                terminalButton.buttonStyle(.borderedProminent)
+              } else {
+                terminalButton.buttonStyle(.bordered)
+              }
             }
           }
         }.frame(maxWidth: .infinity, alignment: .leading).padding()

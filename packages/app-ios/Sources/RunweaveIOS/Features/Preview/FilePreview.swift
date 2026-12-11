@@ -87,53 +87,60 @@ struct FilePreview: View {
           Text("Preview").tag("preview")
         }.pickerStyle(.segmented).padding(.horizontal)
       }
-      if loading { ProgressView() }
-      if let failure {
-        Text(failure).foregroundColor(.red)
-        Button(isVideo ? "重试" : "重新加载") { loadedMode = nil; loadRevision += 1 }
-      }
-      if (!loading && failure == nil) || retainsMarkdown {
-        if let problem = diff?.problem {
-          Text(problem).foregroundColor(.secondary).padding()
-          if let size = diff?.previewSide?.sizeBytes {
-            Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
-              .font(.caption).foregroundColor(.secondary)
-          }
-          Button("重新加载") { loadedMode = nil; loadRevision += 1 }
-        } else if !isImage, mode == "source", file.changeKind != nil {
-          if diff?.diffState == "unchanged" || lines.isEmpty {
-            Text(content.isEmpty ? "文件为空" : "无文本内容变化").foregroundColor(.secondary).padding()
+      ZStack {
+        if loading && !retainsMarkdown {
+          ProgressView("正在加载…")
+        } else if let failure {
+          VStack(spacing: 12) {
+            Text(failure).foregroundColor(.red).multilineTextAlignment(.center)
+            Button(isVideo ? "重试" : "重新加载") { loadedMode = nil; loadRevision += 1 }
+              .buttonStyle(.bordered)
+          }.padding()
+        } else if (!loading && failure == nil) || retainsMarkdown {
+          if let problem = diff?.problem {
+            VStack(spacing: 10) {
+              Text(problem).foregroundColor(.secondary).multilineTextAlignment(.center)
+              if let size = diff?.previewSide?.sizeBytes {
+                Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+                  .font(.caption).foregroundColor(.secondary)
+              }
+              Button("重新加载") { loadedMode = nil; loadRevision += 1 }.buttonStyle(.bordered)
+            }.padding()
+          } else if !isImage, mode == "source", file.changeKind != nil {
+            if diff?.diffState == "unchanged" || lines.isEmpty {
+              Text(content.isEmpty ? "文件为空" : "无文本内容变化").foregroundColor(.secondary).padding()
+            } else {
+              DiffView(
+                lines: lines,
+                path: file.path,
+                oldContent: diff?.oldContent,
+                newContent: diff?.newContent
+              )
+            }
+          } else if let image {
+            ImagePreview(image: image, onSingleTap: { fullImage = true })
+          } else if isVideo, let videoURL {
+            VideoPreview(url: videoURL, reload: { loadedMode = nil; loadRevision += 1 })
+          } else if content.isEmpty {
+            Text("文件为空").foregroundColor(.secondary).padding()
+          } else if mode == "preview", suffix == "svg" {
+            SVGPreview(content: content)
+          } else if mode == "preview", ["html", "htm"].contains(suffix), let htmlURL {
+            HtmlPreview(url: htmlURL)
+          } else if mode == "preview", ["md", "markdown"].contains(suffix) {
+            MarkdownPreview(session: session, projectID: projectID, path: file.path, content: content)
           } else {
-            DiffView(
-              lines: lines,
+            CodeSourceView(
+              content: content,
               path: file.path,
-              oldContent: diff?.oldContent,
-              newContent: diff?.newContent
+              serverLanguage: payload?.language,
+              targetLine: targetLine,
+              targetColumn: targetColumn
             )
           }
-        } else if let image {
-          ImagePreview(image: image).onTapGesture { fullImage = true }
-          Button("全屏查看") { fullImage = true }
-        } else if isVideo, let videoURL {
-          VideoPreview(url: videoURL, reload: { loadedMode = nil; loadRevision += 1 })
-        } else if content.isEmpty {
-          Text("文件为空").foregroundColor(.secondary).padding()
-        } else if mode == "preview", suffix == "svg" {
-          SVGPreview(content: content)
-        } else if mode == "preview", ["html", "htm"].contains(suffix), let htmlURL {
-          HtmlPreview(url: htmlURL)
-        } else if mode == "preview", ["md", "markdown"].contains(suffix) {
-          MarkdownPreview(session: session, projectID: projectID, path: file.path, content: content)
-        } else {
-          CodeSourceView(
-            content: content,
-            path: file.path,
-            serverLanguage: payload?.language,
-            targetLine: targetLine,
-            targetColumn: targetColumn
-          )
         }
       }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     .background(Color(uiColor: .systemBackground).ignoresSafeArea())
     .navigationTitle((file.path as NSString).lastPathComponent)
@@ -178,10 +185,32 @@ struct FilePreview: View {
     .fullScreenCover(item: $editor) { target in
       FileEditor(session: session, projectID: projectID, target: target) { saved in
         payload = saved
-        // Return to the saved source; HTML gets a fresh ticket when Preview is selected.
-        mode = "source"
-        loadedMode = "source"
+        if ["html", "htm"].contains(suffix), mode == "preview" {
+          loadedMode = nil
+          loadRevision += 1
+        } else {
+          loadedMode = mode
+        }
         Task { await model.refresh(force: true) }
+      }
+    }
+    .fullScreenCover(isPresented: $fullImage) {
+      if let image {
+        ZStack(alignment: .topTrailing) {
+          Color.black.ignoresSafeArea()
+          ImagePreview(image: image, onSingleTap: { fullImage = false })
+            .ignoresSafeArea()
+          Button { fullImage = false } label: {
+            Image(systemName: "xmark")
+              .font(.headline)
+              .foregroundColor(.white)
+              .frame(width: 44, height: 44)
+              .background(Color.black.opacity(0.55), in: Circle())
+          }
+          .padding(.trailing, 16)
+          .padding(.top, 12)
+          .accessibilityLabel("关闭全屏图片")
+        }
       }
     }
     .onChange(of: session.api?.connectionID) { _ in
@@ -195,16 +224,6 @@ struct FilePreview: View {
     // Clearing only the root link does not pop a nested preview on iOS.
     .onChange(of: model.mutationRevision) { _ in dismiss() }
     .background {
-      NavigationLink(isActive: $fullImage) {
-        if let image {
-          ImagePreview(image: image)
-            .background(Color(uiColor: .systemBackground).ignoresSafeArea())
-            .navigationTitle("图片预览").navigationBarTitleDisplayMode(.inline)
-        }
-      } label: {
-        EmptyView()
-      }
-      .hidden()
       NavigationLink(isActive: $showingChange) {
         if let relatedChange {
           FilePreview(session: session, projectID: projectID, file: relatedChange, model: model)
@@ -217,6 +236,12 @@ struct FilePreview: View {
     .task(id: "\(mode):\(loadRevision)") {
       // A child navigation pop must not replace the retained content with a spinner.
       guard loadedMode != mode else { return }
+      // Reuse already-loaded content when toggling Source/Preview for Markdown & SVG.
+      if loadedMode != nil, ["md", "markdown", "svg"].contains(suffix),
+         failure == nil, (file.changeKind == nil ? payload != nil : diff != nil) {
+        loadedMode = mode
+        return
+      }
       await load(mode: mode)
     }
   }

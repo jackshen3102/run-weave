@@ -6,6 +6,9 @@ struct TaskSupervisionSheet: View {
   @ObservedObject var session: AppSession
   @ObservedObject var model: TaskSupervisionModel
   let terminalTitle: String
+  @State private var confirmingDisable = false
+  @State private var confirmingReset = false
+  @State private var navigationResetID = UUID()
 
   var body: some View {
     NavigationView {
@@ -13,7 +16,16 @@ struct TaskSupervisionSheet: View {
         ScrollView {
           VStack(alignment: .leading, spacing: 23) {
             notices
-            Toggle(isOn: Binding(get: { model.watch?.enabled ?? false }, set: model.setEnabled)) {
+            Toggle(isOn: Binding(
+              get: { model.watch?.enabled ?? false },
+              set: { next in
+                if next {
+                  model.setEnabled(true)
+                } else if model.watch?.enabled == true {
+                  confirmingDisable = true
+                }
+              }
+            )) {
               VStack(alignment: .leading, spacing: 5) {
                 Text("监听此终端").font(.subheadline.weight(.medium))
                 Text("关闭将清空此终端的监控数据，再次开启重新开始。").font(.caption2).foregroundColor(.secondary)
@@ -48,7 +60,22 @@ struct TaskSupervisionSheet: View {
         }
       }
       .clarityMask()
-    }.id(model.watch?.watchId).navigationViewStyle(.stack).tint(TerminalAppearance.accent)
+    }.id(navigationResetID).navigationViewStyle(.stack).tint(TerminalAppearance.accent)
+      .onChange(of: model.watch == nil) { cleared in
+        if cleared { navigationResetID = UUID() }
+      }
+      .confirmationDialog("关闭终端监控？", isPresented: $confirmingDisable, titleVisibility: .visible) {
+        Button("关闭并清空监控数据", role: .destructive) { model.setEnabled(false) }
+        Button("取消", role: .cancel) {}
+      } message: {
+        Text("关闭后将清空此终端当前的监控目标、判断记录与续接状态，Agent 对话本身不受影响。")
+      }
+      .confirmationDialog("从最新请求重置监控？", isPresented: $confirmingReset, titleVisibility: .visible) {
+        Button("确认重置", role: .destructive) { model.reset() }
+        Button("取消", role: .cancel) {}
+      } message: {
+        Text("将清空当前监控历史、目标与续接状态，并从最近一条用户请求重新开始判断。Agent 对话保留。")
+      }
       .modifier(TaskSupervisionDetents())
       .mobileAnalyticsScreen(.taskSupervision)
   }
@@ -95,8 +122,9 @@ struct TaskSupervisionSheet: View {
 
     SupervisionGoalCard(watch: watch, model: model)
     VStack(alignment: .leading, spacing: 8) {
-      Button("从最新请求重置") { model.reset() }
-        .buttonStyle(.bordered).disabled(!model.canToggle || model.discovery?.capability.supported != true)
+      Button("从最新请求重置", role: .destructive) { confirmingReset = true }
+        .buttonStyle(.bordered).tint(.red)
+        .disabled(!model.canToggle || model.discovery?.capability.supported != true)
         .accessibilityIdentifier("task-supervision-reset")
       Text("清空此终端的监控历史、目标与续接状态，从最近一条用户请求开始判断。Agent 对话保留。")
         .font(.caption2).foregroundColor(.secondary)

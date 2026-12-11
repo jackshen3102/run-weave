@@ -154,9 +154,19 @@ struct TerminalQuestionForm: View {
         }
       }
       if request.state == "pending" && !questions.hasSubmitted(request) {
-        Button("提交给原任务", action: submit).buttonStyle(.borderedProminent)
-          .disabled(!canWrite || !questions.canSubmit(request))
-          .accessibilityIdentifier("codex-question-submit")
+        Button(action: submit) {
+          if questions.submitting {
+            HStack(spacing: 8) {
+              ProgressView()
+              Text("提交中…")
+            }
+          } else {
+            Text("提交给原任务")
+          }
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(!canWrite || !questions.canSubmit(request))
+        .accessibilityIdentifier("codex-question-submit")
       } else if !questions.notificationSubmissionNeedsCheck {
         Text(request.state == "submitting" || request.state == "pending" ? "已提交，等待原任务处理；请勿重复发送。"
           : request.state == "resolved" ? "问题已处理，请回原终端查看结果。"

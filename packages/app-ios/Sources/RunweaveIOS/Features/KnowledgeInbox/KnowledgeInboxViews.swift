@@ -49,7 +49,7 @@ struct KnowledgeInboxList: View {
       }
       if model.nextCursor != nil { Button("加载更多") { Task { await model.refreshList(more: true) } }.disabled(model.loading) }
     }
-    .navigationTitle("自进化")
+    .navigationTitle(model.source == "evolution" ? "自进化" : model.source == "experience" ? "经验" : "知识收件箱")
     .refreshable { await model.refreshList() }
     .task(id: "\(session.generation):\(session.foreground):\(model.state):\(model.source):\(model.repositoryID)") {
       if session.foreground { await model.poll("list") }
@@ -91,15 +91,37 @@ struct KnowledgeInboxDetail: View {
     }
     .navigationTitle("成果详情").navigationBarTitleDisplayMode(.inline)
     .safeAreaInset(edge: .bottom) {
-      Button {
-        Task { await model.change() }
-      } label: {
-        Label(model.writing ? "正在保存…" : value.currentContentVersion != nil ? "查看当前版本" : value.processedAt == nil ? "已处理" : "恢复待处理",
-          systemImage: value.processedAt == nil ? "checkmark.circle" : "arrow.uturn.backward")
-          .frame(maxWidth: .infinity).padding(.vertical, 8)
-      }.buttonStyle(.borderedProminent).tint(.mint)
-        .disabled(!model.canWrite || !session.foreground || session.health.status == .offline || value.availability != "available")
-        .padding().background(.regularMaterial)
+      let actionDisabled = !model.canWrite || !session.foreground || session.health.status == .offline || value.availability != "available"
+      let disableReason: String? = value.availability != "available"
+        ? "该条目已失效或暂不可用，无法操作。"
+        : (session.health.status == .offline || !model.canWrite)
+          ? "当前离线或不可写，恢复连接后可操作。"
+          : nil
+      let buttonTitle = model.writing
+        ? "正在保存…"
+        : value.currentContentVersion != nil
+          ? "查看当前版本"
+          : value.processedAt == nil
+            ? "标记为已处理"
+            : "恢复待处理"
+      let buttonIcon = value.currentContentVersion != nil
+        ? "doc.text.magnifyingglass"
+        : value.processedAt == nil
+          ? "checkmark.circle"
+          : "arrow.uturn.backward"
+      VStack(spacing: 6) {
+        if let disableReason, !model.writing {
+          Text(disableReason).font(.caption).foregroundColor(.secondary)
+        }
+        Button {
+          Task { await model.change() }
+        } label: {
+          Label(buttonTitle, systemImage: buttonIcon)
+            .frame(maxWidth: .infinity).padding(.vertical, 8)
+        }.buttonStyle(.borderedProminent).tint(.mint)
+          .disabled(actionDisabled)
+      }
+      .padding().background(.regularMaterial)
     }
     .refreshable { await model.refreshDetail() }
     .onDisappear { model.cancelShare() }

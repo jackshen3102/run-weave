@@ -1,6 +1,29 @@
 import Foundation
 
 extension AppSession {
+  func openDevelopmentResources() {
+    if showingScheduledTasks { clearScheduledNavigationState() }
+    showingScheduledTasks = false
+    showingEnergyMonitor = false
+    closeTerminal()
+    showingDevelopmentResources = true
+  }
+
+  func openScheduledTasks() {
+    showingDevelopmentResources = false
+    showingEnergyMonitor = false
+    closeTerminal()
+    showingScheduledTasks = true
+  }
+
+  func openEnergyMonitor() {
+    if showingScheduledTasks { clearScheduledNavigationState() }
+    showingDevelopmentResources = false
+    showingScheduledTasks = false
+    closeTerminal()
+    showingEnergyMonitor = true
+  }
+
   func refreshHomeConversationPreviews(ids: [String]) async {
     guard authenticated, foreground, health.status == .online, terminal == nil, let api else { return }
     let epoch = generation

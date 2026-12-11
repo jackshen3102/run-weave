@@ -97,6 +97,11 @@ final class RemoteDesktopCoordinator: ObservableObject {
     connect(value)
   }
 
+  func reconnectPresentation(_ id: UUID) {
+    guard sceneActive, let value = presentation, value.id == id else { return }
+    connect(value)
+  }
+
   func close(reason: String) {
     generation &+= 1
     presentation?.session.stop(reason: reason)

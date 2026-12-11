@@ -83,7 +83,7 @@ final class AppSession: ObservableObject {
   var routeRecoveryTask: Task<Void, Never>?
   var routeRecoveryRequested = false
   @Published var replacingTransport = false
-  var routeLoginRequired = false
+  @Published var routeLoginRequired = false
   var routeResolver: ConnectionRouteResolver? { connection.map { ConnectionRouteResolver.forComputer($0) } }
   @Published var generation = 0 { didSet { terminalQuestions.reset() } }
   // Read-only browser ownership survives transport recovery. Requests still use
@@ -575,7 +575,7 @@ final class AppSession: ObservableObject {
   private func stopResources() {
     cancelRouteRecovery()
     attentionRetention.setForeground(false)
-    showingDailyOverview = false; showingDevelopmentResources = false; showingScheduledTasks = false; scheduledSource = nil
+    showingDailyOverview = false; showingDevelopmentResources = false; showingScheduledTasks = false; showingEnergyMonitor = false; scheduledSource = nil
     deviceStatus.suspend()
     subtasks.suspend()
     clearBellMarkers()

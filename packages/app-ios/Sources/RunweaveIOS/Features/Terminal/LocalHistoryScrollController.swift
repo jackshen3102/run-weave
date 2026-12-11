@@ -9,6 +9,7 @@ public final class LocalHistoryScrollController: NSObject, ObservableObject {
   @Published public private(set) var surface: SwiftTermSurface?
   @Published public private(set) var isShowingLocalHistory = false
   @Published public private(set) var isReady = false
+  @Published public private(set) var hasPendingOutput = false
 
   private(set) var cachedPaneId: String?
   private(set) var currentPaneId: String?
@@ -90,7 +91,10 @@ public final class LocalHistoryScrollController: NSObject, ObservableObject {
       dirty = true
       firstDirtyAt = now
     }
-    guard !isShowingLocalHistory else { return }
+    guard !isShowingLocalHistory else {
+      if !hasPendingOutput { hasPendingOutput = true }
+      return
+    }
     let elapsedSinceSync = lastSyncCompletedAt > 0
       ? (now - lastSyncCompletedAt)
       : (now - (firstDirtyAt ?? now))
@@ -275,6 +279,7 @@ public final class LocalHistoryScrollController: NSObject, ObservableObject {
     guard isShowingLocalHistory else { return }
     surface?.terminalView.resignFirstResponder()
     isShowingLocalHistory = false
+    hasPendingOutput = false
     if let pending = pendingSnapshot {
       pendingSnapshot = nil
       let previous = surface
@@ -554,7 +559,7 @@ public final class LocalHistoryScrollController: NSObject, ObservableObject {
     surface?.dispose(); surface = nil
     cachedPaneId = nil; currentPaneId = nil
     cachedLineCount = 0; cachedSourceCols = 0
-    isReady = false; dirty = false
+    isReady = false; dirty = false; hasPendingOutput = false
     lastKnownOwner = "history"; lastKnownCopyMode = false
     onVisibilityChanged?(nil, false)
     onStateChanged?()

@@ -15,6 +15,7 @@ struct ConversationMessageFrames: PreferenceKey {
   private var saved: [(String, CGFloat)] = []
   private var fallback: CGFloat = 0
   private var restoring = false
+  private var scrollToLatestOnCommit = false
   private var contentSizeObservation: NSKeyValueObservation?
   private struct Candidate: Codable { let id: String; let offset: CGFloat }
   private struct Position: Codable {
@@ -87,7 +88,34 @@ struct ConversationMessageFrames: PreferenceKey {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
   }
-  func commit() { restoring = true; update(frames) }
+  var isNearBottom: Bool {
+    guard let scroll = scrollView else { return false }
+    let minY = -scroll.adjustedContentInset.top
+    let maxY = max(minY, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+    return scroll.contentOffset.y >= maxY - 40
+  }
+
+  func captureForRefresh() {
+    if isNearBottom {
+      scrollToLatestOnCommit = true
+    } else {
+      scrollToLatestOnCommit = false
+      capture()
+    }
+  }
+
+  func commit() {
+    if scrollToLatestOnCommit {
+      scrollToLatestOnCommit = false
+      restoring = false
+      DispatchQueue.main.async { [weak self] in
+        self?.latest(animated: !UIAccessibility.isReduceMotionEnabled)
+      }
+      return
+    }
+    restoring = true
+    update(frames)
+  }
   func update(_ next: [String: CGRect]) {
     frames = next
     guard !next.isEmpty else { return }
@@ -101,11 +129,15 @@ struct ConversationMessageFrames: PreferenceKey {
     let clamped = min(maxY, max(minY, target))
     if abs(scroll.contentOffset.y - clamped) > 0.5 { scroll.setContentOffset(CGPoint(x: 0, y: clamped), animated: false) }
   }
-  func latest() {
-    saved = []; restoring = false
+  func latest(animated: Bool = false) {
+    saved = []; restoring = false; scrollToLatestOnCommit = false
     guard let scroll = scrollView else { return }
     let top = max(-scroll.adjustedContentInset.top, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
-    scroll.setContentOffset(CGPoint(x: 0, y: top), animated: false)
+    scroll.setContentOffset(CGPoint(x: 0, y: top), animated: animated)
+    DispatchQueue.main.asyncAfter(deadline: .now() + (animated ? 0.3 : 0.05)) { [weak self] in
+      self?.capture()
+      self?.persist()
+    }
   }
 }
 

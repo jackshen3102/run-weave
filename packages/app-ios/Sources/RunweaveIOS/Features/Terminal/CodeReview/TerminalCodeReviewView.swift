@@ -114,6 +114,8 @@ struct TerminalCodeReviewView: View {
   @State private var failure: String?
   @State private var preview: URL?
   @State private var artifacts: [URL] = []
+  @State private var loadingArtifactID: String?
+  @State private var artifactFailure: String?
 
   private var isPlan: Bool {
     if let run = detail?.run { return run.isPlan }
@@ -220,7 +222,7 @@ struct TerminalCodeReviewView: View {
       }.navigationTitle(isPlan ? "计划 Review" : "代码 Review").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } } }
         .refreshable { await load() }
-    }.task(id: "\(activeReviewID):\(model.canRead)") {
+    }.navigationViewStyle(.stack).task(id: "\(activeReviewID):\(model.canRead)") {
       while model.canRead && !Task.isCancelled {
         await load()
         if let run = detail?.run, !run.busy { break }
@@ -235,17 +237,40 @@ struct TerminalCodeReviewView: View {
         showResumeBar: true,
         resumeAccessibilityIdentifier: "code-review-browser-resume"
       ))
+      .alert("无法打开证据", isPresented: Binding(get: { artifactFailure != nil }, set: { if !$0 { artifactFailure = nil } })) {
+        Button("好", role: .cancel) { artifactFailure = nil }
+      } message: {
+        Text(artifactFailure ?? "")
+      }
       .clarityMask().accessibilityIdentifier("code-review-report")
   }
   @ViewBuilder private func evidence(_ ids: [String], report: TerminalCodeReviewReport) -> some View {
     ForEach(ids, id: \.self) { id in
       if let artifact = report.artifacts.first(where: { $0.artifactId == id }) {
-        Button("证据：\(id)") {
+        Button {
+          guard loadingArtifactID == nil else { return }
+          loadingArtifactID = id
+          artifactFailure = nil
           Task {
+            defer { loadingArtifactID = nil }
             do { let url = try await model.artifact(reviewID: activeReviewID, artifact: artifact); artifacts.append(url); preview = url }
-            catch { if !(error is CancellationError) { failure = displayError(error) } }
+            catch { if !(error is CancellationError) { artifactFailure = displayError(error) } }
           }
+        } label: {
+          HStack(spacing: 6) {
+            if loadingArtifactID == id {
+              ProgressView().controlSize(.small)
+            } else {
+              Image(systemName: "paperclip")
+            }
+            Text("证据：\(id)")
+          }
+          .font(.caption.weight(.medium))
+          .padding(.horizontal, 10).padding(.vertical, 6)
+          .background(Color.accentColor.opacity(0.12), in: Capsule())
         }
+        .buttonStyle(.borderless)
+        .disabled(loadingArtifactID != nil)
       }
     }
   }

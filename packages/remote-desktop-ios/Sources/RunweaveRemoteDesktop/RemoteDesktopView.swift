@@ -18,6 +18,7 @@ public struct RemoteDesktopView: View {
     private let orientationActionTitle: String
     private let isChangingOrientation: Bool
     private let onRotate: (() -> Void)?
+    private let onReconnect: (() -> Void)?
     private let onClose: () -> Void
     private let maskTextEntry: (AnyView) -> AnyView
 
@@ -26,12 +27,14 @@ public struct RemoteDesktopView: View {
                 orientationActionTitle: String = "切换横屏",
                 isChangingOrientation: Bool = false,
                 onRotate: (() -> Void)? = nil,
+                onReconnect: (() -> Void)? = nil,
                 maskTextEntry: @escaping (AnyView) -> AnyView = { $0 }) {
         self.session = session; self.hostName = hostName; self.onClose = onClose
         self.returnLabel = returnLabel
         self.orientationActionTitle = orientationActionTitle
         self.isChangingOrientation = isChangingOrientation
         self.onRotate = onRotate
+        self.onReconnect = onReconnect
         self.maskTextEntry = maskTextEntry
     }
 
@@ -97,20 +100,56 @@ public struct RemoteDesktopView: View {
                         .accessibilityIdentifier("remote-desktop-legacy-probe")
                 }
                 if session.state != .controllable {
-                    Text(session.state.label)
-                        .font(.caption).multilineTextAlignment(.center)
+                    let inProgress: Bool = {
+                        switch session.state {
+                        case .connecting, .waitingForAuthorization, .waitingForFirstFrame, .recoveringVideo, .disconnected:
+                            return true
+                        default:
+                            return false
+                        }
+                    }()
+                    let canManualReconnect: Bool = {
+                        switch session.state {
+                        case .disconnected, .failed, .permissionDenied:
+                            return onReconnect != nil
+                        default:
+                            return false
+                        }
+                    }()
+                    VStack(spacing: 8) {
+                        HStack(spacing: 8) {
+                            if inProgress { ProgressView().controlSize(.small) }
+                            ScrollView(.vertical, showsIndicators: true) {
+                                Text(session.state.label)
+                                    .font(.caption).multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .frame(maxHeight: 140)
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
                         .padding(.horizontal, 14).padding(.vertical, 10)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-                        .padding(12)
+                        .padding(.horizontal, 12).padding(.top, 12)
                         .accessibilityIdentifier("remote-desktop-status")
-                    if session.state == .controlPaused {
-                        Button("重新连接以恢复控制") { session.reconnectControl() }
-                            .buttonStyle(.borderedProminent)
-                            .accessibilityIdentifier("remote-desktop-reconnect-control")
+                        if session.state == .controlPaused {
+                            Button("重新连接以恢复控制") { session.reconnectControl() }
+                                .buttonStyle(.borderedProminent)
+                                .accessibilityIdentifier("remote-desktop-reconnect-control")
+                        } else if canManualReconnect, let onReconnect {
+                            Button("重新连接", action: onReconnect)
+                                .buttonStyle(.borderedProminent)
+                                .accessibilityIdentifier("remote-desktop-reconnect")
+                        }
                     }
                 }
             }
-            .allowsHitTesting(session.state == .controlPaused)
+            .allowsHitTesting({
+                switch session.state {
+                case .controlPaused: return true
+                case .disconnected, .failed, .permissionDenied: return onReconnect != nil
+                default: return false
+                }
+            }())
         }
     }
 

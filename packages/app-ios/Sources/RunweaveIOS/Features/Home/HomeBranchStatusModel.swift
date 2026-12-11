@@ -95,6 +95,10 @@ final class HomeBranchStatusModel: ObservableObject {
 struct HomeBranchStatusLabel: View {
   let status: HomeBranchStatus
 
+  private var tint: Color {
+    status.state != "ready" ? .secondary : (status.behind ?? 0) > 0 ? .orange : .secondary
+  }
+
   var body: some View {
     if status.state != "not-repository" {
       HStack(spacing: 3) {
@@ -103,8 +107,14 @@ struct HomeBranchStatusLabel: View {
           Text(behind >= branchUpdatesLimit ? branchUpdatesCountLabel(behind) : behind > 0 ? "↓\(behind)" : "✓").monospacedDigit().fixedSize()
         }
         if status.state != "ready" { Text("待更新").fixedSize() }
+        Image(systemName: "chevron.right")
+          .font(.system(size: 8, weight: .semibold))
+          .opacity(0.75)
       }
-      .foregroundColor(status.state != "ready" ? .secondary : (status.behind ?? 0) > 0 ? .orange : .secondary)
+      .foregroundColor(tint)
+      .padding(.horizontal, 6)
+      .padding(.vertical, 2)
+      .background(tint.opacity(0.12), in: Capsule())
       .accessibilityElement(children: .ignore)
       .accessibilityLabel(accessibilityText)
     }

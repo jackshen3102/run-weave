@@ -179,19 +179,28 @@ struct ConversationReaderPresentation: UIViewControllerRepresentable {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
       let location = touch.location(in: view)
       // Restrict the pan to the left edge; ordinary reading and code scrolling keep their gestures.
-      return location.x <= 24
+      return location.x <= 34
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
       shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-      // SwiftUI's reader scroll view must not prevent the ancestor's edge gesture.
-      true
+      // Allow simultaneous recognition only until the edge pan activates, then freeze nested scroll views.
+      gestureRecognizer.state == .possible
+    }
+
+    private func cancelNestedScrollPans(in root: UIView) {
+      if let scroll = root as? UIScrollView, scroll.panGestureRecognizer.isEnabled {
+        scroll.panGestureRecognizer.isEnabled = false
+        scroll.panGestureRecognizer.isEnabled = true
+      }
+      for child in root.subviews { cancelNestedScrollPans(in: child) }
     }
 
     @objc private func swipeBack(_ gesture: UIPanGestureRecognizer) {
       let progress = min(1, max(0, gesture.translation(in: view).x / max(1, view.bounds.width)))
       switch gesture.state {
       case .began:
+        cancelNestedScrollPans(in: view)
         let transition = UIPercentDrivenInteractiveTransition()
         transition.completionCurve = .easeOut
         interaction = transition
@@ -249,13 +258,28 @@ struct ConversationReaderPresentation: UIViewControllerRepresentable {
         return
       }
       let frame = presenting ? context.finalFrame(for: controller) : context.initialFrame(for: controller)
-      if presenting { context.containerView.addSubview(view) }
+      let dimmer = UIView(frame: context.containerView.bounds)
+      dimmer.backgroundColor = UIColor.black.withAlphaComponent(0.24)
+      dimmer.alpha = presenting ? 0 : 1
+      if presenting {
+        context.containerView.addSubview(dimmer)
+        context.containerView.addSubview(view)
+      } else {
+        context.containerView.insertSubview(dimmer, belowSubview: view)
+      }
+      view.layer.shadowColor = UIColor.black.cgColor
+      view.layer.shadowOpacity = 0.2
+      view.layer.shadowRadius = 10
+      view.layer.shadowOffset = CGSize(width: -4, height: 0)
       view.frame = frame
       let shifted = frame.offsetBy(dx: context.containerView.bounds.width, dy: 0)
       if presenting { view.frame = shifted }
       UIView.animate(withDuration: transitionDuration(using: context), delay: 0, options: .curveEaseOut) {
         view.frame = self.presenting ? frame : shifted
+        dimmer.alpha = self.presenting ? 1 : 0
       } completion: { _ in
+        dimmer.removeFromSuperview()
+        view.layer.shadowOpacity = 0
         let completed = !context.transitionWasCancelled
         if !completed { view.frame = frame }
         context.completeTransition(completed)

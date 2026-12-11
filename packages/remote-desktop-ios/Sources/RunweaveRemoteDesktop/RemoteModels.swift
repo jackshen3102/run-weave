@@ -25,8 +25,8 @@ public enum RemoteDesktopState: Equatable {
         case .recoveringVideo: return "正在恢复桌面"
         case .controlPaused: return "画面延迟，已暂停控制"
         case .controllable: return "可以控制"
-        case .readOnly: return "只读"
-        case .disconnected(let reason): return "连接已断开 · \(reason)"
+        case .readOnly: return "只读 · 需在 Mac 授予辅助功能权限"
+        case .disconnected(let reason): return "连接已断开，正在自动重连 · \(reason)"
         case .permissionDenied(let reason), .failed(let reason): return reason
         }
     }

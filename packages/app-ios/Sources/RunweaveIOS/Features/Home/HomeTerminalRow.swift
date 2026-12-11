@@ -108,14 +108,16 @@ struct HomeTerminalRow: View, Equatable {
   private func setPinned() {
     Task {
       guard session.connection?.scope == connectionScope, let current = record.snapshot.terminal else { return }
-      try? await session.updateTerminal(current.id, change: .pinned(current.pinnedAt == nil))
+      do { try await session.updateTerminal(current.id, change: .pinned(current.pinnedAt == nil)) }
+      catch { if !(error is CancellationError) { session.error = displayError(error) } }
     }
   }
 
   private func setDone() {
     Task {
       guard session.connection?.scope == connectionScope, let current = record.snapshot.terminal else { return }
-      try? await session.updateTerminal(current.id, change: .done(current.doneAt == nil))
+      do { try await session.updateTerminal(current.id, change: .done(current.doneAt == nil)) }
+      catch { if !(error is CancellationError) { session.error = displayError(error) } }
     }
   }
 
@@ -275,10 +277,10 @@ struct HomeTerminalRow: View, Equatable {
       GeometryReader { geometry in
         if let anchor, let branchStatus {
           let bounds = geometry[anchor]
-          // Keep the original text layout; the independent hit area does not size the row.
+          // Keep the original text layout and avoid bleeding vertically into adjacent title/preview lines.
           Button(action: showBranchUpdates) {
             HomeBranchStatusLabel(status: branchStatus).font(.caption)
-              .frame(width: max(44, bounds.width), height: max(44, bounds.height))
+              .frame(width: max(36, bounds.width + 8), height: max(26, bounds.height + 6))
               .contentShape(Rectangle())
           }.buttonStyle(.borderless)
             .position(x: bounds.midX, y: bounds.midY)
@@ -290,7 +292,7 @@ struct HomeTerminalRow: View, Equatable {
       Button(action: setPinned) { Label(pinLabel, systemImage: pinned ? "pin.slash" : "pin") }
         .tint(.orange).disabled(!session.canEditTerminal(terminal.id))
     }
-    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
       Button(action: setDone) {
         Label(doneLabel, systemImage: isDone ? "arrow.uturn.backward.circle" : "checkmark.circle")
       }
@@ -299,7 +301,7 @@ struct HomeTerminalRow: View, Equatable {
     }
     .contextMenu {
       Button(action: setDone) {
-        Label(doneLabel, systemImage: isDone ? "checkmark.circle.fill" : "checkmark.circle")
+        Label(doneLabel, systemImage: isDone ? "arrow.uturn.backward.circle" : "checkmark.circle")
       }
       .disabled(!session.canEditTerminal(terminal.id))
       .accessibilityIdentifier("terminal-toggle-done")

@@ -10,6 +10,14 @@ struct SideChatComposer: View {
       HStack(alignment: .bottom, spacing: 10) {
         SideChatTextEditor(model: model)
           .frame(minHeight: compact ? 32 : 72, maxHeight: compact ? 36 : 120)
+          .overlay(alignment: .topLeading) {
+            if model.draft.text.isEmpty {
+              Text("输入旁聊问题…")
+                .font(.body).foregroundColor(.secondary)
+                .padding(.horizontal, 5).padding(.top, 8)
+                .allowsHitTesting(false).accessibilityHidden(true)
+            }
+          }
           .padding(compact ? 4 : 6).background(Color(.secondarySystemBackground)).cornerRadius(12)
         if compact { sendButton }
       }
@@ -23,9 +31,15 @@ struct SideChatComposer: View {
     }.padding(.horizontal).padding(.vertical, compact ? 6 : 16).background(Color(.systemBackground))
   }
   private var sendButton: some View {
-    Button("发送") { Task { await model.send() } }
-      .buttonStyle(.borderedProminent).disabled(!model.canSend)
-      .accessibilityIdentifier("side-chat-send")
+    Button { Task { await model.send() } } label: {
+      if model.writing {
+        ProgressView().tint(.white)
+      } else {
+        Text("发送")
+      }
+    }
+    .buttonStyle(.borderedProminent).disabled(!model.canSend)
+    .accessibilityIdentifier("side-chat-send")
   }
 }
 private struct SideChatTextEditor: UIViewRepresentable {
@@ -45,6 +59,9 @@ private struct SideChatTextEditor: UIViewRepresentable {
     model.commitEditor = { [weak coordinator = context.coordinator] in
       guard let coordinator, let view = coordinator.view else { return }
       view.unmarkText(); coordinator.capture(view)
+    }
+    model.dismissEditor = { [weak coordinator = context.coordinator] in
+      coordinator?.view?.resignFirstResponder()
     }
     return view
   }

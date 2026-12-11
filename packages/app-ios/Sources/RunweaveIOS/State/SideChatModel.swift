@@ -8,19 +8,22 @@ final class SideChatModel: ObservableObject {
   @Published private(set) var pending: SideChatPending?
   @Published private(set) var stale = true
   @Published private(set) var loading = false
+  @Published private(set) var writing = false
   @Published private(set) var failure: String?
   @Published private(set) var unread = false
-  @Published var visible = false { didSet { archive.visible = visible; persist() } }
+  @Published var visible = false { didSet { archive.visible = visible; flushPersist() } }
   var commitEditor: (() -> Void)?
+  var dismissEditor: (() -> Void)?
   private weak var session: AppSession?
   private let terminalID: String
   private let connectionScope: String
   private var archive = SideChatArchive()
   private var storage: SideChatDraftArchive?
   private var pollTask: Task<Void, Never>?
+  private var persistTask: Task<Void, Never>?
+  private var persistDirty = false
   private var pollGeneration = 0
   private var refreshing = false
-  private var writing = false
 
   init(session: AppSession, terminalID: String) {
     self.session = session; self.terminalID = terminalID
@@ -56,7 +59,7 @@ final class SideChatModel: ObservableObject {
       if self?.pollGeneration == epoch { self?.pollTask = nil }
     }
   }
-  func suspend() { pollGeneration += 1; pollTask?.cancel(); pollTask = nil; stale = true }
+  func suspend() { pollGeneration += 1; pollTask?.cancel(); pollTask = nil; flushPersist(); stale = true }
   func discover() async {
     let epoch = session?.generation
     guard canRead, let api = session?.api else { return }
@@ -91,14 +94,17 @@ final class SideChatModel: ObservableObject {
       visible = true; await refresh()
     } catch { if isCurrent(epoch) { failed(error, operationID: submittedID) } }
   }
-  func returnToMain() { commitEditor?(); visible = false }
+  func returnToMain() { commitEditor?(); dismissEditor?(); flushPersist(); visible = false }
   private func attach(_ id: String) {
-    archive.chatID = id; snapshot = archive.snapshots[id]; draft = archive.drafts[id] ?? SideChatDraft(); persist()
+    archive.chatID = id; snapshot = archive.snapshots[id]; draft = archive.drafts[id] ?? SideChatDraft(); flushPersist()
   }
   func edit(text: String, start: Int, end: Int) {
-    if draft.text != text { draft.revision += 1 }
+    let textChanged = draft.text != text
+    guard textChanged || draft.start != start || draft.end != end else { return }
+    if textChanged { draft.revision += 1 }
     draft.text = text; draft.start = start; draft.end = end
-    if let id = archive.chatID { archive.drafts[id] = draft }; persist()
+    if let id = archive.chatID { archive.drafts[id] = draft }
+    schedulePersist()
   }
   func refresh() async {
     let epoch = session?.generation
@@ -149,6 +155,7 @@ final class SideChatModel: ObservableObject {
     guard canSend, let value = snapshot, let api = session?.api else { return }
     guard draft.text.utf8.count <= 65_536 else { failure = "正文最多 64 KiB"; return }
     let operation = SideChatPending(operationID: UUID().uuidString, chatID: value.sideChat.id, kind: "turn", draft: draft)
+    dismissEditor?()
     setPending(operation); writing = true; defer { writing = false }
     do {
       let result = try await SideChatService(api: api).send(value.sideChat.id, operationID: operation.operationID, version: value.sideChat.version, text: draft.text)
@@ -204,7 +211,21 @@ final class SideChatModel: ObservableObject {
     if operationID != nil, case APIError.http(let status) = error, [400, 401, 403, 404, 409, 422].contains(status) { setPending(nil) }
     failure = displayError(error)
   }
-  private func setPending(_ value: SideChatPending?) { pending = value; archive.pending = value; persist() }
+  private func setPending(_ value: SideChatPending?) { pending = value; archive.pending = value; flushPersist() }
+  private func schedulePersist() {
+    persistDirty = true
+    persistTask?.cancel()
+    persistTask = Task { [weak self] in
+      do { try await Task.sleep(nanoseconds: 300_000_000) } catch { return }
+      self?.flushPersist()
+    }
+  }
+  private func flushPersist() {
+    persistTask?.cancel()
+    persistTask = nil
+    persistDirty = false
+    persist()
+  }
   private func persist() {
     do { try storage?.save(archive) } catch { failure = "旁聊本地存储失败，请复制未发送文字。" + displayError(error) }
   }

@@ -11,6 +11,7 @@ struct ScreenRecordingPlaybackView: View {
     let initialCaptureID: String?
     let timeZone: String
     @State private var zoom: CGFloat = 1
+    @State private var settledZoom: CGFloat = 1
     @State private var showAllSamples = false
     @Environment(\.scenePhase) private var scenePhase
     init(session: AppSession, api: APIClient, range: ScreenRecordingRange, revision: String, timeZone: String, initialCaptureID: String? = nil) {
@@ -53,7 +54,7 @@ struct ScreenRecordingPlaybackView: View {
             }
             else { model.close() }
         }
-        .onChange(of: model.state) { _, value in if value == "playing" { zoom = 1 } }
+        .onChange(of: model.state) { _, value in if value == "playing" { zoom = 1; settledZoom = 1 } }
         .onDisappear { model.close() }
 
     }
@@ -66,14 +67,57 @@ struct ScreenRecordingPlaybackView: View {
                     ScrollView([.horizontal, .vertical]) {
                         Image(uiImage: image).resizable().scaledToFit()
                             .frame(width: geometry.size.width * zoom, height: geometry.size.height * zoom)
-                    }.gesture(MagnifyGesture().onChanged { value in
-                        if model.state == "paused" { zoom = min(4, max(1, value.magnification)) }
-                    })
+                    }
+                    .simultaneousGesture(MagnifyGesture()
+                        .onChanged { value in
+                            if model.state == "paused" {
+                                zoom = min(4, max(1, settledZoom * value.magnification))
+                            }
+                        }
+                        .onEnded { _ in
+                            settledZoom = zoom
+                        })
+                    .onTapGesture(count: 2) {
+                        guard model.state == "paused" else { return }
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            if zoom > 1.05 { zoom = 1; settledZoom = 1 }
+                            else { zoom = 2; settledZoom = 2 }
+                        }
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if model.state == "buffering" || model.loadingPage {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.mini).tint(.white)
+                                Text("加载中…").font(.caption2).foregroundStyle(.white)
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(Color.black.opacity(0.65), in: Capsule())
+                            .padding(10)
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if zoom > 1.05 {
+                            Button("1× 还原") {
+                                withAnimation(.easeOut(duration: 0.2)) { zoom = 1; settledZoom = 1 }
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(Color.black.opacity(0.65), in: Capsule())
+                            .padding(10)
+                        }
+                    }
                 } else {
-                    VStack {
-                        Image(systemName: model.current?.privacyPlaceholder == true ? "lock.fill" : "photo").font(.largeTitle)
-                        Text(model.message)
-                    }.foregroundStyle(.white)
+                    VStack(spacing: 10) {
+                        if model.current?.privacyPlaceholder == true {
+                            Image(systemName: "lock.fill").font(.largeTitle)
+                        } else if model.state == "unavailable" {
+                            Image(systemName: "exclamationmark.triangle").font(.largeTitle)
+                        } else {
+                            ProgressView().controlSize(.large).tint(.white)
+                        }
+                        Text(model.message).font(.subheadline).multilineTextAlignment(.center)
+                    }.foregroundStyle(.white).padding()
                 }
             }.clipShape(RoundedRectangle(cornerRadius: 12))
         }

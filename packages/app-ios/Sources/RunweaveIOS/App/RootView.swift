@@ -197,42 +197,58 @@ public struct RootView: View {
 }
 
 private struct LoginView: View {
+  private enum Field: Hashable {
+    case username
+    case password
+  }
+
   @ObservedObject var session: AppSession
   let store: ConnectionStore
   let manageConnections: () -> Void
   @State private var username = "admin"
   @State private var password = ""
   @State private var submitting = false
+  @State private var rechecking = false
   @State private var showingBuildIdentity = false
   @State private var failure: String?
+  @FocusState private var focusedField: Field?
+
+  private var canSubmit: Bool {
+    !submitting && session.connection != nil
+      && !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
+  }
 
   var body: some View {
     Form {
       Section(header: Text("Runweave")) {
         if session.connection == nil { Button("先添加一个 Runweave 后端连接", action: manageConnections) }
         if let address = session.api?.baseURL.absoluteString {
-          Text(address).font(.caption).foregroundColor(.secondary).textSelection(.enabled).clarityMask()
-            .accessibilityIdentifier("connection-login-address")
-        }
-        TextField("Username", text: $username).textContentType(.username).autocapitalization(.none)
-          .disableAutocorrection(true).clarityMask()
-        SecureField("Password", text: $password).textContentType(.password).clarityMask()
-        Button {
-          submitting = true
-          failure = nil
-          Task {
-            do {
-              try await session.login(username: username, password: password, store: store)
-              password = ""
-            } catch { if !(error is CancellationError) { failure = displayError(error) } }
-            submitting = false
+          HStack(alignment: .center, spacing: 8) {
+            Text(address).font(.caption).foregroundColor(.secondary).textSelection(.enabled).clarityMask()
+              .accessibilityIdentifier("connection-login-address")
+            Spacer(minLength: 4)
+            Button("切换连接", action: manageConnections).font(.caption).buttonStyle(.borderless)
           }
-        } label: {
-          if submitting { ProgressView() } else { Text("Login") }
         }
-        .disabled(
-          submitting || session.connection == nil
-            || username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
+        TextField("用户名", text: $username).textContentType(.username).autocapitalization(.none)
+          .disableAutocorrection(true).submitLabel(.next).focused($focusedField, equals: .username)
+          .onSubmit { focusedField = .password }
+          .clarityMask()
+        SecureField("密码", text: $password).textContentType(.password)
+          .submitLabel(.go).focused($focusedField, equals: .password)
+          .onSubmit { if canSubmit { submitLogin() } }
+          .clarityMask()
+        Button(action: submitLogin) {
+          if submitting {
+            HStack(spacing: 8) {
+              ProgressView()
+              Text("登录中…")
+            }
+          } else {
+            Text("登录")
+          }
+        }
+        .disabled(!canSubmit)
       }.disabled(submitting)
       Section { Button("构建信息") { showingBuildIdentity = true } }
       if let message = failure ?? session.error { Section { Text(message).foregroundColor(.red) } }
@@ -241,9 +257,56 @@ private struct LoginView: View {
           if session.health.message != (failure ?? session.error) {
             Text(session.health.message)
           }
-          Button("重新检测") { Task { await session.refresh() } }
+          if session.routeLoginRequired {
+            Text("需要重新验证电脑登录；请输入账号密码，或点击上方「切换连接」管理线路。")
+              .font(.caption).foregroundColor(.secondary)
+          } else {
+            Button {
+              rechecking = true
+              Task {
+                defer { rechecking = false }
+                await session.refresh()
+              }
+            } label: {
+              if rechecking {
+                HStack(spacing: 8) {
+                  ProgressView()
+                  Text("正在检测…")
+                }
+              } else {
+                Text("重新检测")
+              }
+            }.disabled(rechecking || submitting)
+          }
         }
       }
-    }.sheet(isPresented: $showingBuildIdentity) { BuildIdentityView().mobileAnalyticsScreen(.buildInfo) }
+    }
+    .interactiveScrollDismissesKeyboard()
+    .sheet(isPresented: $showingBuildIdentity) { BuildIdentityView().mobileAnalyticsScreen(.buildInfo) }
+  }
+
+  private func submitLogin() {
+    guard canSubmit else { return }
+    focusedField = nil
+    submitting = true
+    failure = nil
+    Task {
+      do {
+        try await session.login(username: username, password: password, store: store)
+        password = ""
+      } catch { if !(error is CancellationError) { failure = displayError(error) } }
+      submitting = false
+    }
+  }
+}
+
+extension View {
+  @ViewBuilder
+  func interactiveScrollDismissesKeyboard() -> some View {
+    if #available(iOS 16.0, *) {
+      scrollDismissesKeyboard(.interactively)
+    } else {
+      self
+    }
   }
 }
