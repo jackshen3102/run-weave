@@ -114,66 +114,57 @@ export class TmuxOutputPoller {
         }
         return true;
       }
-      if (fileStat.size - watched.offset > this.maxTransportBytes) {
-        tmuxOutputLogger.warn(
-          "terminal.tmux.output-watch.transport-truncated",
-          {
-            message:
-              "Tmux output transport exceeded quota; older output will be skipped",
-            terminalSessionId,
-            bytes: fileStat.size,
-            maxBytes: this.maxTransportBytes,
-          },
-        );
-        watched.offset = Math.max(0, fileStat.size - this.maxTransportBytes);
-        watched.decoder.end();
-        watched.decoder = new StringDecoder("utf8");
-        this.invalidatePaneCursor(watched);
-      }
-
-      const reports: ProgramStatusReport[] = [];
-      let offset = watched.offset;
-      await new Promise<void>((resolve, reject) => {
-        const stream = createReadStream(watched.filePath, {
-          start: watched.offset,
-          end: fileStat.size - 1,
-        });
-        stream.on("data", (chunk) => {
-          if (!isCurrent()) return;
-          const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-          const historicalBytes = Math.min(bytes.length, Math.max(0, watched.liveProgramOutputOffset - offset));
-          offset += bytes.length;
-          let output = "";
-          if (historicalBytes > 0) {
-            output = watched.programStatusStream.write(watched.decoder.write(bytes.subarray(0, historicalBytes)), () => {});
-          }
-          if (historicalBytes < bytes.length) {
-            output += watched.programStatusStream.write(watched.decoder.write(bytes.subarray(historicalBytes)), report => reports.push(report));
-          }
-          if (output) {
-            appendToScrollbackBuffer(watched.outputBuffer, output);
-            if (watched.recordSessionOutput) {
-              watched.recorder.onData(output);
-            }
-          }
-        });
-        stream.on("error", reject);
-        stream.on("end", resolve);
+      // Drain the observed file in stream-sized chunks. The scrollback limit
+      // bounds retained output even when a single burst exceeds that limit.
+      const stream = createReadStream(watched.filePath, {
+        start: watched.offset,
+        end: fileStat.size - 1,
       });
+      for await (const chunk of stream) {
+        if (!isCurrent()) return false;
+        const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        const historicalBytes = Math.min(
+          bytes.length,
+          Math.max(0, watched.liveProgramOutputOffset - watched.offset),
+        );
+        const reports: ProgramStatusReport[] = [];
+        let output = "";
+        if (historicalBytes > 0) {
+          output = watched.programStatusStream.write(
+            watched.decoder.write(bytes.subarray(0, historicalBytes)),
+            () => {},
+          );
+        }
+        if (historicalBytes < bytes.length) {
+          output += watched.programStatusStream.write(
+            watched.decoder.write(bytes.subarray(historicalBytes)),
+            (report) => reports.push(report),
+          );
+        }
+        if (output) {
+          appendToScrollbackBuffer(watched.outputBuffer, output);
+          if (watched.recordSessionOutput) {
+            watched.recorder.onData(output);
+          }
+        }
+        watched.offset += bytes.length;
+        if (reports.length > 0) {
+          this.lastProgramStatusCheckAt.set(watched, Date.now());
+          await this.observeProgramStatus(watched, reports, isCurrent);
+        }
+      }
       if (!isCurrent()) return false;
-      watched.offset = fileStat.size;
       if (watched.offset >= this.compactTransportThreshold) {
         await this.truncateTransportIfDrained(terminalSessionId, watched);
       }
       const now = Date.now();
-      const shouldRecheckProgramStatus =
-        reports.length > 0 ||
-        (watched.programStatusRecords.size > 0 &&
-          now - (this.lastProgramStatusCheckAt.get(watched) ?? 0) >=
-            PROGRAM_STATUS_METADATA_RECHECK_MS);
-      if (shouldRecheckProgramStatus) {
+      if (
+        watched.programStatusRecords.size > 0 &&
+        now - (this.lastProgramStatusCheckAt.get(watched) ?? 0) >=
+          PROGRAM_STATUS_METADATA_RECHECK_MS
+      ) {
         this.lastProgramStatusCheckAt.set(watched, now);
-        await this.observeProgramStatus(watched, reports, isCurrent);
+        await this.observeProgramStatus(watched, [], isCurrent);
       }
       if (!isCurrent()) return false;
       this.settleProgramStatus(watched);
