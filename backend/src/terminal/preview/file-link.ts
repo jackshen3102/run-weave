@@ -203,6 +203,8 @@ function wrappedFileLinkPaths(
     }
     if (
       !prefix ||
+      prefix === "/" ||
+      prefix === "\\" ||
       (prefix.includes(":") && !/^\/?[a-z]:[\\/][^:]*$/i.test(prefix)) ||
       hasControlCharacter(prefix) ||
       isSupportedTerminalFileLinkPath(prefix)

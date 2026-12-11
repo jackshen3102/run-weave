@@ -222,21 +222,3 @@ func isPreviewImage(_ path: String) -> Bool {
 func isPreviewVideo(_ path: String) -> Bool {
   ["mp4", "m4v", "mov", "webm"].contains((path as NSString).pathExtension.lowercased())
 }
-
-struct TerminalFilePanel: Decodable {
-  struct Geometry: Decodable {
-    let paneLeft: Int
-    let paneTop: Int
-    let paneWidth: Int
-    let paneHeight: Int
-    let windowWidth: Int
-    let windowHeight: Int
-  }
-  let panelId: String
-  let tmuxPaneId: String?
-  let geometry: Geometry?
-}
-struct TerminalFileWorkspace: Decodable {
-  let activePanelId: String?
-  let panels: [TerminalFilePanel]
-}

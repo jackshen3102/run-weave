@@ -1,14 +1,8 @@
 import Foundation
 
-// Replays the terminal file link corpus through the real iOS extraction sources:
-//
-//   swiftc -O -parse-as-library \
-//     packages/app-ios/Sources/RunweaveIOS/Contracts/TerminalFileLinkSupport.swift \
-//     packages/app-ios/Sources/RunweaveIOS/Features/Terminal/TerminalFileReference.swift \
-//     packages/app-ios/scripts/verify-file-link-corpus.swift \
-//     -o /tmp/runweave-verify-file-link-swift \
-//     && /tmp/runweave-verify-file-link-swift --phase all scripts/verify/terminal/fixtures/file-link-tui/corpus.json
-//
+// Replays the terminal file link corpus through the real iOS extraction sources
+// (invoked via `pnpm terminal:verify-file-links:ios`, or directly with `swiftc -O -parse-as-library`
+// on TerminalFileLinkSupport.swift, TerminalFileReference.swift, TerminalFileLinkWindow.swift).
 // `--holdout <holdout-corpus.json>` reports Swift extraction recall on an
 // independently labeled holdout set. No business code is copied here.
 
@@ -467,7 +461,7 @@ struct VerifyFileLinkCorpus {
         starts = true
       }
       let pCheck = prefix as NSString
-      if prefix.isEmpty || (prefix.contains(":") && driveRegex.firstMatch(
+      if prefix.isEmpty || prefix == "/" || prefix == "\\" || (prefix.contains(":") && driveRegex.firstMatch(
         in: prefix, range: NSRange(location: 0, length: pCheck.length)) == nil) { break }
       joined = prefix + joined
       if joined.count > 4096 { break }

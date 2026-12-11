@@ -65,6 +65,9 @@ jobs:
       - name: Terminal state replay gate
         run: pnpm terminal:verify-state -- --require-zero-expected-fail
 
+      - name: Terminal file link replay gate
+        run: pnpm terminal:verify-file-links
+
       - name: Detect perf guardrail scope
         id: perf_scope
         run: |

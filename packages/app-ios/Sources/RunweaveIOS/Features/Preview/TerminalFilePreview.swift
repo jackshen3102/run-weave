@@ -111,8 +111,12 @@ struct TerminalFilePreview: View {
   }
 
   private static func display(_ reference: TerminalFileReference) -> String {
-    guard let line = reference.line else { return reference.path }
-    return reference.path + ":\(line)" + ((reference.column ?? 1) > 1 ? ":\(reference.column!)" : "")
+    display(path: reference.path, line: reference.line, column: reference.column)
+  }
+
+  private static func display(path: String, line: Int?, column: Int?) -> String {
+    guard let line else { return path }
+    return path + ":\(line)" + ((column ?? 1) > 1 ? ":\(column!)" : "")
   }
 
   private func resolve() async {
@@ -125,6 +129,13 @@ struct TerminalFilePreview: View {
         target = reference
         panelID = id
       case .terminal(let tap):
+        if tap.reference() == nil, let unsupported = tap.unsupportedFileURLTarget() {
+          failure = Failure(
+            reason: TerminalFileLinkResolutionError.reason(code: "terminal_file_link_unsupported_format")!,
+            extractedPath: Self.display(path: unsupported.path, line: unsupported.line, column: unsupported.column))
+          loading = false
+          return
+        }
         let workspace = try await api.terminalFileWorkspace(terminalID: terminalID)
         try Task.checkCancellation()
         target = tap.reference()

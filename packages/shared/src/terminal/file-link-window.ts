@@ -4,10 +4,16 @@ import {
   TRAILING_FILE_LINK_PUNCTUATION,
   findTerminalFileReferences,
   isIgnorableTuiContinuationPrefix,
-  parseTerminalFileReference,
   recoverTerminalFileToken,
   type TerminalFileLinkContext,
 } from "./file-link-parse";
+import {
+  LINE_SUFFIX_START,
+  TABLE_CONTINUATION_END,
+  isExtensionContinuation,
+  isPathBreak,
+  parseTruncatedRangeTail,
+} from "./file-link-wrap";
 
 export interface TerminalFileLinkWindowCell {
   /** Empty for a blank cell. */
@@ -59,11 +65,11 @@ interface WindowText {
 const JOIN_TOKEN = /[^\s<>"'`()[\]{},;|│┃，。；：！？、]+$/u;
 const LEADING_JOIN_TOKEN = /^[^\s<>"'`()[\]{},;|│┃，。；：！？、]+/u;
 const VERTICAL_BAR = /[│┃]/u;
-const OPENING_FULLWIDTH = /[（【《「『]/u;
 const CONTINUATION_PREFIX = /^\s*(?:[│┃▎▏▌▐>]\s*)*/u;
 const RIGHT_BORDER = /\s*[│┃]?\s*$/u;
 const MAX_SOFT_WRAP_ROWS = 32;
 const MAX_HARD_WRAP_ROWS = 4;
+const MAX_TABLE_HARD_WRAP_ROWS = 10;
 
 function softWrapGroup(input: TerminalFileLinkWindowInput, row: number): [number, number] {
   if (input.split) return [row, row];
@@ -139,31 +145,6 @@ type HardWrappedLink = {
   alternateText?: string;
 };
 
-/** Whether the break between `token` and `lowerToken` looks like a broken path, not prose. */
-function isPathBreak(
-  token: string,
-  lowerToken: string,
-  filled: boolean,
-  wrappedAtEdge: boolean,
-  afterFullwidth: boolean,
-): boolean {
-  // A TUI only hard-wraps a path when the next fragment would overflow the row or cell;
-  // short standalone items (e.g. `ls -1dFr` listing `docs/` then `README.md`) must not glue.
-  if (!wrappedAtEdge) return false;
-  if (lowerToken.startsWith(".")) return true;
-  // A name that already ends in an extension (`report.j2`, `uv.lock`) is complete, even
-  // when terminal links do not preview that format; never glue the next list row to it.
-  if (/\.[A-Za-z0-9]{2,10}$/.test(token.split(/[\\/]/).at(-1) ?? "")) return false;
-  if (/[\\/]/.test(token)) return true;
-  // `AGENTS.` + `md`: only a bare extension may follow a trailing dot.
-  if (token.endsWith(".")) return /^[A-Za-z0-9]{1,12}(?![A-Za-z0-9_\-/.])/.test(lowerToken);
-  // `simulator-` + `lease.json`: a word broken at its hyphen or underscore.
-  if (/[^-_][-_]$/.test(token)) return /^[A-Za-z0-9]/.test(lowerToken);
-  // `（continuati` + `on.ts:74`: a reference opened by Chinese punctuation, broken at
-  // the full width of its row.
-  return filled && (afterFullwidth || OPENING_FULLWIDTH.test(token)) && /^[A-Za-z0-9.]/.test(lowerToken);
-}
-
 /** Group character spans in `part` (`from`..`to` exclusive) into one range per display row. */
 function rowSpans(
   part: WindowText,
@@ -180,44 +161,6 @@ function rowSpans(
     else spans.push({ start, end });
   }
   return spans;
-}
-
-const EXTENSION_TAIL = /^([A-Za-z]{1,3})(?=$|[:#]|[^A-Za-z0-9/\\._-])/u;
-
-/** Lowercase extension of a parsed path (e.g. `.ts`, `.tsx`), or empty string. */
-function extensionOf(filePath: string): string {
-  const base = filePath.replace(/\\/g, "/").split("/").at(-1) ?? "";
-  const dot = base.lastIndexOf(".");
-  return dot > 0 ? base.slice(dot).toLowerCase() : "";
-}
-
-/**
- * Whether an already-complete path at the wrap edge (e.g. `DocumentView.ts` at col 45)
- * continues into a longer supported extension on the next row (e.g. `x` → `.tsx`,
- * `l` → `.html`, `on` → `.json`). Guards common English words (`on`, `i`) followed by prose.
- */
-function isExtensionContinuation(
-  completeText: string,
-  token: string,
-  lowerToken: string,
-  rest: string,
-): boolean {
-  const tail = EXTENSION_TAIL.exec(lowerToken)?.[1];
-  if (!tail) return false;
-  if (
-    (tail.toLowerCase() === "on" || tail === "i" || tail === "I") &&
-    /^\s+[A-Za-z]/.test(rest.slice(lowerToken.length))
-  )
-    return false;
-  const baseExt = extensionOf(completeText);
-  if (!baseExt) return false;
-  const recovered = recoverTerminalFileToken(token + lowerToken);
-  if (!recovered || recovered.offset >= token.length || recovered.offset + recovered.text.length <= token.length)
-    return false;
-  const parsed = parseTerminalFileReference(recovered.text);
-  if (!parsed) return false;
-  const nextExt = extensionOf(parsed.path);
-  return nextExt.length > baseExt.length && nextExt.startsWith(baseExt);
 }
 
 /**
@@ -248,16 +191,26 @@ function joinSegment(
       complete.offset + complete.text.length >=
         token.replace(TRAILING_FILE_LINK_PUNCTUATION, "").length,
   );
-  // A complete path at the wrap edge can still have its extension split (`.ts` + `x` → `.tsx`).
-  const canContinueExtension = Boolean(
-    alreadyComplete &&
-      complete &&
-      complete.offset + complete.text.length === token.length &&
-      !/[:#]/.test(complete.text.slice(complete.text.lastIndexOf("."))) &&
-      tokenEnd.x >= segmentRight - 2,
+  const completeAtEnd = Boolean(
+    alreadyComplete && complete && complete.offset + complete.text.length === token.length,
   );
-  if (alreadyComplete && !canContinueExtension) return [];
+  const completeHasPosition = Boolean(
+    complete && /[:#]/.test(complete.text.slice(complete.text.lastIndexOf("."))),
+  );
+  // A complete path at the wrap edge can still have its extension split (`.ts` + `x` → `.tsx`),
+  // its line suffix wrapped onto the next row (`summary.mts` + `:279-308`), or its range end
+  // digits broken mid-number (`living-replay.ts:443-46` + `9`).
+  const canContinueExtension = Boolean(
+    completeAtEnd && !completeHasPosition && tokenEnd.x >= segmentRight - 2,
+  );
+  const canContinueLineSuffix = Boolean(completeAtEnd && !completeHasPosition);
+  const truncatedRange =
+    completeAtEnd && complete && tokenEnd.x >= segmentRight - 3
+      ? parseTruncatedRangeTail(complete.text)
+      : null;
+  if (alreadyComplete && !canContinueExtension && !canContinueLineSuffix && !truncatedRange) return [];
   const filled = tokenEnd.x >= segmentRight - 3;
+  const cellTightFilled = tokenEnd.x >= segmentRight - 1;
   let prevFilled = filled;
   const afterFullwidth = /[，。；：！？、（）【】《》「」『』]$/u.test(body.slice(0, match.index));
   const columns = cell ? { ...input, left: cell.left, right: cell.right } : input;
@@ -265,7 +218,9 @@ function joinSegment(
   const pieces: WindowText[] = [];
   const pieceStarts: number[] = [];
   let nextRow = upperRow + 1;
-  for (let count = 0; count < MAX_HARD_WRAP_ROWS && nextRow <= input.maximumRow; count++) {
+  const maxRows = cell ? MAX_TABLE_HARD_WRAP_ROWS : MAX_HARD_WRAP_ROWS;
+  let matchedExtension = false;
+  for (let count = 0; count < maxRows && nextRow <= input.maximumRow; count++) {
     const [lowerFirst, lowerLast] = softWrapGroup(input, nextRow);
     if (lowerFirst !== nextRow) return [];
     // A table cell continues only where the next row draws the same column bar.
@@ -277,29 +232,39 @@ function joinSegment(
     const lowerToken = LEADING_JOIN_TOKEN.exec(rest)?.[0];
     if (!lowerToken || ["-", "*", "•"].includes(lowerToken) || lowerToken.includes("://"))
       return [];
-    const slashLower =
-      !canContinueExtension && joined.endsWith("/")
-        ? recoverTerminalFileToken(lowerToken)
-        : null;
-    if (canContinueExtension) {
-      if (count > 0 || !complete || !isExtensionContinuation(complete.text, token, lowerToken, rest))
-        return [];
+    // Measure the whole non-whitespace word on the lower row (TUI word-wrappers break at
+    // whitespace, not at Chinese punctuation or commas inside `ts、next.ts` or `ts：说明`).
+    const lowerWordLen = (/^[^\s│┃]+/u.exec(rest)?.[0].length) ?? lowerToken.length;
+    const lowerStart = lower.starts[prefix.length];
+    const lowerEnd = lower.ends[prefix.length + lowerWordLen - 1];
+    const lowerWidth =
+      lowerStart && lowerEnd
+        ? lowerEnd.y > lowerStart.y
+          ? segmentRight - columns.left
+          : lowerEnd.x - lowerStart.x + 1
+        : lowerWordLen;
+    // Right-margin slack applies only inside table cells or indented TUI blocks; column-0
+    // shell output (`ls -1dFr`) wraps only on actual overflow.
+    const margin = cell ? 3 : prefix.length > 0 ? Math.min(6, prefix.length + 2) : 0;
+    const wrappedAtEdge = tokenEnd.x + lowerWidth > segmentRight - margin;
+    const lowerRecovered = !alreadyComplete ? recoverTerminalFileToken(lowerToken) : null;
+    const slashLower = !alreadyComplete && joined.endsWith("/") ? lowerRecovered : null;
+    if (alreadyComplete) {
+      if (count > 0 || !complete) return [];
+      matchedExtension = canContinueExtension && isExtensionContinuation(complete.text, token, lowerToken, rest);
+      const matchedLineSuffix =
+        !matchedExtension &&
+        canContinueLineSuffix &&
+        wrappedAtEdge &&
+        LINE_SUFFIX_START.test(lowerToken);
+      const matchedRangeDigits =
+        !matchedExtension &&
+        !matchedLineSuffix &&
+        truncatedRange !== null &&
+        /^\d{1,5}$/.test(lowerToken) &&
+        Number(truncatedRange.endText + lowerToken) >= truncatedRange.start;
+      if (!matchedExtension && !matchedLineSuffix && !matchedRangeDigits) return [];
     } else {
-      // Measure the whole non-whitespace word on the lower row (TUI word-wrappers break at
-      // whitespace, not at Chinese punctuation or commas inside `ts、next.ts` or `ts：说明`).
-      const lowerWordLen = (/^[^\s│┃]+/u.exec(rest)?.[0].length) ?? lowerToken.length;
-      const lowerStart = lower.starts[prefix.length];
-      const lowerEnd = lower.ends[prefix.length + lowerWordLen - 1];
-      const lowerWidth =
-        lowerStart && lowerEnd
-          ? lowerEnd.y > lowerStart.y
-            ? segmentRight - columns.left
-            : lowerEnd.x - lowerStart.x + 1
-          : lowerWordLen;
-      // Right-margin slack applies only inside table cells or indented TUI blocks; column-0
-      // shell output (`ls -1dFr`) wraps only on actual overflow.
-      const margin = cell ? 3 : prefix.length > 0 ? Math.min(6, prefix.length + 2) : 0;
-      const wrappedAtEdge = tokenEnd.x + lowerWidth > segmentRight - margin;
       // Directory listings (`ls -1dF`, `ls -F`, including dirs with spaces) at column 0 or
       // inside a uniform TUI output/quote block (`  │ `, `> `, `  `) must not steal a
       // complete file (plain or `rg -nH`) on the next row.
@@ -315,7 +280,20 @@ function joinSegment(
               /^.+?:\d+(?::\d+)?:(?!\d)/.test(lowerToken));
       if (slashLower && slashLower.offset === 0 && !cell && dirListingRow) return [];
       // Avoid gluing words of ordinary prose: require a path shape across the break.
-      if (count === 0 && !isPathBreak(token, lowerToken, filled, wrappedAtEdge, afterFullwidth)) return [];
+      if (
+        count === 0 &&
+        !isPathBreak(
+          token,
+          lowerToken,
+          filled,
+          wrappedAtEdge,
+          afterFullwidth,
+          cell !== null,
+          cellTightFilled,
+          Boolean(lowerRecovered && lowerRecovered.offset === 0),
+        )
+      )
+        return [];
     }
     pieceStarts.push(joined.length);
     pieces.push({
@@ -347,7 +325,7 @@ function joinSegment(
       // extension (`DocumentView.ts` + `x`), carry the unjoined single-line candidate so clients
       // resolve both and confirm rather than silently auto-opening the wrong file.
       const alternateText =
-        (canContinueExtension && complete ? complete.text : undefined) ??
+        (matchedExtension && complete ? complete.text : undefined) ??
         (slashLower && slashLower.offset === 0 ? slashLower.text : undefined);
       if (!cell) return [{ text: recovered.text, start, end, ...(alternateText ? { alternateText } : {}) }];
       // Inside a table cell, emit one single-row range per row so adjacent columns stay clickable.
@@ -381,6 +359,8 @@ function joinSegment(
     // Continue only when the fragment fills the rest of its row or cell.
     if (rest.slice(lowerToken.length).replace(RIGHT_BORDER, "")) return [];
     const lowerTokenEnd = lower.ends[prefix.length + lowerToken.length - 1];
+    const lowerCellFilled = Boolean(lowerTokenEnd && lowerTokenEnd.x >= segmentRight - 1);
+    if (cell && !lowerCellFilled && !TABLE_CONTINUATION_END.test(lowerToken)) return [];
     prevFilled = Boolean(lowerTokenEnd && lowerTokenEnd.x >= segmentRight - 3);
     nextRow = (cell ? lowerFirst : lowerLast) + 1;
   }
@@ -488,7 +468,11 @@ export function collectTerminalFileLinksInWindow(
     b: { start: { x: number; y: number }; end: { x: number; y: number } },
   ) => !before(a.end, b.start) && !before(b.end, a.start);
   const links: HardWrappedLink[] = [];
-  const minUpper = Math.max(input.minimumRow, first - MAX_HARD_WRAP_ROWS);
+  const hasTableBar = VERTICAL_BAR.test(window.text);
+  const minUpper = Math.max(
+    input.minimumRow,
+    first - (hasTableBar ? MAX_TABLE_HARD_WRAP_ROWS : MAX_HARD_WRAP_ROWS),
+  );
   for (let upperRow = minUpper; upperRow <= last; upperRow++) {
     for (const join of hardWrappedLinks(input, upperRow)) {
       if (covers(join) && !links.some((link) => overlaps(link, join))) links.push(join);
