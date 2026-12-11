@@ -177,6 +177,8 @@ export interface DailyOverviewResponse {
     storageFull: boolean;
     openIssues: DailyOpenQualityIssue[];
     overdueObservingCount?: number;
+    overdueObservingClosableCount?: number;
+    overdueObservingRecurringCount?: number;
   };
 }
 

@@ -167,6 +167,7 @@ function seedExperienceReviewTriageLogs(stateRoot: string): void {
         observedAt: NOW_MS,
         items: [
           { id: "electron.process", capabilityId: "desktop", state: "healthy", summary: "ok" },
+          { id: "whistle.proxy", capabilityId: "proxy", state: "disabled", attention: "none", summary: "Proxy disabled by user" },
           { id: "app-server.ws", capabilityId: "app-server", state: "error", attention: "error", summary: "App server socket unreachable" },
         ],
       },
@@ -306,6 +307,26 @@ function verifyAel002And003(tmpRoot: string): void {
     assert.ok(Array.isArray(parsed.cases) && parsed.cases.length > 0, `expected cases in ${suite}`);
     assert.ok(parsed.cases[0].oracleKind, `expected oracleKind in ${suite}`);
     assert.ok(fs.existsSync(parsed.cases[0].input.snapshotPath), `expected snapshot file on disk for ${suite}`);
+    for (const c of parsed.cases as Array<{ expected?: { expectedOutcome?: string }; title?: string }>) {
+      assert.notEqual(
+        c.expected?.expectedOutcome,
+        "failure_detected",
+        `living case in ${suite} must not write phantom expectedOutcome=failure_detected`,
+      );
+      assert.ok(
+        !(c.title ?? "").includes("whistle.proxy"),
+        `disabled runtime-status item whistle.proxy must not produce a living case in ${suite}`,
+      );
+    }
+  }
+
+  // Verify disabled runtime-status item did NOT generate any issue in ledger.
+  const checkDisabledLedger = openEvolutionLedger(res1.ledgerPath);
+  try {
+    const disabledIssues = checkDisabledLedger.listIssues().filter((i) => i.rootCauseKey.includes("whistle.proxy"));
+    assert.equal(disabledIssues.length, 0, "disabled runtime-status item must not create fault issue");
+  } finally {
+    checkDisabledLedger.close();
   }
 
   // Idempotency on 2nd harvest run (watermarks prevent re-ingestion).
@@ -414,12 +435,16 @@ function verifyScheduleMigration(tmpRoot: string): void {
     assert.equal(parsed.executionPolicy, "full-access", `active task ${row.name} must be full-access`);
   }
   const cycleRow = activeRows.find((r) => r.name === "进化飞轮 · 高频回流与 P0 止血")!;
-  assert.deepEqual(JSON.parse(cycleRow.payload_json).schedule, { kind: "interval", timezone: "Asia/Shanghai", everyMinutes: 120 });
+  assert.deepEqual(JSON.parse(cycleRow.payload_json).schedule, { kind: "interval", timezone: "Asia/Shanghai", everyMinutes: 240 });
+  const dailyRow = activeRows.find((r) => r.name === "进化飞轮 · 每日深度闭环与自动上线")!;
+  assert.deepEqual(JSON.parse(dailyRow.payload_json).schedule, { kind: "daily", timezone: "Asia/Shanghai", localTime: "01:30" });
   for (const name of ["进化飞轮 · 高频回流与 P0 止血", "进化飞轮 · 每日深度闭环与自动上线", "进化飞轮 · 每周代谢与脚手架消融"]) {
     const row = activeRows.find((r) => r.name === name)!;
     const promptText = String((JSON.parse(row.payload_json) as { prompt?: string }).prompt ?? "");
     assert.ok(promptText.includes("humanSummary.markdown"), `${name} prompt must reference humanSummary.markdown`);
     assert.ok(promptText.includes("**结论**"), `${name} prompt must enforce conclusion-first output`);
+    assert.ok(promptText.includes("允许无代码改动"), `${name} prompt must include zero-change allowance clause`);
+    assert.ok(promptText.includes("lease_busy"), `${name} prompt must include daily lease yield clause`);
   }
   checkDb.close();
 

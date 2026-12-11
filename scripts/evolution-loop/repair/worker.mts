@@ -1,4 +1,5 @@
 import path from "node:path";
+import { findLivingCaseDoc } from "../harvester/living-corpus.mts";
 import { resolveEvolutionRepoRoot, type EvolutionLedgerStore } from "../ledger/store.mts";
 import type { EvolutionIssueRecord, LeaseRecord, LivingCaseRecord } from "../types.mts";
 import {
@@ -12,14 +13,20 @@ import {
   type CommandRunner,
 } from "./git-ops.mts";
 import {
+  buildReproScriptRelPath,
+  extractExpectedReproFeatures,
+  isStaticSnapshotLivingCase,
+  REPRO_BASELINE_EXIT_CODE,
   scanDiffForLeaks,
   verifyCandidateWorktree,
   type CandidateEvalRunner,
+  type EvalRunnerOutcome,
   type VerifyCandidateResult,
   type VerifyChecksRunner,
 } from "./verify.mts";
 
 export type AgentProvider = "codex" | "agy";
+export type AgyEffort = "low" | "medium" | "high";
 export interface FullAccessAgentCommand {
   bin: AgentProvider;
   args: string[];
@@ -29,6 +36,7 @@ export function buildFullAccessAgentCommand(
   provider: AgentProvider,
   prompt: string,
   cwd: string,
+  options?: { agyEffort?: AgyEffort },
 ): FullAccessAgentCommand {
   if (provider === "codex") {
     return {
@@ -39,7 +47,8 @@ export function buildFullAccessAgentCommand(
       ],
     };
   }
-  return { bin: "agy", args: ["-p", prompt, "--dangerously-skip-permissions"] };
+  const effort = options?.agyEffort ?? "high";
+  return { bin: "agy", args: ["-p", prompt, "--dangerously-skip-permissions", "--effort", effort] };
 }
 
 export interface AgentExecutorContext {
@@ -53,6 +62,7 @@ export interface AgentExecutorContext {
   issue: EvolutionIssueRecord;
   livingCase: LivingCaseRecord | null;
   priorFailureLogs: string[];
+  timeoutMs?: number;
 }
 
 export interface AgentExecutorResult {
@@ -75,6 +85,7 @@ export interface RepairWorktreeInfo {
   strategyEscalation: string | null;
   verification: VerifyCandidateResult;
   leaseToken?: string;
+  reproPrDraftMode?: boolean;
 }
 
 export type RepairIssueResult =
@@ -95,6 +106,11 @@ export interface RepairWorkerOptions {
   baseRef?: string;
   evalHome?: string;
   defaultProvider?: AgentProvider;
+  agyEffort?: AgyEffort;
+  agentTimeoutMs?: number;
+  deadlineMs?: number;
+  reproPrDraftMode?: boolean;
+  baselineSuiteCache?: Map<string, EvalRunnerOutcome>;
   maxAttempts?: number;
   cooldownHours?: number;
   leaseTtlSeconds?: number;
@@ -131,6 +147,11 @@ function selectAttemptProvider(
   };
 }
 
+export interface ReproPromptContract {
+  scriptRelPath: string;
+  expectedFeatures: string[];
+}
+
 export function buildRepairPrompt(params: {
   issue: EvolutionIssueRecord;
   livingCase: LivingCaseRecord | null;
@@ -139,8 +160,9 @@ export function buildRepairPrompt(params: {
   logPaths?: string[];
   attempt: number;
   priorFailureLogs: string[];
+  reproContract?: ReproPromptContract | null;
 }): string {
-  const { issue, livingCase, branchName, reproCommand, logPaths, attempt, priorFailureLogs } = params;
+  const { issue, livingCase, branchName, reproCommand, logPaths, attempt, priorFailureLogs, reproContract } = params;
   const lines = [
     `Autonomous full-access repair task (attempt ${attempt}) on branch ${branchName}.`,
     `You have full access to edit product code, eval suites/assertions, scripts, and docs.`,
@@ -152,6 +174,16 @@ export function buildRepairPrompt(params: {
     lines.push(`Living case: ${livingCase.caseId} (origin=${livingCase.originKind}, oracle=${livingCase.oracleKind})`);
     if (livingCase.snapshotPath) lines.push(`Snapshot: ${livingCase.snapshotPath}`);
   }
+  if (reproContract) {
+    lines.push(
+      `Diff-Verified Repro Contract (REQUIRED because living case is a static disk snapshot):`,
+      `- Commit both a minimal product/code fix AND a deterministic repro script at: ${reproContract.scriptRelPath}`,
+      `- Use self-contained sanitized in-repo fixture data only; NEVER reference git/branch/worktree paths, evalHome, or local home paths.`,
+      `- Import ONLY modules and named exports that ALREADY exist in baseCommit (no dynamic import(), require(), or new-export imports).`,
+      `- On unfixed baseline, \`pnpm --dir backend exec tsx ../${reproContract.scriptRelPath}\` MUST exit with code ${REPRO_BASELINE_EXIT_CODE} and print single-line sentinel: REPRO_FAILED:${issue.fingerprint}:<feature> where <feature> is one of [${reproContract.expectedFeatures.join(", ")}].`,
+      `- On your fixed candidate branch, the same command MUST exit with code 0 and print single-line sentinel: REPRO_PASSED:${issue.fingerprint}.`,
+    );
+  }
   if (reproCommand) lines.push(`Repro command: ${reproCommand}`);
   if (logPaths?.length) lines.push(`Logs:\n${logPaths.map((p) => `- ${p}`).join("\n")}`);
   if (priorFailureLogs.length > 0) {
@@ -161,10 +193,20 @@ export function buildRepairPrompt(params: {
   return lines.join("\n");
 }
 
+const DEFAULT_AGENT_TIMEOUT_MS = 600_000;
+
 export async function defaultAgentExecutor(ctx: AgentExecutorContext, runner: CommandRunner): Promise<AgentExecutorResult> {
-  const res = await runner(ctx.command.bin, ctx.command.args, { cwd: ctx.worktreeDir, timeoutMs: 900_000 });
+  const timeoutMs = Math.max(100, ctx.timeoutMs ?? DEFAULT_AGENT_TIMEOUT_MS);
+  const res = await runner(ctx.command.bin, ctx.command.args, { cwd: ctx.worktreeDir, timeoutMs });
+  if (res.timedOut) {
+    return {
+      ok: false,
+      error: `${ctx.provider} timed_out after ${Math.round(timeoutMs / 1000)}s (${res.signal ?? "SIGTERM"})`,
+    };
+  }
   if (res.exitCode !== 0) {
-    return { ok: false, error: `${ctx.provider} exited ${res.exitCode}: ${(res.stderr || res.stdout).trim().slice(0, 1200)}` };
+    const tail = (res.stderr || res.stdout).trim().slice(-1200);
+    return { ok: false, error: `${ctx.provider} exited ${res.exitCode}: ${tail}` };
   }
   return { ok: true, summary: res.stdout.trim().slice(0, 600) };
 }
@@ -253,6 +295,22 @@ export async function runRepairForIssue(
     }
 
     const livingCase = issue.livingCaseId ? ledger.getLivingCase(issue.livingCaseId) : null;
+    const livingCaseDoc =
+      !options.evalRunner && options.evalHome && (livingCase?.caseId ?? issue.livingCaseId)
+        ? findLivingCaseDoc(
+            options.evalHome,
+            issue.suite,
+            (livingCase?.caseId ?? issue.livingCaseId)!,
+            repoRoot,
+          )
+        : null;
+    const reproContract: ReproPromptContract | null = isStaticSnapshotLivingCase(livingCaseDoc)
+      ? {
+          scriptRelPath: buildReproScriptRelPath(issue.suite, issue.fingerprint),
+          expectedFeatures: extractExpectedReproFeatures(issue, livingCaseDoc),
+        }
+      : null;
+
     const wt = await ensureWorktreeForBranch({
       repoRoot, worktreeDir, branchName, baseRef: options.baseRef, prepareDeps: options.prepareDeps, skipFetch: options.skipFetch, runner,
     });
@@ -262,12 +320,20 @@ export async function runRepairForIssue(
     const priorAttempts = Math.max(0, issue.attemptCount);
     const remainingAttempts = Math.max(1, maxTotalAttempts - priorAttempts);
     const executor: AgentExecutor = options.agentExecutor ?? ((ctx) => defaultAgentExecutor(ctx, runner));
+    const configuredTimeoutMs = Math.max(100, options.agentTimeoutMs ?? DEFAULT_AGENT_TIMEOUT_MS);
+    const minAttemptReserveMs = Math.min(120_000, Math.floor(configuredTimeoutMs / 5));
+    const baselineSuiteCache = options.baselineSuiteCache ?? new Map<string, EvalRunnerOutcome>();
 
     const failureLogs: string[] = [];
     let latestEscalation: string | null = issue.strategyEscalation;
     let totalAttempts = priorAttempts;
 
     for (let i = 1; i <= remainingAttempts; i += 1) {
+      if (options.deadlineMs !== undefined && options.deadlineMs - Date.now() < minAttemptReserveMs) {
+        failureLogs.push("repair_time_budget_exhausted: remaining budget insufficient for next attempt");
+        break;
+      }
+
       totalAttempts = priorAttempts + i;
       ledger.heartbeatLease(leaseKey, activeLeaseToken, leaseTtl);
 
@@ -282,11 +348,17 @@ export async function runRepairForIssue(
       const prompt = buildRepairPrompt({
         issue, livingCase, branchName: wt.branchName, reproCommand: options.reproCommand,
         logPaths: options.logPaths, attempt: totalAttempts, priorFailureLogs: failureLogs,
+        reproContract,
       });
-      const command = buildFullAccessAgentCommand(provider, prompt, wt.worktreeDir);
+      const command = buildFullAccessAgentCommand(provider, prompt, wt.worktreeDir, { agyEffort: options.agyEffort });
+      const effectiveTimeoutMs =
+        options.deadlineMs !== undefined
+          ? Math.max(100, Math.min(configuredTimeoutMs, options.deadlineMs - Date.now()))
+          : configuredTimeoutMs;
       const execResult = await executor({
         provider, command, prompt, worktreeDir: wt.worktreeDir, branchName: wt.branchName,
         baseCommit: wt.baseCommit, attempt: totalAttempts, issue, livingCase, priorFailureLogs: [...failureLogs],
+        timeoutMs: effectiveTimeoutMs,
       });
       if (!execResult.ok) {
         failureLogs.push(execResult.error ?? `${provider} execution failed`);
@@ -303,6 +375,7 @@ export async function runRepairForIssue(
         worktreeDir: wt.worktreeDir, baseCommit: wt.baseCommit, issue, livingCase,
         repoRoot, prepareDeps: options.prepareDeps, evalHome: options.evalHome,
         runChecks: options.runChecks, evalRunner: options.evalRunner, commandRunner: runner,
+        baselineSuiteCache, deadlineMs: options.deadlineMs,
         allowBaselinePass: options.allowBaselinePass, skipEval: options.skipEval,
       });
 
@@ -315,6 +388,7 @@ export async function runRepairForIssue(
             worktreeDir: wt.worktreeDir, baseCommit: wt.baseCommit, headCommitSha: commitOutcome.headCommitSha,
             attemptCount: totalAttempts, providerUsed: provider, strategyEscalation: latestEscalation,
             verification, ...(options.keepLeaseOnReady ? { leaseToken: activeLeaseToken } : {}),
+            ...(options.reproPrDraftMode !== undefined ? { reproPrDraftMode: options.reproPrDraftMode } : {}),
           },
         };
       }

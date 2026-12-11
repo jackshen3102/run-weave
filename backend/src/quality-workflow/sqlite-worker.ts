@@ -110,6 +110,7 @@ port.on("message", ({ id, command }: { id: number; command: QualityCommand }) =>
       case "resolveKnownTerminals": result = database.resolveKnownTerminals(command.ids); break;
       case "recordKnownTerminals": database.recordKnownTerminals(command.entries); result = true; break;
       case "commit": result = database.commit(command.request); break;
+      case "recentFaults": result = database.recentFaults(command.sinceIso); break;
       case "offsets": result = database.offsets(); break;
     }
     port.postMessage({ id, result });

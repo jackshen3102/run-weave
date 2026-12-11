@@ -264,6 +264,27 @@ async function verifyTime(): Promise<void> {
     latestOccurrence({ kind: "interval", timezone: "UTC", everyMinutes: 15 }, new Date("2026-09-21T01:22:10.000Z")),
     "2026-09-21T01:15:00.000Z",
   );
+
+  // WP2.2 / AEL-012: Verify real UTC-aligned `everyMinutes: 240` cycle grid and `01:30` Shanghai daily stagger have zero overlap.
+  const flywheelCycle = { kind: "interval" as const, timezone: "Asia/Shanghai", everyMinutes: 240 };
+  const flywheelDaily = { kind: "daily" as const, timezone: "Asia/Shanghai", localTime: "01:30" };
+  const windowStart = new Date("2026-12-10T15:59:00.000Z"); // 2026-12-10 23:59 Asia/Shanghai
+  const cycleSlots = nextOccurrences(flywheelCycle, windowStart, 6);
+  const dailySlots = nextOccurrences(flywheelDaily, windowStart, 1);
+  // 00:00 / 04:00 / 08:00 / 12:00 / 16:00 / 20:00 Asia/Shanghai
+  assert.deepEqual(cycleSlots, [
+    "2026-12-10T16:00:00.000Z",
+    "2026-12-10T20:00:00.000Z",
+    "2026-12-11T00:00:00.000Z",
+    "2026-12-11T04:00:00.000Z",
+    "2026-12-11T08:00:00.000Z",
+    "2026-12-11T12:00:00.000Z",
+  ]);
+  // 01:30 Asia/Shanghai = 17:30 UTC (90 min after 00:00 cycle, 150 min before 04:00 cycle)
+  assert.deepEqual(dailySlots, ["2026-12-10T17:30:00.000Z"]);
+  const dailyMs = Date.parse(dailySlots[0]!);
+  assert.equal(dailyMs - Date.parse(cycleSlots[0]!), 90 * 60_000);
+  assert.equal(Date.parse(cycleSlots[1]!) - dailyMs, 150 * 60_000);
 }
 
 async function verifyDedupe(): Promise<void> {

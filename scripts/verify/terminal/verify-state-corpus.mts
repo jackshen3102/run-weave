@@ -1058,6 +1058,7 @@ async function main(): Promise<void> {
   let labelableTransitions = 0;
 
   const failures: Array<{ id: string; reason: string }> = [];
+  const caseResults: Array<{ id: string; passed: boolean; expectedFail?: boolean }> = [];
 
   for (const c of corpus.cases) {
     const backendRes = await replayBackendCase(c);
@@ -1072,8 +1073,10 @@ async function main(): Promise<void> {
       expectedFailTotal += 1;
       if (allDiffs.length > 0) {
         expectedFailVerified += 1;
+        caseResults.push({ id: c.id, passed: !requireZeroExpectedFail, expectedFail: true });
       } else {
         unexpectedPasses += 1;
+        caseResults.push({ id: c.id, passed: false, expectedFail: true });
         failures.push({
           id: c.id,
           reason:
@@ -1092,6 +1095,7 @@ async function main(): Promise<void> {
       if (webRes.diffs.length === 0) webPassed += 1;
     }
 
+    caseResults.push({ id: c.id, passed: allDiffs.length === 0 });
     if (allDiffs.length > 0) {
       unexpectedFailures += 1;
       failures.push({ id: c.id, reason: allDiffs.join(" | ") });
@@ -1105,6 +1109,12 @@ async function main(): Promise<void> {
   const coverageResult = !holdoutPath
     ? evaluateRegisteredProviderCoverage(corpus.cases)
     : null;
+  if (coverageResult) {
+    const missingProviders = new Set(coverageResult.missingBuckets.map((gap) => gap.provider));
+    for (const provider of coverageResult.registeredProviders) {
+      caseResults.push({ id: `provider-coverage:${provider}`, passed: !missingProviders.has(provider) });
+    }
+  }
   if (coverageResult && coverageResult.missingBuckets.length > 0) {
     for (const gap of coverageResult.missingBuckets) {
       unexpectedFailures += 1;
@@ -1134,6 +1144,7 @@ async function main(): Promise<void> {
     unexpectedPasses,
     unexpectedFailures,
     failures,
+    caseResults,
   };
 
   console.log(JSON.stringify(summary, null, 2));

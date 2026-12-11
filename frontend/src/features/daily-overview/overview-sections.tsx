@@ -275,6 +275,8 @@ export function HarnessAnomaliesSection({ anomalies }: { anomalies: DailyHarness
 export function OtherAnomaliesSection({
   storageFull,
   overdueObservingCount,
+  overdueObservingClosableCount,
+  overdueObservingRecurringCount,
   suijiAnomalies,
   openQualityIssues,
   onOpenSuiji,
@@ -282,6 +284,8 @@ export function OtherAnomaliesSection({
 }: {
   storageFull: boolean;
   overdueObservingCount: number;
+  overdueObservingClosableCount?: number;
+  overdueObservingRecurringCount?: number;
   suijiAnomalies: SuijiAnomalyItem[];
   openQualityIssues: DailyOpenQualityIssue[];
   onOpenSuiji: () => void;
@@ -314,6 +318,9 @@ export function OtherAnomaliesSection({
         {overdueObservingCount > 0 && (
           <p data-testid="overdue-observing" className="text-sm text-amber-200">
             {overdueObservingCount} 项观察中的质量问题已过复核日期
+            {overdueObservingClosableCount !== undefined && overdueObservingRecurringCount !== undefined
+              ? `（无复发可核销 ${overdueObservingClosableCount} 条 / 仍有复发 ${overdueObservingRecurringCount} 条）`
+              : ""}
           </p>
         )}
         {storageFull ? (

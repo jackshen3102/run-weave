@@ -444,6 +444,8 @@ function DailyOverviewContent(
 
             <OtherAnomaliesSection
               overdueObservingCount={data.qualityAnomalies.overdueObservingCount ?? 0}
+              overdueObservingClosableCount={data.qualityAnomalies.overdueObservingClosableCount}
+              overdueObservingRecurringCount={data.qualityAnomalies.overdueObservingRecurringCount}
               storageFull={data.qualityAnomalies.storageFull}
               suijiAnomalies={suiji.anomalies}
               openQualityIssues={data.qualityAnomalies.openIssues}

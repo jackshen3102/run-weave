@@ -326,8 +326,48 @@ async function verifyP1TerminalStateLivingReplay(tmpRoot: string): Promise<void>
     assert.equal(after.summary.livingCases.length, 1);
     assert.equal(after.summary.livingCases[0]!.id, livingDoc.cases[0]!.id);
     assert.equal(after.summary.livingCases[0]!.passed, false, "unfixed stuck_terminal snapshot must fail forbiddenErrorCodes");
+    assert.ok(
+      !after.summary.livingCases[0]!.postChecks.some((c) => c.kind === "hard_runtime_expected_outcome"),
+      "newly harvested stuck_terminal must not emit phantom hard_runtime_expected_outcome",
+    );
     assert.equal(after.summary.counts.failedCases, 1);
     assert.equal(after.exitCode, 1);
+
+    // Backward-compat: legacy living case with expectedOutcome="failure_detected" on snapshot lacking outcome/decision/status
+    // skips phantom expectedOutcome and evaluates solely on hard assertions.
+    const legacyCasePath = path.join(caseRoot, "legacy-phantom-snap.json");
+    fs.writeFileSync(legacyCasePath, JSON.stringify({ schemaVersion: 1, snapshot: { isHealthy: false, errorCode: "LEGACY_ERR" } }), "utf8");
+    const legacyPhantomCase: EvalCase = {
+      id: "LV-RQ-legacy-phantom",
+      suite: "runtime-quality",
+      executionKind: "snapshot_replay",
+      group: "legacy-phantom",
+      split: "regression",
+      origin: "production_harvest",
+      oracleKind: "hard_runtime",
+      capabilityTags: ["runtime-quality"],
+      rationale: "legacy phantom expectedOutcome compatibility",
+      input: {
+        livingHarvest: true,
+        snapshotPath: legacyCasePath,
+        oracle: { kind: "hard_runtime", expectedHealthy: true, forbiddenErrorCodes: ["LEGACY_ERR"] },
+      },
+      expected: {
+        verdict: "fail",
+        expectedOutcome: "failure_detected",
+        extra: { oracleKind: "hard_runtime", expectedHealthy: false },
+      },
+    };
+    const legacyPhantomTrial = await evaluateRuntimeSnapshotCase(legacyPhantomCase, 0, 1, makeReplayCtx("runtime-quality", caseRoot, true));
+    assert.equal(legacyPhantomTrial.passed, false);
+    assert.ok(
+      !legacyPhantomTrial.postChecks.some((c) => c.kind === "hard_runtime_expected_outcome"),
+      "legacy failure_detected phantom outcome must be skipped when snapshot has no outcome/decision/status and hard assertions exist",
+    );
+    assert.ok(
+      legacyPhantomTrial.postChecks.some((c) => c.kind === "hard_runtime_forbidden_error_codes" && !c.passed),
+      "hard forbiddenErrorCodes assertion must still fail deterministically",
+    );
   } finally {
     if (prevEvalHome === undefined) delete process.env.RUNWEAVE_EVAL_HOME;
     else process.env.RUNWEAVE_EVAL_HOME = prevEvalHome;

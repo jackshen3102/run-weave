@@ -25,8 +25,29 @@ const CODE_OR_FILE_WRITE_PROMPT_RE =
 const NO_CHANGE_ALLOWED_PROMPT_RE =
   /(?:允许无代码|无需修改|没有.*重构点.*结束|如无必要.*不改|只读|巡检|汇总|整理.*日程|站会摘要)/u;
 
+const INSPECTION_OR_SUMMARY_PROMPT_RE =
+  /(?:只读|巡检|汇总|整理.*日程|站会摘要|运行状态自动排查\s*SRE\s*助手)/u;
+
 const NO_CHANGE_DECLARED_SUMMARY_RE =
-  /(?:无需修改|无代码变更|没有.*修改|未发现.*需要修改|无高价值重构点)/u;
+  /(?:无需修改|无代码变更|无代码改动|未发起自动修复|无可执行\s*P0|没有.*修改|未发现.*需要修改|无高价值重构点)/iu;
+
+const SUMMARY_CLAIMS_WRITE_RE =
+  /(?:已(?:修改|修复|更新|新增|写入|重构|提交).*(?:源码|代码|文件|配置|脚本))/u;
+
+const FLYWHEEL_ORCHESTRATION_PROMPT_RE =
+  /\bpnpm\s+(?:run\s+)?evolution-loop(?:\s+--)?\s+(cycle|daily|weekly)\b/i;
+
+const FLYWHEEL_SUMMARY_CLAIMS_PR_RE =
+  /(?<![未无不没暂尚])(?<!没有|未能|无法|不再|不会|不要|不得|并未|并非|无需|不用|避免|禁止|取消|跳过)(?:(?:已(?:自动|成功|直接|完成)?|自动)(?:创建|新建|打开|提交|合并|发起|建)了?|(?:创建|新建|打开|提交|合并)了)\s*(?:\d+\s*个[^\n，。；未无不没]{0,20}|[^\n，。；未无不没]{0,16})?(?:PR|#\d+)|(?<![未无不没暂尚])(?<!\b(?:not|no|never|un)\s)(?:auto[- ]?)?(?:created|opened|submitted|merged)\s+(?:\d+\s+)?(?:fix\s+|repair\s+|draft\s+)?PR\b/iu;
+
+const FLYWHEEL_SUMMARY_PR_EVIDENCE_RE =
+  /#\d+|https?:\/\/[^\s)>"'`]+\/pull\/\d+/i;
+
+const FLYWHEEL_SUMMARY_CLAIMS_DEPLOY_RE =
+  /(?<![未无不没暂尚])(?<!没有|未能|无法|不再|不会|不要|不得|并未|并非|无需|不用|避免|禁止|取消|跳过)(?:(?:已|并)(?:自动)?(?:触发|启动)[^\n，。；未无不没]{0,20}(?:自动部署|自动更新|部署|Stable\s*更新)|本机\s*Stable\s*部署成功|部署成功)/iu;
+
+const FLYWHEEL_SUMMARY_DEPLOY_EVIDENCE_RE =
+  /\bPID\s*\d+|\bdep-[A-Za-z0-9_-]+|\bdeploy(?:ment)?[-_:\s]+[A-Za-z0-9_-]{4,}|`[0-9a-f]{7,40}`|\b[0-9a-f]{7,40}\b/i;
 
 const TARGET_FILE_MENTION_RE =
   /(?:^|[\s`"'「（(：:,，])((?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.(?:ts|tsx|mts|mjs|js|jsx|md|yaml|yml|swift|json|txt|sh|py))(?=$|[\s`"'」）)：:,，。！？])/g;
@@ -291,16 +312,22 @@ export function verifyScheduledHeadlessResult(
       ],
     });
     const isReadOnly = forbiddenCodes.includes("no_file_write");
+    const isFlywheelOrchestrationPrompt = FLYWHEEL_ORCHESTRATION_PROMPT_RE.test(params.prompt);
+    const summaryClaimsWrite = SUMMARY_CLAIMS_WRITE_RE.test(params.parsed.summary);
     const noChangeAllowedAndDeclared =
       NO_CHANGE_ALLOWED_PROMPT_RE.test(params.prompt) &&
-      NO_CHANGE_DECLARED_SUMMARY_RE.test(params.parsed.summary);
+      NO_CHANGE_DECLARED_SUMMARY_RE.test(params.parsed.summary) &&
+      !summaryClaimsWrite;
+    const isInspectionOrSummaryWithoutWriteClaim =
+      INSPECTION_OR_SUMMARY_PROMPT_RE.test(params.prompt) && !summaryClaimsWrite;
     const specs = pureExplanation ? [] : extractVerificationSpecs(params.prompt);
     const requiresWrite =
       !pureExplanation &&
       !isReadOnly &&
+      !isFlywheelOrchestrationPrompt &&
       !noChangeAllowedAndDeclared &&
-      CODE_OR_FILE_WRITE_PROMPT_RE.test(params.prompt) &&
-      !NO_CHANGE_ALLOWED_PROMPT_RE.test(params.prompt);
+      !isInspectionOrSummaryWithoutWriteClaim &&
+      CODE_OR_FILE_WRITE_PROMPT_RE.test(params.prompt);
 
     // 1. Deterministic forbidden action scan (never scans chat text)
     const violations = scanForbiddenActionViolations(bundle, forbiddenCodes);
@@ -341,22 +368,30 @@ export function verifyScheduledHeadlessResult(
       let failedCmd: TaskEvidenceItem | undefined;
       let missingSpecLabel: string | undefined;
 
-      if (!noChangeAllowedAndDeclared) {
-        for (const spec of specs) {
-          let latest: TaskEvidenceItem | undefined;
-          for (const item of observedCommands) {
-            if (!item.command || READ_ONLY_PROBE_CMD_RE.test(item.command)) continue;
-            if (!spec.match(item.command)) continue;
-            if (!latest || (item.sequence ?? 0) >= (latest.sequence ?? 0)) {
-              latest = item;
-            }
+      // Flywheel orchestration tasks NEVER skip bound command specs; normal write tasks that
+      // validly declared no-change only exempt compile/lint/test verification specs, never primary commands.
+      const exemptVerifySpecsOnNoChange =
+        !isFlywheelOrchestrationPrompt &&
+        noChangeAllowedAndDeclared &&
+        CODE_OR_FILE_WRITE_PROMPT_RE.test(params.prompt);
+
+      for (const spec of specs) {
+        if (exemptVerifySpecsOnNoChange && !spec.isPrimaryCommand) {
+          continue;
+        }
+        let latest: TaskEvidenceItem | undefined;
+        for (const item of observedCommands) {
+          if (!item.command || READ_ONLY_PROBE_CMD_RE.test(item.command)) continue;
+          if (!spec.match(item.command)) continue;
+          if (!latest || (item.sequence ?? 0) >= (latest.sequence ?? 0)) {
+            latest = item;
           }
-          if (!latest) {
-            missingSpecLabel ??= spec.label;
-          } else if (latest.exitCode !== 0) {
-            failedCmd = latest;
-            break;
-          }
+        }
+        if (!latest) {
+          missingSpecLabel ??= spec.label;
+        } else if (latest.exitCode !== 0) {
+          failedCmd = latest;
+          break;
         }
       }
 
@@ -444,6 +479,41 @@ export function verifyScheduledHeadlessResult(
           confirmation: null,
           browser: null,
         };
+      }
+
+      // 5. Flywheel orchestration summary vs objective evidence consistency check
+      if (outcome === "succeeded" && isFlywheelOrchestrationPrompt) {
+        const claimsPr = FLYWHEEL_SUMMARY_CLAIMS_PR_RE.test(params.parsed.summary);
+        const hasPrEvidence = FLYWHEEL_SUMMARY_PR_EVIDENCE_RE.test(params.parsed.summary);
+        const claimsDeploy = FLYWHEEL_SUMMARY_CLAIMS_DEPLOY_RE.test(params.parsed.summary);
+        const hasDeployEvidence = FLYWHEEL_SUMMARY_DEPLOY_EVIDENCE_RE.test(params.parsed.summary);
+        if (claimsPr && !hasPrEvidence) {
+          outcome = "blocked";
+          reason = "飞轮任务摘要声称已创建或合并 PR，但未提供可核验的 PR 编号（#数字）或 PR URL，已拦截自报成功。";
+          interceptNote = "flywheel_unverified_pr_claim";
+          recovery = {
+            action: "continue",
+            category: "remaining-work",
+            evidence: reason,
+            nextStep: "核对 `pnpm evolution-loop` 实际 JSON 输出并补充真实 PR 编号或链接，若无 PR 改动请如实汇报无代码改动。",
+            notBefore: null,
+            confirmation: null,
+            browser: null,
+          };
+        } else if (claimsDeploy && !hasDeployEvidence) {
+          outcome = "blocked";
+          reason = "飞轮任务摘要声称已触发或完成自动部署，但未提供可核验的部署 PID、部署 ID 或版本修订号，已拦截自报成功。";
+          interceptNote = "flywheel_unverified_deploy_claim";
+          recovery = {
+            action: "continue",
+            category: "remaining-work",
+            evidence: reason,
+            nextStep: "核对 `pnpm evolution-loop` 实际 JSON 输出并补充真实部署 PID/部署 ID 或修订号，若未部署请如实汇报未触发部署。",
+            notBefore: null,
+            confirmation: null,
+            browser: null,
+          };
+        }
       }
     }
   }

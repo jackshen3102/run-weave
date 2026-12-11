@@ -100,3 +100,53 @@ cases:
       - 为已上线 issue 注入一条上线时间戳之后的同指纹失败信号并运行采集循环；确认该 issue 状态自动由 deployed_observing 转为 reopened_regression 并提升队列优先级。
       - 连续运行修复循环针对 issue B 达到最大失败次数（3 次）；确认 issue B 自动转为 cooled_down 并记录冷却截止时间与策略升级标记。
       - 紧接着执行下一轮修复循环；确认调度器跳过冷却中的 issue B，自动拾取并推进 issue C，整条流水线持续运转未卡死。
+  - id: AEL-009
+    name: 存量失败活体题不连坐阻断单题修复且新增回归必拦截
+    required: true
+    description: >
+      候选修复执行核心锚点回归检查时，按基线与候选逐题比对结果判定是否新增退化；套件中原本失败的存量历史故障活体题不阻断无关单题修复，
+      但任何基线通过的核心锚点或回归题在候选分支转失败时必须立即拦截。
+    preconditions:
+      - 准备隔离临时 Git 仓库与隔离 evalHome，目标套件同时包含至少 2 条基线稳定通过的仓库核心锚点题、1 条待修复目标题，以及 2 条与当前修复无关且在基线稳定失败的存量 failure_harvest 活体题。
+    steps:
+      - 构造仅修复目标题且不破坏其他已通过用例的候选提交并运行 verifyCandidateWorktree；确认尽管 2 条无关存量活体题仍失败，coreAnchorsPassed 为 true 且整体验证通过。
+      - 在新隔离分支上构造会破坏其中 1 条基线通过核心锚点题的候选提交并运行 verifyCandidateWorktree；确认 failedStep 为 core_anchor_regression，coreAnchorsPassed 为 false，且诊断明确列出新退化的用例 ID。
+  - id: AEL-010
+    name: 静态回流快照活体题通过双树哨兵复现合约验证红转绿且拒收崩溃作弊
+    required: true
+    description: >
+      针对外部磁盘静态历史快照（livingHarvest 且 executionKind 为 snapshot_replay，兼容 living-cases.yaml 与 terminal-state/living-cases.json）的修复任务，
+      将候选分支提交的确定性复现脚本在基线与候选双 worktree 上交叉执行，严格要求基线退出码为 42 且输出绑定指纹与故障特征的 REPRO_FAILED 哨兵、
+      候选退出码为 0 且输出 REPRO_PASSED 哨兵；拒绝因缺失新导出导致的基线崩溃、未改产品码或路径作弊，触及裁判核心文件时降级为 Draft PR；
+      同时采集器不把 disabled 服务记为故障，不向快照写入缺失的 expectedOutcome 断言。
+    preconditions:
+      - 准备隔离临时 Git 仓库、隔离状态根目录与隔离 evalHome，包含一条处于 disabled 状态的 runtime-status 项与一条真实失败的静态 snapshot_replay 活体题。
+    steps:
+      - 运行采集与回流并检查生成的活体用例清单；确认 disabled 状态项未生成故障 issue 或 failure_harvest 用例，真实故障用例不再包含导致快照缺失误判的 expectedOutcome 幽灵断言。
+      - 在候选分支同时提交仅依赖基线已有符号的产品最小修复与约定路径复现脚本（使用仓库内脱敏 fixture），执行 verifyCandidateWorktree；确认基线 worktree 退出码严格为 42 且 stdout 包含 REPRO_FAILED 哨兵与匹配故障特征，候选 worktree 退出码为 0 且包含 REPRO_PASSED 哨兵，redToGreenVerified 为 true。
+      - 分别构造导入候选新增导出导致基线模块加载崩溃（退出码 1）、仅提交复现脚本未改产品源码、或在脚本中读取 git 提交号区分分支的违规提交并执行 verifyCandidateWorktree；确认三者均被拒绝且不进入 ready_for_pr。
+      - 构造改动触及 evals/core 或 verify.mts 的候选提交进入 PR 交付阶段；确认仅允许以 Draft PR 创建且不自动合并。
+  - id: AEL-011
+    name: 修复超时透传结构化原因且不触发敏感信息误报与每日总超时
+    required: true
+    description: >
+      当底层修复 Agent 子进程触及超时上限被 SIGTERM 终止或返回非零退出码时，执行器返回结构化超时与错误尾部摘要而非拼接完整 prompt，
+      摘要归类器准确识别 timed_out 且不再把提示词中的敏感词误判为敏感信息门禁，且每日批量修复遵循 60 分钟批级时间预算安全收敛并释放租约。
+    preconditions:
+      - 准备隔离临时 Git 仓库与隔离 ledger.sqlite，配置可控超时桩子进程（可模拟忽略输入持续挂起直至 timeoutMs 触发 SIGTERM）。
+    steps:
+      - 针对单条 issue 以短 timeoutMs 启动修复并等待超时桩耗尽尝试次数进入 cooled_down；确认 ledger 中记录的 block_reason 明确包含 timed_out 与信号或超时秒数，不包含完整修复 prompt 正文。
+      - 对该冷却结果生成人类摘要；确认摘要将原因归类为超时未收敛而非触发敏感信息或路径门禁，而真实触发 privacy_leak_scan 的案例仍正确归类为敏感信息门禁。
+      - 配置 3 条待修问题与紧缩批级时间预算运行每日修复批；确认耗尽批预算后跳过剩余问题正常收尾输出汇总，不留下孤儿进程且 cycle:global 租约已释放。
+  - id: AEL-012
+    name: 飞轮子进程编排任务强绑命令退出码且与每日闭环错峰让行
+    required: true
+    description: >
+      飞轮定时任务因代码改动发生在子进程 worktree 中而豁免外层本地 editedFiles 校验，但强制校验绑定命令 pnpm evolution-loop 客观退出码为 0 及摘要宣称一致性；
+      普通允许无改动任务在摘要虚报修改代码但 0 edit 时仍被拦截；同时每日深度闭环与高频回流按真实 UTC 对齐落点错峰并具备租约礼让机制。
+    preconditions:
+      - 准备隔离定时任务验证上下文（含飞轮编排提示词与普通允许无改动提示词的无头事件流样本），以及临时调度迁移数据库副本与隔离 ledger.sqlite。
+    steps:
+      - 输入飞轮提示词、客观退出码为 0 的 pnpm evolution-loop -- cycle --json 命令事件与无代码改动摘要，调用 verifyScheduledHeadlessResult；确认 outcome 保持 succeeded，不触发 missing_observed_file_edit。
+      - 输入同一飞轮提示词但缺少 evolution-loop 命令事件或命令退出码非 0，以及普通允许无改动任务在摘要宣称已修改源码却 0 edit 的样本；确认调用 verifyScheduledHeadlessResult 均被拦截为 blocked 或 failed。
+      - 在临时调度库运行迁移并用 nextOccurrences 核验高频回流（240 分钟）与每日深度闭环（01:30）的真实落点；确认两者错峰不重叠，且在模拟 daily 持有 cycle:global 租约时运行 cycle 主动礼让返回 lease_busy、退出码为 0 且不记为异常告警。

@@ -9,12 +9,15 @@ import {
   fingerprintSlug12,
   resolveBaseCommit,
   runGh,
+  runGit,
 } from "./git-ops.mts";
 import {
   COOLDOWN_DURATION_MS,
   EXTERNAL_PROTECTION_BLOCK_REASON,
+  JUDGE_CODE_HUMAN_REVIEW_BLOCK_REASON,
   MAX_CONCURRENT_OPEN_PRS,
   MAX_PR_RETRIES,
+  REPRO_DRAFT_HUMAN_REVIEW_BLOCK_REASON,
   cleanupAfterMerge,
   createNonDraftPr,
   defaultSleep,
@@ -44,6 +47,7 @@ import {
   type ShipPrOptions,
   type ShipPrResult,
 } from "./pr-shipper-helpers.mts";
+import { touchesJudgeCorePaths } from "./verify.mts";
 import type { RepairWorktreeInfo } from "./worker.mts";
 
 export {
@@ -228,13 +232,68 @@ export async function shipRepairPr(
       return { status: "cooled_down", fingerprint: issue.fingerprint, prNumber: null, prUrl: null, blockReason: pushRes.error, prClosed: false };
     }
 
+    let changedFiles = worktreeInfo.verification.changedFiles;
+    if (changedFiles.length === 0) {
+      const diffFilesRes = await runGit(
+        worktreeInfo.worktreeDir,
+        ["diff", "--name-only", `${worktreeInfo.baseCommit}..HEAD`],
+        gitRunner,
+      );
+      if (diffFilesRes.exitCode === 0) {
+        changedFiles = diffFilesRes.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+      }
+    }
+    const judgeCoreTouched =
+      Boolean(worktreeInfo.verification.touchesJudgeCore) || touchesJudgeCorePaths(changedFiles);
+    const reproDraftMode = Boolean(
+      (options.reproPrDraftMode ?? worktreeInfo.reproPrDraftMode) &&
+        worktreeInfo.verification.reproEvidence?.mode === "diff_verified_repro",
+    );
+    const mustCreateDraft = judgeCoreTouched || reproDraftMode;
+
     const existing = await findExistingOpenPr(worktreeInfo.worktreeDir, worktreeInfo.branchName, ghRunner);
     const pr =
       existing ??
       (await createNonDraftPr({
-        cwd: worktreeInfo.worktreeDir, baseBranch: options.baseBranch ?? "main", branchName: worktreeInfo.branchName,
-        title: `fix(${issue.suite}): ${issue.title.slice(0, 72)}`, body: formatRepairPrBody(issue, worktreeInfo.branchName), ghRunner,
+        cwd: worktreeInfo.worktreeDir,
+        baseBranch: options.baseBranch ?? "main",
+        branchName: worktreeInfo.branchName,
+        title: `fix(${issue.suite}): ${issue.title.slice(0, 72)}`,
+        body: formatRepairPrBody(issue, worktreeInfo.branchName, {
+          changedFiles,
+          reproEvidence: worktreeInfo.verification.reproEvidence ?? null,
+          judgeCoreTouched,
+        }),
+        draft: mustCreateDraft,
+        ghRunner,
       }));
+
+    if (mustCreateDraft) {
+      const blockReason = judgeCoreTouched
+        ? JUDGE_CODE_HUMAN_REVIEW_BLOCK_REASON
+        : REPRO_DRAFT_HUMAN_REVIEW_BLOCK_REASON;
+      const nowIso = new Date(nowFn()).toISOString();
+      if (issue.status === "fixing" || issue.status === "pr_open") {
+        ledger.transitionIssue(issue.fingerprint, "cooled_down", {
+          attemptCount: worktreeInfo.attemptCount,
+          strategyEscalation: worktreeInfo.strategyEscalation,
+          branchName: worktreeInfo.branchName,
+          prNumber: pr.number,
+          prUrl: pr.url,
+          blockReason,
+          cooldownUntil: null,
+          updatedAt: nowIso,
+        });
+      }
+      return {
+        status: "cooled_down",
+        fingerprint: issue.fingerprint,
+        prNumber: pr.number,
+        prUrl: pr.url,
+        blockReason,
+        prClosed: false,
+      };
+    }
 
     if (issue.status === "fixing") {
       issue = ledger.transitionIssue(issue.fingerprint, "pr_open", {

@@ -32,6 +32,7 @@ const VERIFICATION_HARNESS_CMD_RE =
 export interface VerificationTokenSpec {
   label: string;
   match: (command: string) => boolean;
+  isPrimaryCommand?: boolean;
 }
 
 export function isExecutableCommandHint(hint: string): boolean {
@@ -97,11 +98,15 @@ export function extractVerificationSpecs(text: string): VerificationTokenSpec[] 
   const lower = text.toLowerCase();
   const specs: VerificationTokenSpec[] = [];
   const seen = new Set<string>();
-  const add = (label: string, match: (command: string) => boolean) => {
+  const add = (
+    label: string,
+    match: (command: string) => boolean,
+    isPrimaryCommand = false,
+  ) => {
     const key = label.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
-    specs.push({ label, match });
+    specs.push({ label, match, ...(isPrimaryCommand ? { isPrimaryCommand: true } : {}) });
   };
 
   if (lower.includes("--self-check") || lower.includes("self-check")) {
@@ -163,6 +168,34 @@ export function extractVerificationSpecs(text: string): VerificationTokenSpec[] 
     add("lint", (cmd) => /\blint\b/i.test(cmd));
   }
 
+  // Evolution Flywheel primary orchestration commands (WP2.1)
+  for (const evoMatch of text.matchAll(
+    /\bpnpm\s+(?:run\s+)?evolution-loop(?:\s+--)?\s+(cycle|daily|weekly)\b((?:[ \t]+--(?:state-root|eval-home|ledger|ledger-path|profile-dir|repo-root|limit|wait-lease-seconds|trigger-run-id|exclude-run-id|health-url|suite|mode)(?:=[^\s`"'，。！？；|&;()]+|[ \t]+[^\s`"'，。！？；|&;()]+)|[ \t]+--(?:dry-run|json|detached))*)/gi,
+  )) {
+    const subcommand = evoMatch[1]!.toLowerCase();
+    const trailingFlags = evoMatch[2] ?? "";
+    const promptRequestsDryRun = /(?:^|\s)--dry-run(?:\s|=|$)/i.test(trailingFlags);
+    const evoInvocationRe = new RegExp(
+      `(?:\\bpnpm\\s+(?:run\\s+)?evolution-loop|\\bevolution-loop\\/cli\\.mts)\\b(?:\\s+--)?\\s+${subcommand}\\b`,
+      "i",
+    );
+    add(
+      promptRequestsDryRun
+        ? `pnpm evolution-loop -- ${subcommand} --dry-run`
+        : `pnpm evolution-loop -- ${subcommand}`,
+      (cmd) => {
+        const segments = cmd.split(/\s*(?:&&|\|\||;|\r?\n)\s*/);
+        return segments.some((segment) => {
+          if (!evoInvocationRe.test(segment)) return false;
+          if (/(?:^|\s)(?:--help|-h)(?:\s|$|['"])/i.test(segment)) return false;
+          const hasDryRun = /(?:^|\s)--dry-run(?:\s|=|$|['"])/i.test(segment);
+          return promptRequestsDryRun ? hasDryRun : !hasDryRun;
+        });
+      },
+      true,
+    );
+  }
+
   // Standard test / build / script commands (P1-3)
   if (/\b(?:npm|pnpm|yarn)\s+(?:run\s+)?test(?::[a-z0-9._-]+)?\b/i.test(text)) {
     const m = text.match(/\b(?:npm|pnpm|yarn)\s+(?:run\s+)?(test(?::[a-z0-9._-]+)?)\b/i);
@@ -176,8 +209,25 @@ export function extractVerificationSpecs(text: string): VerificationTokenSpec[] 
   }
   for (const runMatch of text.matchAll(/\b(?:npm|pnpm|yarn)\s+run\s+([a-z0-9._:-]+)\b/gi)) {
     const script = runMatch[1]!.toLowerCase();
-    if (script === "test" || script.startsWith("test:")) continue;
-    add(`run ${script}`, (cmd) => cmd.toLowerCase().includes(script));
+    if (
+      script === "test" ||
+      script.startsWith("test:") ||
+      script === "evolution-loop" ||
+      script === "lint" ||
+      script === "typecheck" ||
+      script === "build" ||
+      script === "architecture:check" ||
+      script === "testplan:validate" ||
+      script === "docs:check" ||
+      script === "configuration:check" ||
+      script === "task-contract:verify"
+    ) {
+      continue;
+    }
+    const isVerificationScript = /(?:^|:)(?:lint|typecheck|check|verify|test|build)(?:$|:)/i.test(
+      script,
+    );
+    add(`run ${script}`, (cmd) => cmd.toLowerCase().includes(script), !isVerificationScript);
   }
   if (/\b(?:npm\s+run\s+build|pnpm\s+(?:--filter\s+\S+\s+)?build|yarn\s+build)\b/i.test(text)) {
     add("build", (cmd) => /\b(?:npm|pnpm|yarn)\b[^\n]*\bbuild\b/i.test(cmd));
@@ -201,7 +251,7 @@ export function extractVerificationSpecs(text: string): VerificationTokenSpec[] 
   )) {
     const scriptPath = scriptMatch[1]!;
     const base = scriptPath.split("/").pop()!.toLowerCase();
-    add(scriptMatch[0], (cmd) => cmd.toLowerCase().includes(base));
+    add(scriptMatch[0], (cmd) => cmd.toLowerCase().includes(base), true);
   }
 
   return specs;

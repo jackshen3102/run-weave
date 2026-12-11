@@ -8,6 +8,7 @@ export interface SqliteStatement {
   run(...params: unknown[]): { changes: number; lastInsertRowid: number | bigint };
   get(...params: unknown[]): unknown;
   all(...params: unknown[]): unknown[];
+  iterate(...params: unknown[]): IterableIterator<unknown>;
 }
 
 export interface SqliteTransaction<T> {
@@ -92,10 +93,18 @@ export function loadBackendPackage<T>(pkgName: string, repoRoot = resolveEvoluti
 
 let cachedSqliteDriver: SqliteDriver | null = null;
 export function loadBetterSqlite3(repoRoot = resolveEvolutionRepoRoot()): SqliteDriver {
-  cachedSqliteDriver ??= loadBackendPackage<SqliteDriver>(
-    process.env.RUNWEAVE_BETTER_SQLITE3_PACKAGE_DIR ?? "better-sqlite3",
-    repoRoot,
-  );
+  if (!cachedSqliteDriver) {
+    const envPkg = process.env.RUNWEAVE_BETTER_SQLITE3_PACKAGE_DIR?.trim();
+    if (envPkg) {
+      try {
+        cachedSqliteDriver = loadBackendPackage<SqliteDriver>(envPkg, repoRoot);
+      } catch {
+        cachedSqliteDriver = loadBackendPackage<SqliteDriver>("better-sqlite3", repoRoot);
+      }
+    } else {
+      cachedSqliteDriver = loadBackendPackage<SqliteDriver>("better-sqlite3", repoRoot);
+    }
+  }
   return cachedSqliteDriver;
 }
 
