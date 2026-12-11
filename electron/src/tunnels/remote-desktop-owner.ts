@@ -67,7 +67,7 @@ export async function refreshRemoteDesktop(h: RemoteDesktopOwner, current: () =>
     const detail = failure(error);
     if (active() && detail.code === "REMOTE_DESKTOP_TIMEOUT" && channel?.alive &&
       h.runtime.remoteDesktop?.address === channel.address && ++h.remoteDesktopTimeouts < 3) {
-      h.runtime.remoteDesktop = { ...childState("failed", detail), address: channel.address, checkedAt: Date.now() };
+      h.runtime.remoteDesktop = { ...childState("reconnecting", detail), address: channel.address, checkedAt: Date.now() };
       return;
     }
     await channel?.stop();
