@@ -394,29 +394,6 @@ final class AppSession: ObservableObject {
     } catch { if epoch == generation { await handle(error, epoch: epoch) } }
   }
 
-  func openDevelopmentResources() {
-    if showingScheduledTasks { clearScheduledNavigationState() }
-    showingScheduledTasks = false
-    showingEnergyMonitor = false
-    closeTerminal()
-    showingDevelopmentResources = true
-  }
-
-  func openScheduledTasks() {
-    showingDevelopmentResources = false
-    showingEnergyMonitor = false
-    closeTerminal()
-    showingScheduledTasks = true
-  }
-
-  func openEnergyMonitor() {
-    if showingScheduledTasks { clearScheduledNavigationState() }
-    showingDevelopmentResources = false
-    showingScheduledTasks = false
-    closeTerminal()
-    showingEnergyMonitor = true
-  }
-
   func closeTerminal() {
     browserGeneration = UUID(); requestedConversation = nil; routeRequest += 1
     terminalController?.dispose(); terminalController = nil; terminal = nil

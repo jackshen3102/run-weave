@@ -449,38 +449,17 @@ struct TerminalScreen: View {
   }
 
   private var chat: some View {
-    TerminalHostView(
-      surface: controller.surface,
-      localHistory: controller.localHistory,
-      covered: composerViewportCovered || subtaskViewportCovered || subtaskOverlayCovered
-        || sideChat.visible || showingConversation
+    TerminalChatViewport(
+      host: TerminalHostView(
+        surface: controller.surface,
+        localHistory: controller.localHistory,
+        covered: composerViewportCovered || subtaskViewportCovered || subtaskOverlayCovered
+          || sideChat.visible || showingConversation
+      ),
+      offline: session.health.status == .offline,
+      failure: actionFailure ?? controller.failure,
+      notice: controller.notice
     )
-    .frame(minHeight: 24)
-    .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 64)
-    .ignoresSafeArea(.container, edges: .bottom)
-    .overlay(alignment: .top) {
-      let hasTransientBanner = session.health.status == .offline
-        || (actionFailure ?? controller.failure) != nil
-        || controller.notice != nil
-      if hasTransientBanner {
-        VStack(alignment: .leading, spacing: 4) {
-          if session.health.status == .offline {
-            Text("本地电脑暂时不可用").font(.caption).foregroundColor(.orange)
-          }
-          if let failure = actionFailure ?? controller.failure {
-            Text(failure).font(.caption).foregroundColor(.red)
-          }
-          if let notice = controller.notice {
-            Text(notice).font(.caption).foregroundColor(.orange)
-          }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .padding(.horizontal, 12).padding(.top, 6)
-        .allowsHitTesting(false)
-      }
-    }
     .overlay(alignment: .bottom) {
       terminalDock
         .frame(maxHeight: .infinity, alignment: .bottom)
