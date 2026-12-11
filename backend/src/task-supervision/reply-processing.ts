@@ -12,6 +12,7 @@ import type {
 } from "@runweave/shared/terminal/conversation";
 import type { TerminalSessionManager } from "../terminal/manager/manager";
 import { AppServerConversationError } from "../app-server/client";
+import { ProviderProcessError } from "../evolution/providers/output";
 import {
   hasPendingTerminalInput,
   terminalInputAdmission,
@@ -189,7 +190,42 @@ export async function processSupervisionReply(
     if (!snapshot) return ALLOW;
     revision = snapshot.revision;
     const configurationGeneration = configuration().domainGeneration("backend.taskSupervision");
-    const modelOptions = operations.modelOptions();
+    const configurationIsCurrent = () =>
+      configuration().domainGeneration("backend.taskSupervision") === configurationGeneration;
+    const isReplyCurrent = (watch: TaskWatch) =>
+      watch.enabled &&
+      !controller.signal.aborted &&
+      configurationIsCurrent() &&
+      watch.revision === revision &&
+      operations.current(target) &&
+      terminalInputAdmission(operations.manager.getSession(target.terminalSessionId)!)
+        .inputWriteRevision === inputRevision;
+    const modelOptions = { ...operations.modelOptions(), signal: controller.signal };
+    // Goal resolution and classification share one extra attempt per final reply.
+    let retriedModelTimeout = false;
+    const runModel = async <T>(run: () => Promise<T>): Promise<T> => {
+      try {
+        return await run();
+      } catch (error) {
+        if (
+          !(error instanceof ProviderProcessError) ||
+          error.message !== "provider_timeout" ||
+          retriedModelTimeout ||
+          controller.signal.aborted ||
+          !isReplyCurrent(operations.find(id))
+        ) {
+          throw error;
+        }
+        retriedModelTimeout = true;
+        supervisionLogger.info("task-supervision.reply.model_retry", {
+          ...trace,
+          stage,
+          reason: error.message,
+          timeoutMs: modelOptions.timeoutMs,
+        });
+        return run();
+      }
+    };
     if (snapshot.goalDefinition)
       snapshot.plans =
         operations.store.goalDetail(id, snapshot.goalDefinition.revisionId)
@@ -218,24 +254,14 @@ export async function processSupervisionReply(
         source,
         operations.resolve(target.terminalSessionId, target.panelId).root,
       );
-      const resolved = await operations.classifier.generateGoal(
-        snapshot,
-        evidence,
-        { ...modelOptions, signal: controller.signal },
+      const goalSnapshot = snapshot;
+      const resolved = await runModel(() =>
+        operations.classifier.generateGoal(goalSnapshot, evidence, modelOptions),
       );
       snapshot = await operations.transaction(() => {
         if (controller.signal.aborted) return null;
         const w = operations.find(id);
-        if (
-          controller.signal.aborted ||
-          configuration().domainGeneration("backend.taskSupervision") !== configurationGeneration ||
-          !operations.current(target) ||
-          w.revision !== revision ||
-          terminalInputAdmission(
-            operations.manager.getSession(target.terminalSessionId)!,
-          ).inputWriteRevision !== inputRevision
-        )
-          return null;
+        if (!isReplyCurrent(w)) return null;
         w.goalState = resolved.needsClarification ? "needs_review" : "ready";
         w.goalReason = resolved.reason;
         w.goalCheckedMessageId = resolved.checkedMessageId;
@@ -349,10 +375,7 @@ export async function processSupervisionReply(
       configuredEffort: modelOptions.effort ?? null,
       timeoutMs: modelOptions.timeoutMs,
     });
-    const result = await operations.classifier.run(input, {
-      ...modelOptions,
-      signal: controller.signal,
-    });
+    const result = await runModel(() => operations.classifier.run(input, modelOptions));
     supervisionLogger.info("task-supervision.classification.finished", {
       ...trace,
       replyMessageId: reply.id,
@@ -368,16 +391,7 @@ export async function processSupervisionReply(
     const offer = await operations.transaction(() => {
       if (controller.signal.aborted) return ALLOW;
       const w = operations.find(id);
-      if (
-        !w.enabled ||
-        configuration().domainGeneration("backend.taskSupervision") !== configurationGeneration ||
-        w.revision !== revision ||
-        controller.signal.aborted ||
-        !operations.current(target) ||
-        terminalInputAdmission(
-          operations.manager.getSession(target.terminalSessionId)!,
-        ).inputWriteRevision !== inputRevision
-      ) {
+      if (!isReplyCurrent(w)) {
         if (w.pendingReply?.eventId === event.eventId) delete w.pendingReply;
         if (w.revision === revision && w.status === "classifying")
           w.status = "watching";
@@ -449,7 +463,7 @@ export async function processSupervisionReply(
       {
         signal: controller.signal,
         trace,
-        configurationIsCurrent: () => configuration().domainGeneration("backend.taskSupervision") === configurationGeneration,
+        configurationIsCurrent,
       },
     );
     return ALLOW;
