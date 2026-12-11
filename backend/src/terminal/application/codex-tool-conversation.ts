@@ -1,4 +1,5 @@
 import type { TerminalSessionManager, TerminalPanelRecord } from "../manager/manager";
+import { shouldSyncPanelSessionTrajectory } from "../manager/trajectory-binding";
 import { readCodexContext } from "../runtime/codex-context";
 import { isCodexConversationThread } from "../runtime/codex-thread-identity";
 import { getTerminalSessionAgent } from "../state/terminal-state-service";
@@ -20,8 +21,19 @@ export async function recoverCodexToolConversation(
       getTerminalSessionAgent(current) !== "codex" ||
       (generation && generation.operationId !== operationId)) return;
   const at = new Date();
-  await manager.updatePanelLastThread(panel.id, threadId, "running", at, "codex", operationId);
   const panels = manager.listPanels(panel.terminalSessionId).filter((value) => value.status === "running");
+  if (
+    shouldSyncPanelSessionTrajectory(manager, panel.terminalSessionId, panel) &&
+    typeof manager.syncSessionThreadTrajectory === "function"
+  ) {
+    await manager
+      .syncSessionThreadTrajectory(panel.terminalSessionId, threadId, {
+        at,
+        priorThreadHint: panel.threadId ?? panel.lastThreadId,
+      })
+      .catch(() => undefined);
+  }
+  await manager.updatePanelLastThread(panel.id, threadId, "running", at, "codex", operationId);
   if (panels.length === 1) {
     await manager.updateSessionLastThread(panel.terminalSessionId, threadId, "running", at, "codex");
   }

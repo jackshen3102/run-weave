@@ -2,6 +2,7 @@ import type { AgentHookStateEvent } from "@runweave/shared/terminal/events";
 import type { TerminalLastThreadStatus } from "@runweave/shared/terminal/session";
 import type { TerminalAgentKind } from "@runweave/shared/terminal/state";
 import type { TerminalSessionManager } from "../manager/manager";
+import { shouldSyncPanelSessionTrajectory } from "../manager/trajectory-binding";
 import { readCodexThreadSnapshot } from "../runtime/codex-thread-snapshot";
 import { logger } from "../../logging/index";
 
@@ -72,6 +73,22 @@ export async function syncAgentThreadMetadata(options: {
   }
 
   const beforeIdentity = readConversationIdentity(options.panel ?? session);
+  if (
+    shouldSyncPanelSessionTrajectory(
+      options.terminalSessionManager,
+      session.id,
+      options.panel,
+    ) &&
+    (options.hookEvent === "SessionStart" ||
+      options.hookEvent === "UserPromptSubmit") &&
+    typeof options.terminalSessionManager.syncSessionThreadTrajectory === "function"
+  ) {
+    await options.terminalSessionManager
+      .syncSessionThreadTrajectory(session.id, options.threadId, {
+        priorThreadHint: options.panel?.threadId ?? options.panel?.lastThreadId,
+      })
+      .catch(() => undefined);
+  }
   const lastThreadUpdatedAt = new Date();
   const lastThreadStatus = getLastThreadStatusForHookEvent(options.hookEvent);
   await options.terminalSessionManager.updateSessionLastThread(

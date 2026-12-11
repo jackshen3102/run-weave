@@ -103,3 +103,16 @@ cases:
     steps:
       - 运行 `pnpm eval:run -- --suite trajectory-tracing --mode quick --target <target>` 与 `rw eval audit-reality --target <target> --session-ids <ids> --require-providers agy,codex --json`。
       - 确认同实例校验通过且 7 项轨迹真实数据不变量全部满足，未出现 actor_agent='other' 或跨实例误读。
+
+  - id: ADF-010
+    name: 复用终端按根对话轮换与恢复 Trajectory 且跨链严格隔离、摘要保留近期失败
+    required: true
+    description: >
+      验证常驻终端在切换全新根对话（thread）时自动轮换新的 trajectoryId，/resume 恢复历史对话时跨重启还原原 trajectoryId，
+      原位上下文交接保留当前 trajectoryId，派生子终端首对话继承父轨迹，历史与当前轨迹在活动事实、任务、审查、监督、经验与浏览器归因区间上严格隔离，
+      且 4 KiB 摘要在历史审查较长时仍优先保留近期失败记录。
+    preconditions:
+      - 准备隔离临时会话存储与内存/本地活动查询环境，覆盖终端新建、子终端派生、对话切换、原位交接、HTTP Hook 过期环境变量覆盖与 App Server 生命周期回调。
+    steps:
+      - 运行 `env -u RUNWEAVE_ACTIVITY_WORKER_ENTRY -u RUNWEAVE_EVOLUTION_WORKER_ENTRY pnpm --dir backend exec tsx ../scripts/verify/trajectory/thread-rotation.mts`。
+      - 确认全新根对话自动轮换新 trajectoryId、过期环境变量 RUNWEAVE_TRAJECTORY_ID 被后端最新轨迹覆盖、/resume 还原旧轨迹、原位交接继承当前轨迹、历史与当前轨迹互不串链、浏览器区间按时间精确归属，且 4 KiB 摘要在多轮长审查下仍保留至少 2 条最新失败。

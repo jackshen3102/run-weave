@@ -23,6 +23,24 @@ export interface TrajectoryGraphScopeResult {
   relatedWatches: TaskWatch[];
 }
 
+export function sessionOwnsTrajectory(
+  session: TerminalSessionRecord | undefined,
+  discoveredTrajectoryIds: ReadonlySet<string>,
+): boolean {
+  if (!session) return false;
+  if (session.trajectoryId && discoveredTrajectoryIds.has(session.trajectoryId)) {
+    return true;
+  }
+  if (session.trajectoryHistoryByThread) {
+    for (const trajId of Object.values(session.trajectoryHistoryByThread)) {
+      if (discoveredTrajectoryIds.has(trajId)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function resolveTrajectoryGraphScope(params: {
   seedTerminalId?: string;
   terminalIds: Set<string>;
@@ -84,7 +102,7 @@ export function resolveTrajectoryGraphScope(params: {
     let earliestTaggedSessionMs: number | null = null;
     for (const s of allSessions) {
       if (s.trajectoryId && discoveredTrajectoryIds.has(s.trajectoryId)) {
-        const ms = s.createdAt.getTime();
+        const ms = (s.trajectoryStartedAt ?? s.createdAt).getTime();
         if (earliestTaggedSessionMs === null || ms < earliestTaggedSessionMs) {
           earliestTaggedSessionMs = ms;
         }
@@ -141,7 +159,7 @@ export function resolveTrajectoryGraphScope(params: {
       if (!id || terminalIds.has(id)) return;
       const s = sessionsById.get(id);
       if (s?.trajectoryId) {
-        if (isExplicitTrajectory && !discoveredTrajectoryIds.has(s.trajectoryId)) return;
+        if (isExplicitTrajectory && !sessionOwnsTrajectory(s, discoveredTrajectoryIds)) return;
         if (!isExplicitTrajectory && seedTerminalId !== id) return;
       }
       if (terminalIds.size >= maxRelatedTerminals) {
@@ -149,7 +167,7 @@ export function resolveTrajectoryGraphScope(params: {
         return;
       }
       terminalIds.add(id);
-      if (s?.trajectoryId) discoveredTrajectoryIds.add(s.trajectoryId);
+      if (!isExplicitTrajectory && s?.trajectoryId) discoveredTrajectoryIds.add(s.trajectoryId);
     };
     for (const tid of [...terminalIds]) {
       const s = sessionsById.get(tid);
@@ -168,7 +186,7 @@ export function resolveTrajectoryGraphScope(params: {
       ) {
         tryAdd(s.id);
       }
-      if (s.trajectoryId && discoveredTrajectoryIds.has(s.trajectoryId)) tryAdd(s.id);
+      if (sessionOwnsTrajectory(s, discoveredTrajectoryIds)) tryAdd(s.id);
     }
     for (const t of allTasks) {
       if (
@@ -221,9 +239,28 @@ export function resolveTrajectoryGraphScope(params: {
   });
   const relatedWatches = allWatches.filter((w) => {
     if (!terminalIds.has(w.target.terminalSessionId)) return false;
-    if (requestedSinceMs !== null) {
-      const updatedMs = parseIsoMs(w.updatedAt) ?? parseIsoMs(w.createdAt);
-      if (updatedMs !== null && updatedMs < requestedSinceMs) return false;
+    const watchActivityMs = parseIsoMs(w.updatedAt) ?? parseIsoMs(w.createdAt);
+    if (requestedSinceMs !== null && watchActivityMs !== null && watchActivityMs < requestedSinceMs) {
+      return false;
+    }
+    if (isExplicitTrajectory) {
+      const session = sessionsById.get(w.target.terminalSessionId);
+      const watchThreadId = w.target.threadId?.trim();
+      const mappedTrajId =
+        watchThreadId && session?.trajectoryHistoryByThread
+          ? session.trajectoryHistoryByThread[watchThreadId]
+          : undefined;
+      if (mappedTrajId && !discoveredTrajectoryIds.has(mappedTrajId)) {
+        return false;
+      }
+      if (
+        !mappedTrajId &&
+        effectiveSinceMs !== null &&
+        watchActivityMs !== null &&
+        watchActivityMs < effectiveSinceMs
+      ) {
+        return false;
+      }
     }
     return true;
   });
@@ -236,6 +273,98 @@ export function resolveTrajectoryGraphScope(params: {
     relatedReviews,
     relatedWatches,
   };
+}
+
+export interface TrajectoryThreadOwnership {
+  threadToTrajectory: Map<string, string>;
+  ownedThreads: Set<string>;
+  rotatedTerminalIds: Set<string>;
+}
+
+export function resolveTrajectoryThreadOwnership(params: {
+  terminalIds: ReadonlySet<string>;
+  discoveredTrajectoryIds: ReadonlySet<string>;
+  allSessions: readonly TerminalSessionRecord[];
+  relatedTasks: readonly TerminalTask[];
+  correlationFacts: readonly ActivityFactDto[];
+}): TrajectoryThreadOwnership {
+  const threadToTrajectory = new Map<string, string>();
+  const ownedThreads = new Set<string>();
+  const rotatedTerminalIds = new Set<string>();
+
+  for (const s of params.allSessions) {
+    const historyTrajs = new Set<string>();
+    if (s.trajectoryHistoryByThread) {
+      for (const [thId, trId] of Object.entries(s.trajectoryHistoryByThread)) {
+        const trimmedTh = thId.trim();
+        const trimmedTr = trId.trim();
+        if (!trimmedTh || !trimmedTr) continue;
+        threadToTrajectory.set(trimmedTh, trimmedTr);
+        historyTrajs.add(trimmedTr);
+        if (params.discoveredTrajectoryIds.has(trimmedTr)) {
+          ownedThreads.add(trimmedTh);
+        }
+      }
+    }
+    if (s.trajectoryThreadId?.trim() && s.trajectoryId?.trim()) {
+      const thId = s.trajectoryThreadId.trim();
+      const trId = s.trajectoryId.trim();
+      threadToTrajectory.set(thId, trId);
+      historyTrajs.add(trId);
+      if (params.discoveredTrajectoryIds.has(trId)) {
+        ownedThreads.add(thId);
+      }
+    }
+    if (
+      params.terminalIds.has(s.id) &&
+      ((s.trajectoryId && !params.discoveredTrajectoryIds.has(s.trajectoryId)) ||
+        historyTrajs.size > 1)
+    ) {
+      rotatedTerminalIds.add(s.id);
+    }
+  }
+  for (const t of params.relatedTasks) {
+    if (t.threadId?.trim()) ownedThreads.add(t.threadId.trim());
+  }
+  for (const f of params.correlationFacts) {
+    if (f.scope.threadId?.trim()) ownedThreads.add(f.scope.threadId.trim());
+  }
+  return { threadToTrajectory, ownedThreads, rotatedTerminalIds };
+}
+
+export function isFactExcludedByThreadOwnership(
+  fact: ActivityFactDto,
+  discoveredTrajectoryIds: ReadonlySet<string>,
+  ownership: TrajectoryThreadOwnership,
+): boolean {
+  const explicitMatch = Boolean(
+    fact.correlationId && discoveredTrajectoryIds.has(fact.correlationId),
+  );
+  if (explicitMatch) return false;
+  const factThreadId = fact.scope.threadId?.trim();
+  if (factThreadId) {
+    const mapped = ownership.threadToTrajectory.get(factThreadId);
+    if (mapped && !discoveredTrajectoryIds.has(mapped)) {
+      return true;
+    }
+    if (
+      !fact.correlationId &&
+      fact.scope.terminalSessionId &&
+      ownership.rotatedTerminalIds.has(fact.scope.terminalSessionId) &&
+      ownership.ownedThreads.size > 0 &&
+      !ownership.ownedThreads.has(factThreadId)
+    ) {
+      return true;
+    }
+  }
+  const corr = fact.correlationId?.trim();
+  if (corr) {
+    const mappedFromCorr = ownership.threadToTrajectory.get(corr);
+    if (mappedFromCorr && !discoveredTrajectoryIds.has(mappedFromCorr)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function clampTrajectorySpansToWindow(

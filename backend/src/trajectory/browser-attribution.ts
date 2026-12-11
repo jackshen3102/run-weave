@@ -86,10 +86,14 @@ export function recordBrowserGroupBindingInterval(
       projectId: interval.projectId ?? existing[idx]!.projectId,
     };
   } else {
-    // Close any earlier still-open interval for a DIFFERENT terminal on the same browserGroupId
-    // so re-binding never leaves overlapping open windows.
+    // Close any earlier still-open interval on the same browserGroupId
+    // so re-binding or trajectory rotation never leaves overlapping open windows.
     for (const prev of existing) {
-      if (prev.unboundAtMs === null && prev.terminalSessionId !== interval.terminalSessionId) {
+      if (
+        prev.unboundAtMs === null &&
+        (prev.terminalSessionId !== interval.terminalSessionId ||
+          interval.unboundAtMs === null)
+      ) {
         prev.unboundAtMs = Math.max(prev.boundAtMs, interval.boundAtMs);
       }
     }
@@ -108,24 +112,116 @@ export function recordBrowserGroupBindingInterval(
   }
 }
 
+export function rotateTerminalBrowserGroupTrajectory(
+  manager: object,
+  session: Pick<
+    TerminalSessionRecord,
+    "id" | "projectId" | "trajectoryId" | "trajectoryStartedAt" | "source" | "createdAt"
+  >,
+  nextTrajectoryId: string,
+  rotatedAtMs = Date.now(),
+): void {
+  const normalizedNext = nextTrajectoryId.trim();
+  if (!normalizedNext) return;
+  const registry = getRegistry(manager);
+  const prevBoundAtMs = (session.trajectoryStartedAt ?? session.createdAt).getTime();
+  for (const browserGroupId of resolveTerminalBrowserGroupIds(session.id, session)) {
+    const intervals = registry.get(browserGroupId);
+    let open: BrowserGroupBindingInterval | undefined;
+    if (intervals) {
+      for (let i = intervals.length - 1; i >= 0; i -= 1) {
+        const entry = intervals[i]!;
+        if (entry.terminalSessionId === session.id && entry.unboundAtMs === null) {
+          open = entry;
+          break;
+        }
+      }
+    }
+    if (open) {
+      if (open.trajectoryId === normalizedNext) continue;
+      if (!open.trajectoryId) {
+        open.trajectoryId = normalizedNext;
+        continue;
+      }
+      const boundaryMs = Math.max(open.boundAtMs, rotatedAtMs);
+      open.unboundAtMs = boundaryMs;
+      recordBrowserGroupBindingInterval(manager, {
+        browserGroupId,
+        terminalSessionId: session.id,
+        projectId: session.projectId,
+        trajectoryId: normalizedNext,
+        boundAtMs: boundaryMs,
+        unboundAtMs: null,
+      });
+      continue;
+    }
+    if (session.trajectoryId && session.trajectoryId !== normalizedNext) {
+      const boundaryMs = Math.max(prevBoundAtMs, rotatedAtMs);
+      recordBrowserGroupBindingInterval(manager, {
+        browserGroupId,
+        terminalSessionId: session.id,
+        projectId: session.projectId,
+        trajectoryId: session.trajectoryId,
+        boundAtMs: prevBoundAtMs,
+        unboundAtMs: boundaryMs,
+      });
+      recordBrowserGroupBindingInterval(manager, {
+        browserGroupId,
+        terminalSessionId: session.id,
+        projectId: session.projectId,
+        trajectoryId: normalizedNext,
+        boundAtMs: boundaryMs,
+        unboundAtMs: null,
+      });
+    } else {
+      recordBrowserGroupBindingInterval(manager, {
+        browserGroupId,
+        terminalSessionId: session.id,
+        projectId: session.projectId,
+        trajectoryId: normalizedNext,
+        boundAtMs: rotatedAtMs,
+        unboundAtMs: null,
+      });
+    }
+  }
+}
+
 export function markTerminalBrowserGroupsUnbound(
   manager: object,
   session: Pick<
     TerminalSessionRecord,
-    "id" | "projectId" | "trajectoryId" | "source" | "createdAt"
+    "id" | "projectId" | "trajectoryId" | "trajectoryStartedAt" | "source" | "createdAt"
   >,
   unboundAtMs = Date.now(),
 ): void {
-  const boundAtMs = session.createdAt.getTime();
+  const registry = getRegistry(manager);
+  const boundAtMs = (session.trajectoryStartedAt ?? session.createdAt).getTime();
   for (const browserGroupId of resolveTerminalBrowserGroupIds(session.id, session)) {
-    recordBrowserGroupBindingInterval(manager, {
-      browserGroupId,
-      terminalSessionId: session.id,
-      projectId: session.projectId,
-      trajectoryId: session.trajectoryId,
-      boundAtMs,
-      unboundAtMs: Math.max(boundAtMs, unboundAtMs),
-    });
+    const intervals = registry.get(browserGroupId);
+    let closedOpen = false;
+    if (intervals) {
+      for (let i = intervals.length - 1; i >= 0; i -= 1) {
+        const entry = intervals[i]!;
+        if (entry.terminalSessionId === session.id && entry.unboundAtMs === null) {
+          entry.unboundAtMs = Math.max(entry.boundAtMs, unboundAtMs);
+          if (session.trajectoryId && !entry.trajectoryId) {
+            entry.trajectoryId = session.trajectoryId;
+          }
+          closedOpen = true;
+          break;
+        }
+      }
+    }
+    if (!closedOpen) {
+      recordBrowserGroupBindingInterval(manager, {
+        browserGroupId,
+        terminalSessionId: session.id,
+        projectId: session.projectId,
+        trajectoryId: session.trajectoryId,
+        boundAtMs,
+        unboundAtMs: Math.max(boundAtMs, unboundAtMs),
+      });
+    }
   }
 }
 
@@ -134,19 +230,51 @@ function syncActiveSessionsIntoRegistry(
 ): Map<string, BrowserGroupBindingInterval[]> {
   const registry = getRegistry(manager as object);
   for (const session of manager.listSessions()) {
-    const boundAtMs = session.createdAt.getTime();
+    const boundAtMs = (session.trajectoryStartedAt ?? session.createdAt).getTime();
     const unboundAtMs =
       session.status === "exited"
         ? Math.max(boundAtMs, session.lastActivityAt.getTime())
         : null;
     for (const browserGroupId of resolveTerminalBrowserGroupIds(session.id, session)) {
       const intervals = registry.get(browserGroupId);
-      const existing = intervals?.find(
-        (entry) => entry.terminalSessionId === session.id,
-      );
+      let existing: BrowserGroupBindingInterval | undefined;
+      if (intervals) {
+        for (let i = intervals.length - 1; i >= 0; i -= 1) {
+          const entry = intervals[i]!;
+          if (entry.terminalSessionId === session.id && entry.unboundAtMs === null) {
+            existing = entry;
+            break;
+          }
+        }
+        if (!existing) {
+          for (let i = intervals.length - 1; i >= 0; i -= 1) {
+            const entry = intervals[i]!;
+            if (entry.terminalSessionId === session.id) {
+              existing = entry;
+              break;
+            }
+          }
+        }
+      }
       if (existing) {
         if (session.trajectoryId && !existing.trajectoryId) {
           existing.trajectoryId = session.trajectoryId;
+        } else if (
+          session.trajectoryId &&
+          existing.unboundAtMs === null &&
+          existing.trajectoryId !== session.trajectoryId
+        ) {
+          const boundaryMs = Math.max(existing.boundAtMs, boundAtMs);
+          existing.unboundAtMs = boundaryMs;
+          recordBrowserGroupBindingInterval(manager as object, {
+            browserGroupId,
+            terminalSessionId: session.id,
+            projectId: session.projectId,
+            trajectoryId: session.trajectoryId,
+            boundAtMs: boundaryMs,
+            unboundAtMs,
+          });
+          continue;
         }
         if (session.projectId && !existing.projectId) {
           existing.projectId = session.projectId;
@@ -177,10 +305,31 @@ export function resolveBrowserAttributionForEvent(
   if (scope.terminalSessionId) {
     const direct = manager.getSession(scope.terminalSessionId);
     if (direct) {
+      let resolvedTrajectoryId = direct.trajectoryId;
+      if (typeof occurredAtMs === "number" && Number.isFinite(occurredAtMs)) {
+        const registry = getRegistry(manager as object);
+        const candidateGroupIds = scope.browserGroupId?.trim()
+          ? [scope.browserGroupId.trim()]
+          : resolveTerminalBrowserGroupIds(direct.id, direct);
+        for (const groupId of candidateGroupIds) {
+          const groupIntervals = registry.get(groupId);
+          if (!groupIntervals?.length) continue;
+          for (let i = groupIntervals.length - 1; i >= 0; i -= 1) {
+            const iv = groupIntervals[i]!;
+            if (iv.terminalSessionId !== direct.id) continue;
+            const lowerOk = occurredAtMs >= iv.boundAtMs - BINDING_CLOCK_SKEW_MS;
+            const upperOk = iv.unboundAtMs === null || occurredAtMs <= iv.unboundAtMs;
+            if (lowerOk && upperOk) {
+              if (iv.trajectoryId) resolvedTrajectoryId = iv.trajectoryId;
+              break;
+            }
+          }
+        }
+      }
       return {
         terminalSessionId: direct.id,
         projectId: direct.projectId,
-        trajectoryId: direct.trajectoryId,
+        trajectoryId: resolvedTrajectoryId,
         session: direct,
       };
     }
@@ -218,7 +367,7 @@ export function resolveBrowserAttributionForEvent(
       return {
         terminalSessionId: iv.terminalSessionId,
         projectId: liveSession?.projectId ?? iv.projectId,
-        trajectoryId: liveSession?.trajectoryId ?? iv.trajectoryId,
+        trajectoryId: iv.trajectoryId ?? liveSession?.trajectoryId,
         ...(liveSession ? { session: liveSession } : {}),
       };
     }
@@ -239,7 +388,7 @@ export function resolveBrowserAttributionForEvent(
       return {
         terminalSessionId: iv.terminalSessionId,
         projectId: liveSession?.projectId ?? iv.projectId,
-        trajectoryId: liveSession?.trajectoryId ?? iv.trajectoryId,
+        trajectoryId: iv.trajectoryId ?? liveSession?.trajectoryId,
         ...(liveSession ? { session: liveSession } : {}),
       };
     }

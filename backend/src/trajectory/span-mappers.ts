@@ -124,21 +124,19 @@ export function buildTerminalAndHandoffSpans(params: {
   const { trajectoryId, rootTerminalSessionId, rootStartedAt, terminalIds, sessionsById, terminalParentSpanMap } = params;
   const spans: TrajectorySpan[] = [];
   const rootSession = sessionsById.get(rootTerminalSessionId);
+  const rootThreadId = !rootSession?.trajectoryId || rootSession.trajectoryId === trajectoryId
+    ? (rootSession?.trajectoryThreadId ?? rootSession?.threadId)
+    : undefined;
   spans.push({
     spanId: terminalSpanId(rootTerminalSessionId),
     trajectoryId,
     kind: "root_terminal",
-    label: redactTrajectoryText(
-      rootSession?.alias?.trim() || rootSession?.command || rootTerminalSessionId,
-      120,
-    ),
+    label: redactTrajectoryText(rootSession?.alias?.trim() || rootSession?.command || rootTerminalSessionId, 120),
     ...(rootSession?.threadProvider ? { agent: rootSession.threadProvider } : {}),
     terminalSessionId: rootTerminalSessionId,
-    ...(rootSession?.threadId ? { threadId: rootSession.threadId } : {}),
+    ...(rootThreadId ? { threadId: rootThreadId } : {}),
     startedAt: rootStartedAt,
-    ...(rootSession?.status === "exited"
-      ? { endedAt: rootSession.lastActivityAt.toISOString() }
-      : {}),
+    ...(rootSession?.status === "exited" ? { endedAt: rootSession.lastActivityAt.toISOString() } : {}),
     status:
       rootSession?.status === "exited"
         ? rootSession.exitCode && rootSession.exitCode !== 0

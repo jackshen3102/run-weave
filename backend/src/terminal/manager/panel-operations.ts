@@ -1,4 +1,5 @@
 import { invalidateTerminalInput } from "../runtime/input-admission";
+import { backfillLegacySessionTrajectoryBeforeClear } from "./trajectory-binding";
 import { forceClearCodexContext } from "../runtime/codex-context";
 import type { TerminalLastThreadStatus } from "@runweave/shared/terminal/session";
 import type { TerminalAgentKind, TerminalState } from "@runweave/shared/terminal/state";
@@ -326,6 +327,11 @@ export class TerminalManagerPanelOperations extends TerminalManagerSessionRuntim
     );
     let panelCleared = false;
     if (panelHasConversation) {
+      await backfillLegacySessionTrajectoryBeforeClear(
+        this.sessionStore,
+        session,
+        panel.threadId ?? panel.lastThreadId,
+      );
       invalidateTerminalInput(session);
       delete panel.threadId;
       delete panel.threadProvider;

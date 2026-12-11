@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from "uuid";
 import { TRAJECTORY_ID_PREFIX } from "@runweave/shared/trajectory";
+import { rotateTerminalBrowserGroupTrajectory } from "../../trajectory/browser-attribution";
 import { applyProjectOrder, applySessionOrder } from "./ordering";
 import {
   createRuntimeRecord,
@@ -13,6 +14,7 @@ import {
 import { getInitialTerminalActiveCommand } from "../runtime/session-launch";
 import { createUniqueTerminalSessionId } from "../runtime/session-id";
 import { TerminalManagerPanelOperations } from "./panel-operations";
+import { recordThreadTrajectoryMapping } from "./trajectory-binding";
 import type { TerminalBrowserBindingOwner } from "../store/store";
 
 export type {
@@ -251,6 +253,7 @@ export class TerminalSessionManager extends TerminalManagerPanelOperations {
       ),
       projectId,
       trajectoryId,
+      trajectoryStartedAt: now,
       ...(parentTrajectorySpanId ? { parentTrajectorySpanId } : {}),
       alias: null,
       command: options.command,
@@ -290,14 +293,218 @@ export class TerminalSessionManager extends TerminalManagerPanelOperations {
         : undefined;
     const trajectoryId =
       inheritedTrajectoryId || `${TRAJECTORY_ID_PREFIX}${uuidv4()}`;
+    const startedAt = session.trajectoryStartedAt ?? session.createdAt;
     session.trajectoryId = trajectoryId;
+    session.trajectoryStartedAt = startedAt;
     await this.sessionStore
       .updateSessionTrajectory?.(
         terminalSessionId,
         trajectoryId,
         session.parentTrajectorySpanId,
+        {
+          trajectoryStartedAt: startedAt.toISOString(),
+        },
       )
       .catch(() => undefined);
     return trajectoryId;
+  }
+
+  resolveTrajectoryIdForThread(
+    terminalSessionId: string,
+    threadId?: string | null,
+  ): string | undefined {
+    const session = this.sessions.get(terminalSessionId);
+    if (!session) return undefined;
+    const normalizedThreadId = threadId?.trim();
+    if (normalizedThreadId) {
+      const mapped = session.trajectoryHistoryByThread?.[normalizedThreadId]?.trim();
+      if (mapped) return mapped;
+    }
+    return session.trajectoryId?.trim() || undefined;
+  }
+
+  async preserveTrajectoryForNextThread(
+    terminalSessionId: string,
+  ): Promise<string | undefined> {
+    const session = this.sessions.get(terminalSessionId);
+    if (!session) return undefined;
+    const trajectoryId =
+      session.trajectoryId?.trim() ||
+      (await this.ensureSessionTrajectoryId(terminalSessionId));
+    if (!trajectoryId) return undefined;
+    session.inheritTrajectoryOnNextThread = true;
+    return trajectoryId;
+  }
+
+  async syncSessionThreadTrajectory(
+    terminalSessionId: string,
+    threadId: string,
+    options?: { at?: Date; priorThreadHint?: string | null },
+  ): Promise<
+    { trajectoryId: string; rotated: boolean; restored: boolean } | undefined
+  > {
+    const session = this.sessions.get(terminalSessionId);
+    const normalizedThreadId = threadId.trim();
+    if (!session || !normalizedThreadId) return undefined;
+
+    const now = options?.at ?? new Date();
+    const currentTrajId =
+      session.trajectoryId?.trim() ||
+      (await this.ensureSessionTrajectoryId(terminalSessionId));
+    if (!currentTrajId) return undefined;
+
+    if (session.trajectoryThreadId === normalizedThreadId) {
+      if (session.trajectoryHistoryByThread?.[normalizedThreadId] !== currentTrajId) {
+        const history = recordThreadTrajectoryMapping(
+          session,
+          normalizedThreadId,
+          currentTrajId,
+        );
+        await this.sessionStore
+          .updateSessionTrajectory?.(
+            terminalSessionId,
+            currentTrajId,
+            session.parentTrajectorySpanId,
+            {
+              trajectoryThreadId: normalizedThreadId,
+              trajectoryStartedAt: (
+                session.trajectoryStartedAt ?? session.createdAt
+              ).toISOString(),
+              trajectoryHistoryByThread: history,
+            },
+          )
+          .catch(() => undefined);
+      }
+      return { trajectoryId: currentTrajId, rotated: false, restored: false };
+    }
+
+    if (session.inheritTrajectoryOnNextThread) {
+      delete session.inheritTrajectoryOnNextThread;
+      session.trajectoryThreadId = normalizedThreadId;
+      const history = recordThreadTrajectoryMapping(
+        session,
+        normalizedThreadId,
+        currentTrajId,
+      );
+      await this.sessionStore
+        .updateSessionTrajectory?.(
+          terminalSessionId,
+          currentTrajId,
+          session.parentTrajectorySpanId,
+          {
+            trajectoryThreadId: normalizedThreadId,
+            trajectoryStartedAt: (
+              session.trajectoryStartedAt ?? session.createdAt
+            ).toISOString(),
+            trajectoryHistoryByThread: history,
+          },
+        )
+        .catch(() => undefined);
+      return { trajectoryId: currentTrajId, rotated: false, restored: false };
+    }
+
+    const mappedHistorical =
+      session.trajectoryHistoryByThread?.[normalizedThreadId]?.trim();
+    if (mappedHistorical) {
+      const changed = mappedHistorical !== currentTrajId;
+      if (changed) {
+        rotateTerminalBrowserGroupTrajectory(
+          this,
+          session,
+          mappedHistorical,
+          now.getTime(),
+        );
+        session.trajectoryId = mappedHistorical;
+      }
+      session.trajectoryThreadId = normalizedThreadId;
+      const history = recordThreadTrajectoryMapping(
+        session,
+        normalizedThreadId,
+        mappedHistorical,
+      );
+      await this.sessionStore
+        .updateSessionTrajectory?.(
+          terminalSessionId,
+          mappedHistorical,
+          session.parentTrajectorySpanId,
+          {
+            trajectoryThreadId: normalizedThreadId,
+            trajectoryHistoryByThread: history,
+          },
+        )
+        .catch(() => undefined);
+      return {
+        trajectoryId: mappedHistorical,
+        rotated: false,
+        restored: changed,
+      };
+    }
+
+    const existingHistoryCount = Object.keys(
+      session.trajectoryHistoryByThread ?? {},
+    ).length;
+    const priorBoundThreadId =
+      session.trajectoryThreadId?.trim() ||
+      (existingHistoryCount === 0
+        ? options?.priorThreadHint?.trim() ||
+          session.threadId?.trim() ||
+          session.lastThreadId?.trim() ||
+          undefined
+        : undefined);
+
+    if (!priorBoundThreadId || priorBoundThreadId === normalizedThreadId) {
+      session.trajectoryThreadId = normalizedThreadId;
+      const startedAt = session.trajectoryStartedAt ?? session.createdAt;
+      session.trajectoryStartedAt = startedAt;
+      const history = recordThreadTrajectoryMapping(
+        session,
+        normalizedThreadId,
+        currentTrajId,
+      );
+      await this.sessionStore
+        .updateSessionTrajectory?.(
+          terminalSessionId,
+          currentTrajId,
+          session.parentTrajectorySpanId,
+          {
+            trajectoryThreadId: normalizedThreadId,
+            trajectoryStartedAt: startedAt.toISOString(),
+            trajectoryHistoryByThread: history,
+          },
+        )
+        .catch(() => undefined);
+      return { trajectoryId: currentTrajId, rotated: false, restored: false };
+    }
+
+    // Reused terminal switching to a brand-new root thread: preserve prior
+    // thread -> trajectory mapping for /resume, then rotate to a clean trajectory.
+    if (!session.trajectoryHistoryByThread?.[priorBoundThreadId]) {
+      recordThreadTrajectoryMapping(session, priorBoundThreadId, currentTrajId);
+    }
+    const nextTrajId = `${TRAJECTORY_ID_PREFIX}${uuidv4()}`;
+    rotateTerminalBrowserGroupTrajectory(
+      this,
+      session,
+      nextTrajId,
+      now.getTime(),
+    );
+    session.trajectoryId = nextTrajId;
+    session.trajectoryThreadId = normalizedThreadId;
+    session.trajectoryStartedAt = now;
+    delete session.parentTrajectorySpanId;
+    const history = recordThreadTrajectoryMapping(
+      session,
+      normalizedThreadId,
+      nextTrajId,
+    );
+    await this.sessionStore
+      .updateSessionTrajectory?.(terminalSessionId, nextTrajId, undefined, {
+        trajectoryThreadId: normalizedThreadId,
+        trajectoryStartedAt: now.toISOString(),
+        trajectoryHistoryByThread: history,
+        clearParentTrajectorySpanId: true,
+      })
+      .catch(() => undefined);
+    return { trajectoryId: nextTrajId, rotated: true, restored: false };
   }
 }

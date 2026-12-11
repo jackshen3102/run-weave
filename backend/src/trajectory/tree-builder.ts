@@ -25,7 +25,7 @@ import {
   formatTrajectoryDigestMarkdown,
   type BuildTrajectoryDigestOptions,
 } from "./digest";
-import { clampTrajectorySpansToWindow, parseIsoMs, resolveTrajectoryGraphScope } from "./graph-scope";
+import { clampTrajectorySpansToWindow, isFactExcludedByThreadOwnership, parseIsoMs, resolveTrajectoryGraphScope, resolveTrajectoryThreadOwnership, sessionOwnsTrajectory } from "./graph-scope";
 import { redactTrajectoryText } from "./redaction";
 import {
   buildActivityFactSpans,
@@ -198,8 +198,10 @@ export class TrajectoryService {
       terminalIds.add(seed.seedTerminalId);
     }
 
+    for (const s of allSessions) {
+      if (sessionOwnsTrajectory(s, discoveredTrajectoryIds)) terminalIds.add(s.id);
+    }
     for (const trajId of [...discoveredTrajectoryIds]) {
-      for (const s of allSessions) if (s.trajectoryId === trajId) terminalIds.add(s.id);
       for (const t of allTasks) {
         if (t.trajectoryId === trajId) {
           if (t.sourceTerminalSessionId) terminalIds.add(t.sourceTerminalSessionId);
@@ -224,7 +226,7 @@ export class TrajectoryService {
             this.deps.activityQueryService.facts({
               correlationId: trajId,
               ...(requestedSinceMs !== null ? { from: new Date(requestedSinceMs).toISOString() } : {}),
-              limit: Math.min(maxSpansPerTerminal, 500),
+              limit: maxSpansPerTerminal,
             }),
             deadlineMs - Date.now(),
           );
@@ -279,15 +281,17 @@ export class TrajectoryService {
         }
       }
     }
+    const threadOwnership = isExplicitTrajectory
+      ? resolveTrajectoryThreadOwnership({ terminalIds, discoveredTrajectoryIds, allSessions, relatedTasks, correlationFacts })
+      : null;
     const factFromIso =
       effectiveSinceMs !== null ? new Date(effectiveSinceMs).toISOString() : undefined;
     const acceptFact = (fact: ActivityFactDto): boolean => {
       if (seenFactIds.has(fact.eventId)) return false;
-      if (
-        isExplicitTrajectory &&
-        fact.correlationId?.startsWith(TRAJECTORY_ID_PREFIX) &&
-        !discoveredTrajectoryIds.has(fact.correlationId)
-      ) {
+      if (isExplicitTrajectory && fact.correlationId?.startsWith(TRAJECTORY_ID_PREFIX) && !discoveredTrajectoryIds.has(fact.correlationId)) {
+        return false;
+      }
+      if (threadOwnership && isFactExcludedByThreadOwnership(fact, discoveredTrajectoryIds, threadOwnership)) {
         return false;
       }
       if (effectiveSinceMs !== null) {
@@ -318,16 +322,21 @@ export class TrajectoryService {
           );
           if (res.timedOut) { sourceStatus.activity = "partial"; break; }
           if (res.value) {
-            if (res.value.nextCursor) sourceStatus.activity = "partial";
+            const session = sessionsById.get(tid);
+            const isRotated = Boolean(
+              isExplicitTrajectory && session &&
+              ((session.trajectoryId && !discoveredTrajectoryIds.has(session.trajectoryId)) ||
+                new Set(Object.values(session.trajectoryHistoryByThread ?? {})).size > 1),
+            );
+            let acceptedUntagged = false;
             for (const f of res.value.facts) {
-              if (acceptFact(f)) {
-                seenFactIds.add(f.eventId);
-                activityFacts.push(f);
-                if (f.correlationId?.startsWith(TRAJECTORY_ID_PREFIX) && !isExplicitTrajectory) {
-                  discoveredTrajectoryIds.add(f.correlationId);
-                }
-              }
+              if (!acceptFact(f)) continue;
+              seenFactIds.add(f.eventId);
+              activityFacts.push(f);
+              if (!f.correlationId?.startsWith(TRAJECTORY_ID_PREFIX)) acceptedUntagged = true;
+              else if (!isExplicitTrajectory) discoveredTrajectoryIds.add(f.correlationId);
             }
+            if (res.value.nextCursor && (!isRotated || acceptedUntagged)) sourceStatus.activity = "partial";
           }
         } catch {
           sourceStatus.activity = "unavailable";
@@ -398,7 +407,7 @@ export class TrajectoryService {
     const trajectoryId: TrajectoryId =
       seed.requestedTrajectoryId && !seed.requestedTrajectoryId.startsWith(LEGACY_TRAJECTORY_PREFIX)
         ? seed.requestedTrajectoryId
-        : rootSession?.trajectoryId ?? [...discoveredTrajectoryIds][0] ?? `${LEGACY_TRAJECTORY_PREFIX}${rootTerminalSessionId}`;
+        : [...discoveredTrajectoryIds][0] ?? rootSession?.trajectoryId ?? `${LEGACY_TRAJECTORY_PREFIX}${rootTerminalSessionId}`;
 
     const { experienceSpans, repositoryId } = await this.collectExperienceSpans({
       trajectoryId,
@@ -419,15 +428,15 @@ export class TrajectoryService {
       ...relatedReviews.map((r) => r.run.createdAt),
       ...experienceSpans.map((e) => e.startedAt),
     ].sort()[0];
-    const rootSessionCreatedMs = rootSession?.createdAt.getTime() ?? null;
+    const rootSessionStartDate =
+      rootSession && (!rootSession.trajectoryId || rootSession.trajectoryId === trajectoryId)
+        ? (rootSession.trajectoryStartedAt ?? rootSession.createdAt)
+        : undefined;
+    const rootSessionCreatedMs = rootSessionStartDate?.getTime() ?? null;
     const rootStartedAt =
-      effectiveSinceMs !== null &&
-      rootSessionCreatedMs !== null &&
-      rootSessionCreatedMs < effectiveSinceMs
+      effectiveSinceMs !== null && rootSessionCreatedMs !== null && rootSessionCreatedMs < effectiveSinceMs
         ? candidateStartIso ?? new Date(effectiveSinceMs).toISOString()
-        : rootSession?.createdAt.toISOString() ??
-          candidateStartIso ??
-          new Date().toISOString();
+        : rootSessionStartDate?.toISOString() ?? candidateStartIso ?? new Date().toISOString();
 
     const rawSpans: TrajectorySpan[] = [
       ...buildTerminalAndHandoffSpans({
@@ -497,8 +506,16 @@ export class TrajectoryService {
     for (const tid of params.terminalIds) {
       const s = params.sessionsById.get(tid);
       if (s?.cwd) cwds.add(s.cwd);
-      if (s?.threadId) threadIds.add(s.threadId);
-      if (s?.lastThreadId) threadIds.add(s.lastThreadId);
+      const hist = s?.trajectoryHistoryByThread ?? {};
+      if (!s?.trajectoryId || s.trajectoryId === params.trajectoryId) {
+        const pushOwn = (th?: string) => { if (th && (!hist[th] || hist[th] === params.trajectoryId)) threadIds.add(th); };
+        pushOwn(s?.trajectoryThreadId);
+        pushOwn(s?.threadId);
+        pushOwn(s?.lastThreadId);
+      }
+      for (const [mappedThreadId, mappedTrajId] of Object.entries(hist)) {
+        if (mappedTrajId === params.trajectoryId) threadIds.add(mappedThreadId);
+      }
     }
     for (const f of params.activityFacts) {
       if (f.scope.cwd) cwds.add(f.scope.cwd);
@@ -520,6 +537,9 @@ export class TrajectoryService {
         for (let idx = 0; idx < lookups.length; idx += 1) {
           const lookup = lookups[idx]!;
           if (!repositoryId && lookup.repositoryId) repositoryId = lookup.repositoryId;
+          if (lookup.trajectoryId?.startsWith(TRAJECTORY_ID_PREFIX) && lookup.trajectoryId !== params.trajectoryId) continue;
+          const lookupHist = lookup.terminalSessionId ? params.sessionsById.get(lookup.terminalSessionId)?.trajectoryHistoryByThread : undefined;
+          if (lookup.threadId && lookupHist?.[lookup.threadId] && lookupHist[lookup.threadId] !== params.trajectoryId) continue;
           const matched =
             lookup.trajectoryId === params.trajectoryId ||
             Boolean(lookup.terminalSessionId && params.terminalIds.has(lookup.terminalSessionId)) ||

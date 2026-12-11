@@ -58,6 +58,11 @@ export interface TerminalSessionRecord {
   projectId: string;
   trajectoryId?: string;
   parentTrajectorySpanId?: string;
+  trajectoryThreadId?: string;
+  trajectoryStartedAt?: Date;
+  trajectoryHistoryByThread?: Record<string, string>;
+  /** Ephemeral in-memory marker set by in-place handoff so the next new thread inherits the current trajectory. */
+  inheritTrajectoryOnNextThread?: boolean;
   alias: string | null;
   threadId?: string;
   threadProvider?: TerminalAgentKind;
@@ -203,6 +208,16 @@ export function toPersistedProject(
 export function buildSessionRecord(
   persisted: PersistedTerminalSessionMetadataRecord & { scrollback?: string },
 ): TerminalSessionRecord {
+  const legacyBoundThreadId =
+    persisted.trajectoryThreadId?.trim() ||
+    (persisted.trajectoryId?.trim() && !persisted.trajectoryHistoryByThread
+      ? (persisted.threadId?.trim() || persisted.lastThreadId?.trim() || undefined)
+      : undefined);
+  const trajectoryHistoryByThread = persisted.trajectoryHistoryByThread
+    ? { ...persisted.trajectoryHistoryByThread }
+    : persisted.trajectoryId?.trim() && legacyBoundThreadId
+      ? { [legacyBoundThreadId]: persisted.trajectoryId.trim() }
+      : undefined;
   return {
     browserBinding: persisted.browserBinding,
     source: persisted.source,
@@ -212,6 +227,11 @@ export function buildSessionRecord(
     ...(persisted.parentTrajectorySpanId
       ? { parentTrajectorySpanId: persisted.parentTrajectorySpanId }
       : {}),
+    ...(legacyBoundThreadId ? { trajectoryThreadId: legacyBoundThreadId } : {}),
+    ...(persisted.trajectoryStartedAt
+      ? { trajectoryStartedAt: new Date(persisted.trajectoryStartedAt) }
+      : {}),
+    ...(trajectoryHistoryByThread ? { trajectoryHistoryByThread } : {}),
     alias: persisted.alias ?? null,
     pinnedAt: persisted.pinnedAt ?? null,
     doneAt: persisted.doneAt ?? null,
@@ -304,6 +324,15 @@ export function toPersistedSession(
     ...(session.trajectoryId ? { trajectoryId: session.trajectoryId } : {}),
     ...(session.parentTrajectorySpanId
       ? { parentTrajectorySpanId: session.parentTrajectorySpanId }
+      : {}),
+    ...(session.trajectoryThreadId
+      ? { trajectoryThreadId: session.trajectoryThreadId }
+      : {}),
+    ...(session.trajectoryStartedAt
+      ? { trajectoryStartedAt: session.trajectoryStartedAt.toISOString() }
+      : {}),
+    ...(session.trajectoryHistoryByThread
+      ? { trajectoryHistoryByThread: { ...session.trajectoryHistoryByThread } }
       : {}),
     alias: session.alias,
     pinnedAt: session.pinnedAt ?? null,
