@@ -236,6 +236,13 @@ export class ScheduledTaskStore {
       currentOwnerId,
     });
   }
+  listUnconfirmedStoppedRuns(currentOwnerId: string, activeRunIds: string[]) {
+    return this.request<ScheduledRun[]>({
+      op: "list-unconfirmed-stopped-runs",
+      currentOwnerId,
+      activeRunIds,
+    });
+  }
   finishExecution(
     runId: string,
     ownerId: string,

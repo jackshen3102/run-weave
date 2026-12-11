@@ -14,6 +14,7 @@ import {
   type ScheduledProviderRequest,
 } from "./providers/types";
 import type { ScheduledTaskStore } from "./storage/store";
+import { ScheduledStopReconciler } from "./stop-reconciliation";
 
 const TICK_MS = 5_000;
 const LATE_WINDOW_MS = 60_000;
@@ -30,6 +31,7 @@ export class ScheduledTaskRuntime {
   private readonly shutdownControllers = new Map<string, AbortController>();
   private readonly restartSafeRuns = new Set<string>();
   private readonly executions = new Map<string, Promise<void>>();
+  private readonly stopReconciler: ScheduledStopReconciler;
   private timer: NodeJS.Timeout | null = null;
   private pass: Promise<void> | null = null;
   private disposed = false;
@@ -52,7 +54,17 @@ export class ScheduledTaskRuntime {
     private readonly limits: ScheduledTaskRuntimeLimits,
     private readonly terminalProvider?: ScheduledProviderAdapter,
     private readonly quickInputTerminalProvider?: ScheduledProviderAdapter,
-  ) {}
+  ) {
+    this.stopReconciler = new ScheduledStopReconciler(
+      store,
+      terminalSessionManager,
+      this.ownerId,
+      (run) => this.resolveProvider(run),
+      (runId) => this.executions.has(runId),
+      () => this.disposed,
+      () => this.wake(),
+    );
+  }
 
   async initialize(): Promise<void> {
     await this.store.recoverInterruptedRuns(
@@ -91,7 +103,15 @@ export class ScheduledTaskRuntime {
     );
     if (result.status === "stopping") {
       this.restartSafeRuns.delete(runId);
-      this.active.get(runId)?.abort();
+      const controller = this.active.get(runId);
+      if (controller) {
+        controller.abort();
+      } else if (
+        !this.executions.has(runId) &&
+        result.terminalBinding?.error === "provider_stop_unconfirmed"
+      ) {
+        return await this.stopReconciler.reconcile(result, true);
+      }
     }
     return result;
   }
@@ -113,7 +133,10 @@ export class ScheduledTaskRuntime {
         controller.abort();
       }
     }
-    await Promise.allSettled(this.executions.values());
+    await Promise.allSettled([
+      ...this.executions.values(),
+      this.stopReconciler.waitForAll(),
+    ]);
   }
 
   private launchExecution(run: ScheduledRun, reattached = false): void {
@@ -187,6 +210,23 @@ export class ScheduledTaskRuntime {
       false,
       [...this.executions.keys()],
     );
+    if (!this.disposed && this.enabled) {
+      const unconfirmed = await this.store.listUnconfirmedStoppedRuns(
+        this.ownerId,
+        [...this.executions.keys()],
+      );
+      for (const run of unconfirmed) {
+        if (this.disposed) return;
+        if (this.executions.has(run.id)) continue;
+        await this.stopReconciler.reconcile(run, false).catch((error) => {
+          logger.warn("scheduled-tasks.stop-reconcile.failed", {
+            component: "scheduled-tasks",
+            runId: run.id,
+            error,
+          });
+        });
+      }
+    }
   }
 
   private async materializeDue(now: Date): Promise<void> {

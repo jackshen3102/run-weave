@@ -15042,6 +15042,14 @@
     "reason": "集成检查为临时数据库 worker 继承测试进程环境并清除生产 worker 入口覆盖，仅用于隔离迁移和回滚验证。"
   },
   {
+    "file": "scripts/verify/scheduled-tasks/quick-input-terminal-stop.ts",
+    "kind": "file-io",
+    "expression": "writeFile(failingCodexPath)",
+    "count": 1,
+    "category": "test",
+    "reason": "在临时验证目录写入立即退出的 Codex 替身，用于验证启动失败时的状态收敛。"
+  },
+  {
     "file": "scripts/verify/scheduled-tasks/quick-input-terminal.ts",
     "kind": "environment",
     "expression": "process.env.ZDOTDIR",

@@ -59,6 +59,12 @@ export type ScheduledTaskWorkerCommand =
     }
   | {
       id: number;
+      op: "list-unconfirmed-stopped-runs";
+      currentOwnerId: string;
+      activeRunIds: string[];
+    }
+  | {
+      id: number;
       op: "finish-execution";
       runId: string;
       ownerId: string;

@@ -1,7 +1,10 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { settingText } from "@runweave/config-node";
-import type { ScheduledExecutionLease } from "@runweave/shared/scheduled-tasks";
+import type {
+  ScheduledExecutionLease,
+  ScheduledRun,
+} from "@runweave/shared/scheduled-tasks";
 import {
   createTerminalSession,
   type TerminalSessionCreationOptions,
@@ -20,10 +23,11 @@ import { recordTerminalSessionDeleted } from "../../terminal/runtime/activity-ev
 import { AppServerHistoryGateway } from "../../work-history/app-server-history-gateway";
 import { checkpointCodexResume } from "./codex-resume";
 import { codexScheduledArgs } from "./codex-options";
+import { observeQuickInputTerminalLoop } from "./quick-input-terminal-loop";
 import {
-  interruptQuickInputTerminal,
-  observeQuickInputTerminalLoop,
-} from "./quick-input-terminal-loop";
+  interruptScheduledTerminal,
+  reconcileScheduledTerminalStop,
+} from "./terminal-stop";
 import {
   createDefaultQuickInputClassifier,
   type QuickInputTurnClassifier,
@@ -157,6 +161,18 @@ export class QuickInputTerminalScheduledTaskProvider
     });
   }
 
+  async reconcileStopped(
+    run: ScheduledRun,
+    options?: { forceStop?: boolean },
+  ): Promise<"stopped" | "taken_over" | "still_running"> {
+    return reconcileScheduledTerminalStop({
+      manager: this.manager,
+      options: this.options,
+      run,
+      forceStop: options?.forceStop,
+    });
+  }
+
   private async superviseSession(params: {
     request: ScheduledProviderRequest;
     session: TerminalSessionRecord;
@@ -254,13 +270,15 @@ export class QuickInputTerminalScheduledTaskProvider
         if (!pane) throw new Error("interrupted");
         if (
           operationId &&
-          !pane.agentPrepareExit?.startsWith(`exit:${operationId}:`) &&
-          !this.manager.restorePanelAgentOperationGeneration(
-            session.id,
-            panel.id,
-            operationId,
-            "codex",
-          )
+          ((pane.agentPrepareExit &&
+            pane.agentPrepareExit !== `pending:${operationId}` &&
+            !pane.agentPrepareExit.startsWith(`exit:${operationId}:`)) ||
+            !this.manager.restorePanelAgentOperationGeneration(
+              session.id,
+              panel.id,
+              operationId,
+              "codex",
+            ))
         ) {
           takenOver = true;
           throw new Error("provider_terminal_changed");
@@ -325,7 +343,7 @@ export class QuickInputTerminalScheduledTaskProvider
         if (!detachedForShutdown) {
           if (!takenOver && !result && operationId) {
             try {
-              takenOver = !(await interruptQuickInputTerminal({
+              takenOver = !(await interruptScheduledTerminal({
                 manager: this.manager,
                 options: this.options,
                 tmuxService: this.options.tmuxService,

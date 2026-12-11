@@ -141,6 +141,28 @@ export class ScheduledExecutions {
     return true;
   }
 
+  listUnconfirmedStopped(
+    currentOwnerId: string,
+    activeRunIds: string[],
+  ): ScheduledRun[] {
+    const active = new Set(activeRunIds);
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM scheduled_runs
+         WHERE status = 'stopping'
+           AND owner_id = ?
+           AND json_valid(payload_json)
+           AND json_extract(payload_json, '$.terminalBinding.error') = 'provider_stop_unconfirmed'
+         ORDER BY created_at, id`,
+      )
+      .all(currentOwnerId) as StoredRow[];
+    return rows.flatMap((row) => {
+      if (active.has(row.id)) return [];
+      const run = this.read(row);
+      return run ? [run] : [];
+    });
+  }
+
   adoptRestartable(currentOwnerId: string): ScheduledRun[] {
     return this.db.transaction(() => {
       const rows = this.db
@@ -414,7 +436,6 @@ export class ScheduledExecutions {
           if (
             run.status !== "stopping" ||
             run.terminalBinding?.error !== "provider_stop_unconfirmed" ||
-            run.executionLease?.survivesRestart ||
             row.owner_pid === null
           )
             return [];

@@ -167,6 +167,7 @@ struct ScheduledRun: Decodable, Identifiable {
     return nil
   }
   var waitingContinuation: Bool { status == "waiting" && continuation?.nextAt != nil }
+  var stopUnconfirmed: Bool { status == "stopping" && terminalBinding?.error == "provider_stop_unconfirmed" }
   var active: Bool { ["queued", "running", "stopping"].contains(status) || waitingContinuation }
   var needsAttention: Bool { !active && (outcome == "blocked" || outcome == "failed" || status == "failed" || status == "waiting") }
   var canArchive: Bool { snapshot.origin?.kind == "quick-input" && ["completed", "failed", "cancelled", "skipped"].contains(status) && archivedAt == nil }

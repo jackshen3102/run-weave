@@ -62,4 +62,8 @@ export interface ScheduledProviderAdapter {
     request: ScheduledProviderRequest,
     lease: ScheduledExecutionLease,
   ): Promise<ScheduledProviderResult>;
+  reconcileStopped?(
+    run: ScheduledRun,
+    options?: { forceStop?: boolean },
+  ): Promise<"stopped" | "taken_over" | "still_running">;
 }

@@ -52,7 +52,6 @@ export const BLOCKING_SCHEDULED_RUNS_SQL = `
 SELECT id, status, owner_pid, CASE
   WHEN status = 'stopping' AND json_valid(payload_json) THEN
     json_extract(payload_json, '$.terminalBinding.error') = 'provider_stop_unconfirmed'
-    AND COALESCE(json_extract(payload_json, '$.executionLease.survivesRestart'), 0) = 0
 END AS recoverable_stop
 FROM scheduled_runs
 WHERE status IN ('queued', 'stopping', 'waiting')
