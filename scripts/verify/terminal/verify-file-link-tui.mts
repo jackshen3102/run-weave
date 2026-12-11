@@ -408,7 +408,7 @@ function extractedPathHypotheses(
         break;
       }
     }
-    if (!prefix || (prefix.includes(":") && !/^\/?[a-z]:[\\/][^:]*$/i.test(prefix))) break;
+    if (!prefix || prefix === "/" || prefix === "\\" || (prefix.includes(":") && !/^\/?[a-z]:[\\/][^:]*$/i.test(prefix))) break;
     joined = prefix + joined;
     if (joined.length > 4096) break;
     forms.add(joined);

@@ -65,7 +65,14 @@
       "scripts/ios-simulators/pool.previous.json",
       "scripts/evolution-loop/cli.mts",
       "scripts/evolution-loop/migrate-schedules.mts",
-      "scripts/evolution-loop/helper.cts"
+      "scripts/evolution-loop/helper.cts",
+      "scripts/evolution-loop/summary.mts",
+      "scripts/evolution-loop/store.mts",
+      "scripts/evolution-loop/quality-observing-audit.mts",
+      "scripts/verify/evolution-loop/harvester-and-corpus.mts",
+      "scripts/verify/evolution-loop/repair-pr-deploy.mts",
+      "evals/core/living-replay.ts",
+      "backend/src/quality-workflow/validation.ts"
     ],
     "homeFiles": [
       "Code/managed-agents/kernel/README.md",
@@ -3673,6 +3680,379 @@
       "resolve": {
         "candidates": ["scripts/evolution-loop/helper.cts"],
         "matchKind": "direct"
+      }
+    },
+    {
+      "id": "b2b-chinese-word-after-period-not-glued",
+      "phase": 2,
+      "category": "B2b",
+      "source": "agy",
+      "cols": 43,
+      "screenLines": [
+        "  issue_not_ready_for_confirmation。另外",
+        "  validation.ts L33-L37 限制"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 5
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "validation.ts",
+        "path": "validation.ts"
+      },
+      "resolve": {
+        "candidates": ["backend/src/quality-workflow/validation.ts"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      }
+    },
+    {
+      "id": "b2b-chinese-word-after-comma-not-glued",
+      "phase": 2,
+      "category": "B2b",
+      "source": "agy",
+      "cols": 43,
+      "screenLines": [
+        "  store 的签名，或增加持有者类型字段，并把",
+        "  store.mts 补进 WP2.2"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 4
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "store.mts",
+        "path": "store.mts"
+      },
+      "resolve": {
+        "candidates": ["scripts/evolution-loop/store.mts"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      }
+    },
+    {
+      "id": "b2b-chinese-word-after-opening-paren-not-glued",
+      "phase": 2,
+      "category": "B2b",
+      "source": "agy",
+      "cols": 43,
+      "screenLines": [
+        "  确认以下改动范围和影响说明文档（测试",
+        "  store.mts 已补齐回归校验"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 4
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "store.mts",
+        "path": "store.mts"
+      },
+      "resolve": {
+        "candidates": ["scripts/evolution-loop/store.mts"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      }
+    },
+    {
+      "id": "b2b-trailing-slash-separator-not-glued",
+      "phase": 2,
+      "category": "B2b",
+      "source": "agy",
+      "cols": 43,
+      "screenLines": [
+        "  scripts/evolution-loop/cli.mts /",
+        "  evals/core/living-replay.ts 的",
+        "  expectedOutcome 误判。"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "evals/core/living-replay.ts",
+        "path": "evals/core/living-replay.ts"
+      },
+      "resolve": {
+        "candidates": ["evals/core/living-replay.ts"],
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "b4-hard-wrap-colon-line-range-upper",
+      "phase": 2,
+      "category": "B4",
+      "source": "agy",
+      "cols": 43,
+      "screenLines": [
+        "      scripts/evolution-loop/summary.mts",
+        "      :279-308：当本轮修复全员"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 15
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "scripts/evolution-loop/summary.mts:279-308",
+        "path": "scripts/evolution-loop/summary.mts",
+        "line": 279,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["scripts/evolution-loop/summary.mts"],
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "b4-hard-wrap-colon-line-range-lower",
+      "phase": 2,
+      "category": "B4",
+      "source": "agy",
+      "cols": 43,
+      "screenLines": [
+        "      scripts/evolution-loop/summary.mts",
+        "      :279-308：当本轮修复全员"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 8
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "scripts/evolution-loop/summary.mts:279-308",
+        "path": "scripts/evolution-loop/summary.mts",
+        "line": 279,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["scripts/evolution-loop/summary.mts"],
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "b4-hard-wrap-hash-line-range-lower",
+      "phase": 2,
+      "category": "B4",
+      "source": "agy",
+      "cols": 43,
+      "screenLines": [
+        "      scripts/evolution-loop/summary.mts",
+        "      #L279-L308 说明"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 8
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "scripts/evolution-loop/summary.mts#L279-L308",
+        "path": "scripts/evolution-loop/summary.mts",
+        "line": 279,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["scripts/evolution-loop/summary.mts"],
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "b4-hard-wrap-truncated-range-digit-lower",
+      "phase": 2,
+      "category": "B4",
+      "source": "agy",
+      "cols": 43,
+      "screenLines": [
+        "      evals/core/living-replay.ts:443-46",
+        "      9：回流生成的活体题都是"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 6
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "evals/core/living-replay.ts:443-469",
+        "path": "evals/core/living-replay.ts",
+        "line": 443,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["evals/core/living-replay.ts"],
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "neg-complete-range-not-glued-to-next-number",
+      "phase": 2,
+      "category": "B4",
+      "source": "agy",
+      "cols": 43,
+      "screenLines": [
+        "      evals/core/living-replay.ts:100-200",
+        "      3 个问题需要排查"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 15
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "evals/core/living-replay.ts:100-200",
+        "path": "evals/core/living-replay.ts",
+        "line": 100,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["evals/core/living-replay.ts"],
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "neg-truncated-range-not-glued-to-ordered-list",
+      "phase": 2,
+      "category": "B4",
+      "source": "agy",
+      "cols": 43,
+      "screenLines": [
+        "      evals/core/living-replay.ts:443-46",
+        "      9. 下一项检查"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 15
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "evals/core/living-replay.ts:443-46",
+        "path": "evals/core/living-replay.ts",
+        "line": 443,
+        "column": 1
+      },
+      "resolve": {
+        "candidates": ["evals/core/living-replay.ts"],
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "b3-table-narrow-8row-path-wrap",
+      "phase": 2,
+      "category": "B3",
+      "source": "agy",
+      "cols": 43,
+      "screenLines": [
+        "   进化修 │ scripts │ ALL    │ AEL-009",
+        "   复校验 │ /verify │ PASS   │ 走真实",
+        "          │ /evolut │        │ 回归",
+        "          │ ion-loo │        │",
+        "          │ p/repai │        │",
+        "          │ r-pr-de │        │",
+        "          │ ploy.mt │        │",
+        "          │ s       │        │"
+      ],
+      "tap": {
+        "row": 4,
+        "col": 13
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "scripts/verify/evolution-loop/repair-pr-deploy.mts",
+        "path": "scripts/verify/evolution-loop/repair-pr-deploy.mts"
+      },
+      "resolve": {
+        "candidates": ["scripts/verify/evolution-loop/repair-pr-deploy.mts"],
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "b3-table-narrow-midword-first-row-wrap",
+      "phase": 2,
+      "category": "B3",
+      "source": "agy",
+      "cols": 43,
+      "screenLines": [
+        "   采集、 │ harvest │ PASS（ │ 隔离状态",
+        "   活体题 │ er-and- │ ok:    │ 目录与真",
+        "   库与   │ corpus. │ true） │ 实",
+        "   P1     │ mts +   │        │ SQLite"
+      ],
+      "tap": {
+        "row": 0,
+        "col": 10
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "harvester-and-corpus.mts",
+        "path": "harvester-and-corpus.mts"
+      },
+      "resolve": {
+        "candidates": [
+          "scripts/verify/evolution-loop/harvester-and-corpus.mts"
+        ],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
+      }
+    },
+    {
+      "id": "neg-table-explicit-relative-not-glued-to-prev-word",
+      "phase": 2,
+      "category": "B3",
+      "source": "agy",
+      "cols": 43,
+      "screenLines": [
+        "   复、双 │ backend │ AEL-   │ runDefau",
+        "   树哨兵 │ exec    │ 004..0 │ ltEvalCh",
+        "   与租约 │ tsx     │ 12）   │ eck +",
+        "          │ ../scri │        │ pnpm",
+        "          │ pts/ver │        │ eval:run",
+        "          │ ify/evo │        │ （含 2",
+        "          │ lution- │        │ 条存量",
+        "          │ loop/re │        │ 败噪声",
+        "          │ pair-   │        │ ）",
+        "          │ pr-depl │        │ 010",
+        "          │ oy.mts  │        │ 走真实"
+      ],
+      "tap": {
+        "row": 4,
+        "col": 13
+      },
+      "cwdRel": "backend",
+      "expect": {
+        "text": "../scripts/verify/evolution-loop/repair-pr-deploy.mts",
+        "path": "../scripts/verify/evolution-loop/repair-pr-deploy.mts"
+      },
+      "resolve": {
+        "candidates": ["scripts/verify/evolution-loop/repair-pr-deploy.mts"],
+        "matchKind": "direct"
+      }
+    },
+    {
+      "id": "neg-table-word-not-glued-to-standalone-file",
+      "phase": 2,
+      "category": "B3",
+      "source": "agy",
+      "cols": 43,
+      "screenLines": [
+        "   工具   │ backend │ PASS   │ 说明",
+        "          │ pool.py │        │ 校验"
+      ],
+      "tap": {
+        "row": 1,
+        "col": 13
+      },
+      "cwdRel": "",
+      "expect": {
+        "text": "pool.py",
+        "path": "pool.py"
+      },
+      "resolve": {
+        "candidates": ["scripts/ios-simulators/pool.py"],
+        "matchKind": "project-fallback",
+        "noAutoOpen": true
       }
     }
   ]

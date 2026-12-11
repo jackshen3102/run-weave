@@ -21,18 +21,20 @@ cases:
       - 核对报告中的安全与历史负例；确认 `../` 越界返回 `terminal_file_link_outside_project`、`~otheruser/` 返回 `terminal_file_link_invalid_path`、`.env` 与含 `secret` 文件未通过回退暴露、`'*.md'` 通配符与 Markdown `- item.md` 列表误拼接均被拦截。
 
   - id: TUI-LINK-002
-    name: 历史真实 TUI 脱敏语料经 swiftc -parse-as-library 编译 iOS 真源同构通过
+    name: 历史真实 TUI 脱敏语料与真实 SwiftTerm OSC 8 路由经 iOS 真源同构通过
     required: true
     description: >
-      验证直接通过 `swiftc -O -parse-as-library` 编译仓库原始零 `SwiftTerm` 依赖文件
-      `TerminalFileLinkSupport.swift` 与 `TerminalFileReference.swift`，对同一份 `corpus.json`
-      产出与 TS 合同一致的纯文本提取与上下文结果（Phase 1 验 `parse`/`previewableToken`，Phase 2 验全量行窗口）。
+      验证通过 `pnpm terminal:verify-file-links:ios` 直接编译仓库原始 Swift 源文件
+      （`TerminalFileLinkSupport.swift`、`TerminalFileReference.swift`、`TerminalFileLinkWindow.swift`、`TerminalFileLink.swift`、
+      `TerminalLinkSelection.swift` 与 `Vendor/SwiftTerm`），对同一份 `corpus.json` 产出与 TS
+      合同一致的提取与上下文结果，并在真实 `SwiftTerm.Terminal` 中验证 tmux 3.6a 截断 OSC 8、
+      不支持扩展名本地 `file://` 与窄屏表格单击路由。
     preconditions:
-      - 本机具备可用的 macOS `swiftc` 工具链。
-      - 当前工作区包含 `packages/app-ios/Sources/RunweaveIOS/Contracts/TerminalFileLinkSupport.swift`、`packages/app-ios/Sources/RunweaveIOS/Features/Terminal/TerminalFileReference.swift`、`packages/app-ios/scripts/verify-file-link-corpus.swift` 与 `corpus.json`。
+      - 本机具备可用的 macOS `swift` / `swiftc` 工具链。
+      - 当前工作区包含 `packages/app-ios/scripts/verify-file-link-corpus.swift`、`packages/app-ios/scripts/verify-file-link-osc8.swift`、`scripts/verify/terminal/verify-file-link-ios.mjs` 与 `corpus.json`。
     steps:
-      - 使用 `swiftc -O -parse-as-library` 直接编译上述仓库真实源文件与 `@main` 校验脚本（不拷贝业务代码副本）并执行；确认编译与运行退出码均为 0。
-      - 核对输出明细；确认前导中文标点、行范围与 `#L`/`#anchor`（含 `Home.swift:130/157` 不被 URI scheme 误拒）、TUI `│` 续行前缀、扩展名劈断与 glob 拒绝结果均与 TS 端一致。
+      - 运行 `pnpm terminal:verify-file-links:ios`；确认编译与全部语料及 SwiftTerm OSC 8 场景退出码均为 0。
+      - 核对输出明细；确认中文词前导不粘连、行尾独立 `/` 不粘连、折行 `:行号` 与窄屏多行表格提取结果与 TS 端一致，且不支持格式的本地 `file://` 经 `TerminalFileTap.resolveSingleTap` 路由到文件错误页而非误报网页 `.incompleteLink`。
 
   - id: TUI-LINK-003
     name: Backend 权限红线与全量 snake_case 错误码合同正确
@@ -117,15 +119,16 @@ cases:
       - 检查页面展示内容；确认显示与 `terminal_file_link_not_found` 对应的中文原因、实际提取路径 `missing-ios-diagnostic.md`、尝试路径信息与可点击的复制路径入口，关闭后返回原终端页。
 
   - id: TUI-LINK-009
-    name: iOS 窄屏真实 AGY TUI 中 OSC 8 非首字符点击与非文件下划线隔离
-    required: false
+    name: iOS 窄屏真实 AGY TUI 中 OSC 8 非首字符点击、不支持格式提示与非文件下划线隔离
+    required: true
     description: >
-      在 Phase 3 完成 `tmux pipe-pane` 原始字节流根因定位并实施对应修复或 iOS 视觉延续兜底后，
-      验证窄屏真实 AGY TUI 中点在蓝色下划线 `file://...#Lstart-Lend` 链接非首字符区域可打开
-      对应文件并定位起始行，且普通 `https://` 带下划线链接不会被误当文件打开。
+      验证在 iOS 窄屏真实 AGY TUI 中，点击带下划线 `file://...#Lstart-Lend` 链接非首字符区域可打开
+      对应文件并定位起始行；点击白名单外扩展名的本地 `file://` 链接（首字符或非首字符）展示文件预览
+      不支持格式错误页而非浏览器「无法打开链接」弹窗；普通 `https://` 带下划线链接不会被误当文件打开。
     preconditions:
-      - Phase 3 根因取证已完成并合入对应修复；iOS 模拟器已安装该版本 Debug App 并登录隔离 Backend。
-      - 真实 AGY TUI 窄屏终端同时渲染出带下划线的 `file://...#Lstart-Lend` 链接与普通 `https://` 带下划线网页链接。
+      - iOS 模拟器已安装当前源码 Debug App 并登录隔离 Backend。
+      - 真实 AGY TUI 窄屏终端渲染出支持扩展名的 `file://...#Lstart-Lend` 链接、白名单外扩展名本地 `file://` 链接与普通 `https://` 带下划线网页链接。
     steps:
-      - 使用 `$toolkit:agent-device` 点击 `file://` 链接的后半段非首字符区域；确认打开 `FilePreview` 显示正确文件并定位到起始行，未弹出浏览器「无法打开链接」提示或 404。
+      - 使用 `$toolkit:agent-device` 点击支持扩展名 `file://` 链接的后半段非首字符区域；确认打开 `FilePreview` 显示正确文件并定位到起始行，未弹出浏览器「无法打开链接」提示或 404。
+      - 点击白名单外扩展名的本地 `file://` 链接（首字符与非首字符）；确认展示 `terminal-file-link-error` 不支持格式说明与复制路径按钮，未弹出网页「终端未保留完整链接目标」提示。
       - 点击普通 `https://` 带下划线链接；确认仍按网页链接确认流程处理，不会误进入文件预览页。

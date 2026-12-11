@@ -1,6 +1,14 @@
 import Foundation
 import SwiftTerm
 
+/// Single-tap routing outcome computed from a SwiftTerm terminal snapshot.
+enum TerminalSingleTapAction {
+  case openFile(TerminalFileTap)
+  case openWrappedURL(TerminalLinkSelection.WrappedLink)
+  case incompleteLink
+  case passthrough
+}
+
 /// Immutable text/cell snapshot captured at the native hit; resolution never reads a later frame.
 public struct TerminalFileTap: Identifiable {
   public let id = UUID()
@@ -35,7 +43,7 @@ public struct TerminalFileTap: Identifiable {
     var first = hit.row
     while first > max(0, hit.row - 31), terminal.displayLine(atBufferRow: first)?.isWrapped == true { first -= 1 }
     // Context rows above, the soft-wrap group, and hard-wrapped continuations below.
-    for row in max(0, first - 8)...max(first + 36, hit.row + 4) {
+    for row in max(0, first - 12)...max(first + 36, hit.row + 12) {
       guard let line = terminal.displayLine(atBufferRow: row) else { break }
       if line.isWrapped { wrapped.insert(row) }
       var items: [(String, Int, Int, Attribute)] = []
@@ -71,6 +79,36 @@ public struct TerminalFileTap: Identifiable {
       minimumRow: geometry.map { row - viewportRow + $0.paneTop } ?? 0,
       maximumRow: geometry.map { row - viewportRow + $0.paneTop + $0.paneHeight - 1 } ?? Int.max)
     return extractTerminalFileReference(window, col: col)
+  }
+
+  /// Decoded local `file://` target when the cell carried an explicit (or tmux-truncated)
+  /// local file hyperlink whose format is outside the terminal preview allowlist.
+  func unsupportedFileURLTarget() -> (path: String, line: Int?, column: Int?)? {
+    guard let explicit, TerminalFileReference.parse(explicit) == nil,
+      let parsed = TerminalFileReference.parseLocalFileURL(explicit),
+      !parsed.isDirectory else { return nil }
+    return (parsed.path, parsed.line, parsed.column)
+  }
+
+  /// Route a single tap on a SwiftTerm buffer cell without UIKit/Browser coupling.
+  @MainActor static func resolveSingleTap(in terminal: Terminal, hit: Position) -> TerminalSingleTapAction {
+    guard let tap = capture(terminal, hit: hit, filesOnly: false) else { return .passthrough }
+    if let wrapped = TerminalLinkSelection.wrappedURL(tap) {
+      return .openWrappedURL(wrapped)
+    }
+    if tap.reference() != nil || tap.unsupportedFileURLTarget() != nil {
+      return .openFile(tap)
+    }
+    // Never misreport a non-previewable local file:// link (e.g. a directory) as a truncated web URL.
+    if let explicit = tap.explicit, explicit.lowercased().hasPrefix("file:") {
+      return .passthrough
+    }
+    if terminal.link(at: .buffer(hit), mode: .explicitAndImplicitSoftWrapped) == nil,
+      let line = terminal.displayLine(atBufferRow: hit.row), hit.col >= 0, hit.col < line.count,
+      line[hit.col].attribute.style.contains(.underline) {
+      return .incompleteLink
+    }
+    return .passthrough
   }
 
   /// Recover a local `file://` OSC 8 link when only the first cell of an underlined
@@ -210,7 +248,7 @@ public struct TerminalFileTap: Identifiable {
         guard cell.attribute.style.contains(.underline), cell.attribute.fg == targetFg else { return nil }
         if let link = terminal.link(at: .buffer(Position(col: c, row: row)), mode: .explicitOnly) {
           guard link.lowercased().hasPrefix("file://"),
-            let parsedLink = TerminalFileReference.parse(link) else { return nil }
+            let parsedLink = TerminalFileReference.parseLocalFileURL(link) else { return nil }
           // A complete multi-cell OSC 8 link is already closed as rendered; only continue
           // a single-cell truncated link (where the preceding cell has a different/nil link).
           if let prev = previousCellPosition(before: Position(col: c, row: row), on: line),
@@ -219,21 +257,32 @@ public struct TerminalFileTap: Identifiable {
           }
           if crossedWhitespace {
             // If the OSC 8 anchor token already formed a complete file reference before the
-            // space (e.g. `first.md` or `docs/README.md`), it ended at that space.
+            // space (e.g. `first.md` or `docs/README.md`, or an unsupported basename like `uv.lock`),
+            // it ended at that space.
             let origin = tokenAt(pos: Position(col: c, row: row))
             if let originRec = TerminalFileReference.recoverToken(origin),
               TerminalFileReference.parse(originRec.text) != nil {
               return nil
+            }
+            let normalizedLinkPath = parsedLink.path.replacingOccurrences(of: "\\", with: "/")
+            let linkBase = normalizedLinkPath.split(separator: "/").last.map(String.init) ?? ""
+            let cleanOrigin = origin.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?()[]{}<>\"'`，。；：！？、（）【】《》「」『』"))
+              .replacingOccurrences(of: "\\", with: "/")
+            if !linkBase.isEmpty && !cleanOrigin.isEmpty {
+              let cleanOriginNoLine = cleanOrigin.split(separator: ":", maxSplits: 1).first.map(String.init) ?? cleanOrigin
+              if cleanOriginNoLine == linkBase || cleanOriginNoLine.hasSuffix("/\(linkBase)")
+                || normalizedLinkPath == cleanOriginNoLine || normalizedLinkPath.hasSuffix("/\(cleanOriginNoLine)") {
+                return nil
+              }
             }
             // Never steal a separate file reference (including another directory's same basename).
             if let localRec = TerminalFileReference.recoverToken(tapped),
               let local = TerminalFileReference.parse(localRec.text) {
               var localPath = local.path.replacingOccurrences(of: "\\", with: "/")
               while localPath.hasPrefix("./") { localPath = String(localPath.dropFirst(2)) }
-              let linkPath = parsedLink.path.replacingOccurrences(of: "\\", with: "/")
-              let samePath = linkPath == localPath
-                || linkPath.hasSuffix("/\(localPath)")
-                || linkPath.hasSuffix(" \(localPath)")
+              let samePath = normalizedLinkPath == localPath
+                || normalizedLinkPath.hasSuffix("/\(localPath)")
+                || normalizedLinkPath.hasSuffix(" \(localPath)")
               if !samePath { return nil }
             }
           }

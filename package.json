@@ -47,6 +47,7 @@
     "app-server:verify-state-sync": "node ./scripts/verify/app-server/state-sync.mjs",
     "recovery:verify": "node ./scripts/verify/recovery/run.mjs",
     "terminal:verify-file-links": "pnpm --filter @runweave/backend exec tsx ../scripts/verify/terminal/verify-file-link-tui.mts",
+    "terminal:verify-file-links:ios": "node ./scripts/verify/terminal/verify-file-link-ios.mjs",
     "terminal:audit-state": "pnpm --filter @runweave/backend exec tsx ../scripts/verify/terminal/capture-state-badcase.mts --audit-live",
     "terminal:capture-state": "pnpm --filter @runweave/backend exec tsx ../scripts/verify/terminal/capture-state-badcase.mts",
     "terminal:verify-state": "pnpm --filter @runweave/backend exec tsx ../scripts/verify/terminal/verify-state-corpus.mts",
