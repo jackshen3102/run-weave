@@ -326,11 +326,27 @@ function evaluateDeterministicOracleChecks(
   const expectedOutcome = asString(oracleSpec.expectedOutcome);
   if (expectedOutcome && expectedOutcome !== "healthy") {
     const actualOutcome = asString(view.outcome ?? view.decision ?? view.status);
-    checks.push({
-      kind: "hard_runtime_expected_outcome",
-      passed: actualOutcome === expectedOutcome,
-      detail: `outcome=${actualOutcome ?? "missing"} (expected ${expectedOutcome})`,
-    });
+    const hasOtherHardAssertions =
+      checks.length > 0 ||
+      evalCase.oracleKind === "implicit_user_feedback" ||
+      oracleSpec.expectNoUserPushback === true ||
+      oracleSpec.expectHealthy === true ||
+      oracleSpec.requireHealthy === true ||
+      oracleSpec.expectObservedFailure === true ||
+      typeof view.isHealthy === "boolean";
+    // Backward-compat for legacy harvested living-cases.yaml / terminal-state/living-cases.json
+    // that wrote phantom `expectedOutcome: "failure_detected"` on snapshots without outcome/decision/status.
+    const skipLegacyPhantomOutcome =
+      expectedOutcome === "failure_detected" &&
+      actualOutcome === undefined &&
+      hasOtherHardAssertions;
+    if (!skipLegacyPhantomOutcome) {
+      checks.push({
+        kind: "hard_runtime_expected_outcome",
+        passed: actualOutcome === expectedOutcome,
+        detail: `outcome=${actualOutcome ?? "missing"} (expected ${expectedOutcome})`,
+      });
+    }
   }
 
   // 7. Implicit user feedback oracle

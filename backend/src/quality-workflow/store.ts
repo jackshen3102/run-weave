@@ -5,6 +5,7 @@ import { logger } from "../logging/index";
 import { finishWorkerShutdown } from "../utils/worker-shutdown";
 import type { QualityBatch, QualityContextRequest, QualityContextPage, QualityCoverage, QualityEvidence, QualityLatencyBaselinesResponse, QualityLedger, QualityLedgerCommit, QualityPage, QualityPerfBatch, QualityReceipt } from "@runweave/shared/quality-workflow";
 import type { LogCheckpoint } from "./database";
+import type { RecentQualityFault } from "./observing-audit";
 import type { PerfDatabaseLimits } from "./perf-database";
 
 export class QualityStoreError extends Error {
@@ -31,7 +32,7 @@ export type QualityCommand =
   | { op: "resolveKnownTerminals"; ids: string[] }
   | { op: "recordKnownTerminals"; entries: { terminalSessionId: string; projectId: string | null }[] }
   | { op: "context"; request: QualityContextRequest }
-  | { op: "commit"; request: QualityLedgerCommit } | { op: "offsets" } | { op: "close" } | { op: "ready" };
+  | { op: "commit"; request: QualityLedgerCommit } | { op: "recentFaults"; sinceIso: string } | { op: "offsets" } | { op: "close" } | { op: "ready" };
 
 export interface QualityStoreLimits {
   maxBytes?: number;
@@ -471,6 +472,7 @@ export class QualityStore {
   resolveKnownTerminals(ids: string[]) { return this.request<Record<string, string | null>>({ op: "resolveKnownTerminals", ids }); }
   recordKnownTerminals(entries: { terminalSessionId: string; projectId: string | null }[]) { return this.request<void>({ op: "recordKnownTerminals", entries }); }
   commit(request: QualityLedgerCommit) { return this.request<{ revision: number; replayed: boolean }>({ op: "commit", request }); }
+  recentFaults(sinceIso: string) { return this.request<RecentQualityFault[]>({ op: "recentFaults", sinceIso }); }
   offsets() { return this.request<Record<string, { identity: string; offset: number; missing?: boolean; fileName?: string; mtimeMs?: number; size?: number }>>({ op: "offsets" }); }
 
   dispose(): Promise<void> { return this.disposal ??= this.close(); }

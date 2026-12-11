@@ -169,7 +169,7 @@ export interface QualityLedgerCommit {
   schemaVersion: 1; backendId: string; runKey: string; commitKey: string; expectedRevision: number;
   phase: "acquire" | "checkpoint" | "analysis" | "release" | "recovery" | "mark_fixed" | "confirm_close";
   confirmedIssueIds?: string[];
-  /** Manual confirmation of a single open hypothesis after a reproduction attempt. */
+  /** Manual confirmation of a single open hypothesis, or a batch (1..20) of overdue observing issues without recurrence. */
   notReproduced?: { version: string; result: string };
   fixedIssueIds?: string[];
   fixVersion?: string;

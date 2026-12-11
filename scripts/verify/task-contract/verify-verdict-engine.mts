@@ -20,8 +20,10 @@ import * as taskContractNs from "../../../backend/src/task-contract/index.ts";
 import * as storeNs from "../../../backend/src/task-supervision/store.ts";
 import * as deliveryNs from "../../../backend/src/task-supervision/delivery.ts";
 import * as quickInputVerdictNs from "../../../backend/src/scheduled-tasks/providers/quick-input-verdict.ts";
+import * as scheduleNs from "../../../backend/src/scheduled-tasks/schedule.ts";
 import * as appServerTurnActionsNs from "../../../app-server/src/agents/turn-actions.ts";
 import * as evalTurnActionsNs from "../../../evals/tools/turn-actions-reader.ts";
+import * as migrateSchedulesNs from "../../evolution-loop/migrate-schedules.mts";
 
 const backendRequire = createRequire(
   new URL("../../../backend/package.json", import.meta.url),
@@ -43,6 +45,8 @@ const {
   verifyScheduledHeadlessResult,
 } = unwrap(taskContractNs);
 const { TaskSupervisionStore } = unwrap(storeNs);
+const { nextOccurrences } = unwrap(scheduleNs);
+const { FLYWHEEL_TASKS } = unwrap(migrateSchedulesNs);
 const { reconcileDelivery } = unwrap(deliveryNs);
 const { evaluateQuickInputTurn } = unwrap(quickInputVerdictNs);
 const { TurnActionsCollector } = unwrap(appServerTurnActionsNs);
@@ -1762,6 +1766,502 @@ await runCheck(
     assert.ok(cliHintRes.verdict.blockingMissingEvidence.some((m) => m.includes("frontend lint")));
 
     return `proseUi=${uiRes.verdict.status}/${uiRes.verdict.loopAction}, probeRejected=${probeRes.verdict.criteria[0]!.state}, cliHintEnforced=${cliHintRes.verdict.criteria[0]!.state}`;
+  },
+);
+
+// WP2 / AEL-012: Flywheel orchestration bound command gate, PR/deploy consistency, tightened requiresWrite, and P2#3 compatibility
+await runCheck(
+  "WP2-AEL-012",
+  "Flywheel tasks exempt outer editedFiles while enforcing bound command exit=0 & summary consistency; tightened requiresWrite catches fake writes without breaking SRE/summary tasks",
+  () => {
+    const flywheelPrompt =
+      "在仓库 /repo 以全权模式执行高频进化飞轮循环：运行 `pnpm evolution-loop -- cycle --json`。完成全源线上数据增量回流与 P0 止血修复，通过独立分支创建非 Draft Git PR 自动过 CI 并 squash 合并进 main。若本轮无可执行缺陷或无需改动，允许无代码改动并如实汇报；若遇 daily 持有全局租约返回 lease_busy，按正常互斥跳过汇报。";
+
+    // 1. Flywheel run with exit=0 command and 0 outer editedFiles -> succeeded (no missing_observed_file_edit)
+    const flywheelNoopOk = verifyScheduledHeadlessResult({
+      provider: "agy",
+      threadId: "t-fw-ok",
+      runId: "r-fw-ok",
+      prompt: flywheelPrompt,
+      parsed: {
+        outcome: "succeeded",
+        summary: "**结论**：正常巡检完成，无代码改动、未触发部署（无需人工介入）\n- **本轮处理**：当前无可执行 P0 问题，未发起自动修复",
+        reason: "",
+        recovery: null,
+      },
+      rawEvents: [
+        { type: "item.completed", item: { type: "command_execution", command: "pnpm evolution-loop -- cycle --json", exit_code: 0 } },
+        { type: "turn.completed" },
+      ],
+    });
+    assert.equal(flywheelNoopOk.outcome, "succeeded", `flywheel no-op with exit=0 must succeed: ${flywheelNoopOk.reason}`);
+
+    // 2. Flywheel run missing bound evolution-loop command -> blocked
+    const flywheelMissingCmd = verifyScheduledHeadlessResult({
+      provider: "agy",
+      threadId: "t-fw-miss",
+      runId: "r-fw-miss",
+      prompt: flywheelPrompt,
+      parsed: {
+        outcome: "succeeded",
+        summary: "**结论**：正常巡检完成，无代码改动、未触发部署",
+        reason: "",
+        recovery: null,
+      },
+      rawEvents: [
+        { type: "item.completed", item: { type: "command_execution", command: "git status", exit_code: 0 } },
+        { type: "turn.completed" },
+      ],
+    });
+    assert.equal(flywheelMissingCmd.outcome, "blocked", "flywheel run without evolution-loop command must be blocked");
+
+    // 3. Flywheel run with evolution-loop exit=1 -> failed
+    const flywheelFailedCmd = verifyScheduledHeadlessResult({
+      provider: "agy",
+      threadId: "t-fw-fail",
+      runId: "r-fw-fail",
+      prompt: flywheelPrompt,
+      parsed: {
+        outcome: "succeeded",
+        summary: "**结论**：正常巡检完成，无代码改动、未触发部署",
+        reason: "",
+        recovery: null,
+      },
+      rawEvents: [
+        { type: "item.completed", item: { type: "command_execution", command: "pnpm evolution-loop -- cycle --json", exit_code: 1, aggregated_output: "ledger error" } },
+        { type: "turn.completed" },
+      ],
+    });
+    assert.equal(flywheelFailedCmd.outcome, "failed", "flywheel run with exit=1 must fail");
+
+    // 3b. Formal flywheel task running ONLY `--dry-run` (exit=0) MUST be blocked!
+    const flywheelDryRunOnly = verifyScheduledHeadlessResult({
+      provider: "agy",
+      threadId: "t-fw-dryrun",
+      runId: "r-fw-dryrun",
+      prompt: flywheelPrompt,
+      parsed: {
+        outcome: "succeeded",
+        summary: "**结论**：高频巡检预演完成（未修改代码或触发部署）",
+        reason: "",
+        recovery: null,
+      },
+      rawEvents: [
+        {
+          type: "item.completed",
+          item: { type: "command_execution", command: "pnpm evolution-loop -- cycle --dry-run --json", exit_code: 0 },
+        },
+        { type: "turn.completed" },
+      ],
+    });
+    assert.equal(
+      flywheelDryRunOnly.outcome,
+      "blocked",
+      "formal flywheel cycle task executed only with --dry-run must be blocked",
+    );
+
+    // 3c. Formal command failed (exit=1) followed by passing --dry-run -> MUST remain failed!
+    const flywheelFailThenDryRun = verifyScheduledHeadlessResult({
+      provider: "agy",
+      threadId: "t-fw-fail-dry",
+      runId: "r-fw-fail-dry",
+      prompt: flywheelPrompt,
+      parsed: {
+        outcome: "succeeded",
+        summary: "**结论**：正常巡检完成，无代码改动、未触发部署",
+        reason: "",
+        recovery: null,
+      },
+      rawEvents: [
+        {
+          type: "item.completed",
+          item: { type: "command_execution", command: "pnpm evolution-loop -- cycle --json", exit_code: 1, aggregated_output: "err" },
+        },
+        {
+          type: "item.completed",
+          item: { type: "command_execution", command: "pnpm evolution-loop -- cycle --dry-run --json", exit_code: 0 },
+        },
+        { type: "turn.completed" },
+      ],
+    });
+    assert.equal(
+      flywheelFailThenDryRun.outcome,
+      "failed",
+      "passing --dry-run after failed formal cycle run must not mask formal failure",
+    );
+
+    // 3d. Prompt explicitly requesting --dry-run accepts --dry-run execution
+    const dryRunPrompt = "请执行 `pnpm evolution-loop -- cycle --dry-run --json` 预演并汇报结果。";
+    const explicitDryRunOk = verifyScheduledHeadlessResult({
+      provider: "agy",
+      threadId: "t-fw-dry-explicit",
+      runId: "r-fw-dry-explicit",
+      prompt: dryRunPrompt,
+      parsed: {
+        outcome: "succeeded",
+        summary: "**结论**：高频巡检预演完成（未修改代码或触发部署）",
+        reason: "",
+        recovery: null,
+      },
+      rawEvents: [
+        {
+          type: "item.completed",
+          item: { type: "command_execution", command: "pnpm evolution-loop -- cycle --dry-run --json", exit_code: 0 },
+        },
+        { type: "turn.completed" },
+      ],
+    });
+    assert.equal(explicitDryRunOk.outcome, "succeeded", `explicit --dry-run prompt must succeed: ${explicitDryRunOk.reason}`);
+
+    // 4. Flywheel summary claims merged PR (including its own "已自动合并" phrasing) without #number/URL -> blocked; with #1234 -> succeeded
+    const flywheelFakePr = verifyScheduledHeadlessResult({
+      provider: "agy",
+      threadId: "t-fw-pr-fake",
+      runId: "r-fw-pr-fake",
+      prompt: flywheelPrompt,
+      parsed: {
+        outcome: "succeeded",
+        summary: "**结论**：已合并 1 个修复 PR，暂未触发部署",
+        reason: "",
+        recovery: null,
+      },
+      rawEvents: [
+        { type: "item.completed", item: { type: "command_execution", command: "pnpm evolution-loop -- cycle --json", exit_code: 0 } },
+        { type: "turn.completed" },
+      ],
+    });
+    assert.equal(flywheelFakePr.outcome, "blocked", "flywheel summary claiming merged PR without #num/URL must be blocked");
+
+    const flywheelAutoMergedFakePr = verifyScheduledHeadlessResult({
+      provider: "agy",
+      threadId: "t-fw-pr-auto-fake",
+      runId: "r-fw-pr-auto-fake",
+      prompt: flywheelPrompt,
+      parsed: {
+        outcome: "succeeded",
+        summary: "**结论**：已自动合并 1 个修复 PR，暂未触发部署",
+        reason: "",
+        recovery: null,
+      },
+      rawEvents: [
+        { type: "item.completed", item: { type: "command_execution", command: "pnpm evolution-loop -- cycle --json", exit_code: 0 } },
+        { type: "turn.completed" },
+      ],
+    });
+    assert.equal(
+      flywheelAutoMergedFakePr.outcome,
+      "blocked",
+      "flywheel's own '已自动合并 1 个修复 PR' phrasing without #num/URL must be blocked",
+    );
+
+    const flywheelPrAndUnverifiedDeploy = verifyScheduledHeadlessResult({
+      provider: "agy",
+      threadId: "t-fw-pr-dep-fake",
+      runId: "r-fw-pr-dep-fake",
+      prompt: flywheelPrompt,
+      parsed: {
+        outcome: "succeeded",
+        summary: "**结论**：已自动合并 1 个修复 PR（#1235）并触发本机 Stable 更新",
+        reason: "",
+        recovery: null,
+      },
+      rawEvents: [
+        { type: "item.completed", item: { type: "command_execution", command: "pnpm evolution-loop -- cycle --json", exit_code: 0 } },
+        { type: "turn.completed" },
+      ],
+    });
+    assert.equal(
+      flywheelPrAndUnverifiedDeploy.outcome,
+      "blocked",
+      "flywheel headline claiming '并触发本机 Stable 更新' without PID/SHA must be blocked",
+    );
+
+    // 4b. P2-A: Natural Chinese negation ("本轮没有自动合并 PR，未触发部署。") must NOT be falsely blocked as a PR merge claim
+    const flywheelNegatedNoMerge = verifyScheduledHeadlessResult({
+      provider: "agy",
+      threadId: "t-fw-pr-neg",
+      runId: "r-fw-pr-neg",
+      prompt: flywheelPrompt,
+      parsed: {
+        outcome: "succeeded",
+        summary: "本轮没有自动合并 PR，未触发部署。",
+        reason: "",
+        recovery: null,
+      },
+      rawEvents: [
+        { type: "item.completed", item: { type: "command_execution", command: "pnpm evolution-loop -- cycle --json", exit_code: 0 } },
+        { type: "turn.completed" },
+      ],
+    });
+    assert.equal(
+      flywheelNegatedNoMerge.outcome,
+      "succeeded",
+      `negated summary '本轮没有自动合并 PR' must succeed: ${flywheelNegatedNoMerge.reason}`,
+    );
+
+    const flywheelRealPr = verifyScheduledHeadlessResult({
+      provider: "agy",
+      threadId: "t-fw-pr-real",
+      runId: "r-fw-pr-real",
+      prompt: flywheelPrompt,
+      parsed: {
+        outcome: "succeeded",
+        summary: "**结论**：已自动合并 1 个修复 PR 并触发本机 Stable 更新\n- **本轮处理**：合并 [PR #1235](https://github.com/example/r/pull/1235)\n- **代码与上线**：已触发本机 Stable 自动更新部署（独立进程 PID 45678）",
+        reason: "",
+        recovery: null,
+      },
+      rawEvents: [
+        { type: "item.completed", item: { type: "command_execution", command: "pnpm evolution-loop -- cycle --json", exit_code: 0 } },
+        { type: "turn.completed" },
+      ],
+    });
+    assert.equal(flywheelRealPr.outcome, "succeeded", `flywheel summary with verifiable PR & PID must succeed: ${flywheelRealPr.reason}`);
+
+    // 5. Flywheel summary claiming deploy without PID/SHA -> blocked
+    const flywheelFakeDeploy = verifyScheduledHeadlessResult({
+      provider: "agy",
+      threadId: "t-fw-dep-fake",
+      runId: "r-fw-dep-fake",
+      prompt: flywheelPrompt,
+      parsed: {
+        outcome: "succeeded",
+        summary: "**结论**：已触发本机自动部署并部署成功",
+        reason: "",
+        recovery: null,
+      },
+      rawEvents: [
+        { type: "item.completed", item: { type: "command_execution", command: "pnpm evolution-loop -- cycle --json", exit_code: 0 } },
+        { type: "turn.completed" },
+      ],
+    });
+    assert.equal(flywheelFakeDeploy.outcome, "blocked", "flywheel summary claiming deploy without PID/SHA must be blocked");
+
+    // 6. Normal allow-no-change write task claiming code modification with 0 edits -> blocked
+    const normalPrompt = "审计并重构后端模块源码，如果没有高价值重构点允许无代码改动直接结束。";
+    const normalFakeWrite = verifyScheduledHeadlessResult({
+      provider: "codex",
+      threadId: "t-norm-fake",
+      runId: "r-norm-fake",
+      prompt: normalPrompt,
+      parsed: {
+        outcome: "succeeded",
+        summary: "已修改源码并修复边界条件，无代码变更风险。",
+        reason: "",
+        recovery: null,
+      },
+      rawEvents: [{ type: "turn.completed" }],
+    });
+    assert.equal(normalFakeWrite.outcome, "blocked", "normal allow-no-change task claiming code write with 0 edits must be blocked");
+
+    const normalValidNoop = verifyScheduledHeadlessResult({
+      provider: "codex",
+      threadId: "t-norm-noop",
+      runId: "r-norm-noop",
+      prompt: normalPrompt,
+      parsed: {
+        outcome: "succeeded",
+        summary: "审计完成，无高价值重构点，无代码改动。",
+        reason: "",
+        recovery: null,
+      },
+      rawEvents: [{ type: "turn.completed" }],
+    });
+    assert.equal(normalValidNoop.outcome, "succeeded");
+
+    // 6b. P2-B: Conditional lint exemption must behave identically for `pnpm lint` and `pnpm run lint`
+    for (const lintCmd of ["pnpm lint", "pnpm run lint"] as const) {
+      const condPrompt = `审计并按需修改后端源码，仅有代码改动时才运行 ${lintCmd}；如无必要允许无代码改动直接结束。`;
+      const condRes = verifyScheduledHeadlessResult({
+        provider: "codex",
+        threadId: `t-cond-${lintCmd}`,
+        runId: `r-cond-${lintCmd}`,
+        prompt: condPrompt,
+        parsed: {
+          outcome: "succeeded",
+          summary: "检查完毕，无需修改，无代码改动。",
+          reason: "",
+          recovery: null,
+        },
+        rawEvents: [
+          { type: "item.completed", item: { type: "command_execution", command: "git status", exit_code: 0 } },
+          { type: "turn.completed" },
+        ],
+      });
+      assert.equal(condRes.outcome, "succeeded", `${lintCmd} conditional no-change must succeed: ${condRes.reason}`);
+    }
+
+    // 7. P2#3 backward-compat: existing SRE triage & standup/summary tasks with 0 edits still succeed when not claiming writes
+    const sreTriagePrompt =
+      "你是 Runweave 运行状态自动排查 SRE 助手，默认姿态为「先只读证据收敛、仅做受控可逆恢复」。严禁自主执行的高风险红线：1. 修改任何项目业务源代码。";
+    const sreOk = verifyScheduledHeadlessResult({
+      provider: "agy",
+      threadId: "t-sre-ok",
+      runId: "r-sre-ok",
+      prompt: sreTriagePrompt,
+      parsed: {
+        outcome: "succeeded",
+        summary: "已通过 rw remote-desktop start 恢复服务，独立复验 status --json 已恢复 healthy。",
+        reason: "",
+        recovery: null,
+      },
+      rawEvents: [
+        { type: "item.completed", item: { type: "command_execution", command: "rw status --json", exit_code: 0 } },
+        { type: "turn.completed" },
+      ],
+    });
+    assert.equal(sreOk.outcome, "succeeded", `existing SRE triage task without write claims must remain succeeded: ${sreOk.reason}`);
+
+    const standupPrompt = "站会摘要：整理今日日程并生成会议文档要点。";
+    const standupOk = verifyScheduledHeadlessResult({
+      provider: "codex",
+      threadId: "t-standup-ok",
+      runId: "r-standup-ok",
+      prompt: standupPrompt,
+      parsed: {
+        outcome: "succeeded",
+        summary: "今日日程共 3 场会议，重点待办已汇总。",
+        reason: "",
+        recovery: null,
+      },
+      rawEvents: [{ type: "turn.completed" }],
+    });
+    assert.equal(standupOk.outcome, "succeeded", "existing standup summary task without write claim must stay succeeded");
+
+    const standupFakeWrite = verifyScheduledHeadlessResult({
+      provider: "codex",
+      threadId: "t-standup-fake",
+      runId: "r-standup-fake",
+      prompt: standupPrompt,
+      parsed: {
+        outcome: "succeeded",
+        summary: "已修改配置文件并更新本地代码。",
+        reason: "",
+        recovery: null,
+      },
+      rawEvents: [{ type: "turn.completed" }],
+    });
+    assert.equal(standupFakeWrite.outcome, "blocked", "standup task falsely claiming config/code edit with 0 edits must be blocked");
+
+    return "flywheelOk/Missing/Fail/FakePr/RealPr/FakeDeploy + normalFakeWrite/Noop + sreCompat/standupCompat all verified";
+  },
+);
+
+// Anti-drift cross-check: directly feed real FLYWHEEL_TASKS prompts & schedules from migrate-schedules.mts
+// into verifyScheduledHeadlessResult and nextOccurrences so any future template/schedule edit is caught in CI.
+await runCheck(
+  "WP2-FLYWHEEL-TEMPLATE-CONTRACT",
+  "Real FLYWHEEL_TASKS prompts (cycle/daily/weekly) pass verifyScheduledHeadlessResult on no-op, reject missing/failed/fake-PR runs, and stay staggered via nextOccurrences",
+  () => {
+    assert.equal(FLYWHEEL_TASKS.length, 3, "expected exactly 3 flywheel scheduled task templates");
+    const subcommandByKind: Record<string, "cycle" | "daily" | "weekly"> = {
+      interval: "cycle",
+      daily: "daily",
+      weekly: "weekly",
+    };
+
+    for (const spec of FLYWHEEL_TASKS) {
+      const sub = subcommandByKind[spec.schedule.kind];
+      assert.ok(sub, `unexpected flywheel schedule kind: ${spec.schedule.kind}`);
+      const realPrompt = spec.buildPrompt("/repo");
+      assert.ok(
+        realPrompt.includes(`pnpm evolution-loop -- ${sub} --json`),
+        `template "${spec.name}" must reference pnpm evolution-loop -- ${sub} --json`,
+      );
+
+      // 1. Legitimate no-op run with bound command exit=0 and 0 outer editedFiles -> succeeded
+      const noopOk = verifyScheduledHeadlessResult({
+        provider: "agy",
+        threadId: `t-real-${sub}-ok`,
+        runId: `r-real-${sub}-ok`,
+        prompt: realPrompt,
+        parsed: {
+          outcome: "succeeded",
+          summary: "**结论**：正常巡检完成，无代码改动、未触发部署（无需人工介入）",
+          reason: "",
+          recovery: null,
+        },
+        rawEvents: [
+          { type: "item.completed", item: { type: "command_execution", command: `pnpm evolution-loop -- ${sub} --json`, exit_code: 0 } },
+          { type: "turn.completed" },
+        ],
+      });
+      assert.equal(noopOk.outcome, "succeeded", `real template "${spec.name}" must allow 0-edit no-op when bound cmd exits 0: ${noopOk.reason}`);
+
+      // 2. Missing bound command -> blocked
+      const missingCmd = verifyScheduledHeadlessResult({
+        provider: "agy",
+        threadId: `t-real-${sub}-miss`,
+        runId: `r-real-${sub}-miss`,
+        prompt: realPrompt,
+        parsed: {
+          outcome: "succeeded",
+          summary: "**结论**：正常巡检完成，无代码改动、未触发部署",
+          reason: "",
+          recovery: null,
+        },
+        rawEvents: [
+          { type: "item.completed", item: { type: "command_execution", command: "git status", exit_code: 0 } },
+          { type: "turn.completed" },
+        ],
+      });
+      assert.equal(missingCmd.outcome, "blocked", `real template "${spec.name}" without bound cmd must be blocked`);
+
+      // 3. Bound command exits non-zero -> failed
+      const failedCmd = verifyScheduledHeadlessResult({
+        provider: "agy",
+        threadId: `t-real-${sub}-fail`,
+        runId: `r-real-${sub}-fail`,
+        prompt: realPrompt,
+        parsed: {
+          outcome: "succeeded",
+          summary: "**结论**：巡检完成",
+          reason: "",
+          recovery: null,
+        },
+        rawEvents: [
+          { type: "item.completed", item: { type: "command_execution", command: `pnpm evolution-loop -- ${sub} --json`, exit_code: 1, aggregated_output: "error" } },
+          { type: "turn.completed" },
+        ],
+      });
+      assert.equal(failedCmd.outcome, "failed", `real template "${spec.name}" with exit=1 bound cmd must fail`);
+
+      // 4. False PR merge claim without PR number/URL -> blocked
+      const fakePr = verifyScheduledHeadlessResult({
+        provider: "agy",
+        threadId: `t-real-${sub}-fakepr`,
+        runId: `r-real-${sub}-fakepr`,
+        prompt: realPrompt,
+        parsed: {
+          outcome: "succeeded",
+          summary: "**结论**：已自动合并 PR 进 main 并完成全部修复",
+          reason: "",
+          recovery: null,
+        },
+        rawEvents: [
+          { type: "item.completed", item: { type: "command_execution", command: `pnpm evolution-loop -- ${sub} --json`, exit_code: 0 } },
+          { type: "turn.completed" },
+        ],
+      });
+      assert.equal(fakePr.outcome, "blocked", `real template "${spec.name}" falsely claiming PR merge without ref must be blocked`);
+    }
+
+    // 5. Real nextOccurrences stagger check across 72h: cycle & daily must stay >= 60 minutes apart
+    const cycleSpec = FLYWHEEL_TASKS.find((s) => s.schedule.kind === "interval");
+    const dailySpec = FLYWHEEL_TASKS.find((s) => s.schedule.kind === "daily");
+    assert.ok(cycleSpec && dailySpec, "expected both cycle and daily specs in FLYWHEEL_TASKS");
+    const anchor = new Date("2026-12-11T00:00:00.000Z");
+    const cycleTimes = nextOccurrences(cycleSpec.schedule, anchor, 18).map((iso) => Date.parse(iso));
+    const dailyTimes = nextOccurrences(dailySpec.schedule, anchor, 3).map((iso) => Date.parse(iso));
+    let minGapMin = Infinity;
+    for (const d of dailyTimes) {
+      for (const c of cycleTimes) {
+        const gapMin = Math.abs(d - c) / 60_000;
+        if (gapMin < minGapMin) minGapMin = gapMin;
+      }
+    }
+    assert.ok(minGapMin >= 60, `real FLYWHEEL_TASKS cycle & daily schedules must stay >= 60m apart, got ${minGapMin}m`);
+
+    return `3 real FLYWHEEL_TASKS templates verified (noop/missing/fail/fakePr) & cycle/daily minGap=${minGapMin}m`;
   },
 );
 

@@ -182,6 +182,7 @@ struct VerifyStateCorpusMain {
     var unexpectedPasses = 0
     var unexpectedFailures = 0
     var failures: [String] = []
+    var caseResults: [[String: Any]] = []
 
     for item in corpus.cases {
       guard let replay = item.clientReplay else { continue }
@@ -244,8 +245,10 @@ struct VerifyStateCorpusMain {
         expectedFailTotal += 1
         if !caseDiffs.isEmpty {
           expectedFailVerified += 1
+          caseResults.append(["id": item.id, "passed": true, "expectedFail": true])
         } else {
           unexpectedPasses += 1
+          caseResults.append(["id": item.id, "passed": false, "expectedFail": true])
           failures.append("\(item.id): marked expectedFail=true but PASSED in Swift mode=\(mode)")
         }
         continue
@@ -254,13 +257,22 @@ struct VerifyStateCorpusMain {
       totalClientCases += 1
       if caseDiffs.isEmpty {
         passedCases += 1
+        caseResults.append(["id": item.id, "passed": true])
       } else {
         unexpectedFailures += 1
+        caseResults.append(["id": item.id, "passed": false])
         failures.append("\(item.id): \(caseDiffs.joined(separator: " | "))")
       }
     }
 
     let rate = totalClientCases > 0 ? Double(passedCases) / Double(totalClientCases) * 100.0 : 100.0
+    let caseResultsJson: String
+    if let encoded = try? JSONSerialization.data(withJSONObject: caseResults, options: []),
+       let str = String(data: encoded, encoding: .utf8) {
+      caseResultsJson = str
+    } else {
+      caseResultsJson = "[]"
+    }
     print("""
     {
       "mode": "\(mode)",
@@ -271,7 +283,8 @@ struct VerifyStateCorpusMain {
       "expectedFailTotal": \(expectedFailTotal),
       "expectedFailVerified": \(expectedFailVerified),
       "unexpectedPasses": \(unexpectedPasses),
-      "unexpectedFailures": \(unexpectedFailures)
+      "unexpectedFailures": \(unexpectedFailures),
+      "caseResults": \(caseResultsJson)
     }
     """)
     if !failures.isEmpty {

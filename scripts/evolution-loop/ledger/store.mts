@@ -414,14 +414,22 @@ export class EvolutionLedgerStore {
     return (this.db.prepare("SELECT * FROM ablation_runs ORDER BY ran_at DESC LIMIT ?").all(limit) as SqlRow[]).map(mapAblation);
   }
 
-  acquireLease(leaseKey: string, ttlSeconds = 180, now = new Date().toISOString()): LeaseAcquireResult {
+  acquireLease(
+    leaseKey: string,
+    ttlSeconds = 180,
+    now = new Date().toISOString(),
+    ownerTokenPrefix?: string,
+  ): LeaseAcquireResult {
     return this.db.transaction(() => {
       const existing = this.db.prepare("SELECT * FROM leases WHERE lease_key = ?").get(leaseKey) as SqlRow | undefined;
       if (existing) {
         const holder = mapLease(existing);
         if (holder.expiresAt > now && isPidAlive(holder.ownerPid)) return { acquired: false as const, holder };
       }
-      const ownerToken = crypto.randomUUID();
+      const cleanPrefix = ownerTokenPrefix?.trim().replace(/[^a-zA-Z0-9_-]/g, "");
+      const ownerToken = cleanPrefix
+        ? `${cleanPrefix}:${process.pid}:${crypto.randomUUID()}`
+        : crypto.randomUUID();
       const expiresAt = addSecondsIso(now, ttlSeconds);
       this.db.prepare("INSERT OR REPLACE INTO leases VALUES (?, ?, ?, ?, ?, ?)").run(leaseKey, process.pid, ownerToken, now, now, expiresAt);
       return { acquired: true as const, ownerToken, lease: { leaseKey, ownerPid: process.pid, ownerToken, acquiredAt: now, heartbeatAt: now, expiresAt } };

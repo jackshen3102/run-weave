@@ -11,6 +11,7 @@ import { runAel006And007, runAel008 } from "./deploy-metabolism-cases.mts";
 import { createFakeGhServer, createIsolatedGitRepos, gitSync, seedTestIssue } from "./fixtures.mts";
 import { runP1CycleAndMetabolismRegressions } from "./p1-cycle-metabolism-regressions.mts";
 import { runP1DeployRegressions } from "./p1-deploy-regressions.mts";
+import { runWp1AndWp2Regressions } from "./wp1-wp2-regressions.mts";
 
 const BASE_ISO = "2026-12-10T04:00:00.000Z";
 const BASE_MS = Date.parse(BASE_ISO);
@@ -24,7 +25,7 @@ async function runAel004(tmpRoot: string): Promise<void> {
   ]);
   const agyCmd = buildFullAccessAgentCommand("agy", "fix bug", "/tmp/wt");
   assert.equal(agyCmd.bin, "agy");
-  assert.deepEqual(agyCmd.args, ["-p", "fix bug", "--dangerously-skip-permissions"]);
+  assert.deepEqual(agyCmd.args, ["-p", "fix bug", "--dangerously-skip-permissions", "--effort", "high"]);
 
   const stdinEofRes = await defaultCommandRunner(
     process.execPath,
@@ -256,6 +257,7 @@ async function main(): Promise<void> {
     await runP1DeployRegressions(tmpRoot);
     await runP1CycleAndMetabolismRegressions(tmpRoot);
     console.log("[verify] P1-REGRESSIONS PASS: all 9 P1 fixes + flow_control_capped candidate selection verified end-to-end");
+    await runWp1AndWp2Regressions(tmpRoot);
     console.log("[verify] ALL repair-pr-deploy checks passed!");
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });

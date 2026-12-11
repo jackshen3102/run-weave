@@ -37,6 +37,13 @@ export interface RepairBatchSummary {
   selected: unknown[];
   repaired: RepairSummaryEntry[];
   shipped: ShipPrResult[];
+  skippedDueToBudget?: string[];
+}
+
+export interface OverdueObservingReminder {
+  overdueTotal: number;
+  noRecurrenceClosableCount: number;
+  stillRecurringCount: number;
 }
 
 export interface LedgerQueueSnapshot {
@@ -53,6 +60,9 @@ export interface LedgerQueueSnapshot {
 }
 
 const EXTERNAL_PROTECTION_REASON = "external_protection_blocked";
+const EXTERNAL_REPO_PROTECTION_REASON = "external_repo_protection_blocked";
+const JUDGE_CODE_REVIEW_REASON = "judge_code_requires_human_review";
+const REPRO_DRAFT_REVIEW_REASON = "repro_draft_requires_human_review";
 
 function shortSha(sha: string | null | undefined): string {
   return sha ? sha.slice(0, 8) : "未知";
@@ -74,12 +84,16 @@ function formatPercent(value: number | null | undefined): string {
   return `${(value * 100).toFixed(1)}%`;
 }
 
-function describeBlockReason(reason: string | null | undefined): string {
+export function describeBlockReason(reason: string | null | undefined): string {
   if (!reason) return "未通过验证";
-  if (reason === EXTERNAL_PROTECTION_REASON) return "受仓库保护规则拦截，需人工合并";
+  if (reason === EXTERNAL_PROTECTION_REASON || reason === EXTERNAL_REPO_PROTECTION_REASON) {
+    return "受仓库保护规则拦截，需人工合并";
+  }
+  if (reason === JUDGE_CODE_REVIEW_REASON) return "触及裁判核心文件，已建 Draft PR 待人工审阅";
+  if (reason === REPRO_DRAFT_REVIEW_REASON) return "双树复现模式已建 Draft PR 待人工审阅";
   if (reason === "flow_control_capped") return "进行中 PR 已达上限，暂缓提交";
-  if (/timed?\s*out|ETIMEDOUT|timeout/i.test(reason)) return "修复超时未收敛";
-  if (/leaks?|secret/i.test(reason)) return "触发敏感信息或路径门禁";
+  if (/timed?[\s_-]*out|ETIMEDOUT|timeout/i.test(reason)) return "修复超时未收敛";
+  if (/privacy_leak_scan|\bleak\(/i.test(reason)) return "触发敏感信息或路径门禁";
   if (/exited\s+\d+|Command failed/i.test(reason)) return "自动修复执行未收敛";
   return cleanText(reason, 40);
 }
@@ -144,7 +158,7 @@ export function collectLedgerQueueSnapshot(ledger: EvolutionLedgerStore): Ledger
       else openP1Count += 1;
     } else if (issue.status === "cooled_down") {
       cooledDownCount += 1;
-      if (issue.blockReason === EXTERNAL_PROTECTION_REASON) {
+      if (issue.blockReason === EXTERNAL_PROTECTION_REASON || issue.blockReason === EXTERNAL_REPO_PROTECTION_REASON) {
         externalBlockedIssues.push({
           fingerprint: issue.fingerprint,
           title: issue.title,
@@ -243,8 +257,9 @@ export function buildCycleOrDailyHumanSummary(params: {
   repairs: RepairBatchSummary;
   deploySpawned: Record<string, unknown> | null;
   snapshot: LedgerQueueSnapshot;
+  overdueObserving?: OverdueObservingReminder | null;
 }): HumanSummary {
-  const { command, dryRun, harvest, liveVerification, evaluate, northStar, postDeployCheck, prSync, repairs, deploySpawned, snapshot } = params;
+  const { command, dryRun, harvest, liveVerification, evaluate, northStar, postDeployCheck, prSync, repairs, deploySpawned, snapshot, overdueObserving } = params;
   const attentionReasons = collectSharedAttentionReasons(snapshot);
 
   const allShipEvents = [...prSync, ...repairs.shipped];
@@ -260,6 +275,37 @@ export function buildCycleOrDailyHumanSummary(params: {
   }
   if (liveVerification.reopened.length > 0) {
     attentionReasons.push(`${liveVerification.reopened.length} 个已上线修复在线上复发并已重新打开`);
+  }
+  const humanReviewDraftPrs = cooledPrs.filter(
+    (c) => c.blockReason === JUDGE_CODE_REVIEW_REASON || c.blockReason === REPRO_DRAFT_REVIEW_REASON,
+  );
+  if (!dryRun && humanReviewDraftPrs.length > 0) {
+    const refs = humanReviewDraftPrs
+      .slice(0, 2)
+      .map((c) => (c.prNumber ? formatPrRef(c.prNumber, c.prUrl) : issueLabel(c.fingerprint, snapshot)));
+    attentionReasons.push(`${humanReviewDraftPrs.length} 个 Draft 修复 PR 需人工审阅（${refs.join("、")}）`);
+  }
+  if (
+    !dryRun &&
+    repairs.repaired.length > 0 &&
+    cooledRepairs.length === repairs.repaired.length &&
+    mergedPrs.length === 0 &&
+    openedPrs.length === 0 &&
+    cappedPrs.length === 0
+  ) {
+    attentionReasons.push(
+      `本轮自动修复全员未收敛进入冷却（${cooledRepairs.length}/${repairs.repaired.length}，0 PR 产出），请排查修复通道`,
+    );
+  } else if (
+    !dryRun &&
+    snapshot.cooledDownCount >= 3 &&
+    mergedPrs.length === 0 &&
+    openedPrs.length === 0 &&
+    !deploySpawned
+  ) {
+    attentionReasons.push(
+      `累计 ${snapshot.cooledDownCount} 项故障处于冷却且无推进中的修复 PR，请排查修复通道是否受阻`,
+    );
   }
 
   let headlineBase: string;
@@ -302,7 +348,10 @@ export function buildCycleOrDailyHumanSummary(params: {
   if (cooledPrs.length > 0) {
     const items = cooledPrs
       .slice(0, 2)
-      .map((c) => `${issueLabel(c.fingerprint, snapshot)}（${describeBlockReason(c.blockReason)}）`);
+      .map((c) => {
+        const ref = c.prNumber ? `${formatPrRef(c.prNumber, c.prUrl)} ` : "";
+        return `${ref}${issueLabel(c.fingerprint, snapshot)}（${describeBlockReason(c.blockReason)}）`;
+      });
     actionParts.push(`PR 流程冷却：${items.join("、")}`);
   }
   if (cappedPrs.length > 0) {
@@ -323,6 +372,9 @@ export function buildCycleOrDailyHumanSummary(params: {
     const detail = names.length > 0 ? `：${names.join("、")}${repairs.selected.length > 2 ? " 等" : ""}` : "";
     actionParts.push(`预演选中 ${repairs.selected.length} 条待修候选${detail}`);
   }
+  if (repairs.skippedDueToBudget && repairs.skippedDueToBudget.length > 0) {
+    actionParts.push(`批时间预算已满，延后 ${repairs.skippedDueToBudget.length} 条至下轮`);
+  }
   if (actionParts.length === 0) {
     actionParts.push(command === "cycle" ? "当前无可执行 P0 问题，未发起自动修复" : "本轮无待处理修复项");
   }
@@ -342,6 +394,12 @@ export function buildCycleOrDailyHumanSummary(params: {
     const p95 = northStar.coreInteractionP95Ms != null ? ` · P95 延迟 ${Math.round(northStar.coreInteractionP95Ms)}ms` : "";
     bullets.push(
       `**核心指标（近 24h）**：失败率 ${formatPercent(northStar.crashFailureRate)} · 首过率 ${formatPercent(northStar.firstPassSuccessRate)}${p95}`,
+    );
+  }
+
+  if (overdueObserving && overdueObserving.overdueTotal > 0) {
+    bullets.push(
+      `**质量观察提醒**：超期 observing 共 ${overdueObserving.overdueTotal} 条（无复发可核销 ${overdueObserving.noRecurrenceClosableCount} 条 / 仍有复发 ${overdueObserving.stillRecurringCount} 条），可按需运行 \`quality-observing-audit.mts\` 人工确认核销`,
     );
   }
 
@@ -385,7 +443,18 @@ export function buildWeeklyHumanSummary(params: {
   return finalizeSummary(headlineBase, bullets, attentionReasons, dryRun);
 }
 
-export function buildLeaseBusyHumanSummary(command: string, holder: LeaseRecord): HumanSummary {
+export function buildLeaseBusyHumanSummary(
+  command: string,
+  holder: LeaseRecord,
+  yieldedTo?: string | null,
+): HumanSummary {
+  if (command === "cycle" && (yieldedTo === "daily" || holder.ownerToken.startsWith("daily:"))) {
+    return finalizeSummary(
+      "已由每日深度闭环接管，跳过本轮高频巡检（无代码改动、未触发部署）",
+      [`**互斥礼让**：当前由 daily 持有全局租约（PID ${holder.ownerPid}，预计到期 ${holder.expiresAt}），本轮 cycle 正常跳过`],
+      [],
+    );
+  }
   return finalizeSummary(
     `已有另一轮进化任务正在运行，本轮 ${command} 跳过`,
     [`**冲突租约**：持有进程 PID ${holder.ownerPid}，预计到期 ${holder.expiresAt}`],

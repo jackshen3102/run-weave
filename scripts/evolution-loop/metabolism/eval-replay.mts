@@ -11,6 +11,8 @@ export interface ParsedTrialOutcome {
   rewardValid: boolean;
   split?: string;
   isCoreAnchor: boolean;
+  livingHarvest: boolean;
+  judgeSkipped: boolean;
 }
 
 export interface AggregatedCaseOutcome {
@@ -18,7 +20,21 @@ export interface AggregatedCaseOutcome {
   passed: boolean;
   split?: string;
   isCoreAnchor: boolean;
+  livingHarvest: boolean;
+  judgeSkipped: boolean;
   trialCount: number;
+}
+
+export interface SuiteComparisonResult {
+  ok: boolean;
+  reason: string | null;
+  baselineTotal: number;
+  candidateTotal: number;
+  checkedPassingCount: number;
+  regressedCaseIds: string[];
+  missingCaseIds: string[];
+  baselineFailingIgnoredCount: number;
+  skippedJudgeCount: number;
 }
 
 export interface EvalRunJsonSummary {
@@ -99,9 +115,7 @@ export function extractTrailingJson<T>(stdout: string): T | null {
   return null;
 }
 
-export function readTrialsFromRunDir(runDir: string | null | undefined): ParsedTrialOutcome[] {
-  if (!runDir) return [];
-  const trialsPath = path.join(runDir, "trials.jsonl");
+function parseTrialsJsonlFile(trialsPath: string): ParsedTrialOutcome[] {
   if (!fs.existsSync(trialsPath)) return [];
   const trials: ParsedTrialOutcome[] = [];
   try {
@@ -113,12 +127,26 @@ export function readTrialsFromRunDir(runDir: string | null | undefined): ParsedT
         const rec = JSON.parse(trimmed) as {
           caseId?: unknown;
           passed?: unknown;
+          rubricPassed?: unknown;
+          judgeSkipped?: unknown;
           vetoTriggered?: unknown;
           rewardValid?: unknown;
           split?: unknown;
+          arm?: unknown;
+          postChecks?: unknown;
           metadata?: Record<string, unknown>;
         };
         if (typeof rec.caseId !== "string" || !rec.caseId.trim()) continue;
+        const livingHarvest = Boolean(rec.metadata?.livingHarvest) || rec.arm === "living_replay";
+        const hasDeterministicChecks = Array.isArray(rec.postChecks) && rec.postChecks.length > 0;
+        const isCrossModel = rec.metadata?.oracleKind === "cross_model_consensus";
+        const rawJudgeSkipped = rec.judgeSkipped === true || rec.metadata?.judgeSkipped === true;
+        // When `eval:run --skip-judge` runs, cli.mts stamps `judgeSkipped: true` on all trials,
+        // including deterministic replay cases whose postChecks actually executed and decided pass/fail.
+        // Treat a trial as judge-skipped only when a required semantic judge was skipped
+        // (cross_model_consensus, rubricPassed=false, or no deterministic postChecks present).
+        const judgeSkipped =
+          rawJudgeSkipped && (isCrossModel || rec.rubricPassed === false || !hasDeterministicChecks);
         trials.push({
           caseId: rec.caseId.trim(),
           passed: rec.passed === true,
@@ -126,6 +154,8 @@ export function readTrialsFromRunDir(runDir: string | null | undefined): ParsedT
           rewardValid: rec.rewardValid !== false,
           split: typeof rec.split === "string" ? rec.split : undefined,
           isCoreAnchor: Boolean(rec.metadata?.coreAnchor),
+          livingHarvest,
+          judgeSkipped,
         });
       } catch {
         // skip malformed jsonl line
@@ -135,6 +165,209 @@ export function readTrialsFromRunDir(runDir: string | null | undefined): ParsedT
     return [];
   }
   return trials;
+}
+
+interface TerminalStateReplaySection {
+  exitCode?: number;
+  skipped?: boolean;
+  stderr?: string;
+  summary?: {
+    corpusPath?: string;
+    totalCases?: number;
+    totalClientCases?: number;
+    registeredProviders?: string[];
+    failures?: Array<string | { id?: string; reason?: string }>;
+    caseResults?: Array<{ id?: string; passed?: boolean; expectedFail?: boolean }>;
+  } | null;
+}
+
+function expandTerminalStateReplayCases(
+  replay: TerminalStateReplaySection,
+  prefix: "ts" | "ios",
+  requireClientReplay: boolean,
+): ParsedTrialOutcome[] | null {
+  if (typeof replay.exitCode !== "number") return null;
+  const secSummary = replay.summary;
+  if (!secSummary || typeof secSummary !== "object") return null;
+
+  const makeOutcome = (id: string, passed: boolean): ParsedTrialOutcome => ({
+    caseId: `terminal-state:${prefix}:${id}`,
+    passed,
+    vetoTriggered: false,
+    rewardValid: true,
+    split: "regression",
+    isCoreAnchor: true,
+    livingHarvest: false,
+    judgeSkipped: false,
+  });
+
+  if (Array.isArray(secSummary.caseResults)) {
+    if (secSummary.caseResults.length === 0) {
+      if (requireClientReplay && replay.exitCode === 0 && Number(secSummary.totalClientCases ?? 0) === 0) {
+        return [];
+      }
+      return null;
+    }
+    const out: ParsedTrialOutcome[] = [];
+    for (const entry of secSummary.caseResults) {
+      if (!entry || typeof entry.id !== "string" || !entry.id.trim()) continue;
+      out.push(makeOutcome(entry.id.trim(), entry.passed === true));
+    }
+    if (out.length === 0) return null;
+    if (replay.exitCode !== 0 && out.every((t) => t.passed)) return null;
+    return out;
+  }
+
+  // Backward-compatible fallback for older baseCommit runs that emit corpusPath + failures without caseResults.
+  if (typeof secSummary.corpusPath !== "string" || !fs.existsSync(secSummary.corpusPath)) {
+    if (requireClientReplay && replay.exitCode === 0 && Number(secSummary.totalClientCases ?? 0) === 0) {
+      return [];
+    }
+    return null;
+  }
+
+  let corpusCases: Array<{ id?: string; expectedFail?: boolean; clientReplay?: unknown }> = [];
+  try {
+    const parsedCorpus = JSON.parse(fs.readFileSync(secSummary.corpusPath, "utf8")) as {
+      cases?: Array<{ id?: string; expectedFail?: boolean; clientReplay?: unknown }>;
+    };
+    corpusCases = Array.isArray(parsedCorpus?.cases) ? parsedCorpus.cases : [];
+  } catch {
+    return null;
+  }
+
+  const applicable = requireClientReplay ? corpusCases.filter((c) => Boolean(c?.clientReplay)) : corpusCases;
+  if (applicable.length === 0) {
+    if (requireClientReplay && replay.exitCode === 0) return [];
+    return null;
+  }
+
+  const failedIds = new Set<string>();
+  if (Array.isArray(secSummary.failures)) {
+    for (const f of secSummary.failures) {
+      if (typeof f === "string") {
+        const colon = f.indexOf(":");
+        const id = (colon >= 0 ? f.slice(0, colon) : f).trim();
+        if (id) failedIds.add(id);
+      } else if (f && typeof f === "object" && typeof f.id === "string" && f.id.trim()) {
+        failedIds.add(f.id.trim());
+      }
+    }
+  }
+  if (typeof replay.stderr === "string") {
+    for (const line of replay.stderr.split(/\r?\n/)) {
+      const m = /^FAIL\s+([^\s:]+):/i.exec(line.trim());
+      if (m?.[1]) failedIds.add(m[1].trim());
+    }
+  }
+
+  const out: ParsedTrialOutcome[] = [];
+  const seenIds = new Set<string>();
+  for (const c of applicable) {
+    if (!c || typeof c.id !== "string" || !c.id.trim()) continue;
+    const id = c.id.trim();
+    seenIds.add(id);
+    const failedByExpectedFail = !requireClientReplay && c.expectedFail === true && replay.exitCode !== 0;
+    out.push(makeOutcome(id, !failedIds.has(id) && !failedByExpectedFail));
+  }
+  if (!requireClientReplay && Array.isArray(secSummary.registeredProviders)) {
+    for (const provider of secSummary.registeredProviders) {
+      if (typeof provider !== "string" || !provider.trim()) continue;
+      const covId = `provider-coverage:${provider.trim()}`;
+      if (seenIds.has(covId)) continue;
+      seenIds.add(covId);
+      out.push(makeOutcome(covId, !failedIds.has(covId)));
+    }
+  }
+  for (const failedId of failedIds) {
+    if (seenIds.has(failedId)) continue;
+    seenIds.add(failedId);
+    out.push(makeOutcome(failedId, false));
+  }
+
+  if (out.length === 0) return null;
+  if (replay.exitCode !== 0 && out.every((t) => t.passed)) return null;
+  return out;
+}
+
+export function readTrialsFromRunDir(runDir: string | null | undefined): ParsedTrialOutcome[] {
+  if (!runDir) return [];
+  const trialsPath = path.join(runDir, "trials.jsonl");
+  if (fs.existsSync(trialsPath)) {
+    return parseTrialsJsonlFile(trialsPath);
+  }
+  // Support `terminal-state` suite runs, which emit summary.json + living-trials.jsonl instead of trials.jsonl.
+  const summaryPath = path.join(runDir, "summary.json");
+  if (!fs.existsSync(summaryPath)) return [];
+  try {
+    const summary = JSON.parse(fs.readFileSync(summaryPath, "utf8")) as {
+      suite?: string;
+      tsReplay?: TerminalStateReplaySection;
+      iosReplay?: TerminalStateReplaySection;
+      livingReplay?: { totalCases?: number; loadError?: string };
+      livingCases?: Array<{ id?: string }>;
+    };
+    if (summary?.suite !== "terminal-state") return [];
+    const out: ParsedTrialOutcome[] = [];
+    if (summary.tsReplay) {
+      const tsCases = expandTerminalStateReplayCases(summary.tsReplay, "ts", false);
+      if (!tsCases) return [];
+      out.push(...tsCases);
+    }
+    if (summary.iosReplay && !summary.iosReplay.skipped) {
+      const iosMissingSummaryFailure =
+        typeof summary.iosReplay.exitCode === "number" &&
+        summary.iosReplay.exitCode !== 0 &&
+        (!summary.iosReplay.summary || typeof summary.iosReplay.summary !== "object");
+      if (iosMissingSummaryFailure) {
+        // Pre-existing or newly broken Swift compilation (no JSON summary emitted):
+        // preserve TS per-case outcomes and record a dedicated compile outcome so
+        // pre-existing baseline failures don't wipe out TS evidence while new compile
+        // breakages (baseline pass -> candidate fail + missing iOS cases) still fail!
+        out.push({
+          caseId: "terminal-state:ios:compile",
+          passed: false,
+          vetoTriggered: false,
+          rewardValid: true,
+          split: "regression",
+          isCoreAnchor: true,
+          livingHarvest: false,
+          judgeSkipped: false,
+        });
+      } else {
+        const iosCases = expandTerminalStateReplayCases(summary.iosReplay, "ios", true);
+        if (!iosCases) return [];
+        out.push({
+          caseId: "terminal-state:ios:compile",
+          passed: true,
+          vetoTriggered: false,
+          rewardValid: true,
+          split: "regression",
+          isCoreAnchor: true,
+          livingHarvest: false,
+          judgeSkipped: false,
+        });
+        out.push(...iosCases);
+      }
+    }
+    if (summary.livingReplay?.loadError) return [];
+    const expectedLivingCount =
+      typeof summary.livingReplay?.totalCases === "number"
+        ? summary.livingReplay.totalCases
+        : Array.isArray(summary.livingCases)
+          ? summary.livingCases.length
+          : 0;
+    if (expectedLivingCount > 0) {
+      const livingTrialsPath = path.join(runDir, "living-trials.jsonl");
+      if (!fs.existsSync(livingTrialsPath)) return [];
+      const livingTrials = parseTrialsJsonlFile(livingTrialsPath);
+      if (livingTrials.length < expectedLivingCount) return [];
+      out.push(...livingTrials);
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 export function readSummaryFromRunDir(runDir: string | null | undefined): EvalRunJsonSummary["summary"] | null {
@@ -167,6 +400,8 @@ export function aggregateCaseOutcomes(
       passed,
       split: list[0]?.split,
       isCoreAnchor: list.some((t) => t.isCoreAnchor),
+      livingHarvest: list.some((t) => t.livingHarvest),
+      judgeSkipped: list.some((t) => t.judgeSkipped),
       trialCount: list.length,
     });
   }
@@ -181,11 +416,81 @@ export function aggregateCaseOutcomes(
         passed: trialCount > 0 && passes === trialCount && vetoCount === 0,
         split: item.split,
         isCoreAnchor: false,
+        livingHarvest: false,
+        judgeSkipped: false,
         trialCount,
       });
     }
   }
   return outcomes;
+}
+
+export function compareSuiteOutcomes(
+  baseline: ReadonlyMap<string, AggregatedCaseOutcome>,
+  candidate: ReadonlyMap<string, AggregatedCaseOutcome>,
+): SuiteComparisonResult {
+  const baseResult = {
+    baselineTotal: baseline.size,
+    candidateTotal: candidate.size,
+    checkedPassingCount: 0,
+    regressedCaseIds: [] as string[],
+    missingCaseIds: [] as string[],
+    baselineFailingIgnoredCount: 0,
+    skippedJudgeCount: 0,
+  };
+
+  if (baseline.size === 0) {
+    return { ok: false, reason: "empty_baseline_outcomes", ...baseResult };
+  }
+  if (candidate.size === 0) {
+    return { ok: false, reason: "empty_candidate_outcomes", ...baseResult };
+  }
+
+  for (const [caseId, baseOutcome] of baseline.entries()) {
+    if (baseOutcome.judgeSkipped) {
+      baseResult.skippedJudgeCount += 1;
+      continue;
+    }
+    if (!baseOutcome.passed) {
+      baseResult.baselineFailingIgnoredCount += 1;
+      continue;
+    }
+    baseResult.checkedPassingCount += 1;
+    const candOutcome = candidate.get(caseId);
+    if (!candOutcome) {
+      baseResult.missingCaseIds.push(caseId);
+      baseResult.regressedCaseIds.push(caseId);
+    } else if (!candOutcome.passed || candOutcome.judgeSkipped) {
+      baseResult.regressedCaseIds.push(caseId);
+    }
+  }
+
+  if (candidate.size < baseline.size) {
+    for (const caseId of baseline.keys()) {
+      if (!candidate.has(caseId) && !baseResult.missingCaseIds.includes(caseId)) {
+        baseResult.missingCaseIds.push(caseId);
+      }
+    }
+    return {
+      ok: false,
+      reason: "candidate_dropped_cases",
+      ...baseResult,
+    };
+  }
+
+  if (baseResult.regressedCaseIds.length > 0) {
+    return {
+      ok: false,
+      reason: "regressed_cases",
+      ...baseResult,
+    };
+  }
+
+  return {
+    ok: true,
+    reason: null,
+    ...baseResult,
+  };
 }
 
 function listRunDirNames(evalHome: string): Set<string> {

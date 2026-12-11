@@ -3,6 +3,8 @@ import { mkdirSync, chmodSync } from "node:fs";
 import path from "node:path";
 import { randomUUID, createHash } from "node:crypto";
 import { QUALITY_LIMITS, qualityCanonical, type QualityBatch, type QualityContextRequest, type QualityEvidence, type QualityLatencyBaselinesResponse, type QualityLatencyBucket, type QualityLatencyStageStats, type QualityLedger, type QualityLedgerCommit, type QualityRange } from "@runweave/shared/quality-workflow";
+import { applyConfirmClose } from "./confirm-close";
+import { queryRecentQualityFaults } from "./observing-audit";
 
 export class QualityError extends Error {
   constructor(readonly status: number, readonly code: string, readonly details?: unknown) { super(code); }
@@ -501,21 +503,7 @@ export class QualityDatabase {
       if ((request.confirmedIssueIds || request.notReproduced) && request.phase !== "confirm_close") throw new QualityError(400, "invalid_confirmation_phase");
       if ((request.fixedIssueIds || request.fixVersion || request.nextReviewAt) && request.phase !== "mark_fixed") throw new QualityError(400, "invalid_mark_fixed_phase");
       if (request.phase === "confirm_close") {
-        if (!request.confirmedIssueIds?.length || !request.summary || request.pending || request.issues || request.readCursor || request.analysisCursor) throw new QualityError(400, "invalid_confirmation");
-        if (request.notReproduced && request.confirmedIssueIds.length !== 1) throw new QualityError(400, "single_issue_verification_required");
-        for (const id of request.confirmedIssueIds) {
-          const issue = ledger.issues.find(item => item.issueId === id);
-          if (!issue) throw new QualityError(409, "issue_not_ready_for_confirmation");
-          if (request.notReproduced) {
-            if (issue.status !== "open" || issue.attribution !== "hypothesis" || issue.fixVersion) throw new QualityError(409, "issue_not_open_hypothesis");
-            if (issue.verification.length >= 100) throw new QualityError(409, "issue_verification_full");
-            issue.verification.push({ at: now, version: request.notReproduced.version, result: `未复现关闭。${request.notReproduced.result}`, evidenceIds: [] });
-            issue.nextReviewAt = null;
-          } else if (issue.status !== "awaiting_confirmation" || !issue.fixVersion || !issue.verification.length) {
-            throw new QualityError(409, "issue_not_ready_for_confirmation");
-          }
-          issue.status = "closed";
-        }
+        applyConfirmClose(ledger, request, now, QualityError);
       } else if (request.phase === "mark_fixed") {
         if (!request.fixedIssueIds?.length || !request.fixVersion || !request.summary || request.pending || request.issues || request.readCursor || request.analysisCursor || request.confirmedIssueIds) {
           throw new QualityError(400, "invalid_mark_fixed");
@@ -569,6 +557,7 @@ export class QualityDatabase {
       return { revision: ledger.revision, replayed: false };
     })();
   }
+  recentFaults(sinceIso: string) { return queryRecentQualityFaults(this.db, sinceIso); }
   close() { this.db.close(); }
 }
 function parseFingerprintKey(key: string): { sourceId: string; streamId: string; seq: number } | null {

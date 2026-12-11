@@ -39,7 +39,7 @@ export type EvolutionLoopReaderOptions = Pick<
   "harnessIndexPath" | "evolutionLedgerPath" | "configRoot" | "currentRevision"
 >;
 
-function resolveLedgerPath(options: EvolutionLoopReaderOptions): string {
+export function resolveEvolutionLedgerPath(options: EvolutionLoopReaderOptions): string {
   if (options.evolutionLedgerPath) return options.evolutionLedgerPath;
   if (options.configRoot) {
     return path.join(options.configRoot, "evolution-loop", "ledger.sqlite");
@@ -49,6 +49,10 @@ function resolveLedgerPath(options: EvolutionLoopReaderOptions): string {
     return path.join(inferredRoot, "evolution-loop", "ledger.sqlite");
   }
   return path.join(homedir(), ".runweave", "evolution-loop", "ledger.sqlite");
+}
+
+function resolveLedgerPath(options: EvolutionLoopReaderOptions): string {
+  return resolveEvolutionLedgerPath(options);
 }
 
 function sanitizeRevision(value: unknown): string | null {

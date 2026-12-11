@@ -19,6 +19,8 @@ export const CI_PENDING_TIMEOUT_MS = 45 * 60 * 1000;
 export const PR_OPEN_TIMEOUT_MS = 4 * 60 * 60 * 1000;
 export const COOLDOWN_DURATION_MS = 24 * 60 * 60 * 1000;
 export const EXTERNAL_PROTECTION_BLOCK_REASON = "external_repo_protection_blocked";
+export const JUDGE_CODE_HUMAN_REVIEW_BLOCK_REASON = "judge_code_requires_human_review";
+export const REPRO_DRAFT_HUMAN_REVIEW_BLOCK_REASON = "repro_draft_requires_human_review";
 
 export interface GhPrView {
   number: number;
@@ -120,6 +122,7 @@ export async function createNonDraftPr(params: {
   branchName: string;
   title: string;
   body: string;
+  draft?: boolean;
   ghRunner: CommandRunner;
 }): Promise<{ number: number; url: string }> {
   assertEvolutionBranch(params.branchName);
@@ -127,12 +130,14 @@ export async function createNonDraftPr(params: {
   const bodyFile = path.join(dir, "pr-body.md");
   fs.writeFileSync(bodyFile, `${redactSensitiveText(params.body).trim()}\n`, { mode: 0o600 });
   try {
+    const createArgs = [
+      "pr", "create", "--base", params.baseBranch, "--head", params.branchName,
+      "--label", "auto-evolve", "--title", params.title, "--body-file", bodyFile,
+    ];
+    if (params.draft) createArgs.push("--draft");
     const res = await runGh(
       params.cwd,
-      [
-        "pr", "create", "--base", params.baseBranch, "--head", params.branchName,
-        "--label", "auto-evolve", "--title", params.title, "--body-file", bodyFile,
-      ],
+      createArgs,
       params.ghRunner,
     );
     if (res.exitCode !== 0) throw new Error(`gh pr create failed: ${(res.stderr || res.stdout).trim()}`);
@@ -336,8 +341,23 @@ export function evaluatePrState(params: {
   return { kind: "pending", reason: `waiting_checks_${mergeState || "unknown"}` };
 }
 
-export function formatRepairPrBody(issue: EvolutionIssueRecord, branchName: string): string {
-  return [
+export function formatRepairPrBody(
+  issue: EvolutionIssueRecord,
+  branchName: string,
+  extra?: {
+    changedFiles?: readonly string[];
+    reproEvidence?: {
+      scriptRelPath: string;
+      baselineExitCode: number;
+      baselineSentinel: string;
+      candidateExitCode: number;
+      candidateSentinel: string;
+      matchedFeature: string;
+    } | null;
+    judgeCoreTouched?: boolean;
+  },
+): string {
+  const lines = [
     `## Autonomous Evolution Loop Fix`,
     ``,
     `- **Fingerprint**: \`${issue.fingerprint}\``,
@@ -346,7 +366,33 @@ export function formatRepairPrBody(issue: EvolutionIssueRecord, branchName: stri
     `- **Root Cause Key**: \`${issue.rootCauseKey}\``,
     `- **Branch**: \`${branchName}\``,
     ...(issue.livingCaseId ? [`- **Living Case**: \`${issue.livingCaseId}\``] : []),
+  ];
+  if (extra?.reproEvidence) {
+    lines.push(
+      ``,
+      `### Diff-Verified Repro Evidence`,
+      `- **Repro Script**: \`${extra.reproEvidence.scriptRelPath}\``,
+      `- **Baseline**: \`exit=${extra.reproEvidence.baselineExitCode}\` · \`${extra.reproEvidence.baselineSentinel}\``,
+      `- **Candidate**: \`exit=${extra.reproEvidence.candidateExitCode}\` · \`${extra.reproEvidence.candidateSentinel}\``,
+      `- **Matched Feature**: \`${extra.reproEvidence.matchedFeature}\``,
+    );
+  }
+  if (extra?.changedFiles && extra.changedFiles.length > 0) {
+    lines.push(
+      ``,
+      `### Changed Files`,
+      ...extra.changedFiles.slice(0, 30).map((f) => `- \`${f}\``),
+    );
+  }
+  if (extra?.judgeCoreTouched) {
+    lines.push(
+      ``,
+      `> **Human Review Required**: This candidate modifies judge/gate core files (\`evals/core/\`, \`scripts/evolution-loop/repair/verify.mts\`, \`scripts/evolution-loop/repair/repro-contract.mts\`, or \`scripts/quality/\`). Auto-merge is paused and this PR was created as a Draft.`,
+    );
+  }
+  lines.push(
     ``,
     `Automatically verified (privacy leak scan, static/architecture checks, living-case red->green, core-anchor zero-regression).`,
-  ].join("\n");
+  );
+  return lines.join("\n");
 }

@@ -58,28 +58,32 @@ const FRAGMENTED_TASK_PREFIXES = [
 const LEGACY_TEST_NAME_RE = /^(?:验收|测试|加法校验|test[-_\s])/i;
 const RESTRICTION_LINE_RE = /^.*(?:禁止合并|禁止更新或重启|禁止重启|MR\s*不合并|不自动合并|只读模式|auto.?review).*$/gim;
 
-type FlywheelSchedule =
+export type FlywheelSchedule =
   | { kind: "interval"; timezone: string; everyMinutes: number }
   | { kind: "daily"; timezone: string; localTime: string }
   | { kind: "weekly"; timezone: string; localTime: string; weekdays: number[] };
 
-interface FlywheelTaskSpec {
+export interface FlywheelTaskSpec {
   name: string;
   schedule: FlywheelSchedule;
   misfirePolicy: { mode: "skip" } | { mode: "catch-up-latest"; maxDelaySeconds: number };
   buildPrompt: (repoRoot: string) => string;
 }
 
+const FLYWHEEL_NOOP_AND_YIELD_RULE =
+  `若本轮无可执行缺陷或无需改动，允许无代码改动并如实汇报；若遇 daily 持有全局租约返回 lease_busy，按正常互斥跳过汇报。`;
+
 const FLYWHEEL_REPORT_RULE =
+  `${FLYWHEEL_NOOP_AND_YIELD_RULE}\n` +
   `最终汇报必须面向人类阅读，严格控制在 10 行以内（约 300–500 字），优先复用命令输出中的 \`humanSummary.markdown\` 并结合实际补做动作精简改写：\n` +
   `- 首行用「**结论**：…」一句话说清本轮结果（有无代码改动/合并 PR/触发上线，以及是否需要人工介入）。\n` +
   `- 下方用 3–5 条短要点说明：**本轮处理**（问题用人话标题并附 PR 链接）、**线上回流与队列**（新增信号与剩余 P0/P1 数量，勿将待修复历史故障样本写成“大批测试失败”）、**代码与上线**（部署结果与 Stable 健康状态）、**需你关注**（仅在有冻结/拦截/需人工处理事项时填写）。\n` +
   `- 禁止逐条展开 11 个数据源游标、10 个评测赛道得分明细、指纹哈希列表或整段 JSON；完整日志仅在末行附 1 条文件路径链接。`;
 
-const FLYWHEEL_TASKS: readonly FlywheelTaskSpec[] = [
+export const FLYWHEEL_TASKS: readonly FlywheelTaskSpec[] = [
   {
     name: "进化飞轮 · 高频回流与 P0 止血",
-    schedule: { kind: "interval", timezone: "Asia/Shanghai", everyMinutes: 120 },
+    schedule: { kind: "interval", timezone: "Asia/Shanghai", everyMinutes: 240 },
     misfirePolicy: { mode: "skip" },
     buildPrompt: (repoRoot) =>
       `在仓库 ${repoRoot} 以全权模式执行高频进化飞轮循环：运行 \`pnpm evolution-loop -- cycle --json\`。` +
@@ -89,7 +93,7 @@ const FLYWHEEL_TASKS: readonly FlywheelTaskSpec[] = [
   },
   {
     name: "进化飞轮 · 每日深度闭环与自动上线",
-    schedule: { kind: "daily", timezone: "Asia/Shanghai", localTime: "02:00" },
+    schedule: { kind: "daily", timezone: "Asia/Shanghai", localTime: "01:30" },
     misfirePolicy: { mode: "catch-up-latest", maxDelaySeconds: 14400 },
     buildPrompt: (repoRoot) =>
       `在仓库 ${repoRoot} 以全权模式执行每日深度进化闭环：运行 \`pnpm evolution-loop -- daily --json\`。` +
@@ -110,7 +114,8 @@ const FLYWHEEL_TASKS: readonly FlywheelTaskSpec[] = [
 
 function computeNextRunAt(schedule: FlywheelSchedule, nowMs: number): string {
   if (schedule.kind === "interval") {
-    return new Date(nowMs + schedule.everyMinutes * 60_000).toISOString();
+    const stepMs = schedule.everyMinutes * 60_000;
+    return new Date(Math.floor(nowMs / stepMs) * stepMs + stepMs).toISOString();
   }
   const [hour, minute] = schedule.localTime.split(":").map(Number) as [number, number];
   // Asia/Shanghai is fixed UTC+8 with no DST; for arbitrary IANA zones use Intl formatter.

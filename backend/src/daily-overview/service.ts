@@ -7,7 +7,12 @@ import type {
   TriggerDailyAiAnalysisRequest,
 } from "@runweave/shared/daily-overview";
 import { readHarnessFacts, type HarnessFactsOptions } from "./harness-facts-reader";
-import { readEvolutionLoopOverview } from "./evolution-loop-reader";
+import { readEvolutionLoopOverview, resolveEvolutionLedgerPath } from "./evolution-loop-reader";
+import {
+  classifyOverdueObservingBreakdown,
+  readActiveEvolutionIssueRefs,
+} from "../quality-workflow/observing-audit";
+import type { QualityIssue } from "@runweave/shared/quality-workflow";
 import type { QualityService } from "../quality-workflow/service";
 import type { ScheduledTaskService } from "../scheduled-tasks/service";
 import {
@@ -121,6 +126,12 @@ export class DailyOverviewService {
         storageFull: quality.storageFull,
         openIssues: quality.openIssues,
         ...(quality.overdueObservingCount > 0 && { overdueObservingCount: quality.overdueObservingCount }),
+        ...(quality.overdueObservingClosableCount !== undefined && {
+          overdueObservingClosableCount: quality.overdueObservingClosableCount,
+        }),
+        ...(quality.overdueObservingRecurringCount !== undefined && {
+          overdueObservingRecurringCount: quality.overdueObservingRecurringCount,
+        }),
       },
     };
   }
@@ -137,6 +148,8 @@ export class DailyOverviewService {
     openIssues: DailyOpenQualityIssue[];
     closedOrObservingCount: number;
     overdueObservingCount: number;
+    overdueObservingClosableCount?: number;
+    overdueObservingRecurringCount?: number;
   }> {
     if (!this.qualityService.capabilities().enabled) {
       return {
@@ -152,8 +165,8 @@ export class DailyOverviewService {
         this.qualityService.coverage(),
       ]);
       const openIssues: DailyOpenQualityIssue[] = [];
+      const overdueObservingIssues: QualityIssue[] = [];
       let closedOrObservingCount = 0;
-      let overdueObservingCount = 0;
       for (const issue of ledger.issues) {
         if (
           issue.status === "open" ||
@@ -171,17 +184,47 @@ export class DailyOverviewService {
             lastAt: issue.lastAt,
           });
         } else if (issue.status === "observing" && issue.nextReviewAt && Date.parse(issue.nextReviewAt) < now) {
-          overdueObservingCount += 1;
+          overdueObservingIssues.push(issue);
         } else {
           closedOrObservingCount += 1;
         }
       }
       openIssues.sort((a, b) => b.lastAt.localeCompare(a.lastAt));
+
+      let overdueObservingClosableCount: number | undefined;
+      let overdueObservingRecurringCount: number | undefined;
+      if (
+        overdueObservingIssues.length > 0 &&
+        typeof this.qualityService.recentFaults === "function"
+      ) {
+        try {
+          const sinceIso = new Date(now - BASELINE_DAYS * 24 * HOUR_MS).toISOString();
+          const recentFaults = await this.qualityService.recentFaults(sinceIso);
+          const evoRefs = readActiveEvolutionIssueRefs(
+            resolveEvolutionLedgerPath(this.options),
+            sinceIso,
+          );
+          if (evoRefs.ok) {
+            const breakdown = classifyOverdueObservingBreakdown({
+              overdueIssues: overdueObservingIssues,
+              recentFaults,
+              activeEvoIssues: evoRefs.issues,
+            });
+            overdueObservingClosableCount = breakdown.closableCount;
+            overdueObservingRecurringCount = breakdown.recurringCount;
+          }
+        } catch {
+          // best-effort breakdown; never fail overview if auxiliary audit errors
+        }
+      }
+
       return {
         storageFull: coverage.storageState === "storage_full",
         openIssues,
         closedOrObservingCount,
-        overdueObservingCount,
+        overdueObservingCount: overdueObservingIssues.length,
+        ...(overdueObservingClosableCount !== undefined && { overdueObservingClosableCount }),
+        ...(overdueObservingRecurringCount !== undefined && { overdueObservingRecurringCount }),
       };
     } catch {
       return {

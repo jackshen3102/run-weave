@@ -8,6 +8,8 @@ export interface ExecResult {
   exitCode: number;
   stdout: string;
   stderr: string;
+  timedOut?: boolean;
+  signal?: NodeJS.Signals | null;
 }
 
 export interface CommandRunnerOptions {
@@ -24,13 +26,14 @@ export type CommandRunner = (
 
 export const defaultCommandRunner: CommandRunner = (bin, args, options) =>
   new Promise((resolve) => {
+    const timeoutMs = options.timeoutMs ?? 120_000;
     const child = execFile(
       bin,
       args,
       {
         cwd: options.cwd,
         encoding: "utf8",
-        timeout: options.timeoutMs ?? 120_000,
+        timeout: timeoutMs,
         maxBuffer: 32 * 1024 * 1024,
         env: {
           ...(options.env ?? process.env),
@@ -41,15 +44,31 @@ export const defaultCommandRunner: CommandRunner = (bin, args, options) =>
       },
       (error, stdout, stderr) => {
         if (!error) {
-          resolve({ exitCode: 0, stdout: stdout ?? "", stderr: stderr ?? "" });
+          resolve({ exitCode: 0, stdout: stdout ?? "", stderr: stderr ?? "", timedOut: false, signal: null });
           return;
         }
-        const errObj = error as NodeJS.ErrnoException & { code?: number | string };
+        const errObj = error as NodeJS.ErrnoException & {
+          code?: number | string;
+          killed?: boolean;
+          signal?: NodeJS.Signals | null;
+        };
+        const signal = errObj.signal ?? null;
+        const timedOut = Boolean(errObj.killed && signal);
         const exitCode = typeof errObj.code === "number" ? errObj.code : 1;
+        const rawStderr = (stderr ?? "").trim();
+        const errnoNote = typeof errObj.code === "string" && errObj.code ? `, errno=${errObj.code}` : "";
+        // Never fall back to errObj.message because execFile embeds the full argv/prompt text in it.
+        const safeStderr = rawStderr
+          ? rawStderr.slice(-1200)
+          : timedOut
+            ? `command timed out after ${timeoutMs}ms (signal=${signal ?? "SIGTERM"})`
+            : `command exited with code ${exitCode} (signal=${signal ?? "none"}${errnoNote})`;
         resolve({
           exitCode,
           stdout: stdout ?? "",
-          stderr: stderr || errObj.message || String(error),
+          stderr: safeStderr,
+          timedOut,
+          signal,
         });
       },
     );

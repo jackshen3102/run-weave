@@ -265,7 +265,9 @@ function harvestRuntimeStatus(
         let healthySamples = 0;
         for (const item of electron?.report?.items ?? []) {
           if (!item.id) continue;
-          const unhealthy = item.state !== "healthy" || (Boolean(item.attention) && item.attention !== "none");
+          const unhealthy =
+            (item.state !== "healthy" && item.state !== "disabled") ||
+            (Boolean(item.attention) && item.attention !== "none");
           const fp = stableFingerprint("rt-status", [item.id, item.capabilityId, unhealthy ? item.state : "healthy"]);
           const severity: SignalSeverity = unhealthy ? (item.state === "error" || item.state === "unhealthy" ? "p0" : "p1") : "info";
           const signal: EvolutionSignalRecord = {
@@ -286,7 +288,7 @@ function harvestRuntimeStatus(
           } else {
             out.signals.push(signal);
             stat.signalsIngested += 1;
-            if (healthySamples < 2) {
+            if (item.state === "healthy" && healthySamples < 2) {
               healthySamples += 1;
               out.candidates.push({
                 caseId: makeLivingCaseId("runtime-status-triage", `${fp}:ok:${observedAt}`), suite: "runtime-status-triage",

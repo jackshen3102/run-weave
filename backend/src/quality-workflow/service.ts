@@ -81,6 +81,7 @@ export class QualityService {
   }
   async coverage() { const value = await this.available().coverage(); return { ...value, logSources: [{ kind: "backend", state: "configured" }, { kind: "desktop", state: this.desktopConfigured ? "configured" : "unconfigured" }] }; }
   ledger(issueId?: string) { return this.available().ledger(issueId); }
+  recentFaults(sinceIso: string) { return this.available().recentFaults(sinceIso); }
   latencyBaselines() { return this.available().latencyBaselines(); }
   latencyWindowComparison(recentSinceIso: string, baselineSinceIso: string) {
     return this.available().latencyWindowComparison(recentSinceIso, baselineSinceIso);

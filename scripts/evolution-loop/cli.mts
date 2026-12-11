@@ -18,8 +18,10 @@ import {
 import { runWeeklyAblation } from "./metabolism/ablation.mts";
 import { runLivingEvalReplay } from "./metabolism/eval-replay.mts";
 import { computeNorthStarMetrics, evaluatePostDeployNorthStar } from "./metabolism/north-star.mts";
-import { shipRepairPr, syncOpenPrs, type ShipPrResult } from "./repair/pr-shipper.mts";
-import { runRepairForIssue } from "./repair/worker.mts";
+import { auditOverdueObservingFromSqlite } from "./quality-observing-audit.mts";
+import { shipRepairPr, syncOpenPrs, type ShipPrOptions, type ShipPrResult } from "./repair/pr-shipper.mts";
+import type { EvalRunnerOutcome } from "./repair/verify.mts";
+import { runRepairForIssue, type RepairWorkerOptions } from "./repair/worker.mts";
 import {
   buildCycleOrDailyHumanSummary,
   buildLeaseBusyHumanSummary,
@@ -27,13 +29,22 @@ import {
   buildWeeklyHumanSummary,
   collectLedgerQueueSnapshot,
   type HumanSummary,
+  type OverdueObservingReminder,
   type RepairBatchSummary,
   type RepairSummaryEntry,
 } from "./summary.mts";
 import type { EvolutionIssueRecord, IssueStatus, LeaseRecord } from "./types.mts";
 
+export const DAILY_REPAIR_BATCH_BUDGET_MS = 60 * 60 * 1000;
+export const CYCLE_REPAIR_BATCH_BUDGET_MS = 30 * 60 * 1000;
+export const DAILY_TOTAL_RUN_CEILING_MS = 100 * 60 * 1000;
+export const DAILY_DEFAULT_WAIT_LEASE_SECONDS = 2400;
+
 export interface EvolutionCliDeps {
   spawnDeployer?: typeof spawnDetachedDeployer;
+  repairBudgetMs?: number;
+  workerOptions?: Partial<RepairWorkerOptions>;
+  shipOptions?: Partial<ShipPrOptions>;
 }
 
 export type EvolutionSubcommand = "harvest" | "evaluate" | "cycle" | "daily" | "weekly" | "deploy" | "status";
@@ -129,11 +140,18 @@ async function acquireGlobalCycleLease(
   ledger: EvolutionLedgerStore,
   maxWaitMs: number,
   ttlSeconds = 180,
-): Promise<{ acquired: true; ownerToken: string } | { acquired: false; holder: LeaseRecord }> {
+  commandPrefix?: string,
+): Promise<
+  | { acquired: true; ownerToken: string }
+  | { acquired: false; holder: LeaseRecord; yieldedTo?: "daily" }
+> {
   const deadline = Date.now() + Math.max(0, maxWaitMs);
   while (true) {
-    const res = ledger.acquireLease("cycle:global", ttlSeconds);
+    const res = ledger.acquireLease("cycle:global", ttlSeconds, new Date().toISOString(), commandPrefix);
     if (res.acquired) return { acquired: true, ownerToken: res.ownerToken };
+    if (commandPrefix === "cycle" && res.holder.ownerToken.startsWith("daily:")) {
+      return { acquired: false, holder: res.holder, yieldedTo: "daily" };
+    }
     const remaining = deadline - Date.now();
     if (remaining <= 0) return { acquired: false, holder: res.holder };
     await new Promise((resolve) => setTimeout(resolve, Math.min(5_000, remaining)));
@@ -215,13 +233,19 @@ export function selectRepairCandidates(
     .slice(0, maxIssues);
 }
 
-async function runRepairAndShipBatch(
+export async function runRepairAndShipBatch(
   ledger: EvolutionLedgerStore,
   args: EvolutionCliArgs,
   repoRoot: string,
   evalHome: string,
   maxIssues: number,
   p0Only: boolean,
+  options?: {
+    batchBudgetMs?: number;
+    deadlineMs?: number;
+    workerOptions?: Partial<RepairWorkerOptions>;
+    shipOptions?: Partial<ShipPrOptions>;
+  },
 ): Promise<RepairBatchSummary> {
   const candidates = selectRepairCandidates(ledger, maxIssues, p0Only);
 
@@ -233,13 +257,29 @@ async function runRepairAndShipBatch(
     };
   }
 
+  const defaultBudgetMs = args.subcommand === "daily" ? DAILY_REPAIR_BATCH_BUDGET_MS : CYCLE_REPAIR_BATCH_BUDGET_MS;
+  const effectiveBudgetMs = Math.max(0, options?.batchBudgetMs ?? defaultBudgetMs);
+  const rawDeadlineMs = Date.now() + effectiveBudgetMs;
+  const deadlineMs =
+    options?.deadlineMs !== undefined ? Math.min(rawDeadlineMs, options.deadlineMs) : rawDeadlineMs;
+  const minIssueStartReserveMs = Math.min(120_000, Math.floor(effectiveBudgetMs / 5));
+  const baselineSuiteCache = new Map<string, EvalRunnerOutcome>();
+
   const repaired: RepairSummaryEntry[] = [];
   const shipped: ShipPrResult[] = [];
+  const skippedDueToBudget: string[] = [];
   for (const issue of candidates) {
+    if (deadlineMs - Date.now() < minIssueStartReserveMs) {
+      skippedDueToBudget.push(issue.fingerprint);
+      continue;
+    }
     const repairRes = await runRepairForIssue(ledger, issue, {
+      ...options?.workerOptions,
       repoRoot,
       evalHome,
       keepLeaseOnReady: true,
+      deadlineMs,
+      baselineSuiteCache,
     });
     repaired.push({
       fingerprint: issue.fingerprint,
@@ -251,11 +291,19 @@ async function runRepairAndShipBatch(
         : {}),
     });
     if (repairRes.status === "ready_for_pr") {
-      const shipRes = await shipRepairPr(ledger, issue, repairRes.worktree, { repoRoot });
+      const shipRes = await shipRepairPr(ledger, issue, repairRes.worktree, {
+        ...options?.shipOptions,
+        repoRoot,
+      });
       shipped.push(shipRes);
     }
   }
-  return { selected: candidates.map((c) => c.fingerprint), repaired, shipped };
+  return {
+    selected: candidates.map((c) => c.fingerprint),
+    repaired,
+    shipped,
+    ...(skippedDueToBudget.length > 0 ? { skippedDueToBudget } : {}),
+  };
 }
 
 export async function runEvolutionCli(
@@ -345,14 +393,18 @@ export async function runEvolutionCli(
     }
 
     // cycle, daily, weekly all require cycle:global exclusive lease.
+    const runStartedAtMs = Date.now();
     const waitMs =
-      args.subcommand === "daily" ? (args.waitLeaseSeconds ?? 900) * 1000 : (args.waitLeaseSeconds ?? 0) * 1000;
-    const lease = await acquireGlobalCycleLease(ledger, waitMs);
+      args.subcommand === "daily"
+        ? (args.waitLeaseSeconds ?? DAILY_DEFAULT_WAIT_LEASE_SECONDS) * 1000
+        : (args.waitLeaseSeconds ?? 0) * 1000;
+    const lease = await acquireGlobalCycleLease(ledger, waitMs, 180, args.subcommand);
     if (!lease.acquired) {
       return {
         command: args.subcommand,
         status: "lease_busy",
-        humanSummary: buildLeaseBusyHumanSummary(args.subcommand, lease.holder),
+        ...(lease.yieldedTo ? { yieldedTo: lease.yieldedTo } : {}),
+        humanSummary: buildLeaseBusyHumanSummary(args.subcommand, lease.holder, lease.yieldedTo),
         holder: lease.holder,
       };
     }
@@ -400,9 +452,48 @@ export async function runEvolutionCli(
         }
       }
 
-      const prSync = args.dryRun ? [] : await syncOpenPrs(ledger, { repoRoot });
+      const prSync = args.dryRun ? [] : await syncOpenPrs(ledger, { ...deps?.shipOptions, repoRoot });
       const batchLimit = args.limit ?? (args.subcommand === "daily" ? 3 : 1);
-      const repairs = await runRepairAndShipBatch(ledger, args, repoRoot, evalHome, batchLimit, args.subcommand === "cycle");
+      const batchBudgetMs =
+        deps?.repairBudgetMs ??
+        (args.subcommand === "daily" ? DAILY_REPAIR_BATCH_BUDGET_MS : CYCLE_REPAIR_BATCH_BUDGET_MS);
+      const runCeilingDeadlineMs =
+        args.subcommand === "daily" ? runStartedAtMs + DAILY_TOTAL_RUN_CEILING_MS : undefined;
+      const repairs = await runRepairAndShipBatch(
+        ledger,
+        args,
+        repoRoot,
+        evalHome,
+        batchLimit,
+        args.subcommand === "cycle",
+        {
+          batchBudgetMs,
+          deadlineMs: runCeilingDeadlineMs,
+          workerOptions: deps?.workerOptions,
+          shipOptions: deps?.shipOptions,
+        },
+      );
+
+      let overdueObserving: OverdueObservingReminder | null = null;
+      if (args.subcommand === "daily") {
+        try {
+          const auditReport = auditOverdueObservingFromSqlite({
+            stateRoot,
+            profileDir: args.profileDir,
+            repoRoot,
+            ledger,
+          });
+          if (auditReport) {
+            overdueObserving = {
+              overdueTotal: auditReport.overdueTotal,
+              noRecurrenceClosableCount: auditReport.noRecurrenceClosableCount,
+              stillRecurringCount: auditReport.stillRecurringCount,
+            };
+          }
+        } catch {
+          // best-effort read-only reminder; never block daily run
+        }
+      }
 
       let deploySpawned: Record<string, unknown> | null = null;
       const mergedReady = ledger.listIssues({ status: "merged" });
@@ -435,6 +526,7 @@ export async function runEvolutionCli(
         repairs,
         deploySpawned,
         snapshot: collectLedgerQueueSnapshot(ledger),
+        overdueObserving,
       });
 
       return {
@@ -446,6 +538,7 @@ export async function runEvolutionCli(
         liveVerification,
         evaluate,
         ...(northStar ? { northStar, postDeployCheck } : {}),
+        ...(overdueObserving ? { overdueObserving } : {}),
         prSync,
         repairs,
         deploySpawned,

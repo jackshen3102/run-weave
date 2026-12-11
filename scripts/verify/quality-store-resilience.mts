@@ -1,15 +1,26 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import type { Worker } from "node:worker_threads";
-import type { QualityBatch } from "@runweave/shared/quality-workflow";
+import type { QualityBatch, QualityIssue } from "@runweave/shared/quality-workflow";
+import { DailyOverviewService } from "../../backend/src/daily-overview/service";
 import { QualityDatabase, QualityError } from "../../backend/src/quality-workflow/database";
 import { QualityRuntime } from "../../backend/src/quality-workflow/runtime";
+import { QualityService } from "../../backend/src/quality-workflow/service";
 import { QualityStore, QualityStoreError } from "../../backend/src/quality-workflow/store";
+import { commitSchema } from "../../backend/src/quality-workflow/validation";
+import type { ScheduledTaskService } from "../../backend/src/scheduled-tasks/service";
+import { openEvolutionLedger } from "../evolution-loop/ledger/store.mts";
+import {
+  applyOverdueObservingClose,
+  auditOverdueObservingIssues,
+  QualityApiError,
+  type QualityApiClient,
+} from "../evolution-loop/quality-observing-audit.mts";
 
 const requireFromBackend = createRequire(new URL("../../backend/package.json", import.meta.url));
 const Database = requireFromBackend("better-sqlite3") as typeof import("better-sqlite3");
@@ -609,12 +620,394 @@ async function verifyScenario4TransientStartupLockRecovery(root: string) {
   }
 }
 
+async function verifyScenario5OverdueObservingConfirmCloseAndAudit(root: string) {
+  const dir = path.join(root, "wp3-observing");
+  const stateRoot = path.join(dir, "state");
+  const qwDir = path.join(stateRoot, "quality-workflow");
+  mkdirSync(qwDir, { recursive: true });
+  const dbPath = path.join(qwDir, "evidence.sqlite");
+  const backendId = "backend-wp3-obs";
+  const nowMs = Date.now();
+  const pastIso = new Date(nowMs - 14 * 86_400_000).toISOString();
+  const overdueReviewIso = new Date(nowMs - 3 * 86_400_000).toISOString();
+  const futureReviewIso = new Date(nowMs + 3 * 86_400_000).toISOString();
+  const recentEventIso = new Date(nowMs - 1 * 86_400_000).toISOString();
+
+  const qdb = new QualityDatabase(dbPath, backendId);
+  qdb.close();
+
+  const mkIssue = (
+    issueId: string,
+    groupKey: string,
+    status: QualityIssue["status"],
+    opts?: { fixVersion?: string | null; nextReviewAt?: string | null; attribution?: QualityIssue["attribution"] },
+  ): QualityIssue => ({
+    issueId,
+    groupKey,
+    firstAt: pastIso,
+    lastAt: pastIso,
+    status,
+    attribution: opts?.attribution ?? "hypothesis",
+    summary: `Summary for ${issueId}`,
+    cause: "observed issue",
+    supporting: [],
+    counterEvidence: [],
+    gaps: [],
+    impact: "low",
+    suggestion: "monitor",
+    nextAction: "review",
+    evidenceIds: [],
+    fixVersion: opts?.fixVersion ?? null,
+    nextReviewAt: opts?.nextReviewAt ?? null,
+    verification: [],
+  });
+
+  // Seed 23 overdue observing issues (22 no-recurrence + 1 recurring in evidence.sqlite), 1 future observing, 1 open hypothesis, 1 open located.
+  const raw = new Database(dbPath);
+  const state = JSON.parse((raw.prepare("SELECT body FROM state WHERE id=1").get() as { body: string }).body);
+  for (let i = 1; i <= 22; i += 1) {
+    state.ledger.issues.push(
+      mkIssue(
+        `obs-closable-${i}`,
+        `${backendId}|unassigned|backend_incident|system_incident|OBS_CODE_${i}|unknown|unknown`,
+        "observing",
+        { fixVersion: i <= 4 ? "0.330.0" : null, nextReviewAt: overdueReviewIso },
+      ),
+    );
+  }
+  state.ledger.issues.push(
+    mkIssue(
+      "obs-recurring-ev",
+      `${backendId}|unassigned|backend_incident|system_incident|RECUR_EVIDENCE_ERR|unknown|unknown`,
+      "observing",
+      { fixVersion: null, nextReviewAt: overdueReviewIso },
+    ),
+    mkIssue(
+      "obs-recurring-evo",
+      `${backendId}|unassigned|backend_incident|system_incident|RECUR_EVO_ERR|unknown|unknown`,
+      "observing",
+      { fixVersion: null, nextReviewAt: overdueReviewIso },
+    ),
+    mkIssue("obs-not-due", `${backendId}|unassigned|backend_incident|system_incident|NOT_DUE|unknown|unknown`, "observing", {
+      fixVersion: null,
+      nextReviewAt: futureReviewIso,
+    }),
+    mkIssue("open-hyp-1", "g-open-hyp-1", "open", { attribution: "hypothesis", fixVersion: null }),
+    mkIssue("open-hyp-2", "g-open-hyp-2", "open", { attribution: "hypothesis", fixVersion: null }),
+  );
+  raw.prepare("UPDATE state SET body=? WHERE id=1").run(JSON.stringify(state));
+  raw.prepare(
+    "INSERT INTO events(sourceId,streamId,seq,receivedAt,hash,bytes,body) VALUES ('be','s1',1,?,'h1',120,?)",
+  ).run(
+    recentEventIso,
+    JSON.stringify({
+      action: "backend_incident",
+      stage: "failed",
+      failureCode: "RECUR_EVIDENCE_ERR",
+      at: recentEventIso,
+      receivedAt: recentEventIso,
+    }),
+  );
+  raw.close();
+
+  // Seed an active non-verified issue in evolution-loop ledger matching RECUR_EVO_ERR
+  const evoLedger = openEvolutionLedger(path.join(stateRoot, "evolution-loop", "ledger.sqlite"));
+  try {
+    evoLedger.upsertIssueFromSignal({
+      signal: {
+        id: "sig-recur-evo",
+        source: "logs:backend",
+        suite: "runtime-quality",
+        fingerprint: "be-log:recurevo00000001",
+        severity: "p1",
+        isHealthy: false,
+        sourceRevision: null,
+        occurredAt: recentEventIso,
+        payloadRef: null,
+        metadata: {},
+      },
+      failureClass: "RECUR_EVO_ERR",
+      rootCauseKey: "be-log:RECUR_EVO_ERR",
+      title: "Recurring evo error RECUR_EVO_ERR",
+      now: recentEventIso,
+    });
+  } finally {
+    evoLedger.close();
+  }
+
+  const liveDb = new QualityDatabase(dbPath, backendId);
+  try {
+    // 5A. Validation rejects > 20 confirmedIssueIds
+    const over20Ids = Array.from({ length: 21 }, (_, idx) => `obs-closable-${idx + 1}`);
+    const parsedOver20 = commitSchema.safeParse({
+      schemaVersion: 1,
+      backendId,
+      runKey: "wp3-over20",
+      commitKey: "c-over20",
+      expectedRevision: 0,
+      phase: "confirm_close",
+      confirmedIssueIds: over20Ids,
+      notReproduced: { version: "0.336.0", result: "batch check" },
+      summary: "too many",
+    });
+    assert.equal(parsedOver20.success, false, "commitSchema must reject > 20 confirmedIssueIds");
+
+    // 5B. Non-overdue observing -> 409 issue_not_ready_for_confirmation
+    assert.throws(
+      () =>
+        liveDb.commit({
+          schemaVersion: 1,
+          backendId,
+          runKey: "wp3-notdue",
+          commitKey: "c-1",
+          expectedRevision: 0,
+          phase: "confirm_close",
+          confirmedIssueIds: ["obs-not-due"],
+          notReproduced: { version: "0.336.0", result: "check" },
+          summary: "reject not due",
+        }),
+      (err: unknown) => err instanceof QualityError && err.status === 409 && err.code === "issue_not_ready_for_confirmation",
+    );
+
+    // 5C. Mixed open + overdue observing -> 409 issue_not_ready_for_confirmation
+    assert.throws(
+      () =>
+        liveDb.commit({
+          schemaVersion: 1,
+          backendId,
+          runKey: "wp3-mixed",
+          commitKey: "c-1",
+          expectedRevision: 0,
+          phase: "confirm_close",
+          confirmedIssueIds: ["obs-closable-1", "open-hyp-1"],
+          notReproduced: { version: "0.336.0", result: "check" },
+          summary: "reject mixed",
+        }),
+      (err: unknown) => err instanceof QualityError && err.status === 409 && err.code === "issue_not_ready_for_confirmation",
+    );
+
+    // 5D. Path B: 2 open issues with notReproduced -> 400 single_issue_verification_required; 1 open hypothesis -> succeeds
+    assert.throws(
+      () =>
+        liveDb.commit({
+          schemaVersion: 1,
+          backendId,
+          runKey: "wp3-two-open",
+          commitKey: "c-1",
+          expectedRevision: 0,
+          phase: "confirm_close",
+          confirmedIssueIds: ["open-hyp-1", "open-hyp-2"],
+          notReproduced: { version: "0.336.0", result: "check" },
+          summary: "reject two open",
+        }),
+      (err: unknown) => err instanceof QualityError && err.status === 400 && err.code === "single_issue_verification_required",
+    );
+    const closedOpen = liveDb.commit({
+      schemaVersion: 1,
+      backendId,
+      runKey: "wp3-one-open",
+      commitKey: "c-1",
+      expectedRevision: 0,
+      phase: "confirm_close",
+      confirmedIssueIds: ["open-hyp-1"],
+      notReproduced: { version: "0.336.0", result: "未复现" },
+      summary: "close open hypothesis",
+    });
+    assert.equal(closedOpen.revision, 1);
+
+    // 5E. Write 20,050 newer normal events after RECUR_EVIDENCE_ERR so any naive LIMIT 20000 would miss it!
+    const floodDb = new Database(dbPath);
+    try {
+      const insertNormal = floodDb.prepare(
+        "INSERT INTO events(sourceId,streamId,seq,receivedAt,hash,bytes,body) VALUES ('be','s-normal',?,?,?,96,?)",
+      );
+      const normalIso = new Date(Date.parse(recentEventIso) + 60_000).toISOString();
+      const normalBody = JSON.stringify({
+        action: "terminal_send",
+        stage: "confirmed",
+        at: normalIso,
+        receivedAt: normalIso,
+      });
+      floodDb.transaction(() => {
+        for (let seq = 1; seq <= 20_050; seq += 1) {
+          insertNormal.run(seq, normalIso, `nh-${seq}`, normalBody);
+        }
+      })();
+    } finally {
+      floodDb.close();
+    }
+
+    // 5F. Audit & applyOverdueObservingClose via fake API client backed by real QualityDatabase.
+    //     On injected 409 revision_conflict during batch 1, inject a NEW recurrence fault for obs-closable-5
+    //     so retry MUST re-read evidence.sqlite and exclude obs-closable-5 instead of closing it!
+    let injectedConflictOnce = false;
+    const apiClient: QualityApiClient = {
+      getLedger: async () => liveDb.ledger(),
+      getCapabilities: async () => ({ enabled: true, schemaVersion: 1, backendId, limits: {} as never }),
+      getHealthVersion: async () => "0.336.0",
+      commitLedger: async (req) => {
+        const validated = commitSchema.parse(req);
+        if (!injectedConflictOnce) {
+          injectedConflictOnce = true;
+          const recurDb = new Database(dbPath);
+          try {
+            const freshFaultIso = new Date().toISOString();
+            recurDb
+              .prepare(
+                "INSERT INTO events(sourceId,streamId,seq,receivedAt,hash,bytes,body) VALUES ('be','s-retry',1,?,'h-retry',120,?)",
+              )
+              .run(
+                freshFaultIso,
+                JSON.stringify({
+                  action: "backend_incident",
+                  stage: "failed",
+                  failureCode: "OBS_CODE_5",
+                  at: freshFaultIso,
+                  receivedAt: freshFaultIso,
+                }),
+              );
+          } finally {
+            recurDb.close();
+          }
+          throw new QualityApiError(409, "revision_conflict");
+        }
+        try {
+          return liveDb.commit(validated);
+        } catch (err) {
+          if (err instanceof QualityError) throw new QualityApiError(err.status, err.code);
+          throw err;
+        }
+      },
+    };
+
+    // Missing evidence source MUST fail closed (0 closable in audit, refuse in apply)!
+    const missingEvidenceRoot = path.join(dir, "empty-state-missing-evidence");
+    mkdirSync(missingEvidenceRoot, { recursive: true });
+    const missingAudit = await auditOverdueObservingIssues({ stateRoot: missingEvidenceRoot, apiClient });
+    assert.equal(missingAudit.evidenceAvailable, false, "missing evidence.sqlite must set evidenceAvailable=false");
+    assert.equal(missingAudit.noRecurrenceClosableCount, 0, "missing evidence.sqlite must never mark issues closable");
+    assert.equal(missingAudit.stillRecurringCount, 24, "all overdue issues must stay retained when evidence is missing");
+    await assert.rejects(
+      () => applyOverdueObservingClose({ stateRoot: missingEvidenceRoot, apiClient, confirm: true }),
+      /evidence is unavailable/,
+      "applyOverdueObservingClose must refuse to close when evidence.sqlite is missing",
+    );
+
+    // P2-C: Read-only audit MUST NOT mutate file/dir permissions of evolution-loop/ledger.sqlite!
+    const evoLedgerFile = path.join(stateRoot, "evolution-loop", "ledger.sqlite");
+    const evoLedgerDir = path.dirname(evoLedgerFile);
+    chmodSync(evoLedgerDir, 0o750);
+    chmodSync(evoLedgerFile, 0o640);
+
+    const audit = await auditOverdueObservingIssues({ stateRoot, apiClient });
+    assert.equal(statSync(evoLedgerDir).mode & 0o777, 0o750, "dry-run audit must preserve evolution-loop dir mode");
+    assert.equal(statSync(evoLedgerFile).mode & 0o777, 0o640, "dry-run audit must preserve ledger.sqlite file mode");
+    assert.equal(audit.evidenceAvailable, true);
+    assert.equal(audit.liveBackendVersion, "0.336.0");
+    assert.equal(audit.overdueTotal, 24);
+    assert.equal(audit.noRecurrenceClosableCount, 22);
+    assert.equal(audit.stillRecurringCount, 2, "20,050 newer normal events must NOT hide RECUR_EVIDENCE_ERR");
+    assert.deepEqual(
+      audit.stillRecurring.map((i) => i.issueId).sort(),
+      ["obs-recurring-ev", "obs-recurring-evo"],
+    );
+
+    // P2-D: Unknown live version (getHealthVersion -> null) must NOT fabricate 0.0.0 when closing!
+    const nullVersionClient: QualityApiClient = {
+      ...apiClient,
+      getHealthVersion: async () => null,
+    };
+    const nullVerAudit = await auditOverdueObservingIssues({ stateRoot, apiClient: nullVersionClient });
+    assert.equal(nullVerAudit.liveBackendVersion, null, "unknown health version must report null instead of 0.0.0");
+    await assert.rejects(
+      () => applyOverdueObservingClose({ stateRoot, apiClient: nullVersionClient, confirm: true }),
+      /refusing to fabricate 0\.0\.0/,
+      "applyOverdueObservingClose must refuse to fabricate 0.0.0 when version is unavailable",
+    );
+
+    // Must refuse without confirm=true
+    await assert.rejects(() => applyOverdueObservingClose({ stateRoot, apiClient, confirm: false }), /--confirm/);
+
+    const applied = await applyOverdueObservingClose({ stateRoot, apiClient, confirm: true });
+    assert.equal(applied.closedCount, 21, "obs-closable-5 recurred during 409 conflict and must be excluded on retry");
+    assert.equal(applied.batches.length, 2, "21 remaining closable issues must split into 2 batches (19 + 2)");
+    assert.equal(applied.batches[0]!.issueIds.length, 19);
+    assert.equal(applied.batches[0]!.retries, 1, "batch 1 must auto-retry once after injected 409 revision_conflict");
+    assert.equal(applied.batches[1]!.issueIds.length, 2);
+    assert.equal(applied.stillRecurringCount, 3);
+
+    const finalLedger = liveDb.ledger();
+    const closedSample = finalLedger.issues.find((i) => i.issueId === "obs-closable-10")!;
+    assert.equal(closedSample.status, "closed");
+    assert.equal(closedSample.fixVersion, null, "must NOT fabricate fixVersion");
+    assert.equal(closedSample.nextReviewAt, null);
+    assert.ok(closedSample.verification.at(-1)?.result.startsWith("超期观察无复发关闭。"));
+
+    // Newly recurred on retry + prior recurring + not-due issues MUST remain observing
+    assert.equal(
+      finalLedger.issues.find((i) => i.issueId === "obs-closable-5")?.status,
+      "observing",
+      "issue that recurred before 409 retry must remain observing",
+    );
+    assert.equal(finalLedger.issues.find((i) => i.issueId === "obs-recurring-ev")?.status, "observing");
+    assert.equal(finalLedger.issues.find((i) => i.issueId === "obs-recurring-evo")?.status, "observing");
+    assert.equal(finalLedger.issues.find((i) => i.issueId === "obs-not-due")?.status, "observing");
+  } finally {
+    liveDb.close();
+  }
+
+  // 5G. P2-E: Real QualityStore + QualityService + DailyOverviewService.overview() exposes overdue closable/recurring breakdown
+  //     Re-open a fresh overdue closable issue alongside the 3 recurring ones so both counts are non-zero!
+  const overviewSeedDb = new Database(dbPath);
+  try {
+    const st = JSON.parse((overviewSeedDb.prepare("SELECT body FROM state WHERE id=1").get() as { body: string }).body);
+    st.ledger.issues.push(
+      mkIssue(
+        "obs-overview-closable-1",
+        `${backendId}|unassigned|backend_incident|system_incident|OVERVIEW_CLEAN_1|unknown|unknown`,
+        "observing",
+        { fixVersion: null, nextReviewAt: overdueReviewIso },
+      ),
+    );
+    overviewSeedDb.prepare("UPDATE state SET body=? WHERE id=1").run(JSON.stringify(st));
+  } finally {
+    overviewSeedDb.close();
+  }
+  const realQualityStore = await QualityStore.create(dbPath, backendId);
+  const realQualityService = new QualityService(backendId, realQualityStore, () => null);
+  const stubTasks = {
+    dailyOverviewRuns: async () => ({
+      totalEnabledTaskCount: 0,
+      succeededTaskCount: 0,
+      abnormalTasks: [],
+      baselineRuns: [],
+    }),
+  } as unknown as ScheduledTaskService;
+  const overviewService = new DailyOverviewService(
+    path.join(dir, "overview-state"),
+    stubTasks,
+    realQualityService,
+    undefined,
+    { configRoot: stateRoot },
+  );
+  try {
+    const ov = await overviewService.overview();
+    assert.equal(ov.qualityAnomalies.overdueObservingCount, 4);
+    assert.equal(ov.qualityAnomalies.overdueObservingClosableCount, 1);
+    assert.equal(ov.qualityAnomalies.overdueObservingRecurringCount, 3);
+  } finally {
+    await overviewService.dispose();
+    await realQualityStore.dispose();
+  }
+}
+
 const root = mkdtempSync(path.join(tmpdir(), "rw-quality-resilience-"));
 try {
   const perfStats = await verifyScenario1LargeDbAndAuthoritativeFingerprints(root);
   await verifyScenario2GenerationIsolationAndFatalSchemas(root);
   await verifyScenario3SleepGraceBothCallbackOrders(root);
   await verifyScenario4TransientStartupLockRecovery(root);
+  await verifyScenario5OverdueObservingConfirmCloseAndAudit(root);
   console.log(
     JSON.stringify({
       ok: true,
@@ -634,6 +1027,11 @@ try {
       },
       scenario4: {
         transientStartupLockRecovery: true,
+      },
+      scenario5: {
+        overdueObservingBatchConfirmClose: true,
+        validationMax20AndConflictGuards: true,
+        auditAndBatchApplyWithRevisionRetry: true,
       },
     }),
   );

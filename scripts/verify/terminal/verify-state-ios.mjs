@@ -52,6 +52,7 @@ function main() {
 
   const swiftSources = [
     "packages/app-ios/Sources/RunweaveIOS/Contracts/TerminalStateProjection.swift",
+    "packages/app-ios/Sources/RunweaveIOS/Contracts/TerminalPanel.swift",
     "packages/app-ios/Sources/RunweaveIOS/Contracts/Home.swift",
     "packages/app-ios/Sources/RunweaveIOS/Contracts/TerminalEvent.swift",
     "packages/app-ios/Sources/RunweaveIOS/Contracts/Attention.swift",

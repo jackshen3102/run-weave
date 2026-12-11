@@ -45,6 +45,7 @@ export interface ShipPrOptions {
   runChecks?: VerifyChecksRunner;
   evalRunner?: CandidateEvalRunner;
   evalHome?: string;
+  reproPrDraftMode?: boolean;
   onPrePushFailure?: PrRepairCallback;
   onConflictRepair?: PrRepairCallback;
   onCiFailureRepair?: PrRepairCallback;

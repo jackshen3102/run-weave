@@ -63,7 +63,7 @@ export interface LivingEvalCaseDoc {
   };
   expected: {
     verdict: "pass" | "fail";
-    expectedOutcome: string;
+    expectedOutcome?: string;
     rubricChecks?: string[];
     extra: Record<string, unknown>;
   };
@@ -119,16 +119,28 @@ function atomicWritePrivate(filePath: string, content: string, repoRoot: string)
   fs.renameSync(tmp, filePath);
 }
 
-function readCaseArray<T>(filePath: string, suite: EvolutionSuiteName): T[] {
+function readCaseArray<T>(filePath: string, suite: EvolutionSuiteName, repoRoot?: string): T[] {
   if (!fs.existsSync(filePath)) return [];
   try {
     const raw = fs.readFileSync(filePath, "utf8");
     if (!raw.trim()) return [];
-    const parsed = (suite === "terminal-state" ? JSON.parse(raw) : getYaml().parse(raw)) as { cases?: T[] } | T[];
+    const parsed = (suite === "terminal-state" ? JSON.parse(raw) : getYaml(repoRoot).parse(raw)) as { cases?: T[] } | T[];
     return Array.isArray(parsed) ? parsed : Array.isArray(parsed?.cases) ? parsed.cases : [];
   } catch {
     return [];
   }
+}
+
+export function findLivingCaseDoc(
+  evalHome: string,
+  suite: EvolutionSuiteName,
+  caseId: string,
+  repoRoot?: string,
+): LivingEvalCaseDoc | null {
+  if (!evalHome || !caseId) return null;
+  const filePath = getLivingCasesFilePath(evalHome, suite);
+  const docs = readCaseArray<LivingEvalCaseDoc>(filePath, suite, repoRoot);
+  return docs.find((doc) => doc && doc.id === caseId) ?? null;
 }
 
 function writeLivingCasesFile(filePath: string, suite: EvolutionSuiteName, cases: LivingEvalCaseDoc[], repoRoot: string): void {
@@ -142,6 +154,11 @@ function buildLivingCaseDoc(candidate: HarvestedLivingCandidate, snapshotPath: s
   const isSample = candidate.originKind === "prod_distribution_sample";
   const safeTitle = redactSensitiveText(candidate.title).slice(0, 160);
   const safeDesc = redactSensitiveText(candidate.description || safeTitle).slice(0, 320);
+  const explicitExpectedOutcome =
+    typeof candidate.oracle.expectedOutcome === "string" && candidate.oracle.expectedOutcome.trim().length > 0
+      ? candidate.oracle.expectedOutcome.trim()
+      : undefined;
+  const expectedOutcome = explicitExpectedOutcome ?? (candidate.expectedHealthy ? "healthy" : undefined);
   return {
     id: candidate.caseId,
     suite: candidate.suite,
@@ -166,7 +183,7 @@ function buildLivingCaseDoc(candidate: HarvestedLivingCandidate, snapshotPath: s
     },
     expected: {
       verdict: candidate.expectedHealthy ? "pass" : "fail",
-      expectedOutcome: candidate.expectedHealthy ? "healthy" : "failure_detected",
+      ...(expectedOutcome ? { expectedOutcome } : {}),
       ...(candidate.oracleKind === "cross_model_consensus"
         ? { rubricChecks: ["living_semantic_quality"] }
         : {}),
@@ -320,7 +337,7 @@ export function runCorpusMetabolism(
     activeBySuite[suite] = keep.size;
     const filePath = getLivingCasesFilePath(evalHome, suite);
     if (fs.existsSync(filePath)) {
-      const filtered = readCaseArray<LivingEvalCaseDoc>(filePath, suite)
+      const filtered = readCaseArray<LivingEvalCaseDoc>(filePath, suite, repoRoot)
         .filter((doc) => keep.has(doc.id))
         .map((doc) => ({ ...doc, coreAnchor: keptCoreAnchorIds.has(doc.id) }));
       writeLivingCasesFile(filePath, suite, filtered, repoRoot);
@@ -362,7 +379,7 @@ export function syncLivingCorpus(
     let suiteDocs = bySuite.get(candidate.suite);
     if (!suiteDocs) {
       suiteDocs = new Map<string, LivingEvalCaseDoc>();
-      for (const doc of readCaseArray<LivingEvalCaseDoc>(getLivingCasesFilePath(evalHome, candidate.suite), candidate.suite)) {
+      for (const doc of readCaseArray<LivingEvalCaseDoc>(getLivingCasesFilePath(evalHome, candidate.suite), candidate.suite, repoRoot)) {
         if (doc?.id) suiteDocs.set(doc.id, doc);
       }
       bySuite.set(candidate.suite, suiteDocs);
@@ -403,7 +420,7 @@ export function getLivingCorpusStatus(options?: {
       const all = ledger.listLivingCases(suite);
       const active = all.filter((c) => c.lifecycle === "active");
       const archived = all.filter((c) => c.lifecycle === "archived");
-      const userCasesCount = readCaseArray(getUserCasesFilePath(evalHome, suite), suite).length;
+      const userCasesCount = readCaseArray(getUserCasesFilePath(evalHome, suite), suite, options?.repoRoot).length;
       totalActiveLivingCases += active.length;
       totalArchivedLivingCases += archived.length;
       if (active.length > 0) coveredSuites += 1;
