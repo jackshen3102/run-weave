@@ -180,19 +180,31 @@ export function createInternalTerminalAgentHookRouter(options: {
     hook: AgentHookStateRequest,
     session?: ReturnType<TerminalSessionManager["getSession"]>,
   ): Promise<AgentHookStateRequest> => {
-    if (hook.trajectoryId?.trim()) return hook;
-    const existing = session?.trajectoryId?.trim();
-    if (existing) return { ...hook, trajectoryId: existing };
-    if (
-      session &&
-      session.status !== "exited" &&
-      typeof options.terminalSessionManager.ensureSessionTrajectoryId === "function"
-    ) {
-      const assigned = await options.terminalSessionManager
-        .ensureSessionTrajectoryId(session.id)
-        .catch(() => undefined);
-      if (assigned) return { ...hook, trajectoryId: assigned };
+    if (session) {
+      const threadMatched =
+        typeof options.terminalSessionManager.resolveTrajectoryIdForThread === "function"
+          ? options.terminalSessionManager.resolveTrajectoryIdForThread(
+              session.id,
+              hook.threadId,
+            )
+          : undefined;
+      const authoritative = threadMatched ?? session.trajectoryId?.trim();
+      if (authoritative) {
+        return hook.trajectoryId === authoritative
+          ? hook
+          : { ...hook, trajectoryId: authoritative };
+      }
+      if (
+        session.status !== "exited" &&
+        typeof options.terminalSessionManager.ensureSessionTrajectoryId === "function"
+      ) {
+        const assigned = await options.terminalSessionManager
+          .ensureSessionTrajectoryId(session.id)
+          .catch(() => undefined);
+        if (assigned) return { ...hook, trajectoryId: assigned };
+      }
     }
+    if (hook.trajectoryId?.trim()) return hook;
     return hook;
   };
   const resolveHookInjection = async (

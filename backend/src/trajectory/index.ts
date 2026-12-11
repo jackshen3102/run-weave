@@ -3,6 +3,7 @@ export {
   deriveTerminalBrowserGroupId,
   resolveTerminalBrowserGroupIds,
   resolveTerminalSessionForBrowserEvent,
+  rotateTerminalBrowserGroupTrajectory,
 } from "./browser-attribution";
 export {
   buildTrajectoryDigest,

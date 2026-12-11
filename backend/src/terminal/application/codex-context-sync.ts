@@ -1,6 +1,7 @@
 import type { TerminalEventService } from "../state/terminal-event-service";
 import { recordPanelEvent, syncSinglePanelMetadataToSession } from "./panel-metadata";
 import type { TerminalPanelRecord, TerminalSessionManager, TerminalSessionRecord } from "../manager/manager";
+import { shouldSyncPanelSessionTrajectory } from "../manager/trajectory-binding";
 import { readCodexContext } from "../runtime/codex-context";
 import { invalidateTerminalInput } from "../runtime/input-admission";
 import { toDefaultPanelWorkspace, toPanelListItem } from "./payloads";
@@ -42,6 +43,16 @@ export async function syncCodexContext(manager: TerminalSessionManager, panel: T
     changed = true;
   }
   if (context?.primaryThreadId && panel.lastThreadId !== context.primaryThreadId) {
+    if (
+      shouldSyncPanelSessionTrajectory(manager, panel.terminalSessionId, panel) &&
+      typeof manager.syncSessionThreadTrajectory === "function"
+    ) {
+      await manager
+        .syncSessionThreadTrajectory(panel.terminalSessionId, context.primaryThreadId, {
+          priorThreadHint: panel.threadId ?? panel.lastThreadId,
+        })
+        .catch(() => undefined);
+    }
     await manager.updatePanelThreadId(panel.id, context.primaryThreadId, "codex", context.operationId);
     await manager.updatePanelLastThread(panel.id, context.primaryThreadId, context.displayedThreadId === context.primaryThreadId && context.displayedRunning ? "running" : "idle", new Date(), "codex", context.operationId);
   }

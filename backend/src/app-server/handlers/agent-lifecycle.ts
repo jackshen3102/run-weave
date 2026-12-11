@@ -52,16 +52,6 @@ export async function handleAgentLifecycleEvent(
   if (!session) {
     return;
   }
-  let trajectoryId = session.trajectoryId?.trim() || undefined;
-  if (
-    !trajectoryId &&
-    session.status !== "exited" &&
-    typeof options.terminalSessionManager.ensureSessionTrajectoryId === "function"
-  ) {
-    trajectoryId = await options.terminalSessionManager
-      .ensureSessionTrajectoryId(session.id)
-      .catch(() => undefined);
-  }
   const panel = resolvePanel(event, options.terminalSessionManager);
   const owner = panel?.threadId || panel?.threadProvider ? panel : session;
   const currentThreadId = owner.threadId?.trim() || null;
@@ -188,6 +178,25 @@ export async function handleAgentLifecycleEvent(
         preview,
       );
     }
+  }
+
+  let trajectoryId =
+    (typeof options.terminalSessionManager.resolveTrajectoryIdForThread === "function"
+      ? options.terminalSessionManager.resolveTrajectoryIdForThread(
+          session.id,
+          threadId,
+        )
+      : undefined) ??
+    session.trajectoryId?.trim() ??
+    undefined;
+  if (
+    !trajectoryId &&
+    session.status !== "exited" &&
+    typeof options.terminalSessionManager.ensureSessionTrajectoryId === "function"
+  ) {
+    trajectoryId = await options.terminalSessionManager
+      .ensureSessionTrajectoryId(session.id)
+      .catch(() => undefined);
   }
 
   options.activity?.recorder.record(

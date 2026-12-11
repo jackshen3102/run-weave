@@ -20,6 +20,15 @@ export function toMetadataRecord(
     ...(session.parentTrajectorySpanId !== undefined
       ? { parentTrajectorySpanId: session.parentTrajectorySpanId }
       : {}),
+    ...(session.trajectoryThreadId !== undefined
+      ? { trajectoryThreadId: session.trajectoryThreadId }
+      : {}),
+    ...(session.trajectoryStartedAt !== undefined
+      ? { trajectoryStartedAt: session.trajectoryStartedAt }
+      : {}),
+    ...(session.trajectoryHistoryByThread !== undefined
+      ? { trajectoryHistoryByThread: { ...session.trajectoryHistoryByThread } }
+      : {}),
     alias: session.alias ?? null,
     pinnedAt: session.pinnedAt ?? null,
     doneAt: session.doneAt ?? null,

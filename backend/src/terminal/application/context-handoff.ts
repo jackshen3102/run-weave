@@ -356,6 +356,7 @@ export class TerminalContextHandoffService {
 
       let switchedInPlace = false;
       try {
+        await this.manager.preserveTrajectoryForNextThread?.(id);
         const started = await prepareTerminalAgent(
           this.manager,
           liveSession,
@@ -374,9 +375,7 @@ export class TerminalContextHandoffService {
             resetPanelBeforeLaunch: true,
             skipInitialPrompt: true,
             execInNewPane: false,
-            onPanelRespawned: () => {
-              switchedInPlace = true;
-            },
+            onPanelRespawned: () => { switchedInPlace = true; },
           },
         );
         switchedInPlace = true;
@@ -406,24 +405,16 @@ export class TerminalContextHandoffService {
         if (switchedInPlace) {
           logger.warn("terminal.context-handoff.delivery-unconfirmed", {
             message: "In-place handoff delivery could not be confirmed",
-            sourceTerminalId: id,
-            terminalSessionId: id,
-            panelId: request.panelId,
-            targetAgent,
-            mode,
-            placement: "in_place",
-            error,
+            sourceTerminalId: id, terminalSessionId: id, panelId: request.panelId,
+            targetAgent, mode, placement: "in_place", error,
           });
           throw new HandoffConflict(
             "handoff_delivery_unconfirmed",
             "当前面板已切换为目标 Agent，但交接上下文投递未确认，请核对终端输出；原会话仍保留在本地历史中",
-            {
-              terminalSessionId: id,
-              panelId: request.panelId,
-              placement: "in_place",
-            },
+            { terminalSessionId: id, panelId: request.panelId, placement: "in_place" },
           );
         }
+        delete liveSession.inheritTrajectoryOnNextThread;
         throw error;
       }
     }

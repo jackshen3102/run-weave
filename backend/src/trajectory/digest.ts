@@ -310,11 +310,13 @@ export function buildTrajectoryDigest(
 
   if (!fits()) {
     digest.truncated = true;
-    // When maxBytes >= 1024 and experiences exist, reserve space for at least
-    // 1 latest experience ID (trimming older ones from the front first, then
-    // trimming other lower/medium-priority sections before touching the last one).
+    // When maxBytes >= 1024, reserve space for at least 1 latest experience ID
+    // and up to 2 recent failures so verbose historical review text cannot wipe
+    // out active failure diagnostics during handoff/supervision.
     const minReservedExperiences =
       maxBytes >= 1024 && digest.injectedExperiences.length > 0 ? 1 : 0;
+    const minReservedFailures =
+      maxBytes >= 1024 ? Math.min(2, digest.recentFailures.length) : 0;
 
     while (!fits() && digest.injectedExperiences.length > minReservedExperiences) {
       digest.injectedExperiences.shift();
@@ -323,7 +325,7 @@ export function buildTrajectoryDigest(
       digest.supervisionSummary = truncateUtf8(digest.supervisionSummary, 100);
       if (!fits()) delete digest.supervisionSummary;
     }
-    while (!fits() && digest.recentFailures.length > 0) {
+    while (!fits() && digest.recentFailures.length > minReservedFailures) {
       digest.recentFailures.shift();
     }
     while (!fits() && digest.verificationCommands.length > 1) {
@@ -333,13 +335,27 @@ export function buildTrajectoryDigest(
       );
       digest.verificationCommands.splice(removableIdx >= 0 ? removableIdx : 0, 1);
     }
+    // Compress verbose review/subtask summaries and trim oldest historical rounds
+    // before dropping reserved recentFailures or editedFiles.
+    if (!fits()) {
+      for (const review of digest.reviews) {
+        if (review.summary) review.summary = truncateUtf8(review.summary, 96);
+        if (review.blocker) review.blocker = truncateUtf8(review.blocker, 96);
+      }
+      for (const subtask of digest.subtasks) {
+        subtask.goal = truncateUtf8(subtask.goal, 96);
+        if (subtask.summary) subtask.summary = truncateUtf8(subtask.summary, 96);
+      }
+    }
+    while (!fits() && digest.reviews.length > 2) {
+      digest.reviews.shift();
+    }
+    while (!fits() && digest.subtasks.length > 2) {
+      digest.subtasks.shift();
+    }
     while (!fits() && digest.editedFiles.length > 0) {
       digest.editedFiles.pop();
     }
-    if (!fits() && digest.verificationCommands.length > 0) {
-      digest.verificationCommands.pop();
-    }
-    // Trim verbose summaries on reviews & subtasks before dropping entries.
     if (!fits()) {
       for (const review of digest.reviews) {
         if (review.summary) review.summary = truncateUtf8(review.summary, 64);
@@ -355,6 +371,12 @@ export function buildTrajectoryDigest(
     }
     while (!fits() && digest.subtasks.length > 1) {
       digest.subtasks.shift();
+    }
+    while (!fits() && digest.recentFailures.length > 0) {
+      digest.recentFailures.shift();
+    }
+    if (!fits() && digest.verificationCommands.length > 0) {
+      digest.verificationCommands.pop();
     }
     while (!fits() && digest.reviews.length > 0) {
       digest.reviews.pop();

@@ -1,6 +1,7 @@
 import type { AgyAgentContext } from "@runweave/shared/terminal/agy-agent";
 import type { ClaudeAgentContext } from "@runweave/shared/terminal/claude-agent";
 import { invalidateTerminalInput } from "../runtime/input-admission";
+import { backfillLegacySessionTrajectoryBeforeClear } from "./trajectory-binding";
 import { markTerminalBrowserGroupsUnbound } from "../../trajectory/browser-attribution";
 import type { PiAgentContext } from "@runweave/shared/terminal/pi-agent";
 import type { TerminalLastThreadStatus } from "@runweave/shared/terminal/session";
@@ -450,6 +451,7 @@ export class TerminalManagerSessionRuntime extends TerminalManagerAgentActivityR
     if (!hasConversation) {
       return false;
     }
+    await backfillLegacySessionTrajectoryBeforeClear(this.sessionStore, session);
     invalidateTerminalInput(session);
     delete session.threadId;
     delete session.threadProvider;

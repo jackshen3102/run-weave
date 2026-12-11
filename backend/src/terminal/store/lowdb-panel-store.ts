@@ -289,6 +289,12 @@ export class LowDbPanelStore extends LowDbScrollbackStore {
     terminalSessionId: string,
     trajectoryId: string,
     parentTrajectorySpanId?: string,
+    meta?: {
+      trajectoryThreadId?: string | null;
+      trajectoryStartedAt?: string | null;
+      trajectoryHistoryByThread?: Record<string, string>;
+      clearParentTrajectorySpanId?: boolean;
+    },
   ): Promise<void> {
     await this.enqueueWrite(async () => {
       const database = this.getDatabase();
@@ -299,8 +305,25 @@ export class LowDbPanelStore extends LowDbScrollbackStore {
         return;
       }
       session.trajectoryId = trajectoryId;
-      if (parentTrajectorySpanId !== undefined) {
+      if (meta?.clearParentTrajectorySpanId) {
+        delete session.parentTrajectorySpanId;
+      } else if (parentTrajectorySpanId !== undefined) {
         session.parentTrajectorySpanId = parentTrajectorySpanId;
+      }
+      if (meta?.trajectoryThreadId === null) {
+        delete session.trajectoryThreadId;
+      } else if (meta?.trajectoryThreadId !== undefined) {
+        session.trajectoryThreadId = meta.trajectoryThreadId;
+      }
+      if (meta?.trajectoryStartedAt === null) {
+        delete session.trajectoryStartedAt;
+      } else if (meta?.trajectoryStartedAt !== undefined) {
+        session.trajectoryStartedAt = meta.trajectoryStartedAt;
+      }
+      if (meta?.trajectoryHistoryByThread !== undefined) {
+        session.trajectoryHistoryByThread = {
+          ...meta.trajectoryHistoryByThread,
+        };
       }
       await database.write();
     });
