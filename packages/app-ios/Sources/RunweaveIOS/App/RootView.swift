@@ -5,8 +5,9 @@ import IOSBuildIdentity
 public struct RootView: View {
   @Environment(\.scenePhase) private var scenePhase
   @StateObject private var connections = ConnectionStore()
-  @StateObject private var completions = ConnectionCompletionStore()
+  @StateObject private var completionsBox = StateBox(ConnectionCompletionStore())
   @StateObject private var session = AppSession()
+  private var completions: ConnectionCompletionStore { completionsBox.value }
   @StateObject private var quickInputs = BackendQuickInputModel()
   @StateObject private var codexQuota = CodexQuotaStore()
   @StateObject private var remoteDesktop = RemoteDesktopCoordinator()
@@ -81,10 +82,14 @@ public struct RootView: View {
               Image(systemName: "chevron.down").font(.caption2)
             }
             .overlay(alignment: .topTrailing) {
-              ConnectionCompletionBadge(count: completions.otherTotal(in: connections.connections, activeID: connections.activeID))
-                .offset(x: 8, y: -8).allowsHitTesting(false)
+              ConnectionSwitcherCompletionBadge(
+                completions: completions,
+                connections: connections.connections,
+                activeID: connections.activeID
+              )
+                .offset(x: 6, y: -4).allowsHitTesting(false)
             }
-            .padding(.top, 8).padding(.trailing, 8).contentShape(Rectangle())
+            .padding(.trailing, 8).contentShape(Rectangle())
           }.accessibilityLabel("切换连接")
             .accessibilityIdentifier("connection-switcher")
         }
@@ -193,6 +198,23 @@ public struct RootView: View {
       await notifications.openPendingScheduledRun(in: session, store: connections)
       await notifications.openPendingTerminalReply(in: session, store: connections)
     }
+  }
+}
+
+/// Retains a store across view updates without subscribing the owning view to its changes.
+@MainActor
+private final class StateBox<Value>: ObservableObject {
+  let value: Value
+  init(_ value: Value) { self.value = value }
+}
+
+private struct ConnectionSwitcherCompletionBadge: View {
+  @ObservedObject var completions: ConnectionCompletionStore
+  let connections: [BackendConnection]
+  let activeID: String?
+
+  var body: some View {
+    ConnectionCompletionBadge(count: completions.otherTotal(in: connections, activeID: activeID))
   }
 }
 

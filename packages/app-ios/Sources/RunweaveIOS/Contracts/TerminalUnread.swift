@@ -1,7 +1,7 @@
 import Foundation
 
 /// Mirrors @runweave/shared/terminal-unread; does not require push subscriptions.
-struct TerminalUnreadSnapshot: Decodable {
+struct TerminalUnreadSnapshot: Decodable, Equatable {
   let hostId: String
   let revision: Int
   let count: Int

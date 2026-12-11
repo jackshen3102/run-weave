@@ -33,8 +33,6 @@ extension TerminalScreen {
         )
         .accessibilityIdentifier("terminal-subtask-list-open")
       }
-      Button { tab = "Files" } label: { Image(systemName: "folder") }
-        .accessibilityLabel("终端文件").accessibilityIdentifier("terminal-files-open")
       if let title = browser.pageTitle {
         Button {
           guard let source = session.activeBrowserSource,
@@ -50,8 +48,12 @@ extension TerminalScreen {
         Button {
           Task { await session.acknowledgeTerminal(details.id) }
         } label: {
-          TerminalAttentionBadge(unread: true, bell: false, showLabel: false)
-            .padding(8)
+          HStack(spacing: 3) {
+            TerminalAttentionBadge(unread: true, bell: false, showLabel: false)
+            Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundColor(.green)
+          }
+          .padding(.horizontal, 7).padding(.vertical, 5)
+          .background(Color.green.opacity(0.14), in: Capsule())
         }
         .accessibilityLabel("有新的接管提醒，标记已读")
         .disabled(!session.canWrite || presentation.value.acknowledging)

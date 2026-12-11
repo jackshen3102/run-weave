@@ -232,42 +232,65 @@ struct ComposerView: View {
     ) { attachment in
       VStack(spacing: 8) {
         if modelSettings.page == .input {
-          editor
+          HStack(alignment: .top, spacing: 4) {
+            editor
+            Button {
+              editing = false
+              onClose()
+            } label: {
+              Image(systemName: "chevron.down")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(.secondary)
+                .frame(width: 32, height: 32)
+                .contentShape(Rectangle())
+            }
+            .disabled(closeDisabled)
+            .accessibilityLabel("收起输入面板")
+            .accessibilityIdentifier("terminal-composer-close")
+          }
+          HStack(spacing: 2) {
+            actionsMenu(attachment: attachment)
+              .layoutPriority(1)
+            if let summary = modelSettings.summary {
+              Button {
+                editing = false
+                modelSettings.showModels()
+              } label: {
+                HStack(spacing: 3) {
+                  Text(summary).font(.caption.weight(.medium)).lineLimit(1).truncationMode(.tail)
+                  Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).opacity(0.7)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+              }
+              .layoutPriority(0.5)
+              .accessibilityLabel(modelSettings.accessibilityLabel)
+              .accessibilityIdentifier("terminal-agent-settings-open")
+              .disabled(modelSettings.saving)
+            }
+            if let onSideChat {
+              Button {
+                if let committed = textEditor.commitComposition() { session.setDraft(committed, terminalID: terminalID) }
+                editing = false
+                onSideChat()
+              } label: {
+                if let sideChat { SideChatComposerLabel(model: sideChat) }
+                else {
+                  Image(systemName: "bubble.left.and.bubble.right")
+                    .font(.system(size: 16, weight: .medium))
+                    .frame(width: 36, height: 44)
+                }
+              }
+              .accessibilityIdentifier("terminal-composer-side-chat").disabled(closeDisabled)
+            }
+            Spacer(minLength: 0)
+            controls.layoutPriority(1)
+          }
         } else {
           TerminalAgentSettingsView(
             model: modelSettings, session: session, terminalID: terminalID,
-            height: min(200, max(70, maximumInputHeight))
+            height: min(320, max(120, availableHeight * 0.52))
           )
           .background(composerMeasurement("editor"))
-        }
-        HStack(spacing: 2) {
-          actionsMenu(attachment: attachment)
-            .layoutPriority(1)
-          if let summary = modelSettings.summary {
-            Button {
-              editing = false
-              modelSettings.showModels()
-            } label: {
-              Text(summary).font(.caption.weight(.medium)).lineLimit(1).truncationMode(.tail)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            }
-            .accessibilityLabel(modelSettings.accessibilityLabel)
-            .accessibilityIdentifier("terminal-agent-settings-open")
-            .disabled(modelSettings.saving)
-          }
-          if let onSideChat {
-            Button {
-              if let committed = textEditor.commitComposition() { session.setDraft(committed, terminalID: terminalID) }
-              editing = false
-              onSideChat()
-            } label: {
-              if let sideChat { SideChatComposerLabel(model: sideChat) }
-              else { Label("旁聊", systemImage: "bubble.left.and.bubble.right").font(.caption) }
-            }
-            .accessibilityIdentifier("terminal-composer-side-chat").disabled(closeDisabled)
-          }
-          Spacer(minLength: 0)
-          controls.layoutPriority(1)
         }
       }
     }
@@ -320,11 +343,11 @@ struct ComposerView: View {
           onClose()
         }
       } label: {
-        Label(showingInstantReplies ? "收起一键回复" : "展开一键回复", systemImage: "bolt.fill")
+        Label(showingInstantReplies ? "收起一键回复" : "关闭输入并展开一键回复", systemImage: "bolt.fill")
       }
       .accessibilityLabel(showingInstantReplies ? "收起一键回复" : "展开一键回复")
       .accessibilityValue(showingInstantReplies ? "已展开" : "已收起")
-      .accessibilityHint("在终端底部显示可以和继续，点击立即发送")
+      .accessibilityHint("在终端底部显示可以、继续和不需要，点击立即发送")
       .accessibilityIdentifier("terminal-instant-replies-toggle")
       .disabled(closeDisabled || state.snapshot.inputBusy)
     } label: {
@@ -386,8 +409,8 @@ struct ComposerView: View {
         }
       }
       .frame(width: showsResend ? 80 : 44, height: 44)
-      .foregroundColor(TerminalAppearance.background)
-      .background(TerminalAppearance.accent)
+      .foregroundColor(showStop ? .white : TerminalAppearance.background)
+      .background(showStop ? Color.red : TerminalAppearance.accent)
       .clipShape(RoundedRectangle(cornerRadius: 12))
     }
     .accessibilityLabel(actionLabel)

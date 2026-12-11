@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import WebKit
 
 @MainActor
@@ -41,9 +42,30 @@ public final class BrowserSession: ObservableObject {
   @Published public private(set) var openingTarget: String?
   public var prepareLocalPreview: ((BrowserLocalTarget, BrowserContext) async throws -> BrowserLocalPreview)?
   private var preparation: Task<Void, Never>?
+  private var dataStatusDismissTask: Task<Void, Never>?
   public var currentSource: (() -> BrowserContext?)?
   public var pageTitle: String? { page?.title }
   public var hasPrompt: Bool { prompt != nil }
+  public var isDataStatusDismissible: Bool {
+    dataStatus != nil && openingTarget == nil && !clearing && retiringPages.isEmpty
+  }
+
+  public func dismissDataStatus() {
+    guard isDataStatusDismissible else { return }
+    setDataStatus(nil)
+  }
+
+  private func setDataStatus(_ text: String?, autoDismissSeconds: Double? = nil) {
+    dataStatusDismissTask?.cancel()
+    dataStatusDismissTask = nil
+    dataStatus = text
+    guard let text, let seconds = autoDismissSeconds else { return }
+    dataStatusDismissTask = Task { [weak self] in
+      try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+      guard let self, !Task.isCancelled, self.dataStatus == text, self.isDataStatusDismissible else { return }
+      self.dataStatus = nil
+    }
+  }
   let configuration: BrowserPresentationConfiguration
 
   public init(configuration: BrowserPresentationConfiguration) {
@@ -108,7 +130,7 @@ public final class BrowserSession: ObservableObject {
     guard valid(source, identity: intent.sessionIdentity), !clearing else { return }
     rejectionCode = 2
     guard retiringPages.isEmpty else {
-      dataStatus = "旧网页尚未安全卸载，不能打开新网页。若卸载失败，请重启应用后重试。"
+      setDataStatus("旧网页尚未安全卸载，不能打开新网页。若卸载失败，请重启应用后重试。")
       return
     }
     rejectionCode = 3
@@ -120,11 +142,11 @@ public final class BrowserSession: ObservableObject {
     }
     rejectionCode = 4
     guard presentationAvailable else {
-      dataStatus = "请先完成当前输入、媒体或系统操作，再打开网页。"
+      setDataStatus("请先完成当前输入、媒体或系统操作，再打开网页。", autoDismissSeconds: 3.5)
       return
     }
     accepted = true
-    dataStatus = nil
+    setDataStatus(nil)
     // Disclose the original target before copying, even for a rejected OSC 8 link.
     // Only navigation must pass the web policy.
     switch intent.action {
@@ -178,7 +200,7 @@ public final class BrowserSession: ObservableObject {
     }
     guard let presentation = hostPresentation, presentation.source == source else {
       reportDiagnostic(.rejected, error: NSError(domain: "RunweaveBrowser.Open", code: 6))
-      dataStatus = "当前界面不可呈现网页，请返回来源页面后主动重试。"
+      setDataStatus("当前界面不可呈现网页，请返回来源页面后主动重试。", autoDismissSeconds: 3.5)
       return
     }
     let presentationID = presentation.id
@@ -187,7 +209,7 @@ public final class BrowserSession: ObservableObject {
     invalidate()
     openingDiagnosticID = diagnosticID
     openingTarget = url.absoluteString
-    dataStatus = "正在准备打开网页…"
+    setDataStatus("正在准备打开网页…")
     let expectedLifetime = lifetime
     preparation = Task { [weak self] in
       guard let self else { return }
@@ -201,13 +223,13 @@ public final class BrowserSession: ObservableObject {
       // No suspension occurs from this check through construction and load.
       guard self.hostPresentationAvailable(source: source, registrationID: presentationID)
       else {
-        self.dataStatus = "请先完成当前输入、媒体或系统操作，再主动重新打开网页。"
+        self.setDataStatus("请先完成当前输入、媒体或系统操作，再主动重新打开网页。", autoDismissSeconds: 3.5)
         return  // Drop the intent; becoming available later must not replay it.
       }
       var preview: BrowserLocalPreview?
       do {
         if let target = BrowserLocalTarget(url.absoluteString), let prepare = self.prepareLocalPreview {
-          self.dataStatus = "正在连接电脑本地页面…"
+          self.setDataStatus("正在连接电脑本地页面…")
           preview = try await prepare(target, source)
           try Task.checkCancellation()
           try await preview?.configure()
@@ -216,8 +238,8 @@ public final class BrowserSession: ObservableObject {
         if let diagnosticID { self.reportDiagnostic(.failed, error: error, operationID: diagnosticID) }
         preview?.close()
         if self.lifetime == expectedLifetime && self.valid(source) {
-          self.dataStatus = "本地预览未能打开：\(error.localizedDescription) 请主动重试。"
-          self.message(self.dataStatus!, source: source)
+          self.setDataStatus(nil)
+          self.message("本地预览未能打开：\(error.localizedDescription) 请主动重试。", source: source)
         }
         return
       }
@@ -226,7 +248,7 @@ public final class BrowserSession: ObservableObject {
         preview?.close()
         return
       }
-      self.dataStatus = nil
+      self.setDataStatus(nil)
       let pageURL = preview?.url ?? url
       let next = BrowserPage(url: pageURL, source: source, store: preview?.store ?? self.store,
         owner: self, localPreview: preview, diagnosticID: diagnosticID)
@@ -258,7 +280,7 @@ public final class BrowserSession: ObservableObject {
     lifetime = UUID()
     openingTarget = nil
     // Preparation notices belong to their source, even before a page exists.
-    if preparation != nil && page == nil && !clearing { dataStatus = nil }
+    if preparation != nil && page == nil && !clearing { setDataStatus(nil) }
     preparation?.cancel()
     preparation = nil
     page?.localPreview?.close()
@@ -269,7 +291,7 @@ public final class BrowserSession: ObservableObject {
     previous?.cancelJavaScriptDialog()
     if let previous {
       retiringPages[previous.id] = previous
-      dataStatus = "正在安全卸载旧网页…"
+      setDataStatus("正在安全卸载旧网页…")
       Task { [weak self] in
         let unloaded = await previous.unload()
         guard let self else { return }
@@ -277,10 +299,10 @@ public final class BrowserSession: ObservableObject {
           self.retiringPages.removeValue(forKey: previous.id)
           // A later retirement waiter must not erase the create task's retry-required notice.
           if !self.clearing && self.retiringPages.isEmpty && self.dataStatus == "正在安全卸载旧网页…" {
-            self.dataStatus = nil
+            self.setDataStatus(nil)
           }
         } else {
-          self.dataStatus = "无法确认旧网页已安全卸载，未清除网站数据。请重启应用后重试。"
+          self.setDataStatus("无法确认旧网页已安全卸载，未清除网站数据。请重启应用后重试。")
         }
       }
     }
@@ -305,7 +327,7 @@ public final class BrowserSession: ObservableObject {
 
   func request(_ kind: Prompt.Kind, message: String) {
     guard let page, isCurrent(page), state == .presented else { return }
-    if case .application = kind { dataStatus = nil }
+    if case .application = kind { setDataStatus(nil) }
     setPrompt(kind, message: message, source: page.source)
   }
 
@@ -336,7 +358,7 @@ public final class BrowserSession: ObservableObject {
     // Do not deliver an old source's UI into a different host context.
     guard valid(value.source), !clearing else { return }
     guard value.lifetime == lifetime, page?.id == value.identity else {
-      dataStatus = "网页会话已变化，请重新操作。"
+      setDataStatus("网页会话已变化，请重新操作。", autoDismissSeconds: 3.5)
       return
     }
     prompt = nil
@@ -344,7 +366,7 @@ public final class BrowserSession: ObservableObject {
     case .close, .clear: break  // A page cannot defeat these actions by continuously changing URL.
     case .replace, .open, .address, .share, .message, .application:
       guard page?.navigationRevision == value.navigationRevision else {
-        dataStatus = "网页地址已变化，请重新选择操作。"
+        setDataStatus("网页地址已变化，请重新选择操作。", autoDismissSeconds: 3.5)
         return
       }
     }
@@ -355,7 +377,10 @@ public final class BrowserSession: ObservableObject {
     case .replace(let url): create(url, source: value.source)
     case .close: invalidate()
     case .clear: clearData()
-    case .address(let target): UIPasteboard.general.string = target
+    case .address(let target):
+      UIPasteboard.general.string = target
+      UIImpactFeedbackGenerator(style: .light).impactOccurred()
+      setDataStatus("已复制链接", autoDismissSeconds: 2.0)
     case .share: break  // The system activity sheet owns completion; no navigation is performed.
     case .application(let link): page?.openApplication(link)
     case .message: break
@@ -395,15 +420,15 @@ public final class BrowserSession: ObservableObject {
     clearing = true
     let localStores = (Array(retiringPages.values) + [page].compactMap { $0 }).compactMap { $0.localPreview?.store }
     invalidate()
-    dataStatus = "正在卸载全部旧网页，尚未开始清除网站数据…"
+    setDataStatus("正在卸载全部旧网页，尚未开始清除网站数据…")
     Task { [weak self] in
       guard let self else { return }
       guard await self.waitForRetiredPages() else {
         self.clearing = false
-        self.dataStatus = "旧网页卸载失败，未开始清除网站数据。请重启应用后重试。"
+        self.setDataStatus("旧网页卸载失败，未开始清除网站数据。请重启应用后重试。")
         return
       }
-      self.dataStatus = "正在清除本机全部内置网站数据…"
+      self.setDataStatus("正在清除本机全部内置网站数据…")
       // No retired document can execute when deletion starts. The retiring page's delegate
       // still rejects navigation even if SwiftUI retains its now-blank UIView after this point.
       // WebKit has no error-bearing deletion API, so verify records after its callback.
@@ -418,7 +443,11 @@ public final class BrowserSession: ObservableObject {
             Task { @MainActor in
               guard let self else { return }
               self.clearing = false
-              self.dataStatus = records.isEmpty ? "已清除本机内置网站数据。" : "未能完全清除网页数据，请重新打开网页后重试。"
+              if records.isEmpty {
+                self.setDataStatus("已清除本机内置网站数据。", autoDismissSeconds: 3.5)
+              } else {
+                self.setDataStatus("未能完全清除网页数据，请重新打开网页后重试。", autoDismissSeconds: 5.0)
+              }
             }
           }
         }

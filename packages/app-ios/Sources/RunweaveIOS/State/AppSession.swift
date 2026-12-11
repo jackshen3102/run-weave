@@ -477,7 +477,7 @@ final class AppSession: ObservableObject {
       }
       stream.onConnected = { [weak self] in
         guard let self, self.generation == epoch else { return }
-        self.health.status = .online
+        if self.health.status != .online { self.health.status = .online }
         self.deviceStatus.refresh(api)
       }
       stream.onResync = { [weak self] in

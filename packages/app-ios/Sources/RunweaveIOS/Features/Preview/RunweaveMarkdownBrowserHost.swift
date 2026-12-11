@@ -189,11 +189,24 @@ struct RunweaveMarkdownBrowserHost: ViewModifier {
               }
             }
             Spacer(minLength: 0)
+            if browser.isDataStatusDismissible {
+              Button {
+                browser.dismissDataStatus()
+              } label: {
+                Image(systemName: "xmark")
+                  .font(.caption.weight(.semibold))
+                  .foregroundStyle(.secondary)
+                  .frame(width: 28, height: 28)
+                  .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+              .accessibilityLabel("关闭提示")
+            }
           }
           .padding(.horizontal, 12).padding(.vertical, 8)
           .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
           .padding(.horizontal, 16).padding(.top, 8)
-          .allowsHitTesting(false)
+          .allowsHitTesting(browser.isDataStatusDismissible)
           .accessibilityIdentifier("browser-data-status")
         }
       }

@@ -35,6 +35,8 @@ RunweaveIOS 的 [Package.swift](../../Package.swift) 直接引用本目录，不
 - HTTP(S) 仍交给 Runweave 的 BrowserURLPolicy；文件路径与 `file://` 只在连接的 Backend 预览，不发送链接到 PTY。
 - Buffer 的调试 dump 使用系统临时目录，不包含上游开发者的个人路径。
 - build-info 插件固定声明 `1.19.0-runweave.1`、上述 commit 与 modified 状态，避免把包外层
-  Runweave 仓库的 Git 信息冒充上游来源；generator 源码不变。
+  Runweave 仓库的 Git 信息冒充上游来源；插件与 generator 写入插件工作目录产物时使用
+  `atomically: false`，避免后台会话 + SwiftPM 沙箱下 `NSFileManager` 原子替换触发
+  `coreservicesd` 阻塞。
 
 原生验收边界以 [验收状态](../../docs/validation-status.md) 为准。

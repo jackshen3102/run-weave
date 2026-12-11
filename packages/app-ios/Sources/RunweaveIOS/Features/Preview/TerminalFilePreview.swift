@@ -15,10 +15,11 @@ struct TerminalFilePreview: View {
   @State private var ambiguousSplit = false
   @State private var primaryMatched = true
   @State private var reference: TerminalFileReference?
-  @State private var selected: TerminalFileCandidate?
+  @State private var autoSelected: TerminalFileCandidate?
   @State private var failure: Failure?
   @State private var loading = true
   @State private var copied = false
+  @State private var copyResetTask: Task<Void, Never>?
 
   /// Reason plus the path the client actually extracted and the paths the server tried.
   struct Failure {
@@ -30,9 +31,9 @@ struct TerminalFilePreview: View {
   var body: some View {
     NavigationView {
       Group {
-        if let selected {
+        if let autoSelected {
           FilePreview(session: session, projectID: projectID,
-            file: SelectedFile(path: selected.path, readonly: selected.base == "filesystem"), model: model,
+            file: SelectedFile(path: autoSelected.path, readonly: autoSelected.base == "filesystem"), model: model,
             targetLine: reference?.line, targetColumn: reference?.column, onClose: close)
         } else if let failure {
           failureView(failure)
@@ -63,21 +64,53 @@ struct TerminalFilePreview: View {
                 .accessibilityIdentifier("terminal-file-link-fallback-notice")
             }
             ForEach(candidates) { candidate in
-              Button { selected = candidate } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                  Text(candidate.path)
-                  Text(candidate.absolutePath).font(.caption).foregroundColor(.secondary)
+              let nsPath = candidate.path as NSString
+              let basename = nsPath.lastPathComponent
+              let dirname = nsPath.deletingLastPathComponent
+              let locationSuffix = reference?.line.map { line in
+                ":\(line)" + ((reference?.column ?? 1) > 1 ? ":\(reference!.column!)" : "")
+              } ?? ""
+              NavigationLink {
+                FilePreview(
+                  session: session,
+                  projectID: projectID,
+                  file: SelectedFile(path: candidate.path, readonly: candidate.base == "filesystem"),
+                  model: model,
+                  targetLine: reference?.line,
+                  targetColumn: reference?.column,
+                  onClose: close
+                )
+              } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                  HStack(spacing: 2) {
+                    Text(basename)
+                      .font(.subheadline.weight(.medium))
+                      .foregroundColor(.primary)
+                      .lineLimit(1)
+                    if !locationSuffix.isEmpty {
+                      Text(locationSuffix)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundColor(.accentColor)
+                    }
+                  }
+                  Text(dirname.isEmpty ? candidate.absolutePath : dirname)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                 }
+                .padding(.vertical, 2)
               }
             }
           }
         }
       }
-      .navigationTitle(selected == nil ? "选择文件" : (selected!.path as NSString).lastPathComponent)
+      .navigationTitle(autoSelected == nil ? "选择文件" : (autoSelected!.path as NSString).lastPathComponent)
       .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: close) } }
     }
     .navigationViewStyle(.stack)
     .task { await resolve() }
+    .onDisappear { copyResetTask?.cancel() }
   }
 
   private func failureView(_ failure: Failure) -> some View {
@@ -97,11 +130,38 @@ struct TerminalFilePreview: View {
               }
             }
           }
-          Button(copied ? "已复制" : "复制路径") {
-            UIPasteboard.general.string = path
-            copied = true
+          HStack(spacing: 12) {
+            Button(copied ? "已复制" : "复制路径") {
+              UIPasteboard.general.string = path
+              copied = true
+              copyResetTask?.cancel()
+              copyResetTask = Task {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard !Task.isCancelled else { return }
+                copied = false
+              }
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("terminal-file-link-copy-path")
+
+            Button("重新查找") {
+              Task {
+                self.failure = nil
+                loading = true
+                await resolve()
+              }
+            }
+            .buttonStyle(.borderedProminent)
           }
-          .accessibilityIdentifier("terminal-file-link-copy-path")
+        } else {
+          Button("重新查找") {
+            Task {
+              self.failure = nil
+              loading = true
+              await resolve()
+            }
+          }
+          .buttonStyle(.borderedProminent)
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -192,7 +252,7 @@ struct TerminalFilePreview: View {
       }
       candidates = merged
       // Project-wide name matches and ambiguous extension splits always need confirmation.
-      if shouldAutoOpenTerminalFile(candidates, ambiguous: hasAlternatePath) { selected = candidates[0] }
+      if shouldAutoOpenTerminalFile(candidates, ambiguous: hasAlternatePath) { autoSelected = candidates[0] }
       else if candidates.isEmpty {
         failure = Failure(reason: TerminalFileLinkResolutionError.reason(code: "terminal_file_link_not_found")!,
           extractedPath: Self.display(target))

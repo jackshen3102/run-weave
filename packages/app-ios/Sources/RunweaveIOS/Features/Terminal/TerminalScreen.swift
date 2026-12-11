@@ -296,10 +296,23 @@ struct TerminalScreen: View {
             }
           }
           Spacer(minLength: 0)
+          if browser.isDataStatusDismissible {
+            Button {
+              browser.dismissDataStatus()
+            } label: {
+              Image(systemName: "xmark")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关闭提示")
+          }
         }
         .padding(14).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .padding(.horizontal, 16).padding(.top, 8)
-        .allowsHitTesting(false).accessibilityIdentifier("browser-data-status")
+        .allowsHitTesting(browser.isDataStatusDismissible).accessibilityIdentifier("browser-data-status")
       }
     }
     .fullScreenCover(isPresented: Binding(

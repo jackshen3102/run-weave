@@ -14,6 +14,7 @@ struct CodeSourceView: View {
 
   @State private var highlighted: NSAttributedString?
   @State private var highlightedKey: HighlightTaskKey?
+  @State private var jumpRevision = 0
 
   private struct HighlightTaskKey: Equatable {
     let content: String
@@ -38,12 +39,18 @@ struct CodeSourceView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       if let targetLine {
-        Text("第 \(targetLine) 行 · 第 \(targetColumn ?? 1) 列")
-          .font(.caption)
-          .foregroundColor(.secondary)
-          .padding(.horizontal)
-          .padding(.vertical, 4)
-          .accessibilityIdentifier("preview-file-location")
+        Button {
+          jumpRevision += 1
+        } label: {
+          Label("第 \(targetLine) 行 · 第 \(targetColumn ?? 1) 列", systemImage: "scope")
+            .font(.caption)
+            .foregroundColor(.accentColor)
+            .padding(.horizontal)
+            .padding(.vertical, 5)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("点击重新定位到目标行列")
+        .accessibilityIdentifier("preview-file-location")
       }
       CodeSourceRepresentable(
         content: content,
@@ -51,7 +58,8 @@ struct CodeSourceView: View {
         colorScheme: colorScheme,
         fontSize: fontSize,
         targetLine: targetLine,
-        targetColumn: targetColumn
+        targetColumn: targetColumn,
+        jumpRevision: jumpRevision
       )
     }
     .task(id: currentKey) {
@@ -81,6 +89,7 @@ private struct CodeSourceRepresentable: UIViewRepresentable {
   let fontSize: CGFloat
   let targetLine: Int?
   let targetColumn: Int?
+  let jumpRevision: Int
 
   func makeUIView(context: Context) -> CodeSourceContainerView {
     CodeSourceContainerView(fontSize: fontSize)
@@ -92,7 +101,8 @@ private struct CodeSourceRepresentable: UIViewRepresentable {
       highlighted: highlighted,
       colorScheme: colorScheme,
       targetLine: targetLine,
-      targetColumn: targetColumn
+      targetColumn: targetColumn,
+      jumpRevision: jumpRevision
     )
   }
 }
@@ -116,8 +126,11 @@ private final class CodeSourceContainerView: UIView, UITextViewDelegate {
   private var lastColorScheme: ColorScheme?
   private var lastTargetLine: Int?
   private var lastTargetColumn: Int?
+  private var lastJumpRevision = 0
 
   private var pendingScrollLine: Int?
+  private var pendingScrollColumn: Int?
+  private var pendingRendered: NSAttributedString?
   private var gutterWidth: CGFloat = 44
 
   init(fontSize: CGFloat) {
@@ -195,8 +208,10 @@ private final class CodeSourceContainerView: UIView, UITextViewDelegate {
     gutterView.scrollOffsetY = textView.contentOffset.y
 
     if let scrollLine = pendingScrollLine, textView.bounds.height > 0 {
+      let scrollCol = pendingScrollColumn
       pendingScrollLine = nil
-      scrollToLine(scrollLine)
+      pendingScrollColumn = nil
+      scrollToLocation(line: scrollLine, column: scrollCol)
     }
   }
 
@@ -206,6 +221,38 @@ private final class CodeSourceContainerView: UIView, UITextViewDelegate {
     } else if scrollView === horizontalScrollView {
       updateVerticalScrollIndicatorPosition()
     }
+  }
+
+  func textViewDidChangeSelection(_ textView: UITextView) {
+    applyPendingRenderedIfSafe()
+  }
+
+  func textViewDidEndEditing(_ textView: UITextView) {
+    applyPendingRenderedIfSafe()
+  }
+
+  private func applyPendingRenderedIfSafe() {
+    guard let pending = pendingRendered, textView.selectedRange.length == 0 else { return }
+    pendingRendered = nil
+    let savedOffsetY = textView.contentOffset.y
+    let savedOffsetX = horizontalScrollView.contentOffset.x
+    textView.attributedText = pending
+    textView.updateTextContainerWidthIfNeeded()
+    let maxOffsetY = max(
+      -textView.adjustedContentInset.top,
+      textView.contentSize.height - textView.bounds.height + textView.adjustedContentInset.bottom
+    )
+    let maxOffsetX = max(0, horizontalScrollView.contentSize.width - horizontalScrollView.bounds.width)
+    textView.setContentOffset(
+      CGPoint(x: 0, y: min(max(-textView.adjustedContentInset.top, savedOffsetY), maxOffsetY)),
+      animated: false
+    )
+    horizontalScrollView.setContentOffset(
+      CGPoint(x: min(max(0, savedOffsetX), maxOffsetX), y: 0),
+      animated: false
+    )
+    gutterView.scrollOffsetY = textView.contentOffset.y
+    updateVerticalScrollIndicatorPosition()
   }
 
   private func updateVerticalScrollIndicatorPosition() {
@@ -221,21 +268,24 @@ private final class CodeSourceContainerView: UIView, UITextViewDelegate {
     highlighted: NSAttributedString?,
     colorScheme: ColorScheme,
     targetLine: Int?,
-    targetColumn: Int?
+    targetColumn: Int?,
+    jumpRevision: Int
   ) {
     let highlightedID = highlighted.map(ObjectIdentifier.init)
     let contentChanged = lastContent != content
     let targetChanged = lastTargetLine != targetLine || lastTargetColumn != targetColumn
+    let jumpRequested = lastJumpRevision != jumpRevision
     let highlightChanged = lastHighlightedID != highlightedID
     let schemeChanged = lastColorScheme != colorScheme
 
-    guard contentChanged || targetChanged || highlightChanged || schemeChanged else { return }
+    guard contentChanged || targetChanged || jumpRequested || highlightChanged || schemeChanged else { return }
 
     lastContent = content
     lastHighlightedID = highlightedID
     lastColorScheme = colorScheme
     lastTargetLine = targetLine
     lastTargetColumn = targetColumn
+    lastJumpRevision = jumpRevision
 
     let metrics: SourceMetrics
     if contentChanged {
@@ -265,7 +315,14 @@ private final class CodeSourceContainerView: UIView, UITextViewDelegate {
       targetColumn: targetColumn
     )
 
-    let preserveOffset = !contentChanged && !targetChanged
+    let preserveOffset = !contentChanged && !targetChanged && !jumpRequested
+    if preserveOffset && textView.isFirstResponder && textView.selectedRange.length > 0 {
+      pendingRendered = rendered
+      _ = metrics
+      return
+    }
+    pendingRendered = nil
+
     let savedOffsetY = textView.contentOffset.y
     let savedOffsetX = horizontalScrollView.contentOffset.x
     let savedSelection = textView.selectedRange
@@ -277,15 +334,17 @@ private final class CodeSourceContainerView: UIView, UITextViewDelegate {
     }
     textView.updateTextContainerWidthIfNeeded()
 
-    if let selectionRange, contentChanged || targetChanged {
+    if let selectionRange, contentChanged || targetChanged || jumpRequested {
       textView.selectedRange = selectionRange
-      horizontalScrollView.setContentOffset(.zero, animated: false)
       if let targetLine {
         if textView.bounds.height > 0 {
-          scrollToLine(targetLine)
+          scrollToLocation(line: targetLine, column: targetColumn)
         } else {
           pendingScrollLine = targetLine
+          pendingScrollColumn = targetColumn
         }
+      } else {
+        horizontalScrollView.setContentOffset(.zero, animated: false)
       }
     } else if preserveOffset {
       if savedSelection.location + savedSelection.length <= rendered.length {
@@ -313,7 +372,7 @@ private final class CodeSourceContainerView: UIView, UITextViewDelegate {
     _ = metrics
   }
 
-  private func scrollToLine(_ line: Int) {
+  private func scrollToLocation(line: Int, column: Int?) {
     let index = max(0, min(line - 1, max(0, gutterView.lineCount - 1)))
     let targetY = topInset + CGFloat(index) * lineHeight
     let minY = -textView.adjustedContentInset.top
@@ -325,6 +384,42 @@ private final class CodeSourceContainerView: UIView, UITextViewDelegate {
     let centeredY = min(max(minY, targetY - textView.bounds.height * 0.3), maxY)
     textView.setContentOffset(CGPoint(x: 0, y: centeredY), animated: false)
     gutterView.scrollOffsetY = textView.contentOffset.y
+
+    let col = max(1, column ?? 1)
+    let maxX = max(0, horizontalScrollView.contentSize.width - horizontalScrollView.bounds.width)
+    if col > 1, maxX > 0, let content = lastContent {
+      let prefixWidth = measureColumnOffsetX(in: content, lineIndex: index, column: col)
+      let desiredX = prefixWidth + textView.textContainerInset.left - horizontalScrollView.bounds.width * 0.25
+      let clampedX = min(max(0, desiredX), maxX)
+      horizontalScrollView.setContentOffset(CGPoint(x: clampedX, y: 0), animated: false)
+    } else {
+      horizontalScrollView.setContentOffset(.zero, animated: false)
+    }
+    updateVerticalScrollIndicatorPosition()
+  }
+
+  private func measureColumnOffsetX(in content: String, lineIndex: Int, column: Int) -> CGFloat {
+    let nsString = content as NSString
+    let totalLength = nsString.length
+    var currentLine = 0
+    var lineStart = 0
+    var cursor = 0
+    let newline: unichar = 0x000A
+    while cursor < totalLength && currentLine < lineIndex {
+      if nsString.character(at: cursor) == newline {
+        currentLine += 1
+        lineStart = cursor + 1
+      }
+      cursor += 1
+    }
+    var lineEnd = lineStart
+    while lineEnd < totalLength && nsString.character(at: lineEnd) != newline {
+      lineEnd += 1
+    }
+    let charCount = min(max(0, column - 1), lineEnd - lineStart)
+    guard charCount > 0 else { return 0 }
+    let prefix = nsString.substring(with: NSRange(location: lineStart, length: charCount)) as NSString
+    return prefix.size(withAttributes: [.font: codeFont]).width
   }
 
   private func applyTargetHighlight(

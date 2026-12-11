@@ -20,12 +20,16 @@ final class HomeBranchStatusModel: ObservableObject {
     return value
   }
 
+  private func setValue(_ next: HomeBranchStatus, for id: String) {
+    if values[id] != next { values[id] = next }
+  }
+
   func refresh(session: AppSession, terminals: [HomeTerminal], force: Bool = false,
     recheck: Bool = false) async {
     let epoch = session.generation
     if generation != epoch {
       generation = epoch
-      values = [:]
+      if !values.isEmpty { values = [:] }
       attempted = [:]
       inFlight = []
       rechecks = []
@@ -56,11 +60,14 @@ final class HomeBranchStatusModel: ObservableObject {
           if let value = response.statuses.first(where: {
             $0.terminalSessionId == terminal.id && $0.cwd == terminal.cwd
           }) {
-            values[terminal.id] = value
+            setValue(value, for: terminal.id)
             attempted[terminal.id] = value.state == "ready" ? (value.checkedDate ?? Date()) : Date()
           } else {
-            values[terminal.id] = HomeBranchStatus(terminalSessionId: terminal.id,
-              cwd: terminal.cwd, state: "unavailable", baseBranch: nil, behind: nil, checkedAt: nil)
+            setValue(
+              HomeBranchStatus(terminalSessionId: terminal.id,
+                cwd: terminal.cwd, state: "unavailable", baseBranch: nil, behind: nil, checkedAt: nil),
+              for: terminal.id
+            )
             attempted[terminal.id] = Date()
           }
         }
@@ -72,10 +79,13 @@ final class HomeBranchStatusModel: ObservableObject {
         for terminal in batch {
           if var value = values[terminal.id], value.cwd == terminal.cwd {
             value.state = value.behind == nil ? "unavailable" : "stale"
-            values[terminal.id] = value
+            setValue(value, for: terminal.id)
           } else {
-            values[terminal.id] = HomeBranchStatus(terminalSessionId: terminal.id,
-              cwd: terminal.cwd, state: "unavailable", baseBranch: nil, behind: nil, checkedAt: nil)
+            setValue(
+              HomeBranchStatus(terminalSessionId: terminal.id,
+                cwd: terminal.cwd, state: "unavailable", baseBranch: nil, behind: nil, checkedAt: nil),
+              for: terminal.id
+            )
           }
           attempted[terminal.id] = Date()
         }
@@ -86,7 +96,8 @@ final class HomeBranchStatusModel: ObservableObject {
       }
     }
     let retained = Set(terminals.map(\.id))
-    values = values.filter { retained.contains($0.key) }
+    let filtered = values.filter { retained.contains($0.key) }
+    if filtered != values { values = filtered }
     attempted = attempted.filter { retained.contains($0.key) }
     rechecks.formIntersection(retained)
   }

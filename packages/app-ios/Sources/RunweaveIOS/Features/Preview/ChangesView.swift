@@ -19,6 +19,25 @@ struct ChangesView: View {
     return "相对主分支"
   }
 
+  private var branchScopePickerLabel: String {
+    if let baseRef = model.branchChanges?.baseRef ?? model.branchCommits?.baseRef, baseRef.count <= 8 {
+      return "相对 \(baseRef)"
+    }
+    return "相对主分支"
+  }
+
+  private var stagedItems: [PreviewChange] { model.changes?.staged ?? [] }
+  private var workingItems: [PreviewChange] { model.changes?.working ?? [] }
+
+  private var activeScopeLoading: Bool {
+    switch model.scope {
+    case "working": return model.loading
+    case "branch": return model.branchLoading
+    case "commits": return model.commitsLoading
+    default: return false
+    }
+  }
+
   var body: some View {
     VStack(spacing: 6) {
       Picker(
@@ -29,7 +48,7 @@ struct ChangesView: View {
         )
       ) {
         Text("未提交").tag("working")
-        Text(branchLabel).tag("branch")
+        Text(branchScopePickerLabel).tag("branch")
         Text("本分支提交").tag("commits")
       }
       .pickerStyle(.segmented)
@@ -38,35 +57,26 @@ struct ChangesView: View {
 
       if model.scope == "working" {
         Picker("未提交分组", selection: $filter) {
-          Text("All").tag("all")
-          Text("Staged").tag("staged")
-          Text("Working").tag("working")
+          Text("全部 (\(stagedItems.count + workingItems.count))").tag("all")
+          Text("已暂存 (\(stagedItems.count))").tag("staged")
+          Text("未暂存 (\(workingItems.count))").tag("working")
         }
         .pickerStyle(.segmented)
         .padding(.horizontal)
 
         if model.loading && model.changes == nil { ProgressView() }
         if let failure = model.failure {
-          Text(model.changes == nil ? failure : "更新失败，显示上次结果：\(failure)")
-            .foregroundColor(.red)
-            .font(.caption)
-            .padding(.horizontal)
+          errorBanner(model.changes == nil ? failure : "更新失败，显示上次结果：\(failure)")
         }
       } else if model.scope == "branch" {
         if model.branchLoading && model.branchChanges == nil { ProgressView() }
         if let failure = model.branchFailure {
-          Text(model.branchChanges == nil ? failure : "更新失败，显示上次结果：\(failure)")
-            .foregroundColor(.red)
-            .font(.caption)
-            .padding(.horizontal)
+          errorBanner(model.branchChanges == nil ? failure : "更新失败，显示上次结果：\(failure)")
         }
       } else if model.scope == "commits" {
         if model.commitsLoading && model.branchCommits == nil { ProgressView() }
         if let failure = model.commitsFailure {
-          Text(model.branchCommits == nil ? failure : "更新失败，显示上次结果：\(failure)")
-            .foregroundColor(.red)
-            .font(.caption)
-            .padding(.horizontal)
+          errorBanner(model.branchCommits == nil ? failure : "更新失败，显示上次结果：\(failure)")
         }
       }
 
@@ -75,20 +85,32 @@ struct ChangesView: View {
         if model.scope == "working" {
           ForEach(["staged", "working"], id: \.self) { kind in
             if filter == "all" || filter == kind {
-              let items = kind == "staged" ? model.changes?.staged ?? [] : model.changes?.working ?? []
+              let items = kind == "staged" ? stagedItems : workingItems
               if !items.isEmpty {
-                Section(header: Text(kind == "staged" ? "Staged" : "Working")) {
+                Section(header: Text(kind == "staged" ? "已暂存 (\(items.count))" : "未暂存 (\(items.count))")) {
                   ForEach(items) { item in
                     let file = SelectedFile(path: item.path, changeKind: kind, changeStatus: item.status)
                     Button {
                       open(file)
                     } label: {
-                      HStack {
-                        Text(item.path).foregroundColor(.primary)
-                        Spacer()
-                        Text(item.status).font(.caption)
-                        if viewed.contains(file.id) { Image(systemName: "checkmark") }
+                      changeRow(item: item, isViewed: viewed.contains(file.id))
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                      if item.status != "deleted" {
+                        Button(role: .destructive) {
+                          mutation = .delete(path: item.path)
+                        } label: {
+                          Label("删除", systemImage: "trash")
+                        }
+                        .disabled(model.mutating)
                       }
+                      Button {
+                        mutation = .reset(path: item.path, kind: kind, status: item.status)
+                      } label: {
+                        Label(kind == "staged" ? "取消暂存" : "丢弃", systemImage: "arrow.uturn.backward")
+                      }
+                      .tint(.orange)
+                      .disabled(model.mutating)
                     }
                     .contextMenu {
                       Button(kind == "staged" ? "Reset · 取消暂存" : "Reset · 丢弃修改", role: .destructive) {
@@ -112,6 +134,12 @@ struct ChangesView: View {
                 .foregroundColor(.secondary)
             }
             .padding(.vertical, 4)
+          } else if filter == "staged", stagedItems.isEmpty {
+            Text("暂无已暂存变更")
+              .foregroundColor(.secondary)
+          } else if filter == "working", workingItems.isEmpty {
+            Text("暂无未暂存变更")
+              .foregroundColor(.secondary)
           }
         } else if model.scope == "branch" {
           if let unavailable = model.branchChanges?.unavailableDescription {
@@ -143,12 +171,7 @@ struct ChangesView: View {
                   Button {
                     open(file)
                   } label: {
-                    HStack {
-                      Text(item.path).foregroundColor(.primary)
-                      Spacer()
-                      Text(item.status).font(.caption)
-                      if viewed.contains(file.id) { Image(systemName: "checkmark") }
-                    }
+                    changeRow(item: item, isViewed: viewed.contains(file.id))
                   }
                 }
               }
@@ -231,12 +254,7 @@ struct ChangesView: View {
                     Button {
                       open(file)
                     } label: {
-                      HStack {
-                        Text(item.path).foregroundColor(.primary)
-                        Spacer()
-                        Text(item.status).font(.caption)
-                        if viewed.contains(file.id) { Image(systemName: "checkmark") }
-                      }
+                      changeRow(item: item, isViewed: viewed.contains(file.id))
                     }
                   }
                 }
@@ -279,5 +297,73 @@ struct ChangesView: View {
     selected = file
     previewID = UUID()
     showingPreview = true
+  }
+
+  private func errorBanner(_ message: String) -> some View {
+    HStack(spacing: 8) {
+      Text(message)
+        .foregroundColor(.red)
+        .font(.caption)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      Button("重试") {
+        Task { await model.refreshActiveScope(force: true) }
+      }
+      .font(.caption.weight(.semibold))
+      .buttonStyle(.bordered)
+      .controlSize(.mini)
+      .disabled(activeScopeLoading)
+    }
+    .padding(.horizontal)
+  }
+
+  private func changeRow(item: PreviewChange, isViewed: Bool) -> some View {
+    let nsPath = item.path as NSString
+    let basename = nsPath.lastPathComponent
+    let dirname = nsPath.deletingLastPathComponent
+    let statusColor = Self.statusColor(item.status)
+    return HStack(spacing: 8) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(basename)
+          .font(.subheadline.weight(.medium))
+          .foregroundColor(.primary)
+          .lineLimit(1)
+        if !dirname.isEmpty {
+          Text(dirname)
+            .font(.caption)
+            .foregroundColor(.secondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+        }
+        if let oldPath = item.oldPath, !oldPath.isEmpty, oldPath != item.path {
+          Text("原：\(oldPath)")
+            .font(.caption2)
+            .foregroundColor(.secondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+        }
+      }
+      Spacer(minLength: 6)
+      Text(item.status)
+        .font(.caption2.weight(.semibold))
+        .foregroundColor(statusColor)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(statusColor.opacity(0.12), in: Capsule())
+      if isViewed {
+        Image(systemName: "checkmark")
+          .font(.caption.weight(.semibold))
+          .foregroundColor(.secondary)
+      }
+    }
+  }
+
+  private static func statusColor(_ status: String) -> Color {
+    switch status.lowercased() {
+    case "added", "untracked", "a", "?": return .green
+    case "deleted", "d": return .red
+    case "renamed", "copied", "r", "c": return .blue
+    case "modified", "m": return .orange
+    default: return .secondary
+    }
   }
 }

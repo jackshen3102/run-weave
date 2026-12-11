@@ -5,10 +5,11 @@ struct NewTerminalView: View {
   @ObservedObject var session: AppSession
   let project: TerminalProject
   let opened: (WorktreeCreation) -> Void
-  let create: (String) -> Void
+  let create: (String) async -> Void
   @State private var contexts: [TerminalProjectContext] = []
   @State private var selection = ""
   @State private var loading = true
+  @State private var creating = false
   @State private var loadedGeneration: Int?
   @State private var failure: String?
 
@@ -29,12 +30,19 @@ struct NewTerminalView: View {
             Button("重新加载") { Task { await load() } }.disabled(loading)
           }
         }
+        if project.path != nil, contexts.isEmpty {
+          Section("Worktree") {
+            NavigationLink("新建 Worktree…") {
+              NewWorktreeView(session: session, parent: project.id, opened: opened)
+            }.disabled(creating).accessibilityIdentifier("new-worktree")
+          }
+        }
         if !contexts.isEmpty {
           Section("工作目录") {
             if project.path != nil {
               NavigationLink("新建 Worktree…") {
                 NewWorktreeView(session: session, parent: project.id, opened: opened)
-              }.accessibilityIdentifier("new-worktree")
+              }.disabled(creating).accessibilityIdentifier("new-worktree")
             }
             ForEach(contexts.filter(\.isPrimary) + contexts.filter { !$0.isPrimary }) { context in
               Button { selection = context.id } label: {
@@ -65,16 +73,30 @@ struct NewTerminalView: View {
       }
       .navigationTitle("新建终端").navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+        ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(creating) }
         ToolbarItem(placement: .confirmationAction) {
-          Button("创建") {
-            guard loadedGeneration == session.generation, session.canWrite,
+          Button {
+            guard !creating, loadedGeneration == session.generation, session.canWrite,
               let selected, selected.canCreateTerminal else { return }
-            create(selected.id)
-          }.disabled(loading || failure != nil || loadedGeneration != session.generation
+            creating = true
+            Task {
+              defer { creating = false }
+              await create(selected.id)
+            }
+          } label: {
+            if creating {
+              HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("创建中…")
+              }
+            } else {
+              Text("创建")
+            }
+          }.disabled(creating || loading || failure != nil || loadedGeneration != session.generation
             || !session.canWrite || selected?.canCreateTerminal != true)
         }
       }
+      .interactiveDismissDisabled(creating)
       .task(id: session.generation) { await load() }
     }.navigationViewStyle(.stack)
   }

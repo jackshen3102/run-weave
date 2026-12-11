@@ -26,7 +26,7 @@ final class HomeViewState: ObservableObject {
   private struct Snapshot: Equatable {
     let groups: [Group]
     let members: [Member]
-    let attentionSlots: [AttentionSlot]
+    let attentionSlots: [String: AttentionSlotHomeKey]
     let order: [String]
     let retainedIDs: [String]
     let bells: [String]
@@ -90,7 +90,7 @@ final class HomeViewState: ObservableObject {
           displayStatus: $0.displayStatus, unread: $0.hasUnreadCompletion, pinnedAt: $0.pinnedAt,
           doneAt: $0.doneAt)
       },
-      attentionSlots: session.attentionSnapshot?.slots ?? [],
+      attentionSlots: AttentionSlot.homeKeys(from: session.attentionSnapshot?.slots ?? []),
       order: session.attentionRetention.orderedIDs,
       retainedIDs: session.attentionRetention.retainedUntil.keys.sorted(),
       bells: session.bellMarkers.sorted(),

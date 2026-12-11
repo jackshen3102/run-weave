@@ -57,7 +57,12 @@ struct TerminalAttentionBadge: View {
   var body: some View {
     if unread || bell {
       HStack(spacing: 4) {
-        Circle().fill(bell ? Color.orange : Color.green).frame(width: 7, height: 7)
+        if bell {
+          Image(systemName: "bell.fill")
+            .font(.system(size: 10, weight: .semibold))
+        } else {
+          Circle().fill(Color.green).frame(width: 7, height: 7)
+        }
         if showLabel { Text(label).font(.caption) }
       }
       .foregroundColor(bell ? Color.orange : Color.green)
