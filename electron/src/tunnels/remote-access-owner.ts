@@ -134,7 +134,7 @@ export async function refreshRemoteAccess(
       });
       if (retryTimeout && h.remoteTimeouts < 3) {
         h.runtime.remoteAccess = {
-          ...state("failed", detail),
+          ...state("reconnecting", detail),
           address: channel!.address,
           checkedAt: Date.now(),
         };
