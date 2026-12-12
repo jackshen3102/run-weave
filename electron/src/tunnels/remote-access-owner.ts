@@ -144,15 +144,23 @@ export async function refreshRemoteAccess(
     await channel?.stop();
     if (active()) {
       h.remote = null;
+      // A verified channel that exhausted its timeout budget is rebuilt on the
+      // next tick; only a failure of the freshly built channel is reported failed.
+      const rebuild = !!retryTimeout && h.remoteTimeouts >= 3;
+      if (rebuild) h.remoteTimeouts = 0;
       h.runtime.remoteAccess = {
         ...state(
-          isSshAuthErrorCode(detail.code) ? "needs_auth" : "failed",
+          rebuild
+            ? "reconnecting"
+            : isSshAuthErrorCode(detail.code)
+              ? "needs_auth"
+              : "failed",
           detail,
         ),
         address: null,
         checkedAt: Date.now(),
       };
-      h.remoteChecked = Date.now();
+      h.remoteChecked = rebuild ? 0 : Date.now();
     }
   } finally {
     h.remoteBusy = false;
