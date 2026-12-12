@@ -24,6 +24,7 @@ import {
   AiAnomaliesSection,
   HarnessAnomaliesSection,
   OtherAnomaliesSection,
+  qualityAttentionCount,
 } from "../features/daily-overview/overview-sections";
 import { EvolutionLoopSection } from "../features/daily-overview/evolution-loop-section";
 import { QualityHandoffDialog } from "../features/daily-overview/quality-handoff-dialog";
@@ -170,14 +171,12 @@ function DailyOverviewContent(
   const totalAnomalyCount = data
     ? data.aiAnalysis.anomalies.length +
       data.abnormalTasks.length +
-      data.qualityAnomalies.openIssues.length +
-      (data.qualityAnomalies.overdueObservingCount ?? 0) +
+      qualityAttentionCount(data.qualityAnomalies) +
       (data.harnessAnomalies ? Math.max(1, data.harnessAnomalies.items.length) : 0) +
       (data.evolutionLoop
         ? data.evolutionLoop.cooledDownAlerts.length +
           (data.evolutionLoop.frozenBadCommit ? 1 : 0)
         : 0) +
-      (data.qualityAnomalies.storageFull ? 1 : 0) +
       suiji.anomalies.length
     : 0;
   const aiDegraded = Boolean(
@@ -443,12 +442,8 @@ function DailyOverviewContent(
             {data.harnessAnomalies && <HarnessAnomaliesSection anomalies={data.harnessAnomalies} />}
 
             <OtherAnomaliesSection
-              overdueObservingCount={data.qualityAnomalies.overdueObservingCount ?? 0}
-              overdueObservingClosableCount={data.qualityAnomalies.overdueObservingClosableCount}
-              overdueObservingRecurringCount={data.qualityAnomalies.overdueObservingRecurringCount}
-              storageFull={data.qualityAnomalies.storageFull}
+              quality={data.qualityAnomalies}
               suijiAnomalies={suiji.anomalies}
-              openQualityIssues={data.qualityAnomalies.openIssues}
               onOpenSuiji={openSuijiDrawer}
               onHandoffQualityIssue={setHandoffIssue}
             />

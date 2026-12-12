@@ -1,10 +1,14 @@
+import {
+  classifyObservation,
+  normalizeToken,
+  type RecentQualityFault as RecentEvidenceFault,
+} from "../../backend/src/quality-workflow/observing-recurrence.ts";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type {
   QualityCapabilities,
-  QualityIssue,
   QualityLedger,
   QualityLedgerCommit,
 } from "@runweave/shared/quality-workflow";
@@ -53,6 +57,8 @@ export interface OverdueObservingAuditReport {
   stillRecurringCount: number;
   noRecurrenceClosable: OverdueObservingItem[];
   stillRecurring: OverdueObservingItem[];
+  needsReview: OverdueObservingItem[];
+  needsReviewCount: number;
 }
 
 export interface QualityApiClient {
@@ -70,65 +76,6 @@ export class QualityApiError extends Error {
   ) {
     super(message ?? `${status} ${code}`);
   }
-}
-
-interface ParsedGroupKey {
-  raw: string;
-  projectId: string | null;
-  action: string | null;
-  subKind: string | null;
-  failureCode: string | null;
-  sourceRevision: string | null;
-  sourceId: string | null;
-}
-
-interface RecentEvidenceFault {
-  receiveId: number;
-  at: string;
-  receivedAt: string;
-  action: string;
-  stage: string;
-  failureCode: string | null;
-  projectId: string | null;
-  sourceRevision: string | null;
-  sourceId: string | null;
-  groupKey: string | null;
-  status: number | null;
-}
-
-function normalizeToken(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  const lower = trimmed.toLowerCase();
-  if (lower === "unknown" || lower === "unassigned" || lower === "none" || lower === "null") {
-    return null;
-  }
-  return trimmed;
-}
-
-function parseGroupKey(groupKey: string): ParsedGroupKey {
-  const parts = groupKey.split("|");
-  if (parts.length >= 3) {
-    return {
-      raw: groupKey,
-      projectId: normalizeToken(parts[1]),
-      action: normalizeToken(parts[2]),
-      subKind: normalizeToken(parts[3]),
-      failureCode: normalizeToken(parts[4]),
-      sourceRevision: normalizeToken(parts[5]),
-      sourceId: normalizeToken(parts[6]),
-    };
-  }
-  return {
-    raw: groupKey,
-    projectId: null,
-    action: null,
-    subKind: null,
-    failureCode: normalizeToken(groupKey),
-    sourceRevision: null,
-    sourceId: null,
-  };
 }
 
 export function sanitizeMetadataVersion(raw: string | null | undefined): string | null {
@@ -205,7 +152,7 @@ function loadRecentEvidenceFaults(
         failureCode: normalizeToken(ev.failureCode),
         projectId: normalizeToken(ev.projectId),
         sourceRevision: normalizeToken(ev.sourceRevision),
-        sourceId: normalizeToken(ev.sourceId),
+        buildId: normalizeToken(ev.buildId),
         groupKey: typeof ev.groupKey === "string" ? ev.groupKey : null,
         status,
       });
@@ -296,77 +243,6 @@ function loadActiveEvolutionIssues(
   }
 }
 
-function findRecurrenceReasons(
-  issue: QualityIssue,
-  recentFaults: readonly RecentEvidenceFault[],
-  activeEvoIssues: readonly EvolutionIssueRecord[],
-): string[] {
-  const reasons: string[] = [];
-  const parsed = parseGroupKey(issue.groupKey);
-  const lastAtMs = Date.parse(issue.lastAt) || 0;
-
-  let matchedEventCount = 0;
-  let latestEventAt = "";
-  for (const ev of recentFaults) {
-    const evMs = Math.max(Date.parse(ev.at) || 0, Date.parse(ev.receivedAt) || 0);
-    if (evMs <= lastAtMs) continue;
-
-    let matched = false;
-    if (ev.groupKey && ev.groupKey === issue.groupKey) {
-      matched = true;
-    } else if (parsed.failureCode && ev.failureCode) {
-      matched = parsed.failureCode.toLowerCase() === ev.failureCode.toLowerCase();
-    } else if (!parsed.failureCode && parsed.action && ev.action === parsed.action) {
-      const sameProject = !parsed.projectId || !ev.projectId || parsed.projectId === ev.projectId;
-      const sameSource = !parsed.sourceId || ev.sourceId === parsed.sourceId;
-      const sameRevision = !parsed.sourceRevision || ev.sourceRevision === parsed.sourceRevision;
-      matched =
-        sameProject &&
-        sameSource &&
-        sameRevision &&
-        (ev.stage === "failed" || ev.stage === "rejected" || ev.stage === "unknown");
-    } else if (parsed.raw && (ev.failureCode === parsed.raw || ev.action === parsed.raw)) {
-      matched = true;
-    }
-
-    if (matched) {
-      matchedEventCount += 1;
-      if (ev.receivedAt > latestEventAt) latestEventAt = ev.receivedAt;
-    }
-  }
-  if (matchedEventCount > 0) {
-    reasons.push(`evidence.sqlite 7日内匹配 ${matchedEventCount} 条新故障事件（最新 ${latestEventAt}）`);
-  }
-
-  for (const evo of activeEvoIssues) {
-    const evoLastMs = Date.parse(evo.lastSeenAt) || 0;
-    if (evoLastMs <= lastAtMs) continue;
-    const fcLower = evo.failureClass.toLowerCase();
-    const rcLower = evo.rootCauseKey.toLowerCase();
-    const titleLower = evo.title.toLowerCase();
-    const issueIdLower = issue.issueId.toLowerCase();
-    const groupLower = issue.groupKey.toLowerCase();
-
-    const matchedByCode =
-      parsed.failureCode !== null &&
-      (fcLower === parsed.failureCode.toLowerCase() ||
-        rcLower.includes(parsed.failureCode.toLowerCase()) ||
-        titleLower.includes(parsed.failureCode.toLowerCase()));
-    const matchedByGroupOrId =
-      rcLower === groupLower ||
-      fcLower === groupLower ||
-      rcLower.includes(issueIdLower) ||
-      evo.fingerprint.toLowerCase().includes(issueIdLower);
-
-    if (matchedByCode || matchedByGroupOrId) {
-      reasons.push(`evolution-loop 活跃问题 ${evo.fingerprint}（status=${evo.status}, lastSeen=${evo.lastSeenAt}）`);
-      break;
-    }
-  }
-
-  return reasons;
-}
-
 export function classifyOverdueObservingIssues(params: {
   ledger: QualityLedger;
   backendId: string | null;
@@ -390,9 +266,10 @@ export function classifyOverdueObservingIssues(params: {
 
   const noRecurrenceClosable: OverdueObservingItem[] = [];
   const stillRecurring: OverdueObservingItem[] = [];
+  const needsReview: OverdueObservingItem[] = [];
 
   for (const issue of overdue) {
-    const recurrenceReasons = findRecurrenceReasons(issue, params.recentFaults, params.activeEvoIssues);
+    const { status, reasons: recurrenceReasons } = classifyObservation(issue, params.recentFaults, params.activeEvoIssues);
     if (!evidenceAvailable) {
       recurrenceReasons.push(`复发证据源缺失或不可读（${evidenceErrors.join("；")}），拒绝自动判定无复发`);
     }
@@ -405,7 +282,8 @@ export function classifyOverdueObservingIssues(params: {
       fixVersion: issue.fixVersion,
       recurrenceReasons,
     };
-    if (recurrenceReasons.length > 0) stillRecurring.push(entry);
+    if (status === "recurring") stillRecurring.push(entry);
+    else if (!evidenceAvailable || status === "review") needsReview.push(entry);
     else noRecurrenceClosable.push(entry);
   }
 
@@ -423,6 +301,8 @@ export function classifyOverdueObservingIssues(params: {
     stillRecurringCount: stillRecurring.length,
     noRecurrenceClosable,
     stillRecurring,
+    needsReview,
+    needsReviewCount: needsReview.length,
   };
 }
 
@@ -663,6 +543,8 @@ export async function auditOverdueObservingIssues(
       stillRecurringCount: 0,
       noRecurrenceClosable: [],
       stillRecurring: [],
+      needsReview: [],
+      needsReviewCount: 0,
     };
   }
   return fallback;
@@ -894,7 +776,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
         );
       } else {
         console.log(
-          `[quality-observing-audit] source=${result.ledgerSource} overdueTotal=${result.overdueTotal} noRecurrenceClosable=${result.noRecurrenceClosableCount} stillRecurring=${result.stillRecurringCount} revision=${result.revision}`,
+          `[quality-observing-audit] source=${result.ledgerSource} overdueTotal=${result.overdueTotal} noRecurrenceClosable=${result.noRecurrenceClosableCount} needsReview=${result.needsReviewCount} stillRecurring=${result.stillRecurringCount} revision=${result.revision}`,
         );
       }
     })

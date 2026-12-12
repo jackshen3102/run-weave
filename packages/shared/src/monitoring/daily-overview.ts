@@ -159,6 +159,12 @@ export interface DailyEvolutionLoopOverview {
   cooledDownAlerts: DailyEvolutionCooledDownAlert[];
 }
 
+export interface DailyObservationGroup {
+  label: string;
+  recurring: number;
+  review: number;
+}
+
 export interface DailyOverviewResponse {
   protocolVersion: 1;
   generatedAt: string;
@@ -179,6 +185,7 @@ export interface DailyOverviewResponse {
     overdueObservingCount?: number;
     overdueObservingClosableCount?: number;
     overdueObservingRecurringCount?: number;
+    observationGroups?: DailyObservationGroup[];
   };
 }
 

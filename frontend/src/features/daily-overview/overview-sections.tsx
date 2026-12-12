@@ -5,6 +5,7 @@ import type {
   DailyAiAnomalyItem,
   DailyHarnessAnomalies,
   DailyOpenQualityIssue,
+  DailyOverviewResponse,
 } from "@runweave/shared/daily-overview";
 import { Button } from "../../components/ui/button";
 import type { SuijiAnomalyItem } from "./use-suiji-anomalies";
@@ -272,28 +273,29 @@ export function HarnessAnomaliesSection({ anomalies }: { anomalies: DailyHarness
   );
 }
 
+type QualityAnomalies = DailyOverviewResponse["qualityAnomalies"];
+
+export function qualityAttentionCount(quality: QualityAnomalies) {
+  const observations = quality.observationGroups?.length ?? (quality.overdueObservingCount ? 1 : 0);
+  return quality.openIssues.length + observations + Number(quality.storageFull);
+}
+
 export function OtherAnomaliesSection({
-  storageFull,
-  overdueObservingCount,
-  overdueObservingClosableCount,
-  overdueObservingRecurringCount,
+  quality,
   suijiAnomalies,
-  openQualityIssues,
   onOpenSuiji,
   onHandoffQualityIssue,
 }: {
-  storageFull: boolean;
-  overdueObservingCount: number;
-  overdueObservingClosableCount?: number;
-  overdueObservingRecurringCount?: number;
+  quality: QualityAnomalies;
   suijiAnomalies: SuijiAnomalyItem[];
-  openQualityIssues: DailyOpenQualityIssue[];
   onOpenSuiji: () => void;
   onHandoffQualityIssue: (issue: DailyOpenQualityIssue) => void;
 }) {
-  const count =
-    openQualityIssues.length + overdueObservingCount + (storageFull ? 1 : 0) + suijiAnomalies.length;
-  if (count === 0) return null;
+  const { storageFull, openIssues: openQualityIssues, observationGroups: groups,
+    overdueObservingCount: overdue = 0, overdueObservingClosableCount: closable = 0 } = quality;
+  const count = qualityAttentionCount(quality) + suijiAnomalies.length;
+  const recurring = groups?.filter(group => group.recurring > 0).length ?? 0;
+  if (!count && !overdue) return null;
 
   return (
     <section
@@ -315,13 +317,23 @@ export function OtherAnomaliesSection({
       </div>
 
       <div className="space-y-2.5">
-        {overdueObservingCount > 0 && (
-          <p data-testid="overdue-observing" className="text-sm text-amber-200">
-            {overdueObservingCount} 项观察中的质量问题已过复核日期
-            {overdueObservingClosableCount !== undefined && overdueObservingRecurringCount !== undefined
-              ? `（无复发可核销 ${overdueObservingClosableCount} 条 / 仍有复发 ${overdueObservingRecurringCount} 条）`
-              : ""}
-          </p>
+        {overdue > 0 && (
+          <details data-testid="overdue-observing" className="text-sm text-slate-300">
+            <summary className="cursor-pointer">
+              {groups
+                ? `近 7 天复发 ${recurring} 组 · 待复核 ${groups.length - recurring} 组 · 可核销 ${closable} 条`
+                : `历史观察记录待复核（${overdue} 条，暂无分组）`}
+            </summary>
+            <p className="my-2 text-xs text-slate-400">
+              共 {overdue} 条到期记录。按操作、故障类型和错误码合并，同组有复发证据时只计入复发组。
+            </p>
+            {groups?.map(group => (
+              <div key={group.label} className="flex flex-wrap justify-between gap-2 py-1 text-xs">
+                <span className="break-all">{group.label}</span>
+                <span>复发 {group.recurring} 条 · 待复核 {group.review} 条</span>
+              </div>
+            ))}
+          </details>
         )}
         {storageFull ? (
           <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-rose-500/35 bg-rose-950/20 p-3.5">

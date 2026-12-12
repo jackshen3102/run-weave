@@ -1,6 +1,7 @@
 import { setting } from "@runweave/config-node";
 import { DailyReportingScope } from "./reporting-scope";
 import type {
+  DailyObservationGroup,
   DailyOpenQualityIssue,
   DailyOverviewResponse,
   DailyOverviewWindowHours,
@@ -125,6 +126,7 @@ export class DailyOverviewService {
       qualityAnomalies: {
         storageFull: quality.storageFull,
         openIssues: quality.openIssues,
+        observationGroups: quality.observationGroups,
         ...(quality.overdueObservingCount > 0 && { overdueObservingCount: quality.overdueObservingCount }),
         ...(quality.overdueObservingClosableCount !== undefined && {
           overdueObservingClosableCount: quality.overdueObservingClosableCount,
@@ -147,6 +149,7 @@ export class DailyOverviewService {
     storageFull: boolean;
     openIssues: DailyOpenQualityIssue[];
     closedOrObservingCount: number;
+    observationGroups?: DailyObservationGroup[];
     overdueObservingCount: number;
     overdueObservingClosableCount?: number;
     overdueObservingRecurringCount?: number;
@@ -191,6 +194,7 @@ export class DailyOverviewService {
       }
       openIssues.sort((a, b) => b.lastAt.localeCompare(a.lastAt));
 
+      let observationGroups: DailyObservationGroup[] | undefined;
       let overdueObservingClosableCount: number | undefined;
       let overdueObservingRecurringCount: number | undefined;
       if (
@@ -210,6 +214,7 @@ export class DailyOverviewService {
               recentFaults,
               activeEvoIssues: evoRefs.issues,
             });
+            observationGroups = breakdown.groups;
             overdueObservingClosableCount = breakdown.closableCount;
             overdueObservingRecurringCount = breakdown.recurringCount;
           }
@@ -222,6 +227,7 @@ export class DailyOverviewService {
         storageFull: coverage.storageState === "storage_full",
         openIssues,
         closedOrObservingCount,
+        observationGroups,
         overdueObservingCount: overdueObservingIssues.length,
         ...(overdueObservingClosableCount !== undefined && { overdueObservingClosableCount }),
         ...(overdueObservingRecurringCount !== undefined && { overdueObservingRecurringCount }),
