@@ -41,7 +41,7 @@ const host = createTunnelHost({
   browser: { enabled: false, backendPort: 5001, profileId: "profile-1", approvedBrowserGroupId: null },
   remoteDesktop: relay,
 });
-const channel = new FixtureChannel(host.config.sshTarget, relay);
+let channel = new FixtureChannel(host.config.sshTarget, relay);
 host.remoteDesktop = channel;
 host.runtime.state = "ready";
 
@@ -55,31 +55,45 @@ async function refresh(probeError?: string) {
   return remote;
 }
 
+// A verified channel tolerates the first two consecutive probe timeouts.
 equal((await refresh()).state, "ready");
-const firstTimeout = await refresh(timeout);
-equal(firstTimeout.error?.code, "REMOTE_DESKTOP_TIMEOUT");
-equal(firstTimeout.address, channel.address);
-equal(host.remoteDesktop, channel);
+equal((await refresh(timeout)).state, "reconnecting");
+equal((await refresh(timeout)).state, "reconnecting");
 equal(channel.stops, 0);
-// The Electron reporter maps a failed RemoteDesk child on a ready SSH host to unhealthy.
-if (firstTimeout.state === "failed") {
-  console.log(`REPRO_FAILED:${issue}:unhealthy`);
-  process.exitCode = 42;
-} else {
-  equal(firstTimeout.state, "reconnecting");
-  equal((await refresh(timeout)).state, "reconnecting");
-  const recovered = await refresh();
-  equal(recovered.state, "ready");
-  equal(recovered.error, null);
-  equal(channel.stops, 0);
 
-  equal((await refresh(timeout)).state, "reconnecting");
-  equal((await refresh(timeout)).state, "reconnecting");
-  const exhausted = await refresh(timeout);
-  equal(exhausted.state, "failed");
-  equal(exhausted.error?.code, "REMOTE_DESKTOP_TIMEOUT");
-  equal(exhausted.address, null);
-  equal(host.remoteDesktop, null);
-  equal(channel.stops, 1);
-  console.log(`REPRO_PASSED:${issue}`);
+// The third timeout closes the verified channel so the owner can rebuild it.
+const exhausted = await refresh(timeout);
+equal(exhausted.error?.code, "REMOTE_DESKTOP_TIMEOUT");
+equal(exhausted.address, null);
+equal(host.remoteDesktop, null);
+equal(channel.stops, 1);
+// The Electron reporter maps a failed RemoteDesk child on a ready SSH host to unhealthy,
+// although the relay is only being rebuilt.
+if (exhausted.state === "failed") {
+  console.log(`REPRO_FAILED:${issue}:unhealthy`);
+  process.exit(42);
 }
+equal(exhausted.state, "reconnecting");
+// The rebuild is eligible on the very next manager tick instead of after a 15 s back-off.
+equal(host.remoteDesktopChecked, 0);
+
+// A freshly built channel that verifies returns to ready.
+channel = new FixtureChannel(host.config.sshTarget, relay);
+host.remoteDesktop = channel;
+const rebuilt = await refresh();
+equal(rebuilt.state, "ready");
+equal(rebuilt.error, null);
+equal(rebuilt.address, channel.address);
+
+// A freshly built channel that never verified still reports genuine timeouts as failed.
+channel = new FixtureChannel(host.config.sshTarget, relay);
+host.remoteDesktop = channel;
+host.runtime.remoteDesktop = { state: "starting", error: null, address: null, checkedAt: null };
+const fresh = await refresh(timeout);
+equal(fresh.state, "failed");
+equal(fresh.error?.code, "REMOTE_DESKTOP_TIMEOUT");
+equal(host.remoteDesktop, null);
+equal(channel.stops, 1);
+ok(host.remoteDesktopChecked > 0);
+
+console.log(`REPRO_PASSED:${issue}`);
