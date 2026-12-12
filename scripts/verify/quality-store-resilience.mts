@@ -886,7 +886,8 @@ async function verifyScenario5OverdueObservingConfirmCloseAndAudit(root: string)
     const missingAudit = await auditOverdueObservingIssues({ stateRoot: missingEvidenceRoot, apiClient });
     assert.equal(missingAudit.evidenceAvailable, false, "missing evidence.sqlite must set evidenceAvailable=false");
     assert.equal(missingAudit.noRecurrenceClosableCount, 0, "missing evidence.sqlite must never mark issues closable");
-    assert.equal(missingAudit.stillRecurringCount, 24, "all overdue issues must stay retained when evidence is missing");
+    assert.equal(missingAudit.stillRecurringCount, 0);
+    assert.equal(missingAudit.needsReviewCount, 24, "all overdue issues must stay retained when evidence is missing");
     await assert.rejects(
       () => applyOverdueObservingClose({ stateRoot: missingEvidenceRoot, apiClient, confirm: true }),
       /evidence is unavailable/,
@@ -969,6 +970,14 @@ async function verifyScenario5OverdueObservingConfirmCloseAndAudit(root: string)
         { fixVersion: null, nextReviewAt: overdueReviewIso },
       ),
     );
+    for (const build of ["previous", "older"]) {
+      st.ledger.issues.push(mkIssue(
+        `obs-overview-${build}`,
+        `${backendId}|unassigned|backend_incident|system_incident|RECUR_EVIDENCE_ERR|old|${build}`,
+        "observing",
+        { nextReviewAt: overdueReviewIso },
+      ));
+    }
     overviewSeedDb.prepare("UPDATE state SET body=? WHERE id=1").run(JSON.stringify(st));
   } finally {
     overviewSeedDb.close();
@@ -992,9 +1001,14 @@ async function verifyScenario5OverdueObservingConfirmCloseAndAudit(root: string)
   );
   try {
     const ov = await overviewService.overview();
-    assert.equal(ov.qualityAnomalies.overdueObservingCount, 4);
+    assert.equal(ov.qualityAnomalies.overdueObservingCount, 6);
     assert.equal(ov.qualityAnomalies.overdueObservingClosableCount, 1);
     assert.equal(ov.qualityAnomalies.overdueObservingRecurringCount, 3);
+    const groups = ov.qualityAnomalies.observationGroups!;
+    assert.equal(groups.length, 3);
+    const mixed = groups.find(group => group.label.startsWith("RECUR_EVIDENCE_ERR"));
+    assert.equal(mixed?.recurring, 1);
+    assert.equal(mixed?.review, 2);
   } finally {
     await overviewService.dispose();
     await realQualityStore.dispose();

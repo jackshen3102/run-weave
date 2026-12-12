@@ -1,70 +1,9 @@
 import fs from "node:fs";
 import Database from "better-sqlite3";
 import type { QualityIssue } from "@runweave/shared/quality-workflow";
-
-export interface RecentQualityFault {
-  receiveId: number;
-  at: string;
-  receivedAt: string;
-  action: string;
-  stage: string;
-  failureCode: string | null;
-  projectId: string | null;
-  sourceRevision: string | null;
-  sourceId: string | null;
-  groupKey: string | null;
-  status: number | null;
-}
-
-export interface ActiveEvolutionIssueRef {
-  fingerprint: string;
-  failureClass: string;
-  rootCauseKey: string;
-  title: string;
-  lastSeenAt: string;
-}
-
-interface ParsedGroupKey {
-  raw: string;
-  projectId: string | null;
-  action: string | null;
-  failureCode: string | null;
-  sourceRevision: string | null;
-  sourceId: string | null;
-}
-
-function normalizeToken(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  const lower = trimmed.toLowerCase();
-  if (lower === "unknown" || lower === "unassigned" || lower === "none" || lower === "null") {
-    return null;
-  }
-  return trimmed;
-}
-
-function parseGroupKey(groupKey: string): ParsedGroupKey {
-  const parts = groupKey.split("|");
-  if (parts.length >= 3) {
-    return {
-      raw: groupKey,
-      projectId: normalizeToken(parts[1]),
-      action: normalizeToken(parts[2]),
-      failureCode: normalizeToken(parts[4]),
-      sourceRevision: normalizeToken(parts[5]),
-      sourceId: normalizeToken(parts[6]),
-    };
-  }
-  return {
-    raw: groupKey,
-    projectId: null,
-    action: null,
-    failureCode: normalizeToken(groupKey),
-    sourceRevision: null,
-    sourceId: null,
-  };
-}
+import { classifyObservation, normalizeToken, type RecentQualityFault, type ActiveEvolutionIssueRef } from "./observing-recurrence";
+export type { RecentQualityFault, ActiveEvolutionIssueRef } from "./observing-recurrence";
+import type { DailyObservationGroup } from "@runweave/shared/daily-overview";
 
 export function queryRecentQualityFaults(
   db: Database.Database,
@@ -117,7 +56,7 @@ export function queryRecentQualityFaults(
       failureCode: normalizeToken(ev.failureCode),
       projectId: normalizeToken(ev.projectId),
       sourceRevision: normalizeToken(ev.sourceRevision),
-      sourceId: normalizeToken(ev.sourceId),
+      buildId: normalizeToken(ev.buildId),
       groupKey: typeof ev.groupKey === "string" ? ev.groupKey : null,
       status,
     });
@@ -171,75 +110,25 @@ export function readActiveEvolutionIssueRefs(
   }
 }
 
-function hasIssueRecurrence(
-  issue: QualityIssue,
-  recentFaults: readonly RecentQualityFault[],
-  activeEvoIssues: readonly ActiveEvolutionIssueRef[],
-): boolean {
-  const parsed = parseGroupKey(issue.groupKey);
-  const lastAtMs = Date.parse(issue.lastAt) || 0;
-
-  for (const ev of recentFaults) {
-    const evMs = Math.max(Date.parse(ev.at) || 0, Date.parse(ev.receivedAt) || 0);
-    if (evMs <= lastAtMs) continue;
-    if (ev.groupKey && ev.groupKey === issue.groupKey) return true;
-    if (parsed.failureCode && ev.failureCode) {
-      if (parsed.failureCode.toLowerCase() === ev.failureCode.toLowerCase()) return true;
-    } else if (!parsed.failureCode && parsed.action && ev.action === parsed.action) {
-      const sameProject = !parsed.projectId || !ev.projectId || parsed.projectId === ev.projectId;
-      const sameSource = !parsed.sourceId || ev.sourceId === parsed.sourceId;
-      const sameRevision = !parsed.sourceRevision || ev.sourceRevision === parsed.sourceRevision;
-      if (
-        sameProject &&
-        sameSource &&
-        sameRevision &&
-        (ev.stage === "failed" || ev.stage === "rejected" || ev.stage === "unknown")
-      ) {
-        return true;
-      }
-    } else if (parsed.raw && (ev.failureCode === parsed.raw || ev.action === parsed.raw)) {
-      return true;
-    }
-  }
-
-  for (const evo of activeEvoIssues) {
-    const evoLastMs = Date.parse(evo.lastSeenAt) || 0;
-    if (evoLastMs <= lastAtMs) continue;
-    const fcLower = evo.failureClass.toLowerCase();
-    const rcLower = evo.rootCauseKey.toLowerCase();
-    const titleLower = evo.title.toLowerCase();
-    const issueIdLower = issue.issueId.toLowerCase();
-    const groupLower = issue.groupKey.toLowerCase();
-
-    const matchedByCode =
-      parsed.failureCode !== null &&
-      (fcLower === parsed.failureCode.toLowerCase() ||
-        rcLower.includes(parsed.failureCode.toLowerCase()) ||
-        titleLower.includes(parsed.failureCode.toLowerCase()));
-    const matchedByGroupOrId =
-      rcLower === groupLower ||
-      fcLower === groupLower ||
-      rcLower.includes(issueIdLower) ||
-      evo.fingerprint.toLowerCase().includes(issueIdLower);
-    if (matchedByCode || matchedByGroupOrId) return true;
-  }
-
-  return false;
-}
-
 export function classifyOverdueObservingBreakdown(params: {
   overdueIssues: readonly QualityIssue[];
   recentFaults: readonly RecentQualityFault[];
   activeEvoIssues: readonly ActiveEvolutionIssueRef[];
-}): { closableCount: number; recurringCount: number } {
+}) {
+  const grouped = new Map<string, DailyObservationGroup>();
   let closableCount = 0;
   let recurringCount = 0;
   for (const issue of params.overdueIssues) {
-    if (hasIssueRecurrence(issue, params.recentFaults, params.activeEvoIssues)) {
-      recurringCount += 1;
-    } else {
-      closableCount += 1;
+    const { status, label } = classifyObservation(issue, params.recentFaults, params.activeEvoIssues);
+    if (status === "closable") {
+      closableCount++;
+      continue;
     }
+    const group = grouped.get(label) ?? { label, recurring: 0, review: 0 };
+    group[status]++;
+    if (status === "recurring") recurringCount++;
+    grouped.set(label, group);
   }
-  return { closableCount, recurringCount };
+  const groups = [...grouped.values()].sort((a, b) => b.recurring - a.recurring || b.review - a.review);
+  return { closableCount, recurringCount, groups };
 }

@@ -487,6 +487,7 @@ export async function runEvolutionCli(
             overdueObserving = {
               overdueTotal: auditReport.overdueTotal,
               noRecurrenceClosableCount: auditReport.noRecurrenceClosableCount,
+              needsReviewCount: auditReport.needsReviewCount,
               stillRecurringCount: auditReport.stillRecurringCount,
             };
           }

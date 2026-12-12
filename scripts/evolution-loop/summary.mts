@@ -43,6 +43,7 @@ export interface RepairBatchSummary {
 export interface OverdueObservingReminder {
   overdueTotal: number;
   noRecurrenceClosableCount: number;
+  needsReviewCount: number;
   stillRecurringCount: number;
 }
 
@@ -399,7 +400,7 @@ export function buildCycleOrDailyHumanSummary(params: {
 
   if (overdueObserving && overdueObserving.overdueTotal > 0) {
     bullets.push(
-      `**质量观察提醒**：超期 observing 共 ${overdueObserving.overdueTotal} 条（无复发可核销 ${overdueObserving.noRecurrenceClosableCount} 条 / 仍有复发 ${overdueObserving.stillRecurringCount} 条），可按需运行 \`quality-observing-audit.mts\` 人工确认核销`,
+      `**质量观察提醒**：超期 observing 共 ${overdueObserving.overdueTotal} 条（无复发可核销 ${overdueObserving.noRecurrenceClosableCount} 条 / 待复核 ${overdueObserving.needsReviewCount} 条 / 仍有复发 ${overdueObserving.stillRecurringCount} 条），可按需运行 \`quality-observing-audit.mts\` 人工确认核销`,
     );
   }
 
