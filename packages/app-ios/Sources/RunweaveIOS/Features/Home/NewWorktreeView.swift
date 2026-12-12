@@ -17,6 +17,10 @@ struct NewWorktreeView: View {
   @State private var operation = UUID()
   @State private var lastFields: [String] = []
 
+  private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private var trimmedBranch: String { branch.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private var trimmedBase: String { base.trimmingCharacters(in: .whitespacesAndNewlines) }
+
   var body: some View {
     Form {
       if let preview {
@@ -29,7 +33,7 @@ struct NewWorktreeView: View {
         Picker("创建后启动", selection: $agent) {
           Text("Shell").tag("none")
           ForEach(session.agentProviders.terminalLaunchProviders) { provider in
-            Text(provider.id).tag(provider.id)
+            Text(session.agentProviders.displayName(for: provider.id)).tag(provider.id)
           }
         }
         if let setup = preview.setup {
@@ -40,7 +44,7 @@ struct NewWorktreeView: View {
           }
         }
         Button(busy ? "创建中…" : "创建 Worktree") { Task { await submit() } }
-          .disabled(name.isEmpty || (!existing && base.isEmpty) || !session.canWrite || loadedGeneration != session.generation)
+          .disabled(trimmedName.isEmpty || (!existing && trimmedBase.isEmpty) || !session.canWrite || loadedGeneration != session.generation)
       } else if failure == nil { ProgressView("正在读取配置…") }
       if let failure {
         Text(failure).foregroundColor(.red)
@@ -73,14 +77,17 @@ struct NewWorktreeView: View {
   private func submit() async {
     let epoch = session.generation
     guard epoch == loadedGeneration, !busy, session.canWrite, let api = session.api else { return }
-    let fields = [name, branch, base, agent, String(existing), approved ? preview?.setup?.revision ?? "" : ""]
+    let finalName = trimmedName
+    let finalBranch = trimmedBranch.isEmpty ? finalName : trimmedBranch
+    let finalBase = trimmedBase
+    let fields = [finalName, finalBranch, finalBase, agent, String(existing), approved ? preview?.setup?.revision ?? "" : ""]
     if fields != lastFields { operation = UUID(); lastFields = fields }
     busy = true
     failure = nil
     defer { busy = false }
     do {
-      let value = try await api.createWorktree(parent: parent, operation: operation, name: name,
-        branch: branch.isEmpty ? name : branch, base: base, existing: existing, agent: agent,
+      let value = try await api.createWorktree(parent: parent, operation: operation, name: finalName,
+        branch: finalBranch, base: finalBase, existing: existing, agent: agent,
         approvedRevision: approved ? preview?.setup?.revision : nil)
       guard epoch == session.generation else { return }
       opened(value)

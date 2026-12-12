@@ -108,8 +108,10 @@ final class HomeState {
   }
 
   func replaceAttention(_ next: AttentionSnapshot?) {
-    guard attentionSnapshot != next else { return }
+    let previousKeys = attentionSnapshot.map { AttentionSlot.homeKeys(from: $0.slots) }
+    let nextKeys = next.map { AttentionSlot.homeKeys(from: $0.slots) }
     attentionSnapshot = next
+    guard previousKeys != nextKeys else { return }
     attentionRetention.observeAttention(next)
     changes.send()
   }

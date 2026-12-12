@@ -30,6 +30,7 @@ struct HomeView: View {
   @State private var initializedGeneration: Int?
   @State private var visibleConversationCounts: [String: Int] = [:]
   @State private var confirmingLogout = false
+  @State private var refreshTrigger = 0
 
   init(session: AppSession, manageConnections: @escaping () -> Void = {}) {
     self.session = session
@@ -200,7 +201,7 @@ struct HomeView: View {
             }
           }
         } header: {
-          HStack {
+          HStack(spacing: 4) {
             Button {
               guard !searching else { return }
               if expanded.contains(group.id) {
@@ -209,22 +210,37 @@ struct HomeView: View {
                 expanded.insert(group.id)
               }
             } label: {
-              HStack {
-                Image(systemName: (searching || expanded.contains(group.id)) ? "chevron.down" : "chevron.right")
-                VStack(alignment: .leading) {
-                  Text(group.project.name)
-                  Text(group.project.path ?? "No path").font(.caption2).lineLimit(1)
+              HStack(spacing: 6) {
+                if !searching {
+                  Image(systemName: expanded.contains(group.id) ? "chevron.down" : "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.secondary)
                 }
-                Spacer()
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(group.project.name).foregroundColor(.primary)
+                  if let path = group.project.path, !path.isEmpty {
+                    Text(path).font(.caption2).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
+                  }
+                }
+                Spacer(minLength: 4)
                 TerminalGroupStatus(terminals: group.sessions, bells: session.bellMarkers)
-                Text("\(group.terminalCount)")
+                Text(searching ? "\(group.sessions.count)/\(group.terminalCount)" : "\(group.terminalCount)")
+                  .font(.caption.monospacedDigit()).foregroundColor(.secondary)
               }
-            }.accessibilityLabel(searching ? group.project.name : "展开或收起 \(group.project.name)")
+              .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(searching ? group.project.name : "展开或收起 \(group.project.name)")
             Button {
               newTerminalProject = group.project
             } label: {
               Image(systemName: "plus")
+                .font(.subheadline.weight(.semibold))
+                .frame(width: 36, height: 36)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.borderless)
             .accessibilityLabel("在 \(group.project.name) 创建终端").disabled(!session.canWrite)
           }.textCase(nil)
         }
@@ -296,58 +312,23 @@ struct HomeView: View {
       initializeExpansion()
     }
     .onChange(of: query) { state.setQuery($0) }
+    .onChange(of: refreshTrigger) { _ in Task { await refreshHome() } }
     .onAppear { state.setActive(true); state.setQuery(query); initializeExpansion() }
     .onDisappear { state.setActive(false) }
     .toolbar {
       ToolbarItem(placement: .navigationBarTrailing) {
-        Menu {
-          Section("工作台") {
-            Button { session.showingDailyOverview = true } label: {
-              Label("每日大盘", systemImage: "chart.bar.doc.horizontal")
-            }.accessibilityIdentifier("daily-overview-entry")
-            Button { showingSessionSearch = true } label: {
-              Label("会话搜索", systemImage: "magnifyingglass")
-            }.accessibilityIdentifier("session-search-entry")
-            Button { showingKnowledgeInbox = true } label: {
-              Label("自进化", systemImage: "sparkles")
-            }.accessibilityIdentifier("knowledge-inbox-entry")
-            Button { session.openScheduledTasks() } label: {
-              Label("定时任务", systemImage: "clock.arrow.circlepath")
-            }
-          }
-          Section("电脑与资源") {
-            Button { remoteDesktop.managingHosts = true } label: {
-              Label("Mac 桌面", systemImage: "display")
-            }.accessibilityIdentifier("remote-desktop-hosts")
-            Button { showingScreenRecording = true } label: {
-              Label("屏幕记录", systemImage: "record.circle")
-            }.accessibilityIdentifier("screen-recording-entry")
-            Button { session.openDevelopmentResources() } label: {
-              Label("开发资源", systemImage: "cpu")
-            }.accessibilityIdentifier("development-resources-entry")
-            Button { session.openEnergyMonitor() } label: {
-              Label("耗电监控", systemImage: "bolt")
-            }
-          }
-          Section("项目与维护") {
-            Button { newProject = true } label: {
-              Label("新增项目", systemImage: "folder.badge.plus")
-            }.disabled(!session.canWrite)
-            Button { Task { await refreshHome() } } label: {
-              Label("刷新", systemImage: "arrow.clockwise")
-            }
-            Button { showingDiagnostics = true } label: {
-              Label("诊断", systemImage: "stethoscope")
-            }
-          }
-          Section {
-            Button(role: .destructive) { confirmingLogout = true } label: {
-              Label("退出登录", systemImage: "rectangle.portrait.and.arrow.right")
-            }
-          }
-        } label: {
-          Image(systemName: "ellipsis.circle")
-        }.accessibilityLabel("首页操作")
+        HomeActionsMenu(
+          session: session,
+          remoteDesktop: remoteDesktop,
+          canWrite: session.canWrite,
+          showingSessionSearch: $showingSessionSearch,
+          showingKnowledgeInbox: $showingKnowledgeInbox,
+          showingScreenRecording: $showingScreenRecording,
+          newProject: $newProject,
+          showingDiagnostics: $showingDiagnostics,
+          confirmingLogout: $confirmingLogout,
+          refreshTrigger: $refreshTrigger
+        ).equatable()
       }
     }
     .confirmationDialog("退出当前电脑登录？", isPresented: $confirmingLogout, titleVisibility: .visible) {
@@ -382,8 +363,8 @@ struct HomeView: View {
           }
         }
       }) { projectID in
+        await session.createTerminal(projectID: projectID)
         newTerminalProject = nil
-        Task { await session.createTerminal(projectID: projectID) }
       }
     }
     .sheet(item: $moving) { terminal in
@@ -448,6 +429,77 @@ struct HomeView: View {
     } message: {
       Text("删除后将结束该远端终端会话。")
     }
+  }
+}
+
+/// Only menu inputs invalidate the native menu, never list updates or polling ticks.
+private struct HomeActionsMenu: View, Equatable {
+  let session: AppSession
+  let remoteDesktop: RemoteDesktopCoordinator
+  let canWrite: Bool
+  @Binding var showingSessionSearch: Bool
+  @Binding var showingKnowledgeInbox: Bool
+  @Binding var showingScreenRecording: Bool
+  @Binding var newProject: Bool
+  @Binding var showingDiagnostics: Bool
+  @Binding var confirmingLogout: Bool
+  @Binding var refreshTrigger: Int
+
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.session === rhs.session
+      && lhs.remoteDesktop === rhs.remoteDesktop
+      && lhs.canWrite == rhs.canWrite
+  }
+
+  var body: some View {
+    Menu {
+      Section("工作台") {
+        Button { session.showingDailyOverview = true } label: {
+          Label("每日大盘", systemImage: "chart.bar.doc.horizontal")
+        }.accessibilityIdentifier("daily-overview-entry")
+        Button { showingSessionSearch = true } label: {
+          Label("会话搜索", systemImage: "magnifyingglass")
+        }.accessibilityIdentifier("session-search-entry")
+        Button { showingKnowledgeInbox = true } label: {
+          Label("自进化", systemImage: "sparkles")
+        }.accessibilityIdentifier("knowledge-inbox-entry")
+        Button { session.openScheduledTasks() } label: {
+          Label("定时任务", systemImage: "clock.arrow.circlepath")
+        }
+      }
+      Section("电脑与资源") {
+        Button { remoteDesktop.managingHosts = true } label: {
+          Label("Mac 桌面", systemImage: "display")
+        }.accessibilityIdentifier("remote-desktop-hosts")
+        Button { showingScreenRecording = true } label: {
+          Label("屏幕记录", systemImage: "record.circle")
+        }.accessibilityIdentifier("screen-recording-entry")
+        Button { session.openDevelopmentResources() } label: {
+          Label("开发资源", systemImage: "cpu")
+        }.accessibilityIdentifier("development-resources-entry")
+        Button { session.openEnergyMonitor() } label: {
+          Label("耗电监控", systemImage: "bolt")
+        }
+      }
+      Section("项目与维护") {
+        Button { newProject = true } label: {
+          Label("新增项目", systemImage: "folder.badge.plus")
+        }.disabled(!canWrite)
+        Button { refreshTrigger &+= 1 } label: {
+          Label("刷新", systemImage: "arrow.clockwise")
+        }
+        Button { showingDiagnostics = true } label: {
+          Label("诊断", systemImage: "stethoscope")
+        }
+      }
+      Section {
+        Button(role: .destructive) { confirmingLogout = true } label: {
+          Label("退出登录", systemImage: "rectangle.portrait.and.arrow.right")
+        }
+      }
+    } label: {
+      Image(systemName: "ellipsis.circle")
+    }.accessibilityLabel("首页操作")
   }
 }
 

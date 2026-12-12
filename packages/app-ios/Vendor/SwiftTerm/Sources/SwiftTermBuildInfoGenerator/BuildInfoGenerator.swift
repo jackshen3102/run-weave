@@ -39,7 +39,7 @@ struct BuildInfoGenerator {
 
         let existingSource = try? String(contentsOf: outputFile, encoding: .utf8)
         if existingSource != source {
-            try source.write(to: outputFile, atomically: true, encoding: .utf8)
+            try source.write(to: outputFile, atomically: false, encoding: .utf8)
         }
     }
 

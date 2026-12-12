@@ -13,7 +13,7 @@ enum SubtaskBadgeTone: String, Equatable {
     case .failure: return .red
     case .warning: return .orange
     case .pending: return .blue
-    case .active: return .green
+    case .active: return .cyan
     case .idle: return .secondary
     }
   }

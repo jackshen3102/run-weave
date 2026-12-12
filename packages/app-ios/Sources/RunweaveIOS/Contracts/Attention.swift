@@ -6,6 +6,14 @@ struct AttentionSnapshot: Codable, Equatable {
   let slots: [AttentionSlot]
 }
 
+struct AttentionSlotHomeKey: Equatable {
+  let terminalSessionId: String
+  let panelId: String?
+  let state: String
+  let actionKind: String?
+  let source: AttentionSlot.Source
+}
+
 struct AttentionSlot: Codable, Identifiable, Equatable {
   struct Source: Codable, Equatable {
     let kind: String
@@ -25,6 +33,21 @@ struct AttentionSlot: Codable, Identifiable, Equatable {
   let source: Source
   let completionRevision: Int?
   var id: String { attentionId }
+
+  /// Semantic subset observed by Home UI and tap routing, excluding volatile poll timestamps.
+  var homeKey: AttentionSlotHomeKey {
+    AttentionSlotHomeKey(
+      terminalSessionId: terminalSessionId,
+      panelId: panelId,
+      state: state,
+      actionKind: actionKind,
+      source: source
+    )
+  }
+
+  static func homeKeys(from slots: [AttentionSlot]) -> [String: AttentionSlotHomeKey] {
+    Dictionary(slots.map { ($0.terminalSessionId, $0.homeKey) }, uniquingKeysWith: { first, _ in first })
+  }
 
   var actionLabel: String? {
     guard state == "needs_action" else { return nil }

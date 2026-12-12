@@ -7,7 +7,7 @@ final class ConnectionCompletionStore: ObservableObject {
     let generation: Int
     let enabled: Bool
   }
-  struct Observation {
+  struct Observation: Equatable {
     let connection: BackendConnection
     let snapshot: TerminalUnreadSnapshot
     var stale: Bool
@@ -16,7 +16,14 @@ final class ConnectionCompletionStore: ObservableObject {
   private var refreshing = false
   private var epoch = 0
 
-  func clear() { epoch += 1; observations.removeAll() }
+  func clear() {
+    epoch += 1
+    if !observations.isEmpty { observations.removeAll() }
+  }
+
+  private func removeObservation(for id: String) {
+    if observations[id] != nil { observations.removeValue(forKey: id) }
+  }
 
   private func current(_ connection: BackendConnection) -> Observation? {
     guard let value = observations[connection.id], value.connection == connection else { return nil }
@@ -53,7 +60,8 @@ final class ConnectionCompletionStore: ObservableObject {
     refreshing = true
     defer { refreshing = false }
     let epoch = self.epoch
-    observations = observations.filter { _, value in connections.contains(value.connection) }
+    let filtered = observations.filter { _, value in connections.contains(value.connection) }
+    if filtered != observations { observations = filtered }
     // Resolve through each computer's shared route/credential owner, with bounded concurrency.
     for start in stride(from: 0, to: connections.count, by: 3) {
       guard !Task.isCancelled, epoch == self.epoch else { return }
@@ -68,7 +76,7 @@ final class ConnectionCompletionStore: ObservableObject {
     do {
       let credentials = try ComputerCredentialSession.shared(account: connection.credentialAccount)
       guard await credentials.hasCredentials() else {
-        if epoch == self.epoch { observations.removeValue(forKey: connection.id) }
+        if epoch == self.epoch { removeObservation(for: connection.id) }
         return
       }
       let api = try await connection.client()
@@ -76,23 +84,26 @@ final class ConnectionCompletionStore: ObservableObject {
       let snapshot = try await api.terminalUnread()
       guard !Task.isCancelled, epoch == self.epoch else { return }
       guard await credentials.hasCredentials() else {
-        observations.removeValue(forKey: connection.id)
+        removeObservation(for: connection.id)
         return
       }
       guard UUID(uuidString: snapshot.hostId) != nil, snapshot.revision >= 0, snapshot.count >= 0
       else { throw APIError.invalidResponse }
       if let old = current(connection), old.snapshot.hostId == snapshot.hostId,
         old.snapshot.revision > snapshot.revision { return }
-      observations[connection.id] = Observation(connection: connection, snapshot: snapshot, stale: false)
+      let next = Observation(connection: connection, snapshot: snapshot, stale: false)
+      if observations[connection.id] != next { observations[connection.id] = next }
     } catch {
       guard !Task.isCancelled, epoch == self.epoch else { return }
       switch error {
       case APIError.credentialsUnavailable, APIError.refreshResultUnknown, APIError.http(401),
         APIError.http(403), ConnectionIdentityFailure.loginRequired,
         ConnectionIdentityFailure.identityMismatch, ConnectionIdentityFailure.invalidProof:
-        observations.removeValue(forKey: connection.id)
+        removeObservation(for: connection.id)
       default:
-        observations[connection.id]?.stale = true
+        if observations[connection.id]?.stale == false {
+          observations[connection.id]?.stale = true
+        }
       }
     }
   }

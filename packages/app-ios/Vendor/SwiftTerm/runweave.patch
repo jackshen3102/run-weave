@@ -329,7 +329,7 @@ diff --git a/Sources/SwiftTerm/iOS/iOSTerminalView.swift b/Sources/SwiftTerm/iOS
 diff --git a/Plugins/SwiftTermBuildInfoPlugin/plugin.swift b/Plugins/SwiftTermBuildInfoPlugin/plugin.swift
 --- a/Plugins/SwiftTermBuildInfoPlugin/plugin.swift
 +++ b/Plugins/SwiftTermBuildInfoPlugin/plugin.swift
-@@ -8,18 +8,13 @@
+@@ -8,23 +8,18 @@
          let outputDirectory = context.pluginWorkDirectoryURL.appendingPathComponent("Generated")
          let outputFile = outputDirectory.appendingPathComponent("SwiftTermBuildInfo.swift")
          let triggerFile = context.pluginWorkDirectoryURL.appendingPathComponent("build-info-trigger")
@@ -354,6 +354,12 @@ diff --git a/Plugins/SwiftTermBuildInfoPlugin/plugin.swift b/Plugins/SwiftTermBu
  
          try FileManager.default.createDirectory(
              at: context.pluginWorkDirectoryURL,
+             withIntermediateDirectories: true
+         )
+-        try UUID().uuidString.write(to: triggerFile, atomically: true, encoding: .utf8)
++        try UUID().uuidString.write(to: triggerFile, atomically: false, encoding: .utf8)
+ 
+         return [
 
 diff --git a/Sources/SwiftTerm/Terminal.swift b/Sources/SwiftTerm/Terminal.swift
 index 194f0c9c..b55d93ba 100644
@@ -380,3 +386,14 @@ index 52df2c2c..ac6a6a09 100644
 +
 @@ -815,0 +820 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
 +            if singleTapLinkHandler?(hit) == true { return }
+diff --git a/Sources/SwiftTermBuildInfoGenerator/BuildInfoGenerator.swift b/Sources/SwiftTermBuildInfoGenerator/BuildInfoGenerator.swift
+--- a/Sources/SwiftTermBuildInfoGenerator/BuildInfoGenerator.swift
++++ b/Sources/SwiftTermBuildInfoGenerator/BuildInfoGenerator.swift
+@@ -39,6 +39,6 @@
+ 
+         let existingSource = try? String(contentsOf: outputFile, encoding: .utf8)
+         if existingSource != source {
+-            try source.write(to: outputFile, atomically: true, encoding: .utf8)
++            try source.write(to: outputFile, atomically: false, encoding: .utf8)
+         }
+     }

@@ -18,22 +18,21 @@ struct TerminalQuickActionBar: View {
         }
         .frame(height: 44)
       }
-      Menu {
-        Button {
-          mode = mode == .shortcuts ? .replies : .shortcuts
-        } label: {
-          Label(mode == .shortcuts ? "切换到快捷回复" : "切换到快捷键",
-            systemImage: mode == .shortcuts ? "bolt.fill" : "keyboard")
-        }
-        Button { visible = false } label: {
-          Label("收起", systemImage: "chevron.down")
-        }
+      Button {
+        mode = mode == .shortcuts ? .replies : .shortcuts
       } label: {
-        Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+        Image(systemName: mode == .shortcuts ? "bolt.fill" : "keyboard")
+          .frame(width: 36, height: 44).contentShape(Rectangle())
       }
-      .accessibilityLabel("快捷操作")
+      .accessibilityLabel(mode == .shortcuts ? "切换到快捷回复" : "切换到快捷键")
       .accessibilityValue(mode == .shortcuts ? "快捷键" : "快捷回复")
-      .accessibilityIdentifier("terminal-quick-actions-menu")
+      .accessibilityIdentifier("terminal-quick-actions-toggle")
+      Button { visible = false } label: {
+        Image(systemName: "chevron.down")
+          .frame(width: 36, height: 44).contentShape(Rectangle())
+      }
+      .accessibilityLabel("收起快捷栏")
+      .accessibilityIdentifier("terminal-quick-actions-collapse")
     }
     .padding(.horizontal, 8)
     .accessibilityIdentifier("terminal-quick-actions-bar")

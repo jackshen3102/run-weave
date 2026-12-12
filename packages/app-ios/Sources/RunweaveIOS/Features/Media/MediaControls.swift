@@ -20,6 +20,12 @@ struct MediaControls<Content: View>: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 2) {
+      if busy {
+        HStack(spacing: 6) {
+          ProgressView().controlSize(.small)
+          Text("正在读取文件…").font(.caption).foregroundColor(.secondary)
+        }.padding(.bottom, 2)
+      }
       if let failure {
         Button { showingFailure = true } label: {
           Text(failure).font(.caption).foregroundColor(.red).lineLimit(1)
@@ -102,7 +108,10 @@ struct MediaControls<Content: View>: View {
     let generation = pickerGeneration
     operation = Task {
       defer { busy = false }
+      var failures: [String] = []
       for url in urls {
+        guard !Task.isCancelled, active, generation == session.generation,
+          scope == session.connection?.scope else { return }
         do {
           let file = try await Task.detached(priority: .userInitiated) {
             try ImportedTerminalFile.read(url)
@@ -111,9 +120,12 @@ struct MediaControls<Content: View>: View {
             scope == session.connection?.scope else { return }
           try session.attachmentDrafts.addFile(data: file.data, fileName: file.name, terminalID: terminalID, session: session)
         } catch {
-          if !Task.isCancelled { failure = displayError(error) }
-          return
+          if Task.isCancelled { return }
+          failures.append("\(url.lastPathComponent)：\(displayError(error))")
         }
+      }
+      if !failures.isEmpty {
+        failure = failures.joined(separator: "\n")
       }
     }
   }

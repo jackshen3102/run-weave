@@ -20,7 +20,7 @@ struct SwiftTermBuildInfoPlugin: BuildToolPlugin {
             at: context.pluginWorkDirectoryURL,
             withIntermediateDirectories: true
         )
-        try UUID().uuidString.write(to: triggerFile, atomically: true, encoding: .utf8)
+        try UUID().uuidString.write(to: triggerFile, atomically: false, encoding: .utf8)
 
         return [
             .buildCommand(

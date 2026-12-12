@@ -13,6 +13,11 @@ struct DeviceBatteryView: View {
             Text("\(percent)%")
             if !compact { Text(powerDescription(status)).foregroundColor(.secondary) }
             if device.stale { Text(compact ? "·" : "上次记录").foregroundColor(.secondary) }
+          } else if compact {
+            if status.battery.presence == "absent" {
+              Image(systemName: "powerplug.fill")
+                .accessibilityLabel("交流电")
+            }
           } else {
             Text(
               status.battery.presence == "absent"
@@ -21,7 +26,7 @@ struct DeviceBatteryView: View {
                   ? "等待采样" : status.sampleStatus == "unsupported" ? "不支持电量监控" : "电量未知")
           }
         } else if let failure = device.failure {
-          Text(compact ? "电量未知" : failure)
+          if !compact { Text(failure) }
         } else {
           ProgressView().controlSize(.mini)
           if !compact { Text("等待电量") }

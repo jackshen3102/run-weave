@@ -159,7 +159,10 @@ struct TerminalScreen: View {
           dismiss: dismiss
         )
       }
-      tabs
+      TerminalScreenTabs(tab: tab, changeCount: changes.count) { value in
+        controller.surface.view.window?.endEditing(true)
+        tab = value
+      }
       TerminalSessionMetricsHost(
         model: sessionMetrics, session: session, controller: controller,
         terminalID: details.id, title: title, snapshot: presentation.value, active: metricsActive,
@@ -296,10 +299,23 @@ struct TerminalScreen: View {
             }
           }
           Spacer(minLength: 0)
+          if browser.isDataStatusDismissible {
+            Button {
+              browser.dismissDataStatus()
+            } label: {
+              Image(systemName: "xmark")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关闭提示")
+          }
         }
         .padding(14).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .padding(.horizontal, 16).padding(.top, 8)
-        .allowsHitTesting(false).accessibilityIdentifier("browser-data-status")
+        .allowsHitTesting(browser.isDataStatusDismissible).accessibilityIdentifier("browser-data-status")
       }
     }
     .fullScreenCover(isPresented: Binding(
@@ -408,44 +424,6 @@ struct TerminalScreen: View {
         shareFailure = displayError(error)
       }
     }
-  }
-
-  private var tabs: some View {
-    HStack(spacing: 20) {
-      ForEach(["Chat", "Changes", "Files", "Commands"], id: \.self) { value in tabButton(value) }
-      Spacer(minLength: 0)
-    }
-    .buttonStyle(.plain).padding(.horizontal, 16)
-    .overlay(alignment: .bottom) {
-      Rectangle().fill(TerminalAppearance.border).frame(height: 0.5)
-    }
-  }
-
-  private func tabButton(_ value: String) -> some View {
-    Button {
-      controller.surface.view.window?.endEditing(true)
-      tab = value
-    } label: {
-      HStack(spacing: 5) {
-        Text(value == "Chat" ? "终端" : value == "Changes" ? "变更" : value == "Files" ? "文件" : "快捷指令")
-        if value == "Changes" {
-          Text(changes.count.map(String.init) ?? "0").font(.caption2)
-            .padding(.horizontal, 5).padding(.vertical, 2)
-            .background(TerminalAppearance.panel).cornerRadius(5)
-            .opacity(changes.count == nil ? 0 : 1)
-            .accessibilityHidden(changes.count == nil)
-            .accessibilityIdentifier("terminal-changes-count")
-        }
-      }
-      .font(.subheadline.weight(tab == value ? .semibold : .regular))
-      .foregroundColor(tab == value ? Color.primary : Color.secondary)
-      .frame(minHeight: 44)
-      .overlay(alignment: .bottom) {
-        if tab == value { Rectangle().fill(TerminalAppearance.accent).frame(height: 2) }
-      }
-    }
-    .accessibilityAddTraits(tab == value ? .isSelected : [])
-    .accessibilityIdentifier("terminal-tab-\(value)")
   }
 
   private var chat: some View {

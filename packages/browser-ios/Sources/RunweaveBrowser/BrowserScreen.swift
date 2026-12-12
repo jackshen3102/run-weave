@@ -64,6 +64,9 @@ public struct BrowserScreen: View {
         HStack(spacing: 8) {
           if page.webView.isLoading && page.failure == nil {
             ProgressView().controlSize(.small)
+          } else if page.localPreview != nil {
+            Image(systemName: "desktopcomputer")
+              .foregroundStyle(Color.accentColor)
           } else {
             Image(systemName: page.exportURL.scheme == "http" ? "exclamationmark.shield" : "globe")
               .foregroundStyle(page.exportURL.scheme == "http" ? Color.orange : Color.secondary)
@@ -111,6 +114,7 @@ public struct BrowserScreen: View {
         Button { perform(page, action: .externalOpen) } label: {
           Label("在默认浏览器打开", systemImage: "safari")
         }
+        .disabled(page.localPreview != nil)
       } header: {
         Text(page.exportURL.host ?? "网页")
           .accessibilityIdentifier("browser-domain")
@@ -159,9 +163,17 @@ public struct BrowserScreen: View {
             .font(.caption).foregroundStyle(.secondary)
             .lineLimit(4).truncationMode(.middle)
             .accessibilityIdentifier("browser-failed-address")
-          Button("重新加载") { page.retry() }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("browser-retry")
+          VStack(spacing: 10) {
+            Button("重新加载") { page.retry() }
+              .buttonStyle(.borderedProminent)
+              .accessibilityIdentifier("browser-retry")
+            if page.localPreview == nil {
+              Button("在默认浏览器打开") { perform(page, action: .externalOpen) }
+                .buttonStyle(.bordered)
+            }
+            Button("查看完整链接") { perform(page, action: .link) }
+              .font(.subheadline)
+          }
         }
         .frame(maxWidth: 320)
         .padding(24)
@@ -179,8 +191,14 @@ public struct BrowserScreen: View {
           Text(message)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("browser-operation-status")
-          if browser.dataStatus == nil {
-            Button { page.dismissNotice() } label: {
+          if browser.dataStatus == nil || browser.isDataStatusDismissible {
+            Button {
+              if browser.dataStatus != nil {
+                browser.dismissDataStatus()
+              } else {
+                page.dismissNotice()
+              }
+            } label: {
               Image(systemName: "xmark")
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
@@ -199,10 +217,13 @@ public struct BrowserScreen: View {
   }
 
   private func navigationControls(_ page: BrowserPage) -> some View {
-    HStack(spacing: 12) {
+    let isLocalPreview = page.localPreview != nil
+    let isLoading = page.webView.isLoading && page.failure == nil
+    return HStack(spacing: 12) {
       HStack(spacing: 0) {
         Button { page.back() } label: { toolbarIcon("chevron.left") }
           .disabled(!page.webView.canGoBack)
+          .opacity(page.webView.canGoBack ? 1 : 0.35)
           .accessibilityLabel("网页后退")
           .accessibilityIdentifier("browser-back")
         if page.webView.canGoForward {
@@ -215,12 +236,24 @@ public struct BrowserScreen: View {
       Spacer(minLength: 0)
       HStack(spacing: 0) {
         Button { browser.shareCurrentPage() } label: { toolbarIcon("square.and.arrow.up") }
+          .disabled(isLocalPreview)
+          .opacity(isLocalPreview ? 0.35 : 1)
           .accessibilityLabel("分享网页")
           .accessibilityIdentifier("browser-share")
-        Button { page.reload() } label: { toolbarIcon("arrow.clockwise") }
-          .accessibilityLabel("刷新网页")
-          .accessibilityIdentifier("browser-reload")
+        Button {
+          if isLoading {
+            page.webView.stopLoading()
+          } else {
+            page.reload()
+          }
+        } label: {
+          toolbarIcon(isLoading ? "xmark" : "arrow.clockwise")
+        }
+        .accessibilityLabel(isLoading ? "停止加载" : "刷新网页")
+        .accessibilityIdentifier("browser-reload")
         Button { perform(page, action: .externalOpen) } label: { toolbarIcon("safari") }
+          .disabled(isLocalPreview)
+          .opacity(isLocalPreview ? 0.35 : 1)
           .accessibilityLabel("在默认浏览器打开")
           .accessibilityIdentifier("browser-external-open")
       }
@@ -284,7 +317,7 @@ public struct BrowserPromptPresenter: ViewModifier {
     }) { prompt in
       if case .share(let url) = prompt.kind, #available(iOS 16.0, *) {
         shareSheet(url, prompt: prompt)
-          .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+          .presentationDetents([.medium, .large])
       } else if case .share(let url) = prompt.kind {
         shareSheet(url, prompt: prompt)
       } else if #available(iOS 16.0, *) {
@@ -304,7 +337,9 @@ public struct BrowserPromptPresenter: ViewModifier {
       if case .message = prompt.kind {
         Button("好", role: .cancel) {}
       } else {
-        Button(confirmationTitle(prompt.kind)) { browser.confirm(prompt) }
+        Button(confirmationTitle(prompt.kind), role: isDestructive(prompt.kind) ? .destructive : nil) {
+          browser.confirm(prompt)
+        }
         Button("取消", role: .cancel) {}
       }
     } message: { prompt in
@@ -389,6 +424,13 @@ public struct BrowserPromptPresenter: ViewModifier {
       .accessibilityIdentifier("browser-link-confirm")
     }
     .background(Color(uiColor: .systemBackground))
+  }
+
+  private func isDestructive(_ kind: BrowserSession.Prompt.Kind) -> Bool {
+    switch kind {
+    case .close, .clear, .replace: return true
+    default: return false
+    }
   }
 
   private func confirmationTitle(_ kind: BrowserSession.Prompt.Kind) -> String {

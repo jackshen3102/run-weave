@@ -86,6 +86,7 @@ final class ConnectionBatteryStore: ObservableObject {
           devices[connection.scope] = device
           group.addTask { @MainActor in
             guard let api = try? await connection.client() else {
+              device.unavailable("电脑离线")
               return
             }
             guard await api.hasCredentials(), !Task.isCancelled else {

@@ -78,7 +78,7 @@ struct HomeTerminalRow: View, Equatable {
     lhs.session === rhs.session && lhs.record === rhs.record
       && lhs.projectName == rhs.projectName && lhs.inAttentionSection == rhs.inAttentionSection
       && lhs.branchStatus == rhs.branchStatus
-      && lhs.attentionSlot == rhs.attentionSlot
+      && lhs.attentionSlot?.homeKey == rhs.attentionSlot?.homeKey
       && lhs.parentSubtaskBadge == rhs.parentSubtaskBadge
       && lhs.isIndentedChild == rhs.isIndentedChild
       && lhs.childTask == rhs.childTask
@@ -150,49 +150,9 @@ struct HomeTerminalRow: View, Equatable {
                 .foregroundColor(isDone ? .secondary : .primary)
                 .lineLimit(1)
                 .layoutPriority(1)
-              if let childTask {
-                Text(childTask.isHumanControlled ? "人工接管" : "子任务")
-                  .font(.caption2.weight(.semibold))
-                  .padding(.horizontal, 5)
-                  .padding(.vertical, 1)
-                  .background((childTask.isHumanControlled ? Color.orange : Color.blue).opacity(0.15))
-                  .foregroundColor(childTask.isHumanControlled ? .orange : .blue)
-                  .cornerRadius(4)
-                  .fixedSize()
-              }
               TerminalAttentionBadge(
                 unread: terminal.hasUnreadCompletion, bell: state.value.bell,
                 showLabel: false)
-              if let actionLabel = attentionSlot?.actionLabel {
-                Text(actionLabel).font(.caption2).fontWeight(.semibold)
-                  .foregroundColor(.orange)
-                  .accessibilityIdentifier(
-                    inAttentionSection
-                      ? "home-attention-\(attentionSlot?.actionKind ?? "pending")-\(terminal.id)"
-                      : "home-project-attention-\(attentionSlot?.actionKind ?? "pending")-\(terminal.id)"
-                  )
-              }
-              if manualReceiptCount > 0 {
-                Text("待看回执 \(manualReceiptCount)")
-                  .font(.caption2.weight(.semibold))
-                  .padding(.horizontal, 5)
-                  .padding(.vertical, 1)
-                  .background(Color.orange.opacity(0.16))
-                  .foregroundColor(.orange)
-                  .cornerRadius(4)
-                  .fixedSize()
-                  .accessibilityIdentifier("home-receipt-manual-\(terminal.id)")
-              } else if pendingReceiptCount > 0 {
-                Text("待送 \(pendingReceiptCount)")
-                  .font(.caption2.weight(.semibold))
-                  .padding(.horizontal, 5)
-                  .padding(.vertical, 1)
-                  .background(Color.blue.opacity(0.16))
-                  .foregroundColor(.blue)
-                  .cornerRadius(4)
-                  .fixedSize()
-                  .accessibilityIdentifier("home-receipt-pending-\(terminal.id)")
-              }
               if pinned {
                 Image(systemName: "pin.fill").font(.caption).foregroundColor(.secondary)
                   .accessibilityLabel("已置顶")
@@ -200,6 +160,55 @@ struct HomeTerminalRow: View, Equatable {
               Spacer(minLength: 4)
               if state.value.metadataWriting { ProgressView() }
               TerminalStatusBadge(terminal: terminal).fixedSize()
+            }
+            if childTask != nil || attentionSlot?.actionLabel != nil || manualReceiptCount > 0 || pendingReceiptCount > 0 {
+              HStack(spacing: 6) {
+                if let childTask {
+                  Text(childTask.isHumanControlled ? "人工接管" : "子任务")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background((childTask.isHumanControlled ? Color.orange : Color.blue).opacity(0.15))
+                    .foregroundColor(childTask.isHumanControlled ? .orange : .blue)
+                    .cornerRadius(4)
+                    .fixedSize()
+                }
+                if let actionLabel = attentionSlot?.actionLabel {
+                  Text(actionLabel).font(.caption2).fontWeight(.semibold)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Color.orange.opacity(0.14))
+                    .foregroundColor(.orange)
+                    .cornerRadius(4)
+                    .fixedSize()
+                    .accessibilityIdentifier(
+                      inAttentionSection
+                        ? "home-attention-\(attentionSlot?.actionKind ?? "pending")-\(terminal.id)"
+                        : "home-project-attention-\(attentionSlot?.actionKind ?? "pending")-\(terminal.id)"
+                    )
+                }
+                if manualReceiptCount > 0 {
+                  Text("待看回执 \(manualReceiptCount)")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Color.orange.opacity(0.16))
+                    .foregroundColor(.orange)
+                    .cornerRadius(4)
+                    .fixedSize()
+                    .accessibilityIdentifier("home-receipt-manual-\(terminal.id)")
+                } else if pendingReceiptCount > 0 {
+                  Text("待送 \(pendingReceiptCount)")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Color.blue.opacity(0.16))
+                    .foregroundColor(.blue)
+                    .cornerRadius(4)
+                    .fixedSize()
+                    .accessibilityIdentifier("home-receipt-pending-\(terminal.id)")
+                }
+              }
             }
             if projectName != nil || parentSourceTitle != nil {
               HStack(spacing: 5) {
