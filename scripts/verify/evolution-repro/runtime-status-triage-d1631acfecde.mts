@@ -60,7 +60,7 @@ const fixture = `
     }
   }
 
-  const channel = new FixtureChannel(host.config.sshTarget, relay, backendUrl);
+  let channel = new FixtureChannel(host.config.sshTarget, relay, backendUrl);
   desktopRuntime.packagedBackendState.backendUrl = backendUrl;
   host.remote = channel;
   host.runtime.state = "ready";
@@ -73,32 +73,49 @@ const fixture = `
     return host.runtime.remoteAccess;
   }
 
+  // A verified relay tolerates the first two consecutive probe timeouts.
   equal((await refresh()).state, "ready");
-  const firstTimeout = await refresh(timeout);
-  equal(firstTimeout.error?.code, timeout.code);
-  equal(firstTimeout.address, channel.address);
-  equal(host.remote, channel);
+  equal((await refresh(timeout)).state, "reconnecting");
+  equal((await refresh(timeout)).state, "reconnecting");
   equal(channel.stops, 0);
 
-  // The Electron reporter projects a failed relay on a ready host as unhealthy.
-  if (firstTimeout.state === "failed") {
+  // The third timeout closes the verified relay so the owner can rebuild it.
+  const exhausted = await refresh(timeout);
+  equal(exhausted.error?.code, timeout.code);
+  equal(exhausted.address, null);
+  equal(host.remote, null);
+  equal(channel.stops, 1);
+
+  // The Electron reporter projects a failed relay on a ready host as unhealthy,
+  // although the relay is only being rebuilt ("健康探测超时，正在重新检查").
+  if (exhausted.state === "failed") {
     console.log("REPRO_FAILED:" + issue + ":unhealthy");
     process.exitCode = 42;
   } else {
-    equal(firstTimeout.state, "reconnecting");
-    const recovered = await refresh();
-    equal(recovered.state, "ready");
-    equal(recovered.error, null);
+    equal(exhausted.state, "reconnecting");
+    // The rebuild is eligible on the next manager tick instead of after a 15 s back-off.
+    equal(host.remoteChecked, 0);
+    equal(host.remoteTimeouts, 0);
 
-    equal((await refresh(timeout)).state, "reconnecting");
-    equal((await refresh(timeout)).state, "reconnecting");
-    equal(channel.stops, 0);
-    const exhausted = await refresh(timeout);
-    equal(exhausted.state, "failed");
-    equal(exhausted.error?.code, timeout.code);
-    equal(exhausted.address, null);
+    // A freshly built relay that verifies returns to ready.
+    channel = new FixtureChannel(host.config.sshTarget, relay, backendUrl);
+    host.remote = channel;
+    const rebuilt = await refresh();
+    equal(rebuilt.state, "ready");
+    equal(rebuilt.error, null);
+    equal(rebuilt.address, channel.address);
+
+    // A freshly built relay that never verified still reports timeouts as failed.
+    channel = new FixtureChannel(host.config.sshTarget, relay, backendUrl);
+    host.remote = channel;
+    host.runtime.remoteAccess = { state: "starting", error: null, address: null, checkedAt: null };
+    const fresh = await refresh(timeout);
+    equal(fresh.state, "failed");
+    equal(fresh.error?.code, timeout.code);
     equal(host.remote, null);
     equal(channel.stops, 1);
+    ok(host.remoteChecked > 0);
+
     console.log("REPRO_PASSED:" + issue);
   }
 `;
