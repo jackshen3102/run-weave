@@ -51,21 +51,21 @@
 全权闭环自进化系统位于 `scripts/evolution-loop/`，统一入口为
 `pnpm evolution-loop -- <harvest|evaluate|cycle|daily|weekly|deploy|status>`（替代旧 `scripts/harness-evolution/`
 的 `observe`/`pr_only` 路径，并通过 `scripts/evolution-loop/migrate-schedules.mts` 卸载旧 macOS LaunchAgent
-`com.runweave.harness-evolution.plist`，收敛为 3 个原生全权定时任务：每 2 小时 `interval` 高频回流止血、
-每日 `02:00` 深度闭环上线与每周日 `03:30` 代谢消融）：
+`com.runweave.harness-evolution.plist`，收敛为 3 个原生全权定时任务：每 4 小时 240 分钟 `interval` 高频回流止血、
+每日 `01:30` 深度闭环上线与每周日 `03:30` 代谢消融；`cycle` 遇 `daily` 持有全局租约时主动礼让跳过，`daily` 最长等锁 40 分钟）：
 
 - **统一账本与四领域只读采集**：`~/.runweave/evolution-loop/ledger.sqlite`（`user_version = 1`、WAL、
   `cycle:global` / `repair:<fingerprint>` / `deploy:stable` 三级互斥租约）记录增量水位、故障状态机、活体题库、
   发布记录与发布冻结闸。四领域只读采集器覆盖全部 10 条 `EVAL_SUITES`（含新增的 `runtime-quality`）及独立
-  `terminal-state`，按三层客观真值（Auto-Oracle：`hard_runtime`、`implicit_user_feedback`、`cross_model_consensus`）
-  自动沉淀可执行活体用例到 `~/.runweave/evals/suites/<suite>/cases/living-cases.yaml`，绝不覆盖人工维护的
-  `user-cases.yaml`。
+  `terminal-state`，排除 `disabled` 服务等非故障状态，按三层客观真值（Auto-Oracle：`hard_runtime`、
+  `implicit_user_feedback`、`cross_model_consensus`）自动沉淀可执行活体用例到
+  `~/.runweave/evals/suites/<suite>/cases/living-cases.yaml`，绝不覆盖人工维护的 `user-cases.yaml`。
 - **全权 Worktree 修复与严格 Git PR 合并**：`scripts/evolution-loop/repair/{worker,verify,pr-shipper}.mts`
-  在隔离 `.worktree/` 特性分支（`evolve/*`）中以统一全权模式修复（无沙箱与 `protected_evaluator` 禁改锁，
-  可同时修复产品码、评测器与脚本），验证复现红转绿、同赛道 `core_anchor` 零回归及 diff 无隐私路径后推送远端，
-  创建非 Draft Git PR、自动跟进/修复 CI，并在全绿可合时执行 `gh pr merge --squash --match-head-commit`
-  （严禁直推 `main`）。单根因第 2 次失败自动切换异构模型，连续失败 3 次转 `cooled_down` 冷却 24 小时并自动唤醒，
-  不阻塞队列其他故障。
+  在隔离 `.worktree/` 特性分支（`evolve/*`）中以统一全权模式修复。同赛道回归采用基线与候选逐题零退化比对（隔离无关存量未修活体题连坐）；
+  静态 `snapshot_replay` 活体故障题采用双树哨兵复现合约（基线退出码严格为 `42` 且命中故障特征哨兵、候选退出码 `0` 且包含真实产品代码改动）。
+  若改动触及裁判或质量门禁核心路径则强制建 Draft PR 待人工审阅；其余修复经无隐私路径检查后推送远端，创建非 Draft Git PR、
+  自动跟进 CI，并在全绿可合时执行 `gh pr merge --squash --match-head-commit`（严禁直推 `main`）。单根因第 2 次失败自动切换异构模型，
+  连续失败 3 次转 `cooled_down` 冷却 24 小时并自动唤醒，不阻塞队列其他故障。
 - **独立进程自动部署、四件套回滚与 Revert PR**：`scripts/evolution-loop/deployer/{index,live-verifier}.mts`
   在脱离 Backend 进程树的独立进程组同步干净 `origin/main` 后，部署前自主快照 4 件套回滚锚点（Desktop Runtime、
   唯一带时间戳 `--app-backup-path` 的 macOS App、App Server、全局 `rw` CLI 与 `state.json`），再调用
@@ -75,10 +75,13 @@
   写入 `deploy_control.frozen_bad_commit` 阻断坏提交循环部署、登记 P0 `deploy_boot_crash` 故障，并通过标准 Git PR
   自动合并 Revert PR 后解冻；上线成功后由 `live-verifier.mts` 按真实线上流量核销（`deployed_observing` → `verified`）
   或复发重开（`reopened_regression`）。
-- **长期代谢与北极星裁判**：`scripts/evolution-loop/metabolism/{ablation,north-star}.mts` 维护每赛道 80 题活跃上限
+- **长期代谢、北极星裁判与超期观察复核**：`scripts/evolution-loop/metabolism/{ablation,north-star}.mts` 维护每赛道 80 题活跃上限
   （非 `core_anchor` 连续通过 ≥10 次且 30 天线上无复发自动归档降温），每周在隔离 worktree 定向消融脚手架/规则
   （回归与锚点零退化即经 Git PR 精简合并），并每日计算 5 项线上北极星指标（崩溃/故障率、一次完成率、核心交互 P95、
-  活体评测覆盖与通过率、平均闭环 MTTR），上线后退化超阈值时自动归因重开或发起 Revert PR。
+  活体评测覆盖与通过率、平均闭环 MTTR），上线后退化超阈值时自动归因重开或发起 Revert PR。同时，`daily` 与 `/daily-overview`
+  通过 `backend/src/quality-workflow/observing-recurrence.ts` 与 `scripts/evolution-loop/quality-observing-audit.mts`
+  统一按故障组只读盘点质量台账中的超期 `observing` 条目（区分无复发可核销组、待复核组与匹配到复发的故障组；跨来源、跨版本或仅标题相似的证据留待复核），
+  人工确认后可通过 `confirm_close` 分批（每批 ≤20 条）合法核销无复发到期记录。
 
 完整验证见 [全权闭环自进化系统验收](../testing/platform/autonomous-evolution-loop.testplan.yaml)。
 
