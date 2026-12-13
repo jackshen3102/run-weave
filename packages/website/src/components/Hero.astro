@@ -1,18 +1,60 @@
 ---
 import { Image, getImage } from "astro:assets";
-import hero from "../assets/hero-website.png";
+import atlas from "../assets/atlas.png";
 import { guide, repository } from "../data/home";
-const fullImage = await getImage({ src: hero, width: 1536, format: "webp" });
+const full = await getImage({ src: atlas, format: "webp", quality: 94 });
+const parts = [["terminal", "终端"], ["preview", "网页预览"], ["phone", "iPhone"]];
 ---
-<section class="hero" aria-labelledby="hero-title">
-  <div class="hero-copy"><p class="eyebrow">电脑上的 AI 工作台</p>
-  <h1 id="hero-title">项目、终端与 Agent，<br />一个工作台。</h1>
-  <p class="intro">在电脑上组织项目与终端，运行 Agent，结合浏览器查看结果。连接 Mac、Windows 和 Linux 后端，沿用各自的工具与数据；需要时，也能从手机查看进展、补充要求。</p>
-  <div class="actions"><a class="button primary" href={guide}>开始使用 Runweave <span aria-hidden="true">↗</span></a><a class="button" href={repository}>GitHub <span aria-hidden="true">↗</span></a></div></div>
-  <figure class="hero-art hero-example">
-    <a class="hero-image-link" href={fullImage.src} aria-label="查看网站开发与交付示意大图">
-      <Image src={hero} alt="网站开发与交付示意：电脑终端执行页面开发并预览结果，手机为同一任务补充安装步骤和复制按钮要求；项目以横向标签排列" widths={[480, 720, 1080, 1536]} sizes="(max-width: 760px) calc(100vw - 40px), 57vw" loading="eager" fetchpriority="high" format="webp" />
+<section class="workspace" aria-labelledby="workspace-title">
+  <p class="tag">MIT 开源　 /　 支持自托管</p>
+  <h1 id="workspace-title">管理你电脑上的 <span>AI 编程任务</span></h1>
+  <p class="lead">在一个工作台里运行 Codex、Claude Code 和 OpenCode，边看终端边预览网页。<br />用 iPhone 连回同一个终端，查看改动、回复问题。</p>
+  <div class="actions">
+    <a class="button primary" href={guide}>开始使用 →</a>
+    <a class="button" href="#mobile">浏览核心功能 ↓</a>
+  </div>
+  <figure>
+    <a class="atlas" href={full.src} aria-label="查看 Atlas 完整示意图">
+      <Image src={atlas} alt="Atlas 的 Codex 终端修改响应式布局，旁边是网站预览和同一任务的 iPhone 会话" widths={[480, 760, 1160, 1500, 1752]} sizes="(max-width: 1200px) 95vw, 1160px" quality={90} loading="eager" fetchpriority="high" format="webp" />
     </a>
-    <figcaption>基于真实界面制作 · 内容示意 · 点击查看大图</figcaption>
+    <figcaption>AI 生成的界面示意 · 点击图片查看原图</figcaption>
   </figure>
+  <div class="zooms">
+    {parts.map(([part, name]) => <a href={full.src} data-zoom={part}>放大{name}</a>)}
+  </div>
+  <dialog id="detail" aria-label="Atlas 界面局部示意">
+    <form method="dialog"><button>关闭 ×</button></form>
+    <div class="crop"><img alt="" width={atlas.width} height={atlas.height} /></div>
+  </dialog>
 </section>
+<section id="mobile" class="feature">
+  <div>
+    <p class="tag">01　/　局域网直连</p>
+    <h2>手机接着用，<br />项目留在电脑上。</h2>
+    <p>在同一局域网里，iPhone 可直连自己的后端，无需为这条连接搭建隧道或使用中转。查看终端输出、文件和分支变更，把补充要求发回原会话。</p>
+    <p class="note">需安装 iOS App。模型、推送和飞书等外部服务另有网络连接。</p>
+    <a class="more" href={repository + "/blob/main/packages/app-ios/README.md"}>查看 iPhone 连接方法 ↗</a>
+  </div>
+  <a class="crop phone" data-zoom="phone" aria-label="放大 iPhone 端会话示意" href={full.src}>
+    <img src={full.src} width={atlas.width} height={atlas.height} loading="lazy" alt="手机端补充单列要求，Codex 返回构建结果，AI 生成示意" />
+  </a>
+</section>
+<script>
+  const viewer = document.querySelector<HTMLDialogElement>("#detail");
+  const image = viewer?.querySelector("img");
+  if (viewer && image && typeof viewer.showModal === "function") {
+    document.querySelectorAll<HTMLAnchorElement>("[data-zoom]").forEach(link => {
+      link.addEventListener("click", event => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        image.src = link.href;
+        image.alt = link.getAttribute("aria-label") || link.textContent || "Atlas 界面示意";
+        viewer.className = link.dataset.zoom!;
+        viewer.showModal();
+      });
+    });
+    viewer.addEventListener("click", event => {
+      if (event.target === viewer) viewer.close();
+    });
+  }
+</script>

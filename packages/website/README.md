@@ -28,12 +28,10 @@ pnpm --filter @runweave/website preview --host 127.0.0.1 --port 4321
 
 - [首页数据](src/data/home.ts)：GitHub、中文使用指南和三个产品文档入口。
 - [首页](src/pages/index.astro)：页面区域装配；各区域的真实正文在 `src/components/`。
-- [全局样式](src/styles/global.css)：米白背景、橙色重点、桌面与手机布局。
-- 首屏采用用户选定的第一张修订稿“网站开发与交付”：[hero-website.png](src/assets/hero-website.png)。来源为 `artifacts/website-hero-options/01-website-v2.png`，以真实桌面和 iOS 界面为参照，经 AI 编辑制作。横向项目标签、终端排版与产品结构对齐；电脑执行页面开发、手机补充安装步骤要求，均为同一示例任务的内容示意，不是实际执行或跨端验收证据。素材已移除顶部“Runweave｜01 网站开发与交付”标题；首页显示时收起顶部 130px 留白，保留完整产品画面和底部示意标注。素材转换为响应式 WebP；点击可查看无标题的 1536px 大图。
-- 官网围绕电脑上的项目、终端与 Agent 工作台展开，多后端连接为主要能力，手机作为补充入口。已删除“工作方式”三步区域及对应导航；不再用离开电脑、通勤或文件附件测试作为首页价值叙事。原文件附件截图仅作历史素材保留，不在当前首页引用。
-- 首屏隐私与内容检查：仅含公开官网、示例项目、`studio-mac` 与 `alex · workspace` 示例名称、构建命令及示意输出；无凭据、内部网址或用户业务材料。无 Beta 标记、公司名称、默认项目和虚构下拉菜单。
+- [首页样式](src/styles/home.css)和[核心功能](src/components/Features.astro)使用 Atlas 示例说明手机直连、任务派发、独立审查与定时任务。示例不调用后端。
+- [Atlas](src/assets/atlas.png) 是参照旧版官网示意图生成的 AI 插图，项目和输出均为虚构。构建生成响应式 WebP，放大与手机局部共用完整图。换图时同步检查局部裁切和分享图。
 - 三个配套产品采用选定的 B 版局部聚焦构图：[随记](src/assets/product-notes.webp) 参照已有 iOS 卡片列表截图，[屏幕日记](src/assets/product-journal.webp) 参照 Mac 回放界面并将录屏内容替换为公开官网示例，[远程桌面](src/assets/product-remote.webp) 参照已有横屏手机模拟素材。均经 AI 编辑制作，属于界面与内容示意，不是原始实拍或运行验收证据；页面保留“界面示意”说明与图片替代文本。素材不含用户业务内容，采用响应式 WebP 和懒加载，名称与介绍仍为 HTML。
-- [分享图](public/og.png) 使用同一真实桌面 Beta 截图，品牌图标与 [favicon](public/logo.png) 共用桌面端图标，由 `electron/resources/icons/icon-preview.png` 等比缩小为 128 × 128 PNG。
+- [分享图](public/og.png) 使用同一 Atlas 示意图，品牌图标与 [favicon](public/logo.png) 共用桌面端图标，由 `electron/resources/icons/icon-preview.png` 等比缩小为 128 × 128 PNG。
 
 页面包含首页、`/start/` 快速开始和 404；首页的“开始使用”和“快速开始”均进入站内教程。`/agent-guide.txt` 提供 AI 可读指南，`/llms.txt` 提供发现入口。安装命令和纯文本指南共享 `src/data/quickstart.ts`；`CopyCode.astro` 渐进增强复制功能，失败时选中文本并提示手动复制。
 

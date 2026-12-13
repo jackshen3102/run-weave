@@ -1,0 +1,57 @@
+---
+import { repository } from "../data/home";
+const docs = repository + "/blob/main/docs/cli/";
+const features = [
+  {
+    id: "agents", label: "子任务与回执", title: "分给多个 Agent，结果回到原会话。",
+    body: "改版时，让两个子终端分别检查窄屏布局和键盘操作。主 Agent 可以继续开发，等结果自动送回，再沿用原来的子会话安排返工。",
+    link: "terminal-task-control.md", action: "了解子任务派发",
+    example: "Atlas 首页改版", states: [
+      ["派发任务", "两个子终端并行检查", "布局检查只读页面样式，键盘检查负责导航交互。主会话继续整理发布说明。"],
+      ["查看回执", "收到两条回执", "窄屏下没有横向溢出。用 Tab 切换导航时，看不清当前焦点。"],
+      ["安排返工", "继续原来的键盘检查会话", "把修复焦点样式和重新验证的要求交还给发现问题的 Agent。"],
+    ],
+  },
+  {
+    id: "review", label: "任务监督与独立 Review", title: "查代码，也查需求有没有逐条兑现。",
+    body: "开启任务监控，让未完成的工作在原有授权内继续。你还可以发起独立审查，让 Reviewer 核对代码、原始要求和执行证据，把缺口反馈给原会话。",
+    link: "terminal-task-control.md", action: "了解独立审查",
+    example: "Atlas 文章列表适配", states: [
+      ["首次审查", "缺少手机验证", "桌面双列已验证。没有复现代码缺陷，但只有构建日志，无法确认 iPhone 上是否显示单列。"],
+      ["补验与复审", "两项要求均已验证", "补充 iPhone 端检查记录后，Reviewer 确认手机单列、桌面双列均有对应证据。"],
+    ],
+  },
+  {
+    id: "jobs", label: "定时任务与工具连接", title: "把每天重复的事交给自己的电脑。",
+    body: "按日程或间隔运行 Agent，调用已有脚本和命令行工具。查看每次运行的输出，需要跟进时回到终端。定时任务以完整权限运行，请只使用可信指令和必要的凭据。",
+    link: "scheduled-task-cli.md", action: "阅读定时任务文档",
+    example: "今天的运行记录", states: [
+      ["08:00", "整理仓库变化", "从 Git 日志整理出三项改动，涉及移动端布局、导航和构建脚本。"],
+      ["09:30", "汇总用户反馈", "通过自定义脚本执行只读查询，按主题整理出两条移动端反馈。"],
+      ["18:00", "回顾待办", "发现一项待确认的改动，摘要中保留了随记原文链接，方便回到记录继续处理。"],
+    ],
+  },
+];
+---
+{features.map(({id, label, title, body, link, action, example, states}, i) => (
+  <section id={id} class="feature">
+    <div>
+      <p class="tag">0{i + 2}　/　{label}</p>
+      <h2>{title}</h2>
+      <p>{body}</p>
+      <a class="more" href={docs + link}>{action} ↗</a>
+    </div>
+    <div class="illustration">
+      <div class="record">
+        <p class="note">交互示例　/　{label}</p>
+        <h3>{example}</h3>
+        {states.map(([name, result, text], index) => (
+          <details name={id} open={index === 0}>
+            <summary>{name}</summary>
+            <div><strong>{result}</strong><p>{text}</p></div>
+          </details>
+        ))}
+      </div>
+    </div>
+  </section>
+))}
