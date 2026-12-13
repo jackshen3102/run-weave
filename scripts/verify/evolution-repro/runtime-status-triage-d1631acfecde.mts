@@ -1,17 +1,26 @@
 import { spawnSync } from "node:child_process";
 
-// Supply the Electron-only dependencies before loading the tunnel code in Node.
+// Run the real tunnel owner, probe and status reporter without loading the desktop shell.
+const sharedMonitoring = new URL("../../../packages/shared/src/monitoring/", import.meta.url);
 const preload = `
   import { registerHooks } from "node:module";
+  const stubs = new Map([
+    ["../desktop/config.js", "export const isBetaChannel = false;"],
+    ["../desktop/diagnostics.js", "export function logDesktopIncident() {} export function exportDesktopDiagnostics() {}"],
+    ["electron", "export const app = { getVersion: () => 'fixture', getAppPath: () => '.' }, BrowserWindow = {}, Notification = {}, clipboard = {}, ipcMain = {};"],
+    ["@runweave/config-node", "export const configuration = () => ({ get: () => false }), readInstalledRuntimeBuild = () => null, startLocalRuntimeStatusReporter = () => {};"],
+    ["../browser/profile/runtime.js", "export const getTerminalBrowserProfileRuntimeStates = () => [];"],
+    ["../desktop/connection-address.js", "export const resolveLocalConnectionAddresses = () => ({ candidates: [] });"],
+    ["../tunnels/ipc.js", "export const getTunnelRuntimeSnapshot = () => globalThis.tunnelSnapshot;"],
+  ]);
   registerHooks({
     resolve(specifier, context, nextResolve) {
-      if (context.parentURL?.includes("/electron/src/tunnels/")) {
-        if (specifier === "../desktop/config.js") {
-          return { shortCircuit: true, url: "data:text/javascript,export const isBetaChannel = false;" };
-        }
-        if (specifier === "../desktop/diagnostics.js") {
-          return { shortCircuit: true, url: "data:text/javascript,export function logDesktopIncident() {}" };
-        }
+      // Only the backend toolchain is needed to run this script.
+      if (specifier === "@runweave/shared/runtime-version" || specifier === "@runweave/shared/runtime-status") {
+        return nextResolve("${sharedMonitoring}" + specifier.split("/").pop() + ".ts", context);
+      }
+      if (context.parentURL?.includes("/electron/src/") && stubs.has(specifier)) {
+        return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(stubs.get(specifier)) };
       }
       return nextResolve(specifier, context);
     },
@@ -22,15 +31,12 @@ const electronSource = new URL("../../../electron/src/", import.meta.url);
 const fixture = `
   import { equal, ok } from "node:assert/strict";
   import { desktopRuntime } from "${electronSource}desktop/runtime-state.ts";
+  import { buildElectronRuntimeStatusReport } from "${electronSource}monitoring/runtime-status.ts";
   import { createTunnelHost } from "${electronSource}tunnels/host-state.ts";
-  import { RemoteAccessChannel, RemoteAccessVerificationError } from "${electronSource}tunnels/remote-access.ts";
-  import { refreshRemoteAccess } from "${electronSource}tunnels/remote-access-owner.ts";
+  import { RemoteAccessChannel } from "${electronSource}tunnels/remote-access.ts";
+  import { refreshRemoteAccess, stopRemoteAccess } from "${electronSource}tunnels/remote-access-owner.ts";
 
   const issue = "rt-status:d1631acfecde4034";
-  const timeout = new RemoteAccessVerificationError(
-    "REMOTE_ACCESS_PROBE_TIMEOUT", "relay-health", true, "健康探测超时，正在重新检查",
-  );
-  const backendUrl = "http://127.0.0.1:5001";
   const relay = { enabled: true, listenAddress: "192.0.2.10", port: 15443 };
   const host = createTunnelHost({
     id: "fixture-remote-access",
@@ -41,81 +47,104 @@ const fixture = `
     browser: { enabled: false, backendPort: 5001, profileId: "profile-1", approvedBrowserGroupId: null },
     remoteAccess: relay,
   });
-
-  class FixtureChannel extends RemoteAccessChannel {
-    probeError;
-    stops = 0;
-
-    get alive() {
-      return this.stops === 0;
-    }
-
-    async verify() {
-      if (this.probeError) throw this.probeError;
-      return { serviceInstanceId: "fixture-backend" };
-    }
-
-    async stop() {
-      this.stops += 1;
-    }
-  }
-
-  let channel = new FixtureChannel(host.config.sshTarget, relay, backendUrl);
-  desktopRuntime.packagedBackendState.backendUrl = backendUrl;
-  host.remote = channel;
+  desktopRuntime.packagedBackendState.backendUrl = "http://127.0.0.1:5001";
   host.runtime.state = "ready";
+  globalThis.tunnelSnapshot = { config: { hosts: [host.config] }, hosts: [host.runtime] };
 
-  async function refresh(probeError) {
-    channel.probeError = probeError;
-    host.remoteChecked = Number.NEGATIVE_INFINITY;
-    await refreshRemoteAccess(host, () => true, () => {});
-    ok(host.runtime.remoteAccess);
-    return host.runtime.remoteAccess;
+  let now = 1_000_000;
+  Date.now = () => now;
+  let startup = Promise.resolve();
+  const stopped = [];
+  RemoteAccessChannel.prototype.start = function () {
+    Object.defineProperty(this, "alive", { get: () => !stopped.includes(this) });
+    return startup;
+  };
+  RemoteAccessChannel.prototype.stop = async function () { stopped.push(this); };
+  let timeout = false;
+  globalThis.fetch = async (url) => {
+    if (url.endsWith("/health")) return Response.json({ status: "ok", serviceInstanceId: "fixture-backend" });
+    if (timeout) throw new DOMException("Probe timed out", "TimeoutError");
+    return new Response(url.split("/").pop());
+  };
+
+  function tick(ms = 15_000) {
+    now += ms;
+    return refreshRemoteAccess(host, () => true, () => {});
+  }
+  function status() {
+    const report = buildElectronRuntimeStatusReport({ companion: null, companionEnabled: false, now });
+    const item = report.items.find(item => item.id === "electron.remote-access:" + host.config.id);
+    ok(item);
+    return item;
   }
 
-  // A verified relay tolerates the first two consecutive probe timeouts.
-  equal((await refresh()).state, "ready");
-  equal((await refresh(timeout)).state, "reconnecting");
-  equal((await refresh(timeout)).state, "reconnecting");
-  equal(channel.stops, 0);
-
-  // The third timeout closes the verified relay so the owner can rebuild it.
-  const exhausted = await refresh(timeout);
-  equal(exhausted.error?.code, timeout.code);
-  equal(exhausted.address, null);
+  // Verified channels survive two timeouts and are rebuilt on the tick after the third.
+  await tick();
+  equal(status().state, "healthy");
+  const verified = host.remote;
+  timeout = true;
+  for (let count = 1; count <= 2; count++) {
+    await tick();
+    equal(host.runtime.remoteAccess.state, "reconnecting");
+    equal(status().state, "recovering");
+    equal(host.remote, verified);
+    equal(stopped.length, 0);
+  }
+  await tick();
+  equal(host.runtime.remoteAccess.state, "reconnecting");
+  equal(host.runtime.remoteAccess.error.code, "REMOTE_ACCESS_PROBE_TIMEOUT");
+  equal(status().state, "recovering");
+  equal(host.runtime.remoteAccess.address, null);
   equal(host.remote, null);
-  equal(channel.stops, 1);
+  equal(stopped.length, 1);
+  equal(stopped[0], verified);
+  equal(host.remoteChecked, 0);
+  equal(host.remoteTimeouts, 0);
+  timeout = false;
+  await tick(5_000);
+  equal(status().state, "healthy");
+  equal(host.runtime.remoteAccess.error, null);
+  equal(host.runtime.remoteAccess.address, host.remote.address);
 
-  // The Electron reporter projects a failed relay on a ready host as unhealthy,
-  // although the relay is only being rebuilt ("健康探测超时，正在重新检查").
-  if (exhausted.state === "failed") {
+  // An unverified relay must close on timeout and remain failed during back-off.
+  await stopRemoteAccess(host);
+  timeout = true;
+  await tick();
+  equal(host.runtime.remoteAccess.state, "failed");
+  equal(host.runtime.remoteAccess.error.code, "REMOTE_ACCESS_PROBE_TIMEOUT");
+  equal(host.remote, null);
+  equal(stopped.length, 3);
+  equal(status().state, "unhealthy");
+  await tick(10_000);
+  equal(host.remote, null);
+  equal(status().state, "unhealthy");
+
+  // Sample the next attempt while SSH is still starting, before it has a new result.
+  const ssh = Promise.withResolvers();
+  startup = ssh.promise;
+  const retry = tick(5_000);
+  ok(host.remoteBusy && host.remote);
+  now += 23_000;
+  const duringRetry = status();
+  equal(duringRetry.summary, "健康探测超时，正在重新检查");
+  equal(host.runtime.remoteAccess.address, null);
+  ssh.reject(new Error("SSH_TIMEOUT: SSH 连接超时"));
+  await retry;
+  equal(status().state, "unhealthy");
+  equal(host.runtime.remoteAccess.error.code, "SSH_TIMEOUT");
+  equal(host.remote, null);
+
+  startup = Promise.resolve();
+  timeout = false;
+  await tick();
+  equal(status().state, "healthy");
+  equal(host.runtime.remoteAccess.error, null);
+
+  if (duringRetry.state === "unhealthy") {
     console.log("REPRO_FAILED:" + issue + ":unhealthy");
     process.exitCode = 42;
   } else {
-    equal(exhausted.state, "reconnecting");
-    // The rebuild is eligible on the next manager tick instead of after a 15 s back-off.
-    equal(host.remoteChecked, 0);
-    equal(host.remoteTimeouts, 0);
-
-    // A freshly built relay that verifies returns to ready.
-    channel = new FixtureChannel(host.config.sshTarget, relay, backendUrl);
-    host.remote = channel;
-    const rebuilt = await refresh();
-    equal(rebuilt.state, "ready");
-    equal(rebuilt.error, null);
-    equal(rebuilt.address, channel.address);
-
-    // A freshly built relay that never verified still reports timeouts as failed.
-    channel = new FixtureChannel(host.config.sshTarget, relay, backendUrl);
-    host.remote = channel;
-    host.runtime.remoteAccess = { state: "starting", error: null, address: null, checkedAt: null };
-    const fresh = await refresh(timeout);
-    equal(fresh.state, "failed");
-    equal(fresh.error?.code, timeout.code);
-    equal(host.remote, null);
-    equal(channel.stops, 1);
-    ok(host.remoteChecked > 0);
-
+    equal(duringRetry.state, "recovering");
     console.log("REPRO_PASSED:" + issue);
   }
 `;
