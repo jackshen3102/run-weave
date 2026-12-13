@@ -74,7 +74,14 @@ export async function refreshRemoteAccess(
     }
     if (!active()) return;
     if (!channel) {
-      if (!h.runtime.remoteAccess?.error)
+      const previous = h.runtime.remoteAccess;
+      if (previous?.error?.code === "REMOTE_ACCESS_PROBE_TIMEOUT")
+        h.runtime.remoteAccess = {
+          ...previous,
+          state: "reconnecting",
+          address: null,
+        };
+      else if (!previous?.error)
         h.runtime.remoteAccess = {
           ...state("starting"),
           address: null,
