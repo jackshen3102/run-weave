@@ -17,13 +17,17 @@ const relay = {
 // Supply probe outcomes while exercising the production owner and its status transitions.
 class FixtureChannel extends RemoteDesktopChannel {
   probeError: string | undefined;
+  exitDuringProbe = false;
+  private sshExited = false;
   stops = 0;
 
   override get alive() {
-    return this.stops === 0;
+    return !this.sshExited && this.stops === 0;
   }
 
   override async verify() {
+    ok(this.alive);
+    if (this.exitDuringProbe) this.sshExited = true;
     if (this.probeError) throw new Error(this.probeError);
   }
 
@@ -55,6 +59,24 @@ async function refresh(probeError?: string) {
   return remote;
 }
 
+async function expectRebuildAfterTimeout() {
+  const remote = await refresh(timeout);
+  equal(host.runtime.state, "ready");
+  equal(remote.error?.code, "REMOTE_DESKTOP_TIMEOUT");
+  equal(remote.error.message, "RemoteDesk 连接检查超时");
+  equal(remote.address, null);
+  equal(host.remoteDesktop, null);
+  equal(channel.stops, 1);
+  // The Electron reporter maps a failed RemoteDesk child on a ready SSH host to unhealthy.
+  if (remote.state === "failed") {
+    console.log(`REPRO_FAILED:${issue}:unhealthy`);
+    process.exit(42);
+  }
+  equal(remote.state, "reconnecting");
+  equal(host.remoteDesktopTimeouts, 0);
+  equal(host.remoteDesktopChecked, 0); // Eligible on the next manager tick.
+}
+
 // A verified channel tolerates the first two consecutive probe timeouts.
 equal((await refresh()).state, "ready");
 equal((await refresh(timeout)).state, "reconnecting");
@@ -62,20 +84,7 @@ equal((await refresh(timeout)).state, "reconnecting");
 equal(channel.stops, 0);
 
 // The third timeout closes the verified channel so the owner can rebuild it.
-const exhausted = await refresh(timeout);
-equal(exhausted.error?.code, "REMOTE_DESKTOP_TIMEOUT");
-equal(exhausted.address, null);
-equal(host.remoteDesktop, null);
-equal(channel.stops, 1);
-// The Electron reporter maps a failed RemoteDesk child on a ready SSH host to unhealthy,
-// although the relay is only being rebuilt.
-if (exhausted.state === "failed") {
-  console.log(`REPRO_FAILED:${issue}:unhealthy`);
-  process.exit(42);
-}
-equal(exhausted.state, "reconnecting");
-// The rebuild is eligible on the very next manager tick instead of after a 15 s back-off.
-equal(host.remoteDesktopChecked, 0);
+await expectRebuildAfterTimeout();
 
 // A freshly built channel that verifies returns to ready.
 channel = new FixtureChannel(host.config.sshTarget, relay);
@@ -84,6 +93,10 @@ const rebuilt = await refresh();
 equal(rebuilt.state, "ready");
 equal(rebuilt.error, null);
 equal(rebuilt.address, channel.address);
+
+// The relay's SSH process can exit while the TLS probe is waiting for a response.
+channel.exitDuringProbe = true;
+await expectRebuildAfterTimeout();
 
 // A freshly built channel that never verified still reports genuine timeouts as failed.
 channel = new FixtureChannel(host.config.sshTarget, relay);
