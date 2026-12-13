@@ -14,9 +14,22 @@ import {
   type DomainHarvestOutput,
 } from "../paths.mts";
 
-interface QualityEventBody {
+export interface QualityEventBody {
   action?: string; stage?: string; failureCode?: string; status?: number;
   elapsedMs?: number; sourceRevision?: string; at?: string; client?: string; message?: string;
+  sourceId?: string; launchId?: string; buildId?: string;
+}
+
+// Normalize retained log projections from older backends without rewriting evidence.
+export function readQualityEvent(body: string): QualityEventBody | null {
+  const ev = safeJsonParse<QualityEventBody>(body);
+  if (!ev || (typeof ev.status === "number" && ev.status >= 500)) return ev;
+  if (ev.action === "desktop_incident" && ev.failureCode === "OBSERVER_GAP") return null;
+  if (ev.action === "terminal_send" && (
+    (ev.stage === "request_started" && ev.failureCode === "TERMINAL_INPUT_REQUESTED") ||
+    (ev.stage === "confirmed" && ev.failureCode === "TERMINAL_INPUT_ACCEPTED")
+  )) delete ev.failureCode;
+  return ev;
 }
 interface QualityLedgerIssue {
   issueId?: string; groupKey?: string; firstAt?: string; lastAt?: string;
@@ -103,7 +116,7 @@ function harvestEvidenceDb(
         .all(prevCursor, maxBatch) as Array<{ receiveId: number; receivedAt: string; body: string }>;
       for (const row of rows) {
         if (row.receiveId > maxReceiveId) maxReceiveId = row.receiveId;
-        const ev = safeJsonParse<QualityEventBody>(row.body);
+        const ev = readQualityEvent(row.body);
         if (!ev) continue;
         const occurredAt = ev.at ?? row.receivedAt ?? nowIso;
         const isFault =

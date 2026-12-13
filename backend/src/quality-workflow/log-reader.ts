@@ -123,7 +123,8 @@ export class QualityLogReader {
 }
 function fromLog(raw: Record<string, unknown>, seq: number, position: string, kind: "backend" | "desktop", retentionCutoffMs: number): QualityEvent | null {
   if (!raw || typeof raw !== "object" || typeof raw.event !== "string" || !/^[a-zA-Z0-9._-]{1,64}$/.test(raw.event)) return null;
-  if (kind === "desktop" && !["main.stalled", "renderer.unresponsive", "renderer.probeFailed", "renderer.probeTimeout", "renderer.slowProbe", "renderer.gone", "observer.gap"].includes(raw.event)) return null;
+  // observer.gap means the observer itself was unscheduled (including sleep).
+  if (kind === "desktop" && !["main.stalled", "renderer.unresponsive", "renderer.probeFailed", "renderer.probeTimeout", "renderer.slowProbe", "renderer.gone"].includes(raw.event)) return null;
   const correlated = kind === "backend" && raw.event.startsWith("terminal.input.") && typeof raw.operationId === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(raw.operationId);
   if (kind === "backend" && !correlated && raw.level !== "error" && raw.level !== "warn") return null;
   if (raw.event.startsWith("quality.")) return null;
@@ -147,13 +148,14 @@ function fromLog(raw: Record<string, unknown>, seq: number, position: string, ki
     else if (maxLongTaskMs >= 150) failureCode = "RENDERER_SLOW_PROBE_LONGTASK_150MS";
     else failureCode = "RENDERER_SLOW_PROBE";
   }
+  const stage = raw.event === "terminal.input.accepted" ? "confirmed" : raw.event === "terminal.input.requested" ? "request_started" : "failed";
   return { seq, at: Number.isFinite(parsedMs) ? new Date(parsedMs).toISOString() : new Date().toISOString(),
-    action: correlated ? "terminal_send" : kind === "backend" ? "backend_incident" : "desktop_incident", stage: raw.event === "terminal.input.accepted" ? "confirmed" : raw.event === "terminal.input.requested" ? "request_started" : "failed",
+    action: correlated ? "terminal_send" : kind === "backend" ? "backend_incident" : "desktop_incident", stage,
     operationId: correlated ? raw.operationId as string : createHash("sha256").update(position).digest("hex"),
     launchId: identifier(raw.launchId) ?? "log-source", elapsedMs,
     // Rolling files can contain older builds. Use build metadata stamped on the line itself; never label with the reader's build.
     appVersion: metadata(raw.appVersion), buildId: metadata(raw.buildId), sourceRevision: metadata(raw.sourceRevision), sourceState,
     ...(terminalSessionId ? { terminalSessionId } : {}), ...(identifier(raw.attemptId) ? { attemptId: identifier(raw.attemptId) } : {}),
-    failureCode,
+    ...(stage === "failed" ? { failureCode } : {}),
   };
 }
