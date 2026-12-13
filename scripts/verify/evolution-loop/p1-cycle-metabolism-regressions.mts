@@ -281,6 +281,41 @@ async function verifyP1Bug8And9AblationAndNorthStar(tmpRoot: string): Promise<vo
     const nsRes = await evaluatePostDeployNorthStar(ledger, "dep-p1-bug9", { stateRoot, repoRoot: repoDir, nowIso: BASE_ISO });
     assert.equal(nsRes.regressed, true);
     assert.equal(nsRes.postMetrics.crashFailureRate, 0.0909);
+
+    // Older log readers stamped normal input stages with codes and reported sleep as a crash.
+    const logs = new Sqlite(evDbPath);
+    try {
+      logs.exec("DELETE FROM events");
+      const add = logs.prepare("INSERT INTO events(receivedAt, body) VALUES (?, ?)");
+      const emit = (body: Record<string, unknown>) => add.run(BASE_ISO, JSON.stringify(body));
+      emit({ action: "terminal_send", stage: "request_started", failureCode: "TERMINAL_INPUT_REQUESTED" });
+      emit({ action: "terminal_send", stage: "confirmed", failureCode: "TERMINAL_INPUT_ACCEPTED" });
+      emit({ action: "desktop_incident", stage: "failed", failureCode: "OBSERVER_GAP" });
+      const probe = { client: "backend", sourceId: "backend-logs-a", action: "backend_incident",
+        stage: "failed", failureCode: "BACKEND_EVENT_LOOP_STALLED", buildId: "build-1" };
+      emit(probe);
+      emit(probe);
+      emit({ ...probe, buildId: "build-2" });
+      emit({ ...probe, failureCode: "AGENT_MODEL_CATALOG_PROBE_FAILED" });
+      emit({ ...probe, failureCode: "AGENT_MODEL_CATALOG_PROBE_FAILED" });
+      const desktop = { ...probe, sourceId: "desktop-logs-a", action: "desktop_incident", failureCode: "RENDERER_SLOW_PROBE" };
+      emit(desktop);
+      emit(desktop);
+      const normalized = computeNorthStarMetrics(ledger, { stateRoot, nowIso: BASE_ISO });
+      assert.equal(normalized.sampleCounts.totalRuns, 6);
+      assert.equal(normalized.sampleCounts.failedRuns, 4);
+      assert.equal(normalized.sampleCounts.repeatedMonitorSamples, 3);
+      for (let i = 0; i < 2; i++) {
+        emit({ ...probe, status: 503 });
+        emit({ ...desktop, failureCode: "RENDERER_GONE" });
+        emit({ action: "terminal_send", stage: "failed", failureCode: "TERMINAL_INPUT_FAILED" });
+      }
+      const faults = computeNorthStarMetrics(ledger, { stateRoot, nowIso: BASE_ISO });
+      assert.equal(faults.sampleCounts.totalRuns, 12);
+      assert.equal(faults.sampleCounts.failedRuns, 10);
+    } finally {
+      logs.close();
+    }
   } finally {
     ledger.close();
   }

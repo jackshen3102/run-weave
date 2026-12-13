@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { readQualityEvent, type QualityEventBody } from "../harvester/sources/quality-perf.mts";
 import {
   discoverProductionSources,
   hasTable,
@@ -21,6 +22,19 @@ import {
 const HOUR_MS = 60 * 60 * 1000;
 const CRASH_RATE_REGRESSION_DELTA = 0.05;
 const P95_REGRESSION_RATIO = 0.30;
+
+// Log-reader probe IDs identify file offsets. A recurring diagnostic has no
+// matching stream of successful runs. Count its signature once per window,
+// retaining every occurrence in the harvester for investigation and recurrence.
+function monitorSignature(ev: QualityEventBody): string | null {
+  if (ev.client !== "backend" || typeof ev.sourceId !== "string" || (typeof ev.status === "number" && ev.status >= 500)) return null;
+  const backendProbe = ev.action === "backend_incident" && ev.sourceId.startsWith("backend-logs-") &&
+    (ev.failureCode === "BACKEND_EVENT_LOOP_STALLED" || ev.failureCode === "AGENT_MODEL_CATALOG_PROBE_FAILED");
+  const desktopProbe = ev.action === "desktop_incident" && ev.sourceId.startsWith("desktop-logs-") &&
+    /^RENDERER_SLOW_PROBE(?:_LONGTASK_(?:150|500)MS)?$/.test(ev.failureCode ?? "");
+  if (!backendProbe && !desktopProbe) return null;
+  return JSON.stringify([ev.sourceId, ev.sourceRevision, ev.buildId, ev.launchId, ev.failureCode]);
+}
 
 export interface ComputeNorthStarOptions {
   stateRoot?: string;
@@ -90,6 +104,7 @@ export function computeNorthStarMetrics(
 
   let totalRuns = 0;
   let failedRuns = 0;
+  let repeatedMonitorSamples = 0;
   let firstPassEligible = 0;
   let firstPassSucceeded = 0;
   const perfSamples: number[] = [];
@@ -140,13 +155,22 @@ export function computeNorthStarMetrics(
   if (evDb) {
     try {
       if (hasTable(evDb, "events")) {
+        const monitors = new Set<string>();
         for (const r of iterateRows<{ receivedAt: string; body: string }>(
           evDb,
           "SELECT receivedAt, body FROM events WHERE receivedAt >= ?",
           sinceIso,
         )) {
-          const ev = safeJsonParse<{ action?: string; stage?: string; failureCode?: string; status?: number }>(r.body);
+          const ev = readQualityEvent(r.body);
           if (!ev) continue;
+          const signature = monitorSignature(ev);
+          if (signature) {
+            if (monitors.has(signature)) {
+              repeatedMonitorSamples += 1;
+              continue;
+            }
+            monitors.add(signature);
+          }
           totalRuns += 1;
           const isFault =
             ev.stage === "failed" || ev.stage === "rejected" ||
@@ -284,6 +308,7 @@ export function computeNorthStarMetrics(
     sampleCounts: {
       totalRuns,
       failedRuns,
+      repeatedMonitorSamples,
       firstPassEligible,
       firstPassSucceeded,
       perfSamples: perfSamples.length,

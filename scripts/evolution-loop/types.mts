@@ -159,6 +159,7 @@ export interface NorthStarMetricsSnapshot {
   sampleCounts: {
     totalRuns: number;
     failedRuns: number;
+    repeatedMonitorSamples?: number;
     firstPassEligible: number;
     firstPassSucceeded: number;
     perfSamples: number;
