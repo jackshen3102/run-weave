@@ -386,6 +386,54 @@
     "reason": "Inspect @openai/codex npm package manifest on Windows to resolve the native codex.exe binary directly."
   },
   {
+    "file": "backend/src/agent-providers/providers/agy/transcript-backfill.ts",
+    "kind": "file-io",
+    "expression": "readFileSync(resolved)",
+    "count": 1,
+    "category": "external-protocol",
+    "reason": "Read verified AGY native transcript_full.jsonl inside brainDirectory to backfill >512-char tool parameters truncated in stream-json output."
+  },
+  {
+    "file": "backend/src/agent-providers/user-toolchain-path.ts",
+    "kind": "environment",
+    "expression": "sourceEnv.HOME",
+    "count": 1,
+    "category": "system",
+    "reason": "Resolve user home directory from caller environment when building fallback PATH entries for headless Agent CLI toolchains."
+  },
+  {
+    "file": "backend/src/agent-providers/user-toolchain-path.ts",
+    "kind": "environment",
+    "expression": "sourceEnv.NVM_DIR",
+    "count": 1,
+    "category": "system",
+    "reason": "Honor caller NVM_DIR environment variable when locating active NVM Node bin directory for headless Agent CLI PATH fallback."
+  },
+  {
+    "file": "backend/src/agent-providers/user-toolchain-path.ts",
+    "kind": "environment",
+    "expression": "sourceEnv.PNPM_HOME",
+    "count": 1,
+    "category": "system",
+    "reason": "Honor caller PNPM_HOME environment variable when appending pnpm global bin directory to headless Agent CLI PATH fallback."
+  },
+  {
+    "file": "backend/src/agent-providers/user-toolchain-path.ts",
+    "kind": "environment",
+    "expression": "sourceEnv.VOLTA_HOME",
+    "count": 1,
+    "category": "system",
+    "reason": "Honor caller VOLTA_HOME environment variable when appending Volta bin directory to headless Agent CLI PATH fallback."
+  },
+  {
+    "file": "backend/src/agent-providers/user-toolchain-path.ts",
+    "kind": "file-io",
+    "expression": "readFileSync(aliasPath)",
+    "count": 1,
+    "category": "system",
+    "reason": "Read user NVM alias/default chain under ~/.nvm/alias to select the active default Node version bin directory without spawning a login shell."
+  },
+  {
     "file": "backend/src/agent-providers/providers/agy/terminal.ts",
     "kind": "file-io",
     "expression": "readFile(path.join(configDirectory, \"settings.json\"))",
@@ -14984,6 +15032,30 @@
     "count": 1,
     "category": "test",
     "reason": "在 mkdtemp 创建的私有临时目录写入 Agy 替身，模拟帮助信息输出到 stderr，验证结束后清理目录。"
+  },
+  {
+    "file": "scripts/verify/scheduled-tasks/agy-probe.ts",
+    "kind": "file-io",
+    "expression": "writeFile(path.join(fakeHome, \".nvm\", \"alias\", \"default\"))",
+    "count": 1,
+    "category": "test",
+    "reason": "Write synthetic NVM default alias inside mkdtemp sandbox directory to verify multi-hop NVM PATH fallback resolution."
+  },
+  {
+    "file": "scripts/verify/scheduled-tasks/agy-probe.ts",
+    "kind": "file-io",
+    "expression": "writeFile(path.join(fakeHome, \".nvm\", \"alias\", \"lts\", \"jod\"))",
+    "count": 1,
+    "category": "test",
+    "reason": "Write synthetic NVM LTS alias inside mkdtemp sandbox directory to verify multi-hop NVM PATH fallback resolution."
+  },
+  {
+    "file": "scripts/verify/scheduled-tasks/agy-probe.ts",
+    "kind": "file-io",
+    "expression": "writeFile(path.join(logsDir, \"transcript_full.jsonl\"))",
+    "count": 1,
+    "category": "test",
+    "reason": "Write synthetic AGY transcript_full.jsonl inside mkdtemp sandbox directory to verify >512-char truncated CommandLine backfill."
   },
   {
     "file": "scripts/verify/scheduled-tasks/migrations.ts",
