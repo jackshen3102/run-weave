@@ -9,6 +9,7 @@ import type {
   NormalizedHeadlessEvent,
 } from "../../types";
 import { agyCliRuntimeFacet } from "./cli-runtime";
+import { backfillAgyRawEventsFromTranscriptSync } from "./transcript-backfill";
 
 const MAX_AGY_ARGV_PROMPT_BYTES = 180_000;
 
@@ -267,6 +268,9 @@ export const agyHeadlessFacet: HeadlessExecutionFacet = {
   parseStreamLine: parseAgyStreamLine,
 
   async extractFinalOutput(raw: HeadlessRawExecutionResult): Promise<unknown> {
+    backfillAgyRawEventsFromTranscriptSync(raw.rawEvents, {
+      threadId: raw.threadId,
+    });
     for (let index = raw.events.length - 1; index >= 0; index -= 1) {
       const event = raw.events[index];
       if (event?.kind === "structured_submit" && event.payload !== undefined) {

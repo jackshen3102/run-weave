@@ -12,6 +12,7 @@ import type {
 } from "@runweave/shared/knowledge-inbox";
 import type { RuntimeStatusItem } from "@runweave/shared/runtime-status";
 import {
+  appendUserToolchainPathEntries,
   buildSanitizedCliEnv,
   detectCliPackageManager,
   isRegularFileSync,
@@ -133,6 +134,7 @@ export const codexCliRuntimeFacet: CliRuntimeFacet = {
     if (resolvedPath) {
       sanitized = prependPathEntry(sanitized, path.dirname(resolvedPath));
     }
+    sanitized = appendUserToolchainPathEntries(sanitized, source);
     return {
       binary: effectiveBinary,
       resolvedPath,

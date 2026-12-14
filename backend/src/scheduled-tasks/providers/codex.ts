@@ -1,5 +1,6 @@
 import { scheduledBrowserGroupId } from "@runweave/shared/scheduled-tasks";
 import type { AgentProviderRegistry } from "../../agent-providers";
+import { appendUserToolchainPathEntries } from "../../agent-providers/probe-runner";
 import { HeadlessScheduledTaskAdapter } from "./headless-adapter";
 import type {
   ScheduledProviderAdapter,
@@ -66,7 +67,7 @@ export function codexScheduledEnvironment(
   );
   if (endpoint) env.PLAYWRIGHT_MCP_CDP_ENDPOINT = endpoint;
   else delete env.PLAYWRIGHT_MCP_CDP_ENDPOINT;
-  return env;
+  return appendUserToolchainPathEntries(env, source);
 }
 
 function scopedBrowserEndpoint(

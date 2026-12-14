@@ -35,7 +35,7 @@ const SUMMARY_CLAIMS_WRITE_RE =
   /(?:已(?:修改|修复|更新|新增|写入|重构|提交).*(?:源码|代码|文件|配置|脚本))/u;
 
 const FLYWHEEL_ORCHESTRATION_PROMPT_RE =
-  /\bpnpm\s+(?:run\s+)?evolution-loop(?:\s+--)?\s+(cycle|daily|weekly)\b/i;
+  /\bpnpm(?:\s+(?:-s|--silent|-q|--quiet))*\s+(?:run\s+)?evolution-loop(?:\s+--)?\s+(cycle|daily|weekly)\b/i;
 
 const FLYWHEEL_SUMMARY_CLAIMS_PR_RE =
   /(?<![未无不没暂尚])(?<!没有|未能|无法|不再|不会|不要|不得|并未|并非|无需|不用|避免|禁止|取消|跳过)(?:(?:已(?:自动|成功|直接|完成)?|自动)(?:创建|新建|打开|提交|合并|发起|建)了?|(?:创建|新建|打开|提交|合并)了)\s*(?:\d+\s*个[^\n，。；未无不没]{0,20}|[^\n，。；未无不没]{0,16})?(?:PR|#\d+)|(?<![未无不没暂尚])(?<!\b(?:not|no|never|un)\s)(?:auto[- ]?)?(?:created|opened|submitted|merged)\s+(?:\d+\s+)?(?:fix\s+|repair\s+|draft\s+)?PR\b/iu;
