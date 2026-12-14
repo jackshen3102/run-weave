@@ -116,13 +116,15 @@ export async function refreshRemoteAccess(
     }
   } catch (error) {
     const detail = failure(error);
-    const retryTimeout =
+    const verifiedTimeout =
       error instanceof RemoteAccessVerificationError &&
       error.transient &&
-      channel?.alive &&
+      channel !== null &&
       h.runtime.remoteAccess?.address === channel.address;
+    const retainTimeout = verifiedTimeout && !!channel?.alive;
     if (active()) {
-      h.remoteTimeouts = retryTimeout ? h.remoteTimeouts + 1 : 0;
+      h.remoteTimeouts = retainTimeout ? h.remoteTimeouts + 1 : 0;
+      const retained = retainTimeout && h.remoteTimeouts < 3;
       logDesktopIncident({
         event: "remote-access.verify.failed",
         level: "warn",
@@ -135,11 +137,11 @@ export async function refreshRemoteAccess(
               ? error.phase
               : "channel",
           consecutiveTimeouts: h.remoteTimeouts,
-          retained: !!retryTimeout && h.remoteTimeouts < 3,
+          retained,
           durationMs: Date.now() - started,
         },
       });
-      if (retryTimeout && h.remoteTimeouts < 3) {
+      if (retained) {
         h.runtime.remoteAccess = {
           ...state("reconnecting", detail),
           address: channel!.address,
@@ -151,13 +153,12 @@ export async function refreshRemoteAccess(
     await channel?.stop();
     if (active()) {
       h.remote = null;
-      // A verified channel that exhausted its timeout budget is rebuilt on the
-      // next tick; only a failure of the freshly built channel is reported failed.
-      const rebuild = !!retryTimeout && h.remoteTimeouts >= 3;
-      if (rebuild) h.remoteTimeouts = 0;
+      // Rebuild on the next tick when a verified channel's SSH exited mid-probe
+      // or it exhausted its timeout budget; only fresh channel failures report failed.
+      if (verifiedTimeout) h.remoteTimeouts = 0;
       h.runtime.remoteAccess = {
         ...state(
-          rebuild
+          verifiedTimeout
             ? "reconnecting"
             : isSshAuthErrorCode(detail.code)
               ? "needs_auth"
@@ -167,7 +168,7 @@ export async function refreshRemoteAccess(
         address: null,
         checkedAt: Date.now(),
       };
-      h.remoteChecked = rebuild ? 0 : Date.now();
+      h.remoteChecked = verifiedTimeout ? 0 : Date.now();
     }
   } finally {
     h.remoteBusy = false;

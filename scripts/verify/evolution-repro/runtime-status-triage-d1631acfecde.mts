@@ -55,14 +55,20 @@ const fixture = `
   Date.now = () => now;
   let startup = Promise.resolve();
   const stopped = [];
+  const exited = new WeakSet();
   RemoteAccessChannel.prototype.start = function () {
-    Object.defineProperty(this, "alive", { get: () => !stopped.includes(this) });
+    Object.defineProperty(this, "alive", { get: () => !stopped.includes(this) && !exited.has(this) });
     return startup;
   };
   RemoteAccessChannel.prototype.stop = async function () { stopped.push(this); };
   let timeout = false;
+  let exitDuringProbe = null;
   globalThis.fetch = async (url) => {
     if (url.endsWith("/health")) return Response.json({ status: "ok", serviceInstanceId: "fixture-backend" });
+    if (exitDuringProbe) {
+      exited.add(exitDuringProbe);
+      exitDuringProbe = null;
+    }
     if (timeout) throw new DOMException("Probe timed out", "TimeoutError");
     return new Response(url.split("/").pop());
   };
@@ -139,12 +145,35 @@ const fixture = `
   await tick();
   equal(status().state, "healthy");
   equal(host.runtime.remoteAccess.error, null);
+  equal(duringRetry.state, "recovering");
 
-  if (duringRetry.state === "unhealthy") {
+  // If a verified channel's SSH exits while the health probe times out, close it
+  // immediately and keep status recovering so the next 5 s tick rebuilds it.
+  const midProbeChannel = host.remote;
+  ok(midProbeChannel);
+  timeout = true;
+  exitDuringProbe = midProbeChannel;
+  await tick();
+  const afterMidProbeExit = status();
+  equal(afterMidProbeExit.summary, "健康探测超时，正在重新检查");
+  equal(host.runtime.remoteAccess.error.code, "REMOTE_ACCESS_PROBE_TIMEOUT");
+  equal(host.runtime.remoteAccess.address, null);
+  equal(host.remote, null);
+  equal(stopped.at(-1), midProbeChannel);
+
+  if (afterMidProbeExit.state === "unhealthy") {
     console.log("REPRO_FAILED:" + issue + ":unhealthy");
     process.exitCode = 42;
   } else {
-    equal(duringRetry.state, "recovering");
+    equal(host.runtime.remoteAccess.state, "reconnecting");
+    equal(afterMidProbeExit.state, "recovering");
+    equal(host.remoteChecked, 0);
+    equal(host.remoteTimeouts, 0);
+    timeout = false;
+    await tick(5_000);
+    equal(status().state, "healthy");
+    equal(host.runtime.remoteAccess.error, null);
+    equal(host.runtime.remoteAccess.address, host.remote.address);
     console.log("REPRO_PASSED:" + issue);
   }
 `;
