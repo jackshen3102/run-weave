@@ -116,12 +116,14 @@ function parseCodexJsonlEvents(stdout: string): {
   return { lastAgentMessage, inputTokens, outputTokens, totalTokens };
 }
 
+export const DEFAULT_FIXED_AGY_JUDGE_MODEL = "gemini-4-neon-high";
+
 export function selectDefaultHeterogeneousJudge(
   candidateProvider?: string,
 ): { provider: ModelCliProvider; model: string } {
   return (candidateProvider ?? "").toLowerCase() === "agy"
     ? { provider: "codex", model: "default" }
-    : { provider: "agy", model: "default" };
+    : { provider: "agy", model: DEFAULT_FIXED_AGY_JUDGE_MODEL };
 }
 
 function runSpawnWithTimeout(
@@ -207,6 +209,7 @@ export async function invokeModelCli(options: InvokeModelCliOptions): Promise<In
   }
 
   if (options.provider === "agy") {
+    const resolvedAgyModel = modelArg ?? DEFAULT_FIXED_AGY_JUDGE_MODEL;
     const args = [
       "-p", options.prompt,
       "--dangerously-skip-permissions",
@@ -214,13 +217,13 @@ export async function invokeModelCli(options: InvokeModelCliOptions): Promise<In
       "--output-format", "text", "--print-timeout", `${Math.ceil(timeoutMs / 1000)}s`,
     ];
     for (const dir of options.extraDirs ?? []) args.push("--add-dir", dir);
-    if (modelArg) args.push("--model", modelArg);
+    args.push("--model", resolvedAgyModel);
     if (options.effort) args.push("--effort", options.effort);
     const res = await runSpawnWithTimeout("agy", args, { cwd, env, timeoutMs });
     if (res.timedOut) throw new Error(`agy -p timed out after ${timeoutMs}ms`);
     const text = res.stdout.trim();
     if (res.code !== 0 && !text) throw new Error(`agy -p exited with ${res.code}: ${res.stderr.slice(0, 500)}`);
-    return { text, latencyMs: Date.now() - started, rawStdout: res.stdout, rawStderr: res.stderr, provider: "agy", model: modelArg ?? "default" };
+    return { text, latencyMs: Date.now() - started, rawStdout: res.stdout, rawStderr: res.stderr, provider: "agy", model: resolvedAgyModel };
   }
 
   const args = ["-p", options.prompt, "--dangerously-skip-permissions", "--output-format", "text"];

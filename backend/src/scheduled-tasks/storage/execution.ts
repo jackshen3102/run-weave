@@ -3,9 +3,11 @@ import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import type {
   ScheduledExecutionLease,
+  ScheduledFallbackExecution,
   ScheduledRecovery,
   ScheduledRun,
   ScheduledRunAttempt,
+  ScheduledTaskProvider,
 } from "@runweave/shared/scheduled-tasks";
 import { scheduledReplyUnavailable } from "@runweave/shared/scheduled-tasks";
 import { initialContinuation, scheduleContinuation } from "../continuation";
@@ -18,6 +20,7 @@ export interface ScheduledExecutionResult {
   error: ScheduledRun["error"];
   recovery?: ScheduledRecovery | null;
   artifacts?: ScheduledRun["artifacts"];
+  fallbackExecution?: ScheduledFallbackExecution | null;
 }
 
 /** Borrows the DB. All execution state changes run in the caller's SQLite worker. */
@@ -105,14 +108,25 @@ export class ScheduledExecutions {
     return claimed;
   }
 
-  thread(runId: string, ownerId: string, threadId: string): ScheduledRun {
+  thread(
+    runId: string,
+    ownerId: string,
+    threadId: string,
+    options?: { provider?: ScheduledTaskProvider; replace?: boolean },
+  ): ScheduledRun {
     return this.db.transaction(() => {
       const run = this.owned(runId, ownerId);
-      if (run.threadRef && run.threadRef.threadId !== threadId)
+      const nextProvider =
+        options?.provider ?? run.threadRef?.provider ?? run.snapshot.provider;
+      if (
+        run.threadRef &&
+        !options?.replace &&
+        run.threadRef.threadId !== threadId
+      )
         throw new Error("provider_thread_mismatch");
       return this.put({
         ...run,
-        threadRef: { provider: run.snapshot.provider, threadId },
+        threadRef: { provider: nextProvider, threadId },
       });
     })();
   }
@@ -211,6 +225,9 @@ export class ScheduledExecutions {
         finishedAt: result.finishedAt,
         outcome: cancelled ? undefined : result.outcome,
         summary: result.summary ?? run.summary,
+        ...(result.fallbackExecution !== undefined
+          ? { fallbackExecution: result.fallbackExecution }
+          : {}),
         ...(result.artifacts && result.artifacts.length > 0
           ? { artifacts: result.artifacts }
           : {}),

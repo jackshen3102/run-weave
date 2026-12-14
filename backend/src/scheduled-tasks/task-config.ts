@@ -1,5 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { ScheduledTaskError } from "./errors";
+import { normalizeFallbackPolicy } from "./fallback";
 import type {
   CreateScheduledTaskRequest,
   ScheduledTask,
@@ -26,6 +27,7 @@ export function validationResult(
 export function normalizeConfig(
   input: CreateScheduledTaskRequest | ScheduledTask,
 ) {
+  const fallback = normalizeFallbackPolicy(input.fallback);
   return {
     name: input.name.trim(),
     provider: input.provider,
@@ -33,6 +35,7 @@ export function normalizeConfig(
     ...(input.continuationPolicy
       ? { continuationPolicy: input.continuationPolicy }
       : {}),
+    ...(fallback ? { fallback } : {}),
     executionPolicy: "full-access" as const,
     ...(input.model?.trim() ? { model: input.model.trim() } : {}),
     ...(input.effort?.trim() ? { effort: input.effort.trim() } : {}),

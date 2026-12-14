@@ -44,6 +44,8 @@ export type ScheduledTaskWorkerCommand =
       runId: string;
       ownerId: string;
       threadId: string;
+      provider?: ScheduledTaskProvider;
+      replace?: boolean;
     }
   | {
       id: number;

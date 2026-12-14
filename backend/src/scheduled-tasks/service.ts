@@ -7,22 +7,13 @@ import {
   isDirectory,
   scheduleError,
 } from "./task-config";
+import {
+  normalizeFallbackPolicy,
+  requireScheduledModelAndFallback,
+  resolveScheduledFallbackTarget,
+} from "./fallback";
 import { createHash, randomUUID } from "node:crypto";
-import type {
-  CreateScheduledTaskRequest,
-  ScheduledQuickInputBackgroundRuntime,
-  ScheduledRun,
-  ScheduledRunOutput,
-  ScheduledTask,
-  ScheduledTaskCapabilities,
-  ScheduledTaskFilter,
-  ScheduledTaskPage,
-  QuickInputRunFilter,
-  ScheduledTaskValidation,
-  SchedulePreviewResponse,
-  TaskSchedule,
-  UpdateScheduledTaskRequest,
-} from "@runweave/shared/scheduled-tasks";
+import type { CreateScheduledTaskRequest, OpenScheduledRunResponse, QuickInputRunFilter, ScheduledQuickInputBackgroundRuntime, ScheduledRun, ScheduledRunOutput, ScheduledTask, ScheduledTaskCapabilities, ScheduledTaskFilter, ScheduledTaskPage, ScheduledTaskValidation, SchedulePreviewResponse, TaskSchedule, UpdateScheduledTaskRequest } from "@runweave/shared/scheduled-tasks";
 import type { TerminalQuickInputService } from "../terminal/quick-input/service";
 import type { TerminalSessionManager } from "../terminal/manager/manager";
 import { ScheduledTaskError, scheduledTaskErrorFromStorage } from "./errors";
@@ -33,7 +24,6 @@ import {
 } from "./triage-run";
 import type { ScheduledTaskRuntime } from "./runtime";
 import type { ScheduledTerminalAttachment } from "./terminal-attachment";
-import type { OpenScheduledRunResponse } from "@runweave/shared/scheduled-tasks";
 import {
   nextOccurrences,
   ScheduleValidationError,
@@ -127,6 +117,7 @@ export class ScheduledTaskService {
   private prepareCreate(input: CreateScheduledTaskRequest) {
     this.requireEnabled();
     this.requireProvider(input.provider);
+    requireScheduledModelAndFallback({ primaryProvider: input.provider, primaryModel: input.model, fallback: normalizeFallbackPolicy(input.fallback), capabilities: this.capabilitiesValue });
     this.requireContinuation(input.provider, input.continuationPolicy);
     try {
       validateSchedule(input.schedule);
@@ -230,8 +221,19 @@ export class ScheduledTaskService {
         "The task changed; refresh before saving",
       );
     const now = new Date();
+    const enabled = input.enabled ?? current.enabled;
     const schedule = input.schedule ?? current.schedule;
-    this.requireProvider(input.provider ?? current.provider);
+    const nextProvider = input.provider ?? current.provider;
+    const nextModel = input.model === undefined ? current.model : input.model === null ? undefined : input.model.trim();
+    const nextFallback = input.fallback === undefined ? current.fallback : input.fallback === null ? undefined : normalizeFallbackPolicy(input.fallback);
+    if (enabled || input.provider !== undefined) this.requireProvider(nextProvider);
+    const prevFbProvider = current.fallback?.mode === "custom" ? current.fallback.provider : undefined;
+    const nextFbProvider = nextFallback?.mode === "custom" ? nextFallback.provider : undefined;
+    requireScheduledModelAndFallback({
+      primaryProvider: nextProvider, primaryModel: nextModel, fallback: nextFallback, capabilities: this.capabilitiesValue,
+      requirePrimaryModel: enabled || input.provider !== undefined || input.model !== undefined,
+      requireFallbackAvailable: enabled || (input.fallback !== undefined && nextFbProvider !== prevFbProvider),
+    });
     try {
       validateSchedule(schedule);
       if (
@@ -245,31 +247,26 @@ export class ScheduledTaskService {
     } catch (error) {
       throw scheduleError(error);
     }
-    this.requireContinuation(
-      input.provider ?? current.provider,
-      input.continuationPolicy ?? current.continuationPolicy,
-    );
-    const enabled = input.enabled ?? current.enabled;
+    if (enabled || input.provider !== undefined || input.continuationPolicy !== undefined) {
+      this.requireContinuation(nextProvider, input.continuationPolicy ?? current.continuationPolicy);
+    }
     const nextRunAt = enabled
       ? this.requireNextOccurrence(schedule, now)
       : null;
     const task: ScheduledTask = {
       ...current,
       ...input,
+      provider: nextProvider,
       name: input.name?.trim() ?? current.name,
       prompt: input.prompt?.trim() ?? current.prompt,
-      model:
-        input.model === undefined
-          ? current.model
-          : input.model === null
-            ? undefined
-            : input.model.trim(),
+      model: nextModel,
       effort:
         input.effort === undefined
           ? current.effort
           : input.effort === null
             ? undefined
             : input.effort.trim(),
+      fallback: nextFallback,
       schedule,
       executionPolicy: "full-access",
       misfirePolicy: input.misfirePolicy ?? current.misfirePolicy,
@@ -280,6 +277,9 @@ export class ScheduledTaskService {
     };
     delete (task as ScheduledTask & { expectedRevision?: number })
       .expectedRevision;
+    if (task.fallback === undefined) {
+      delete task.fallback;
+    }
     return { task, now };
   }
 
@@ -326,8 +326,10 @@ export class ScheduledTaskService {
         400,
         "Deleted tasks cannot run",
       );
-    this.requireProvider(task.provider);
-    this.requireContinuation(task.provider, task.continuationPolicy);
+    this.requireProviderOrFallback(task);
+    if (this.isProviderAvailable(task.provider)) {
+      this.requireContinuation(task.provider, task.continuationPolicy);
+    }
     const now = new Date().toISOString();
     const run = createScheduledRunRecord(task, "manual", now, (id) => taskWorkspace(this.requireStore().databasePath, id));
     try {
@@ -363,6 +365,7 @@ export class ScheduledTaskService {
       manager: this.terminalSessionManager,
       requireProject: (id) => this.requireProject(id),
       requireProvider: (provider) => this.requireProvider(provider),
+      isProviderAvailable: (provider) => this.isProviderAvailable(provider),
       requireContinuation: (provider, policy) =>
         this.requireContinuation(provider, policy),
       wake: () => this.runtime?.wake(),
@@ -447,9 +450,10 @@ export class ScheduledTaskService {
   ): Promise<ScheduledRun> {
     this.requireEnabled();
     const run = await this.getRun(runId);
-    this.requireProvider(run.snapshot.provider);
+    const activeProvider = run.threadRef?.provider ?? run.snapshot.provider;
+    this.requireProvider(activeProvider);
     this.requireContinuation(
-      run.snapshot.provider,
+      activeProvider,
       reply ? { mode: "bounded" } : run.snapshot.continuationPolicy,
     );
     await validateExecutionContext(run, this.terminalSessionManager);
@@ -519,16 +523,21 @@ export class ScheduledTaskService {
       );
   }
 
+  private isProviderAvailable(provider: string): boolean {
+    return Boolean(this.capabilitiesValue.providers.find((item) => item.provider === provider)?.available);
+  }
+
+  private requireProviderOrFallback(task: ScheduledTask): void {
+    if (this.isProviderAvailable(task.provider)) return;
+    const fallbackTarget = resolveScheduledFallbackTarget(task);
+    if (fallbackTarget && this.isProviderAvailable(fallbackTarget.provider)) return;
+    this.requireProvider(task.provider);
+  }
+
   private requireProvider(provider: string): void {
-    const capability = this.capabilitiesValue.providers.find(
-      (item) => item.provider === provider,
-    );
+    const capability = this.capabilitiesValue.providers.find((item) => item.provider === provider);
     if (!capability?.available)
-      throw new ScheduledTaskError(
-        "provider_unavailable",
-        503,
-        capability?.reason ?? "Provider unavailable",
-      );
+      throw new ScheduledTaskError("provider_unavailable", 503, capability?.reason ?? "Provider unavailable");
   }
 
   private requireContinuation(

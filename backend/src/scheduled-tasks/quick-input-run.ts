@@ -23,6 +23,7 @@ export async function startQuickInputRun(args: {
   manager: TerminalSessionManager;
   requireProject: (id: string) => { path: string | null };
   requireProvider: (provider: string) => void;
+  isProviderAvailable?: (provider: string) => boolean;
   requireContinuation: (
     provider: string,
     policy: ScheduledTask["continuationPolicy"],
@@ -86,7 +87,14 @@ export async function startQuickInputRun(args: {
       409,
       "Parent project is unavailable",
     );
-  args.requireProvider("codex");
+  const canFallbackToAgy = Boolean(args.isProviderAvailable?.("agy"));
+  const codexAvailable =
+    args.isProviderAvailable === undefined
+      ? true
+      : args.isProviderAvailable("codex");
+  if (!codexAvailable && !canFallbackToAgy) {
+    args.requireProvider("codex");
+  }
   const continuationMode =
     settingText("scheduledTasks.quickInputDefaults.continuationMode")?.trim() ||
     "bounded";
@@ -99,7 +107,10 @@ export async function startQuickInputRun(args: {
   const continuationPolicy: ScheduledTask["continuationPolicy"] = {
     mode: continuationMode,
   };
-  args.requireContinuation("codex", continuationPolicy);
+  if (codexAvailable) {
+    args.requireProvider("codex");
+    args.requireContinuation("codex", continuationPolicy);
+  }
   const model = settingText("scheduledTasks.quickInputDefaults.model")?.trim();
   const effort = settingText(
     "scheduledTasks.quickInputDefaults.effort",
@@ -110,23 +121,32 @@ export async function startQuickInputRun(args: {
       409,
       "Choose a background model before running quick inputs",
     );
-  let catalog;
-  try {
-    catalog = await probeCodexCatalog(process.env);
-  } catch {
-    throw new ScheduledTaskError(
-      "model_unavailable",
-      409,
-      "Codex model catalog is unavailable",
-    );
+  if (codexAvailable) {
+    let catalog;
+    try {
+      catalog = await probeCodexCatalog(process.env);
+    } catch {
+      if (!canFallbackToAgy) {
+        throw new ScheduledTaskError(
+          "model_unavailable",
+          409,
+          "Codex model catalog is unavailable",
+        );
+      }
+    }
+    if (catalog) {
+      const selected = catalog.models.find((item) => item.id === model);
+      if (!selected || (effort && !selected.reasoningEfforts.includes(effort))) {
+        if (!canFallbackToAgy) {
+          throw new ScheduledTaskError(
+            "model_unavailable",
+            409,
+            "Selected background model or effort is unavailable",
+          );
+        }
+      }
+    }
   }
-  const selected = catalog.models.find((item) => item.id === model);
-  if (!selected || (effort && !selected.reasoningEfforts.includes(effort)))
-    throw new ScheduledTaskError(
-      "model_unavailable",
-      409,
-      "Selected background model or effort is unavailable",
-    );
   const resolvedBackgroundRuntime: ScheduledQuickInputBackgroundRuntime =
     backgroundRuntime ?? input.backgroundRuntime ?? "headless";
   const now = new Date().toISOString();

@@ -2,6 +2,8 @@ import Clarity
 import SwiftUI
 
 struct ScheduledTaskEditorView: View {
+  private static let defaultFixedAgyModel = "gemini-4-neon-high"
+  private static let defaultFixedCodexFallbackModel = "gpt-6.2-sol"
   @Environment(\.dismiss) private var dismiss
   @ObservedObject var session: AppSession
   @ObservedObject var model: ScheduledTasksModel
@@ -31,20 +33,39 @@ struct ScheduledTaskEditorView: View {
   init(session: AppSession, model: ScheduledTasksModel, task: ScheduledTaskRecord?, saved: @escaping (ScheduledTaskRecord) -> Void) {
     self.session = session; self.model = model; self.task = task; self.saved = saved
     var config = task?.config ?? ScheduledTaskConfig()
+    let baselineConfig = config
     if task == nil, model.capabilities?.providers.first(where: { $0.provider == "codex" })?.continuation == true {
       config.continuationPolicy = ScheduledContinuationPolicy(mode: "bounded")
     }
-    _draft = State(initialValue: config); _baseline = State(initialValue: config)
+    if (session.agentProviders.normalizeProviderID(config.provider) ?? config.provider) == "agy",
+      (config.model ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    {
+      config.model = Self.defaultFixedAgyModel
+    }
+    _draft = State(initialValue: config); _baseline = State(initialValue: task == nil ? config : baselineConfig)
     _enabled = State(initialValue: task?.enabled ?? true); _baselineEnabled = State(initialValue: task?.enabled ?? true)
     _revision = State(initialValue: task?.revision)
   }
   private var provider: ScheduledCapabilities.Provider? { model.capabilities?.providers.first { $0.provider == draft.provider } }
+  private var requiresExplicitModel: Bool {
+    (session.agentProviders.normalizeProviderID(draft.provider) ?? draft.provider) == "agy"
+  }
   private var models: [ScheduledModelSettings.Model] {
     let key = session.agentProviders.normalizeProviderID(draft.provider) ?? draft.provider
     let catalog = catalogs?.catalogs[key]
     return catalog?.availability == "available" ? catalog?.models ?? [] : []
   }
   private var selectedModel: ScheduledModelSettings.Model? { models.first { $0.id == draft.model } }
+  private var fallbackModels: [ScheduledModelSettings.Model] {
+    guard let fbProvider = draft.fallback?.provider else { return [] }
+    let key = session.agentProviders.normalizeProviderID(fbProvider) ?? fbProvider
+    let catalog = catalogs?.catalogs[key]
+    return catalog?.availability == "available" ? catalog?.models ?? [] : []
+  }
+  private var fallbackRequiresExplicitModel: Bool {
+    guard let fbProvider = draft.fallback?.provider else { return false }
+    return (session.agentProviders.normalizeProviderID(fbProvider) ?? fbProvider) == "agy"
+  }
   private var dirty: Bool { draft != baseline || enabled != baselineEnabled }
   private var timeZone: TimeZone { TimeZone(identifier: draft.schedule.timezone) ?? .current }
   private var time: Binding<Date> {
@@ -80,6 +101,16 @@ struct ScheduledTaskEditorView: View {
     if draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "请填写提示词" }
     if draft.prompt.utf16.count > 12000 { return "提示词最多 12000 个字符" }
     if provider?.available != true { return provider?.reason ?? "此 Agent 暂不可用" }
+    if requiresExplicitModel, (draft.model ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "AGY 定时任务必须选择固定模型" }
+    if let fb = draft.fallback, fb.mode == "custom" {
+      let fbProv = (fb.provider ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      let fbMod = (fb.model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      if fbProv.isEmpty { return "请选择备选 Agent" }
+      if fallbackRequiresExplicitModel, fbMod.isEmpty { return "备选 Agent 为 AGY 时必须选择固定模型" }
+      if fbProv == draft.provider, fbMod == (draft.model ?? "").trimmingCharacters(in: .whitespacesAndNewlines) {
+        return "备选模型不能与主 Agent 及主模型完全相同"
+      }
+    }
     if TimeZone(identifier: draft.schedule.timezone) == nil { return "请选择有效时区" }
     if draft.schedule.kind == "weekly" && (draft.schedule.weekdays ?? []).isEmpty { return "请至少选择一周中的一天" }
     if draft.schedule.kind == "once", (draft.schedule.runAt.flatMap(scheduledParseDate) ?? .distantPast) <= Date() { return "仅一次的执行时间必须在未来" }
@@ -170,7 +201,13 @@ struct ScheduledTaskEditorView: View {
               let latest = try await model.call { try await $0.task(task.id) }
               try Task.checkCancellation()
               guard latest.deletedAt == nil else { throw ScheduledFailure(code: "deleted", message: "任务已删除，无法编辑。") }
-              draft = latest.config; baseline = latest.config; enabled = latest.enabled; baselineEnabled = latest.enabled
+              var reloadedDraft = latest.config
+              if (session.agentProviders.normalizeProviderID(reloadedDraft.provider) ?? reloadedDraft.provider) == "agy",
+                (reloadedDraft.model ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              {
+                reloadedDraft.model = Self.defaultFixedAgyModel
+              }
+              draft = reloadedDraft; baseline = latest.config; enabled = latest.enabled; baselineEnabled = latest.enabled
               revision = latest.revision; conflict = false; failure = nil
             } catch { if !Task.isCancelled { failure = displayError(error) } }
           }
@@ -191,7 +228,20 @@ struct ScheduledTaskEditorView: View {
         ForEach(model.capabilities?.providers ?? []) { item in
           Text(session.agentProviders.displayName(for: item.provider) + (item.available ? "" : "（不可用）")).tag(item.provider).disabled(!item.available)
         }
-      }.disabled(uncertain).onChange(of: draft.provider) { _ in draft.model = nil; draft.effort = nil; draft.continuationPolicy = ScheduledContinuationPolicy(mode: "off") }
+      }.disabled(uncertain).onChange(of: draft.provider) { nextProvider in
+        let key = session.agentProviders.normalizeProviderID(nextProvider) ?? nextProvider
+        if key == "agy" {
+          let availableModels = catalogs?.catalogs[key]?.availability == "available" ? (catalogs?.catalogs[key]?.models ?? []) : []
+          let preferred = availableModels.first(where: { $0.id == Self.defaultFixedAgyModel }) ?? availableModels.first
+          draft.model = preferred?.id ?? Self.defaultFixedAgyModel
+          draft.effort = preferred?.defaultReasoningEffort
+        } else {
+          draft.model = nil
+          draft.effort = nil
+        }
+        draft.continuationPolicy = ScheduledContinuationPolicy(mode: "off")
+        if draft.fallback?.mode == "custom" { draft.fallback = nil }
+      }
       Toggle("启用任务", isOn: $enabled).disabled(uncertain)
     }
   }
@@ -256,10 +306,15 @@ struct ScheduledTaskEditorView: View {
   private var advancedFields: some View {
     Group {
       Picker("模型", selection: Binding(get: { draft.model ?? "" }, set: { id in
+        if requiresExplicitModel, id.isEmpty { return }
         draft.model = id.isEmpty ? nil : id
         draft.effort = models.first { $0.id == id }?.defaultReasoningEffort
       })) {
-        Text("Agent 默认配置").tag("")
+        if !requiresExplicitModel {
+          Text("Agent 默认配置").tag("")
+        } else if (draft.model ?? "").isEmpty {
+          Text("请选择固定模型").tag("")
+        }
         if let id = draft.model, !id.isEmpty, !models.contains(where: { $0.id == id }) { Text("\(id)（已保存）").tag(id) }
         ForEach(models) { Text($0.label).tag($0.id) }
       }
@@ -269,6 +324,68 @@ struct ScheduledTaskEditorView: View {
         ForEach(selectedModel?.reasoningEfforts ?? [], id: \.self) { Text($0).tag($0) }
       }
       if let modelFailure { Text(modelFailure).font(.caption).foregroundColor(.orange); Button("重试加载模型") { Task { await loadModels() } } }
+      Picker("故障备选回退", selection: Binding(
+        get: { draft.fallback?.mode ?? "default" },
+        set: { mode in
+          if mode == "default" {
+            draft.fallback = nil
+          } else if mode == "disabled" {
+            draft.fallback = ScheduledFallbackPolicy(mode: "disabled")
+          } else {
+            let opposite = draft.provider == "agy" ? "codex" : "agy"
+            let chosen = (model.capabilities?.providers.first { $0.provider == opposite && $0.available }?.provider)
+              ?? (model.capabilities?.providers.first { $0.available }?.provider)
+              ?? opposite
+            let key = session.agentProviders.normalizeProviderID(chosen) ?? chosen
+            draft.fallback = ScheduledFallbackPolicy(
+              mode: "custom",
+              provider: chosen,
+              model: key == "agy" ? Self.defaultFixedAgyModel : (key == "codex" ? Self.defaultFixedCodexFallbackModel : nil),
+              effort: nil
+            )
+          }
+        }
+      )) {
+        Text("默认异构互备").tag("default")
+        Text("自定义备选模型").tag("custom")
+        Text("关闭自动回退").tag("disabled")
+      }
+      if draft.fallback?.mode == "custom" {
+        Picker("备选 Agent", selection: Binding(
+          get: { draft.fallback?.provider ?? (draft.provider == "agy" ? "codex" : "agy") },
+          set: { nextProvider in
+            let key = session.agentProviders.normalizeProviderID(nextProvider) ?? nextProvider
+            draft.fallback = ScheduledFallbackPolicy(
+              mode: "custom",
+              provider: nextProvider,
+              model: key == "agy" ? Self.defaultFixedAgyModel : nil,
+              effort: nil
+            )
+          }
+        )) {
+          ForEach(model.capabilities?.providers ?? []) { item in
+            Text(session.agentProviders.displayName(for: item.provider) + (item.available ? "" : "（不可用）")).tag(item.provider).disabled(!item.available)
+          }
+        }
+        Picker("备选模型", selection: Binding(
+          get: { draft.fallback?.model ?? "" },
+          set: { id in
+            if fallbackRequiresExplicitModel, id.isEmpty { return }
+            draft.fallback?.model = id.isEmpty ? nil : id
+            draft.fallback?.effort = fallbackModels.first { $0.id == id }?.defaultReasoningEffort
+          }
+        )) {
+          if !fallbackRequiresExplicitModel {
+            Text("Agent 默认配置").tag("")
+          } else if (draft.fallback?.model ?? "").isEmpty {
+            Text("请选择固定模型").tag("")
+          }
+          if let id = draft.fallback?.model, !id.isEmpty, !fallbackModels.contains(where: { $0.id == id }) {
+            Text("\(id)（已保存）").tag(id)
+          }
+          ForEach(fallbackModels) { Text($0.label).tag($0.id) }
+        }
+      }
       if provider?.continuation == true {
         Toggle("自动继续（最多 3 次）", isOn: Binding(get: { draft.continuationPolicy?.mode == "bounded" },
           set: { draft.continuationPolicy = ScheduledContinuationPolicy(mode: $0 ? "bounded" : "off") }))

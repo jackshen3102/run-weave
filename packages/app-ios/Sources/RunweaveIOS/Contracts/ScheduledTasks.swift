@@ -46,6 +46,45 @@ struct ScheduledMisfirePolicy: Codable, Equatable {
   var label: String { mode == "skip" ? "错过就跳过" : "恢复后补最近一次（\((maxDelaySeconds ?? 86400) / 3600) 小时内）" }
 }
 struct ScheduledContinuationPolicy: Codable, Equatable { var mode: String }
+struct ScheduledFallbackPolicy: Codable, Equatable {
+  var mode: String
+  var provider: String?
+  var model: String?
+  var effort: String?
+  var body: [String: Any] {
+    if mode == "disabled" { return ["mode": "disabled"] }
+    var value: [String: Any] = ["mode": "custom", "provider": provider ?? "codex"]
+    if let model, !model.isEmpty { value["model"] = model }
+    if let effort, !effort.isEmpty { value["effort"] = effort }
+    return value
+  }
+  static func summary(for config: ScheduledTaskConfig) -> String {
+    guard let fallback = config.fallback else {
+      if config.provider == "agy" { return "默认互备：codex · gpt-6.2-sol" }
+      if config.provider == "codex" { return "默认互备：agy · gemini-4-neon-high" }
+      return "无默认备选"
+    }
+    if fallback.mode == "disabled" { return "已关闭自动回退" }
+    let modelText = (fallback.model?.isEmpty == false) ? fallback.model! : "默认"
+    let effortText = (fallback.effort?.isEmpty == false) ? " (\(fallback.effort!))" : ""
+    return "自定义：\(fallback.provider ?? "") · \(modelText)\(effortText)"
+  }
+}
+struct ScheduledFallbackExecution: Decodable {
+  let fromProvider: String
+  let fromModel: String?
+  let toProvider: String
+  let toModel: String?
+  let toEffort: String?
+  let triggerCode: String
+  let triggerReason: String
+  let switchedAt: String
+  var label: String {
+    let from = fromProvider + (fromModel.map { " (\($0))" } ?? "")
+    let to = toProvider + (toModel.map { " (\($0))" } ?? "")
+    return "已自动回退：\(from) → \(to) · \(triggerCode)"
+  }
+}
 struct ScheduledTaskConfig: Codable, Equatable {
   struct QuickInputOrigin: Codable, Equatable {
     let kind: String
@@ -64,6 +103,7 @@ struct ScheduledTaskConfig: Codable, Equatable {
   /// Kept optional for backward-compatible decoding of legacy responses.
   var executionPolicy: String?
   var continuationPolicy: ScheduledContinuationPolicy?
+  var fallback: ScheduledFallbackPolicy?
   var origin: QuickInputOrigin?
   var schedule = ScheduledTaskSchedule()
   var misfirePolicy = ScheduledMisfirePolicy()
@@ -72,6 +112,8 @@ struct ScheduledTaskConfig: Codable, Equatable {
       "provider": provider, "prompt": prompt.trimmingCharacters(in: .whitespacesAndNewlines),
       "schedule": schedule.body, "misfirePolicy": misfirePolicy.body]
     if let continuationPolicy { value["continuationPolicy"] = ["mode": continuationPolicy.mode] }
+    if let fallback { value["fallback"] = fallback.body }
+    else if editing { value["fallback"] = NSNull() }
     for (key, field) in [("model", model), ("effort", effort)] {
       if let field, !field.isEmpty { value[key] = field }
       else if editing { value[key] = NSNull() }
@@ -152,6 +194,7 @@ struct ScheduledRun: Decodable, Identifiable {
   let archivedAt: String?
   let summary: String?
   let outcome: String?
+  let fallbackExecution: ScheduledFallbackExecution?
   let error: Failure?
   let artifacts: [Artifact]
   let executionContext: ScheduledExecutionContext

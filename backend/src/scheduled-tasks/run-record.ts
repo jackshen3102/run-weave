@@ -31,6 +31,7 @@ export function createScheduledRunRecord(
       ...(task.continuationPolicy
         ? { continuationPolicy: task.continuationPolicy }
         : {}),
+      ...(task.fallback ? { fallback: task.fallback } : {}),
       ...(task.model ? { model: task.model } : {}),
       ...(task.effort ? { effort: task.effort } : {}),
       schedule: task.schedule,

@@ -27,6 +27,7 @@ import {
 
 export type AgentProvider = "codex" | "agy";
 export type AgyEffort = "low" | "medium" | "high";
+export const DEFAULT_FIXED_AGY_REPAIR_MODEL = "gemini-4-neon-high";
 export interface FullAccessAgentCommand {
   bin: AgentProvider;
   args: string[];
@@ -36,7 +37,7 @@ export function buildFullAccessAgentCommand(
   provider: AgentProvider,
   prompt: string,
   cwd: string,
-  options?: { agyEffort?: AgyEffort },
+  options?: { agyModel?: string; agyEffort?: AgyEffort },
 ): FullAccessAgentCommand {
   if (provider === "codex") {
     return {
@@ -47,8 +48,12 @@ export function buildFullAccessAgentCommand(
       ],
     };
   }
+  const model = options?.agyModel?.trim() || DEFAULT_FIXED_AGY_REPAIR_MODEL;
   const effort = options?.agyEffort ?? "high";
-  return { bin: "agy", args: ["-p", prompt, "--dangerously-skip-permissions", "--effort", effort] };
+  return {
+    bin: "agy",
+    args: ["-p", prompt, "--dangerously-skip-permissions", "--model", model, "--effort", effort],
+  };
 }
 
 export interface AgentExecutorContext {
@@ -106,6 +111,7 @@ export interface RepairWorkerOptions {
   baseRef?: string;
   evalHome?: string;
   defaultProvider?: AgentProvider;
+  agyModel?: string;
   agyEffort?: AgyEffort;
   agentTimeoutMs?: number;
   deadlineMs?: number;
@@ -350,7 +356,10 @@ export async function runRepairForIssue(
         logPaths: options.logPaths, attempt: totalAttempts, priorFailureLogs: failureLogs,
         reproContract,
       });
-      const command = buildFullAccessAgentCommand(provider, prompt, wt.worktreeDir, { agyEffort: options.agyEffort });
+      const command = buildFullAccessAgentCommand(provider, prompt, wt.worktreeDir, {
+        agyModel: options.agyModel,
+        agyEffort: options.agyEffort,
+      });
       const effectiveTimeoutMs =
         options.deadlineMs !== undefined
           ? Math.max(100, Math.min(configuredTimeoutMs, options.deadlineMs - Date.now()))

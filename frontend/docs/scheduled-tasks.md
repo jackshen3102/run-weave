@@ -22,7 +22,7 @@ Web、共享 DTO 与 Backend 已接通 `/api/scheduled-tasks`。Backend 使用�
 通过同等持久执行与恢复门禁前保持不可用。
 快捷指令可将任何已保存内容提交给后台 Codex，不按命令前缀或输入模式过滤；每条指令可保存 `backgroundRuntime`（默认 `headless` 纯后台，可选 `terminal` 临时终端），单次启动也支持覆盖。同一条指令在同一项目中
 已有未结束运行时返回现有运行 ID。入队只表示已接受，具体命令仍须以运行结果判断是否完成。
-快捷指令后台运行与所有普通定时任务统一采用全权执行（`full-access`），无需配置权限档位。后台模型仍须显式选择。
+快捷指令后台运行与所有普通定时任务统一采用全权执行（`full-access`），无需配置权限档位。`agy` 定时任务必须选择固定模型（默认预填 `gemini-4-neon-high`，不提供默认模型回退）；定时任务与快捷指令后台运行默认开启 `agy ↔ codex` 异构故障互备（主模型遇到不可用、429 配额耗尽/限流、鉴权或启动异常时自动切换备选模型，中途中断携带前序进度提示），单条定时任务也可自定义备选模型或显式关闭自动回退。
 在 Stable（`TERMINAL_TMUX_SHUTDOWN_POLICY=preserve`）下，`terminal`（临时终端）快捷指令运行依托持久 `tmux` 跨桌面/Backend 重启存活：桌面自更新或 Backend 重启时，旧 Backend 正常退出不中断该临时终端，新 Backend 启动后自动认领续管并在完成后自动回收终端、回写结果与发送通知；更新门禁放行已登记跨重启租约的临时终端运行（`headless` 纯后台运行仍绑定当前 Backend 进程，活跃时更新器继续等待其完成），并以单实例更新锁阻止并发桌面更新。
 `headless` 后台运行使用 `codex exec --json`，不等待交互式审批；`terminal` 快捷指令运行在原项目/Worktree 下静默新建专用 `tmux` 终端（`activate: false`），复用定时任务免升级检查、免审批与跳过 Hook 信任启动参数，原样发送指令正文，并在 `agent_idle` 后通过旁路 `TaskSupervisionClassifier` 核对完成度：仅高置信 `completed`（或确认中断的主动停止）自动回收终端，`continue` 在同一临时终端内续跑（最多 3 次），`blocked`、`hold`（不确定）、报错或终端内人工输入接管（`takenOver`）均遵循“宁留勿删”保留原终端并持久化 `terminalBinding(ready)`。执行失败时保留已知 thread，不通过匹配回复文本伪造 `waiting`。
 

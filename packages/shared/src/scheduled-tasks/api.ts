@@ -1,4 +1,5 @@
 import type {
+  ScheduledFallbackPolicy,
   ScheduledQuickInputBackgroundRuntime,
   ScheduledTaskConfig,
   ScheduledTaskProvider,
@@ -9,6 +10,30 @@ import type {
 export const TASK_CONTEXT_VERSION = 2;
 export const TASK_CONTEXT_VERSION_HEADER = "X-Runweave-Task-Context-Version";
 export const SCHEDULED_TASK_PROMPT_MAX_LENGTH = 12_000;
+export const DEFAULT_FIXED_AGY_SCHEDULED_MODEL = "gemini-4-neon-high";
+export const DEFAULT_FIXED_CODEX_FALLBACK_MODEL = "gpt-6.2-sol";
+
+export function scheduledProviderRequiresExplicitModel(
+  provider: ScheduledTaskProvider | string,
+): boolean {
+  return provider === "agy";
+}
+
+export function defaultScheduledFallbackTarget(
+  primaryProvider: ScheduledTaskProvider | string,
+  options?: { codexModel?: string | null; codexEffort?: string | null },
+): { provider: ScheduledTaskProvider; model: string; effort?: string } | null {
+  if (primaryProvider === "agy") {
+    const model =
+      options?.codexModel?.trim() || DEFAULT_FIXED_CODEX_FALLBACK_MODEL;
+    const effort = options?.codexEffort?.trim() || undefined;
+    return { provider: "codex", model, ...(effort ? { effort } : {}) };
+  }
+  if (primaryProvider === "codex") {
+    return { provider: "agy", model: DEFAULT_FIXED_AGY_SCHEDULED_MODEL };
+  }
+  return null;
+}
 
 export interface ScheduledTaskCapabilities {
   taskContextVersion: 2;
@@ -66,12 +91,14 @@ export interface ScheduledTaskValidation {
 }
 export interface UpdateScheduledTaskRequest extends Omit<
   Partial<CreateScheduledTaskRequest>,
-  "model" | "effort"
+  "model" | "effort" | "fallback"
 > {
   expectedRevision: number;
-  /** null restores the provider default; absent fields are unchanged. */
+  /** null restores the provider default when supported (not allowed for AGY); absent fields are unchanged. */
   model?: string | null;
   effort?: string | null;
+  /** null restores global default heterogeneous fallback; absent leaves fallback unchanged. */
+  fallback?: ScheduledFallbackPolicy | null;
 }
 export interface SchedulePreviewRequest {
   schedule: TaskSchedule;

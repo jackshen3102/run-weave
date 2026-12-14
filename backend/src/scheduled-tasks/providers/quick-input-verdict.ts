@@ -78,7 +78,7 @@ export type EvaluatedQuickInputTurn =
 
 export async function evaluateQuickInputTurn(params: {
   classify: QuickInputTurnClassifier;
-  request: Pick<ScheduledProviderRequest, "prompt" | "runId" | "workingDirectory" | "model" | "effort" | "continuationPolicy">;
+  request: Pick<ScheduledProviderRequest, "prompt" | "verificationPrompt" | "runId" | "workingDirectory" | "model" | "effort" | "continuationPolicy">;
   threadId: string;
   turns: Array<{ id?: string; messages: ConversationMessage[]; actions?: ConversationTurn["actions"] }>;
   turnsWithActions?: ConversationTurn[];
@@ -92,7 +92,7 @@ export async function evaluateQuickInputTurn(params: {
   checkCancelled: () => void;
 }): Promise<EvaluatedQuickInputTurn> {
   const supervisionInput = await buildSupervisionInputForTurn({
-    prompt: params.request.prompt,
+    prompt: params.request.verificationPrompt ?? params.request.prompt,
     runId: params.request.runId,
     threadId: params.threadId,
     workingDirectory: params.request.workingDirectory,

@@ -21,7 +21,7 @@ rw scheduled-task create --file /private/draft.json --sha256 <验证响应的 sh
 rw scheduled-task update <task-id> --file /private/patch.json --sha256 <验证响应的 sha256> --expected-backend <验证响应的 backend> --json
 ```
 
-创建文件是 `CreateScheduledTaskRequest`：`name`、`provider`、`prompt`、`schedule`、`misfirePolicy`、`enabled` 必填；`model`、`effort`、`continuationPolicy` 可选。所有定时任务与快捷指令后台运行均统一采用**全权执行（`full-access`）**，不再提供 `sandbox` / `auto-review` 权限分级，`capabilities.providers[]` 亦不再返回 `executionPolicies` 权限档位数组；为兼容历史持久化记录与旧客户端，请求或存储中若携带旧 `executionPolicy` 字段会被服务端静默归一化为 `"full-access"`。后台 Codex/TraeX 固定以 `--dangerously-bypass-hook-trust --sandbox danger-full-access --config approval_policy="never"` 运行，AGY 固定以 `--dangerously-skip-permissions` 运行，无沙箱且不等待交互审批，可联网并访问 Browser、模拟器和本机文件，只应使用可信提示词。Browser、模拟器、网络或 Git 不是额外配置字段，是否使用由完整提示词和对应 Skill 决定。
+创建文件是 `CreateScheduledTaskRequest`：`name`、`provider`、`prompt`、`schedule`、`misfirePolicy`、`enabled` 必填；`provider` 为 `agy` 时 `model` 必填（不支持回退默认模型，默认推荐固定模型 `gemini-4-neon-high`），其余 provider 的 `model` 及 `effort`、`continuationPolicy`、`fallback` 可选。未显式设置 `fallback` 时，定时任务与快捷指令后台运行默认启用异构模型互备（主 `agy` 在不可用、429 配额耗尽、鉴权或启动异常时自动回退 `codex`/`gpt-6.2-sol`，主 `codex` 自动回退 `agy`/`gemini-4-neon-high`；中途中断时携带前序进度提示交由备选模型核对现场后继续）；也可传入 `{ "mode": "custom", "provider": "...", "model": "..." }` 自定义备选，或 `{ "mode": "disabled" }` 关闭自动回退。所有定时任务与快捷指令后台运行均统一采用**全权执行（`full-access`）**，不再提供 `sandbox` / `auto-review` 权限分级，`capabilities.providers[]` 亦不再返回 `executionPolicies` 权限档位数组；为兼容历史持久化记录与旧客户端，请求或存储中若携带旧 `executionPolicy` 字段会被服务端静默归一化为 `"full-access"`。后台 Codex/TraeX 固定以 `--dangerously-bypass-hook-trust --sandbox danger-full-access --config approval_policy="never"` 运行，AGY 固定以 `--dangerously-skip-permissions` 运行，无沙箱且不等待交互审批，可联网并访问 Browser、模拟器和本机文件，只应使用可信提示词。Browser、模拟器、网络或 Git 不是额外配置字段，是否使用由完整提示词和对应 Skill 决定。
 
 `schedule` 支持五种调度周期（均要求合法 IANA `timezone`）：
 
@@ -30,7 +30,7 @@ rw scheduled-task update <task-id> --file /private/patch.json --sha256 <验证�
 - `once`：`{ kind: "once", timezone, runAt }`（以 `Z` 结尾的 UTC ISO 时间戳）
 - `interval`：`{ kind: "interval", timezone, everyMinutes }`（按固定分钟间隔重复，整数范围 **`15`–`1440`**，例如 `120` 表示每 2 小时；触发时刻按 UTC epoch 对齐 `everyMinutes` 倍数）
 
-编辑文件是 `UpdateScheduledTaskRequest`：只放修改字段和从 `get` 读取的 `expectedRevision`；`model`、`effort` 可用 `null` 恢复默认。具体字段与合法范围以 Backend 的严格 schema 和 `validate-*` 结果为准。创建和更新本身不额外启动运行。
+编辑文件是 `UpdateScheduledTaskRequest`：只放修改字段和从 `get` 读取的 `expectedRevision`；非 `agy` 任务可用 `null` 将 `model` 恢复默认，`effort` 可用 `null` 恢复默认（`agy` 任务不可将 `model` 置为 `null`）；`fallback` 传 `null` 可恢复全局默认异构互备。具体字段与合法范围以 Backend 的严格 schema 和 `validate-*` 结果为准。创建和更新本身不额外启动运行。
 
 创建时保留本次 UUID 与原文件。若请求结果未知，只能用**相同文件、摘要、Backend 和 Idempotency-Key**核对或重试；新键会创建第二个任务。编辑没有幂等键：结果未知时先 `get`，核对 revision 和字段，不能盲目重复 `update`。旧 revision 返回冲突，应重新读取、整理并请用户再次确认。认证失效时沿用 `rw auth` 的 profile 刷新机制，不把 token 写入草稿或命令参数。
 

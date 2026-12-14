@@ -21,6 +21,9 @@ function execute(command: ScheduledTaskWorkerCommand) {
         command.runId,
         command.ownerId,
         command.threadId,
+        command.provider || command.replace
+          ? { provider: command.provider, replace: command.replace }
+          : undefined,
       );
     case "set-run-execution-lease":
       return database.setRunExecutionLease(
