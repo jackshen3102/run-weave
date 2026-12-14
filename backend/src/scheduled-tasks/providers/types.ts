@@ -27,6 +27,7 @@ export interface ScheduledProviderRequest {
   name?: string;
   projectId?: string;
   prompt: string;
+  verificationPrompt?: string;
   workingDirectory: string;
   model?: string;
   effort?: string;

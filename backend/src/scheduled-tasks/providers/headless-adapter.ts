@@ -169,7 +169,7 @@ export class HeadlessScheduledTaskAdapter implements ScheduledProviderAdapter {
         provider: this.provider,
         threadId: res.threadId,
         runId: request.runId,
-        prompt: request.prompt,
+        prompt: request.verificationPrompt ?? request.prompt,
         rawText,
         rawEvents: res.rawEvents,
       });

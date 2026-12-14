@@ -5,11 +5,13 @@ import {
   AGENT_PROVIDER_MANIFESTS,
   normalizeAgentProviderId,
 } from "@runweave/shared/agent-providers";
-import type {
-  CreateScheduledTaskRequest,
-  ScheduledTask,
-  ScheduledTaskCapabilities,
-  TaskSchedule,
+import {
+  DEFAULT_FIXED_AGY_SCHEDULED_MODEL,
+  scheduledProviderRequiresExplicitModel,
+  type CreateScheduledTaskRequest,
+  type ScheduledTask,
+  type ScheduledTaskCapabilities,
+  type TaskSchedule,
 } from "@runweave/shared/scheduled-tasks";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -19,6 +21,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from "../../components/ui/dialog";
+import { TaskFallbackSettings } from "./fallback-settings";
 import { TaskModelSettings } from "./model-settings";
 import { useScheduledApi, useRefreshTasks, scheduledKeys } from "./queries";
 import { displayTime, fieldClass, RequestError } from "./presentation";
@@ -56,8 +59,13 @@ export function TaskEditor({
     name: task?.name ?? "",
     provider: task?.provider ?? "codex",
     prompt: task?.prompt ?? "",
-    model: task?.model ?? "",
+    model:
+      task?.model ||
+      (task && scheduledProviderRequiresExplicitModel(task.provider)
+        ? DEFAULT_FIXED_AGY_SCHEDULED_MODEL
+        : ""),
     effort: task?.effort ?? "",
+    fallback: task?.fallback,
     continuationPolicy: task?.continuationPolicy ?? {
       mode:
         !task &&
@@ -92,12 +100,22 @@ export function TaskEditor({
   });
   const save = useMutation({
     mutationFn: async () => {
+      const normalizedFallback =
+        draft.fallback?.mode === "custom"
+          ? {
+              mode: "custom" as const,
+              provider: draft.fallback.provider,
+              model: draft.fallback.model?.trim() || undefined,
+              effort: draft.fallback.effort?.trim() || undefined,
+            }
+          : draft.fallback;
       const body = {
         ...draft,
         name: draft.name.trim(),
         prompt: draft.prompt.trim(),
         model: draft.model?.trim() || undefined,
         effort: draft.effort?.trim() || undefined,
+        fallback: normalizedFallback,
       };
       if (task)
         return api.update(task.id, {
@@ -105,6 +123,7 @@ export function TaskEditor({
           expectedRevision: task.revision,
           model: body.model ?? null,
           effort: body.effort ?? null,
+          fallback: normalizedFallback ?? null,
         });
       const serialized = JSON.stringify(body);
       if (requestIdentity.current?.body !== serialized)
@@ -148,6 +167,29 @@ export function TaskEditor({
     if (!draft.name.trim() || !draft.prompt.trim()) {
       setValidationError("请填写名称和提示词。");
       return;
+    }
+    if (
+      scheduledProviderRequiresExplicitModel(draft.provider) &&
+      !draft.model?.trim()
+    ) {
+      setValidationError("AGY 定时任务必须选择固定模型。");
+      return;
+    }
+    if (draft.fallback?.mode === "custom") {
+      if (
+        scheduledProviderRequiresExplicitModel(draft.fallback.provider) &&
+        !draft.fallback.model?.trim()
+      ) {
+        setValidationError("备选 Agent 为 AGY 时必须选择固定模型。");
+        return;
+      }
+      if (
+        draft.fallback.provider === draft.provider &&
+        (draft.fallback.model?.trim() || "") === (draft.model?.trim() || "")
+      ) {
+        setValidationError("备选模型不能与主 Agent 及主模型完全相同。");
+        return;
+      }
     }
     if (draft.schedule.kind === "weekly" && !draft.schedule.weekdays.length) {
       setValidationError("请至少选择一个运行日期。");
@@ -213,16 +255,23 @@ export function TaskEditor({
             <select
               className={fieldClass}
               value={draft.provider}
-              onChange={(e) =>
+              onChange={(e) => {
+                const nextProvider = e.target
+                  .value as CreateScheduledTaskRequest["provider"];
                 setDraft((current) => ({
                   ...current,
-                  provider: e.target
-                    .value as CreateScheduledTaskRequest["provider"],
-                  model: "",
+                  provider: nextProvider,
+                  model: scheduledProviderRequiresExplicitModel(nextProvider)
+                    ? DEFAULT_FIXED_AGY_SCHEDULED_MODEL
+                    : "",
                   effort: "",
+                  fallback:
+                    current.fallback?.mode === "disabled"
+                      ? current.fallback
+                      : undefined,
                   continuationPolicy: { mode: "off" },
-                }))
-              }
+                }));
+              }}
             >
               {capabilities.providers.map((item) => {
                 const canonical = normalizeAgentProviderId(item.provider);
@@ -254,6 +303,14 @@ export function TaskEditor({
             effort={draft.effort ?? ""}
             onChange={(model, effort) =>
               setDraft((current) => ({ ...current, model, effort }))
+            }
+          />
+          <TaskFallbackSettings
+            primaryProvider={draft.provider}
+            fallback={draft.fallback}
+            capabilities={capabilities}
+            onChange={(fallback) =>
+              setDraft((current) => ({ ...current, fallback }))
             }
           />
           <label className="grid gap-1 text-sm">

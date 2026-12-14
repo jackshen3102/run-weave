@@ -210,12 +210,19 @@ export class ScheduledTaskStore {
   listAttempts(runId: string) {
     return this.request<ScheduledRunAttempt[]>({ op: "list-attempts", runId });
   }
-  setRunThread(runId: string, ownerId: string, threadId: string) {
+  setRunThread(
+    runId: string,
+    ownerId: string,
+    threadId: string,
+    options?: { provider?: ScheduledTask["provider"]; replace?: boolean },
+  ) {
     return this.request<ScheduledRun>({
       op: "set-run-thread",
       runId,
       ownerId,
       threadId,
+      ...(options?.provider ? { provider: options.provider } : {}),
+      ...(options?.replace ? { replace: true } : {}),
     });
   }
   setRunExecutionLease(

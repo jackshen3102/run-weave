@@ -844,11 +844,22 @@ async function runAel010AntiCheatAndJudgeDraft(tmpRoot: string): Promise<void> {
 }
 
 async function runAel011TimeoutAndBudgetAndAel012LeaseYield(tmpRoot: string): Promise<void> {
-  // 1. Verify agy --effort high default + override
+  // 1. Verify agy fixed --model gemini-4-neon-high + --effort high default + overrides
   const agyDefault = buildFullAccessAgentCommand("agy", "fix bug", "/tmp/wt");
-  assert.deepEqual(agyDefault.args, ["-p", "fix bug", "--dangerously-skip-permissions", "--effort", "high"]);
+  assert.deepEqual(agyDefault.args, [
+    "-p", "fix bug", "--dangerously-skip-permissions", "--model", "gemini-4-neon-high", "--effort", "high",
+  ]);
   const agyMed = buildFullAccessAgentCommand("agy", "fix bug", "/tmp/wt", { agyEffort: "medium" });
-  assert.deepEqual(agyMed.args, ["-p", "fix bug", "--dangerously-skip-permissions", "--effort", "medium"]);
+  assert.deepEqual(agyMed.args, [
+    "-p", "fix bug", "--dangerously-skip-permissions", "--model", "gemini-4-neon-high", "--effort", "medium",
+  ]);
+  const agyCustomModel = buildFullAccessAgentCommand("agy", "fix bug", "/tmp/wt", {
+    agyModel: "gemini-4-carbon-high",
+    agyEffort: "low",
+  });
+  assert.deepEqual(agyCustomModel.args, [
+    "-p", "fix bug", "--dangerously-skip-permissions", "--model", "gemini-4-carbon-high", "--effort", "low",
+  ]);
 
   // 2. Real subprocess SIGTERM timeout via defaultCommandRunner — must set timedOut=true and NEVER leak prompt into stderr!
   const timeoutRes = await defaultCommandRunner(

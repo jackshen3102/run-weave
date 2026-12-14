@@ -1,5 +1,8 @@
 import { resolveAgyConfiguration } from "@runweave/config-node/agy";
-import type { ScheduledTaskConfig } from "@runweave/shared/scheduled-tasks";
+import {
+  DEFAULT_FIXED_AGY_SCHEDULED_MODEL,
+  type ScheduledTaskConfig,
+} from "@runweave/shared/scheduled-tasks";
 import { agyHookStatus } from "@runweave/shared/terminal/agy-agent";
 import { execFile } from "node:child_process";
 import { lstat, open, readFile, readlink, realpath, stat } from "node:fs/promises";
@@ -23,9 +26,11 @@ export interface AgyResumeCheckpoint {
 export function agyScheduledArgs(
   config: Pick<ScheduledTaskConfig, "model" | "effort">,
 ): string[] {
+  const model = config.model?.trim() || DEFAULT_FIXED_AGY_SCHEDULED_MODEL;
   return [
     "--dangerously-skip-permissions",
-    ...(config.model ? ["--model", config.model] : []),
+    "--model",
+    model,
     ...(config.effort ? ["--effort", config.effort] : []),
   ];
 }

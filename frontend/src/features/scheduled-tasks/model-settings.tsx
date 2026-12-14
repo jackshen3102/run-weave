@@ -1,6 +1,12 @@
+import { useEffect } from "react";
+import { useMemoizedFn } from "ahooks";
 import { Check } from "lucide-react";
 import { normalizeAgentProviderId } from "@runweave/shared/agent-providers";
-import type { CreateScheduledTaskRequest } from "@runweave/shared/scheduled-tasks";
+import {
+  DEFAULT_FIXED_AGY_SCHEDULED_MODEL,
+  scheduledProviderRequiresExplicitModel,
+  type CreateScheduledTaskRequest,
+} from "@runweave/shared/scheduled-tasks";
 import { Button } from "../../components/ui/button";
 import { useScheduledModelSettings } from "./queries";
 
@@ -23,22 +29,42 @@ export function TaskModelSettings({
   const available = catalog?.availability === "available";
   const models = available ? catalog.models : [];
   const selected = models.find((item) => item.id === model);
+  const requiresExplicitModel = scheduledProviderRequiresExplicitModel(
+    canonicalProvider ?? provider,
+  );
+  const applyDefaultFixedModel = useMemoizedFn(() => {
+    if (!requiresExplicitModel || model.trim() || !models.length) return;
+    const preferred =
+      models.find((item) => item.id === DEFAULT_FIXED_AGY_SCHEDULED_MODEL) ??
+      models[0];
+    if (preferred) {
+      onChange(preferred.id, preferred.defaultReasoningEffort ?? "");
+    }
+  });
+  useEffect(() => {
+    applyDefaultFixedModel();
+  }, [applyDefaultFixedModel, available, model, models.length, requiresExplicitModel]);
   return (
     <section className="grid gap-3 rounded-lg border p-3" aria-label="模型配置">
       <div className="flex items-center justify-between gap-2 text-sm">
         <span>模型</span>
         <span className="text-xs text-muted-foreground">
-          当前：{selected?.label ?? (model || "Agent 默认配置")}
+          当前：
+          {selected?.label ??
+            (model ||
+              (requiresExplicitModel ? "未选择（必选固定模型）" : "Agent 默认配置"))}
         </span>
       </div>
-      <Button
-        type="button"
-        variant={!model ? "secondary" : "outline"}
-        aria-pressed={!model && !effort}
-        onClick={() => onChange("", "")}
-      >
-        Agent 默认配置
-      </Button>
+      {!requiresExplicitModel ? (
+        <Button
+          type="button"
+          variant={!model ? "secondary" : "outline"}
+          aria-pressed={!model && !effort}
+          onClick={() => onChange("", "")}
+        >
+          Agent 默认配置
+        </Button>
+      ) : null}
       {settings.isPending ? (
         <p role="status" className="text-sm text-muted-foreground">
           正在加载模型…

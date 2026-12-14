@@ -39,8 +39,20 @@ const provider = z
 const continuationPolicy = z
   .object({ mode: z.enum(["off", "bounded"]) })
   .strict();
+const fallbackPolicy = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("disabled") }).strict(),
+  z
+    .object({
+      mode: z.literal("custom"),
+      provider,
+      model: z.string().trim().min(1).max(200).optional(),
+      effort: z.string().trim().min(1).max(100).optional(),
+    })
+    .strict(),
+]);
 const configShape = {
   continuationPolicy: continuationPolicy.optional(),
+  fallback: fallbackPolicy.optional(),
   name: z.string().trim().min(1).max(80),
   provider,
   prompt: z.string().trim().min(1).max(SCHEDULED_TASK_PROMPT_MAX_LENGTH),
@@ -75,6 +87,7 @@ const legacyCreateTaskSchema = z.object({ ...legacyCreateShape, enabled: z.boole
 const updateTaskSchema = z
   .object({
     continuationPolicy: configShape.continuationPolicy,
+    fallback: fallbackPolicy.nullable().optional(),
     name: configShape.name.optional(),
     provider: provider.optional(),
     prompt: configShape.prompt.optional(),

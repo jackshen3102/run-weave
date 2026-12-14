@@ -24,6 +24,26 @@ export type ScheduledMisfirePolicy =
   | { mode: "skip" }
   | { mode: "catch-up-latest"; maxDelaySeconds: number };
 
+export type ScheduledFallbackPolicy =
+  | { mode: "disabled" }
+  | {
+      mode: "custom";
+      provider: ScheduledTaskProvider;
+      model?: string;
+      effort?: string;
+    };
+
+export interface ScheduledFallbackExecution {
+  fromProvider: ScheduledTaskProvider;
+  fromModel?: string;
+  toProvider: ScheduledTaskProvider;
+  toModel?: string;
+  toEffort?: string;
+  triggerCode: string;
+  triggerReason: string;
+  switchedAt: string;
+}
+
 export type ScheduledQuickInputBackgroundRuntime = "headless" | "terminal";
 
 export interface ScheduledQuickInputOrigin {
@@ -60,6 +80,8 @@ export interface ScheduledTaskConfig {
   executionPolicy?: ScheduledExecutionPolicy;
   /** Missing on older configurations: automatic continuation is off. */
   continuationPolicy?: ScheduledContinuationPolicy;
+  /** Absent means global default heterogeneous fallback (agy <-> codex). */
+  fallback?: ScheduledFallbackPolicy;
   schedule: TaskSchedule;
   misfirePolicy: ScheduledMisfirePolicy;
   /** Present only for internal tasks created from quick inputs or runtime status triage. */
@@ -139,6 +161,8 @@ export interface ScheduledRun {
   summary: string | null;
   /** Agent-reported business result; absent on legacy runs. */
   outcome?: ScheduledTaskOutcome;
+  /** Recorded when primary provider hit an infrastructure/quota failure and switched to fallback. */
+  fallbackExecution?: ScheduledFallbackExecution | null;
   error: { code: string; message: string } | null;
   artifacts: Array<{
     label: string;

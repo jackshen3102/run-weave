@@ -325,6 +325,13 @@ export class ScheduledTerminalAttachment {
           );
         }
       } else {
+        const effectiveModelConfig =
+          provider === run.snapshot.provider
+            ? run.snapshot
+            : {
+                model: run.fallbackExecution?.toModel,
+                effort: run.fallbackExecution?.toEffort,
+              };
         const preparation = await prepareTerminalAgent(
           this.manager,
           session,
@@ -337,7 +344,7 @@ export class ScheduledTerminalAttachment {
                 panelId,
                 resumeThreadId: run.threadRef.threadId,
                 args: [
-                  ...codexScheduledArgs(run.snapshot),
+                  ...codexScheduledArgs(effectiveModelConfig),
                   "-c",
                   'tui.resume_cwd="current"',
                 ],
@@ -349,7 +356,7 @@ export class ScheduledTerminalAttachment {
                 prompt: "Resume scheduled task conversation",
                 panelId,
                 resumeThreadId: agyCheckpoint!.targetId,
-                args: agyScheduledArgs(run.snapshot),
+                args: agyScheduledArgs(effectiveModelConfig),
                 cwd: run.executionContext.cwd!,
               },
           {

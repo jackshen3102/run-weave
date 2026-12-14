@@ -33,6 +33,9 @@ struct ScheduledRunView: View {
       if let summary = run.summary {
         RunweaveMarkdownView(summary, density: .compact)
       }
+      if let fb = run.fallbackExecution {
+        Text(fb.label).font(.caption).foregroundColor(.secondary)
+      }
       if run.status == "completed" && run.outcome == nil { Text("此历史记录未记录任务结果，请根据摘要确认。").font(.caption) }
       if let error = run.error { Text(error.code == "missed" ? "超过允许的延迟，已跳过" : error.message).font(.caption).foregroundColor(.orange) }
       if run.trigger == "scheduled" {
@@ -57,7 +60,7 @@ struct ScheduledRunView: View {
             Text(run.snapshot.schedule.label)
             Text(run.snapshot.misfirePolicy.label)
           }
-          Text("模型：\(run.snapshot.model ?? "默认") · 推理：\(run.snapshot.effort ?? "默认")")
+          Text("模型：\(run.snapshot.model ?? "默认") · 推理：\(run.snapshot.effort ?? "默认") · 备选：\(ScheduledFallbackPolicy.summary(for: run.snapshot))")
           RunweaveMarkdownView(run.snapshot.prompt, density: .compact, preserveSingleLineBreaks: true)
         }.font(.caption)
       }

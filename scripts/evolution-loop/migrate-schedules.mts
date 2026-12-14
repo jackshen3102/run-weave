@@ -40,6 +40,7 @@ export interface MigrateSchedulesResult {
 }
 
 const LEGACY_PLIST_NAME = "com.runweave.harness-evolution.plist";
+export const FIXED_AGY_SCHEDULED_MODEL = "gemini-4-neon-high";
 
 const PERSONAL_TASK_PREFIXES = [
   "每日工作事实记录",
@@ -279,11 +280,17 @@ export function migrateLocalSchedules(options: MigrateSchedulesOptions = {}): Mi
           continue;
         }
 
-        // 2. Normalize active personal business tasks to full-access without restrictions.
+        // 2. Normalize active personal business tasks to full-access without restrictions (and backfill fixed model for AGY).
         if (matchesAnyPrefix(row.name, PERSONAL_TASK_PREFIXES)) {
           const origPrompt = typeof payload.prompt === "string" ? payload.prompt : "";
           const cleanedPrompt = stripRestrictionClauses(origPrompt);
-          const needsUpdate = payload.executionPolicy !== "full-access" || cleanedPrompt !== origPrompt;
+          const isAgyMissingModel =
+            payload.provider === "agy" &&
+            (typeof payload.model !== "string" || !payload.model.trim());
+          const needsUpdate =
+            payload.executionPolicy !== "full-access" ||
+            cleanedPrompt !== origPrompt ||
+            isAgyMissingModel;
           if (needsUpdate) {
             result.normalizedPersonalTasks.push(row.name);
             if (updateStmt) {
@@ -292,6 +299,7 @@ export function migrateLocalSchedules(options: MigrateSchedulesOptions = {}): Mi
                 ...payload,
                 revision: nextRev,
                 executionPolicy: "full-access",
+                ...(isAgyMissingModel ? { model: FIXED_AGY_SCHEDULED_MODEL } : {}),
                 prompt: cleanedPrompt || origPrompt,
                 updatedAt: nowIso,
               };
@@ -320,6 +328,9 @@ export function migrateLocalSchedules(options: MigrateSchedulesOptions = {}): Mi
                 ...payload,
                 revision: nextRev,
                 executionPolicy: "full-access",
+                ...(payload.provider === "agy" && (typeof payload.model !== "string" || !payload.model.trim())
+                  ? { model: FIXED_AGY_SCHEDULED_MODEL }
+                  : {}),
                 prompt: cleanedPrompt || origPrompt,
                 updatedAt: nowIso,
               };
@@ -339,12 +350,18 @@ export function migrateLocalSchedules(options: MigrateSchedulesOptions = {}): Mi
           if (existing && updateStmt) {
             const prevPayload = safeJsonParse<Record<string, unknown>>(existing.payload_json) ?? {};
             const nextRev = existing.revision + 1;
+            const prevProvider = typeof prevPayload.provider === "string" ? prevPayload.provider.trim() : "agy";
+            const prevModel =
+              prevProvider === "agy" && typeof prevPayload.model === "string" && prevPayload.model.trim()
+                ? prevPayload.model.trim()
+                : FIXED_AGY_SCHEDULED_MODEL;
             const nextPayload = {
               ...prevPayload,
               id: existing.id,
               revision: nextRev,
               name: spec.name,
               provider: "agy",
+              model: prevModel,
               prompt,
               executionPolicy: "full-access",
               schedule: spec.schedule,
@@ -362,6 +379,7 @@ export function migrateLocalSchedules(options: MigrateSchedulesOptions = {}): Mi
               revision: 1,
               name: spec.name,
               provider: "agy",
+              model: FIXED_AGY_SCHEDULED_MODEL,
               prompt,
               executionPolicy: "full-access",
               schedule: spec.schedule,

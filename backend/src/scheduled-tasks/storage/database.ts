@@ -370,11 +370,8 @@ export class ScheduledTaskDatabase {
     })();
   }
 
-  listAttempts(runId: string) {
-    this.requireRun(runId);
-    return this.executions.attempts(runId);
-  }
-  setRunThread(runId: string, ownerId: string, threadId: string) { return this.executions.thread(runId, ownerId, threadId); }
+  listAttempts(runId: string) { this.requireRun(runId); return this.executions.attempts(runId); }
+  setRunThread(runId: string, ownerId: string, threadId: string, options?: { provider?: ScheduledTask["provider"]; replace?: boolean }) { return this.executions.thread(runId, ownerId, threadId, options); }
   setRunExecutionLease(runId: string, ownerId: string, executionLease: ScheduledExecutionLease | null) { return this.executions.lease(runId, ownerId, executionLease); }
   adoptRestartableRuns(currentOwnerId: string) { return this.executions.adoptRestartable(currentOwnerId); }
   listUnconfirmedStoppedRuns(currentOwnerId: string, activeRunIds: string[]) { return this.executions.listUnconfirmedStopped(currentOwnerId, activeRunIds); }

@@ -1,4 +1,5 @@
 import { buildAgyProcessEnvironment } from "@runweave/config-node/agy";
+import { DEFAULT_FIXED_AGY_SCHEDULED_MODEL } from "@runweave/shared/scheduled-tasks";
 import type { AgentProviderRegistry } from "../../agent-providers";
 import { extractAgyStreamEvent } from "../../agent-providers/providers/agy/headless";
 import { codexScheduledEnvironment } from "./codex";
@@ -38,6 +39,9 @@ export class AgyScheduledTaskProvider implements ScheduledProviderAdapter {
   }
 
   run(request: ScheduledProviderRequest): Promise<ScheduledProviderResult> {
-    return this.adapter.run(request);
+    return this.adapter.run({
+      ...request,
+      model: request.model?.trim() || DEFAULT_FIXED_AGY_SCHEDULED_MODEL,
+    });
   }
 }

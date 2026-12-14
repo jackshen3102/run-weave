@@ -45,6 +45,17 @@ const config = z.object({
   model: text.optional(),
   effort: text.optional(),
   continuationPolicy: z.object({ mode: z.enum(["off", "bounded"]) }).optional(),
+  fallback: z
+    .discriminatedUnion("mode", [
+      z.object({ mode: z.literal("disabled") }),
+      z.object({
+        mode: z.literal("custom"),
+        provider,
+        model: text.optional(),
+        effort: text.optional(),
+      }),
+    ])
+    .optional(),
   executionPolicy: z
     .string()
     .optional()
@@ -158,6 +169,19 @@ const runSchema: z.ZodType<ScheduledRun, z.ZodTypeDef, unknown> = z.object({
   archivedAt: timestamp.optional(),
   summary: z.string().nullable(),
   outcome: z.enum(["succeeded", "blocked", "failed"]).optional(),
+  fallbackExecution: z
+    .object({
+      fromProvider: provider,
+      fromModel: text.optional(),
+      toProvider: provider,
+      toModel: text.optional(),
+      toEffort: text.optional(),
+      triggerCode: text,
+      triggerReason: z.string(),
+      switchedAt: timestamp,
+    })
+    .nullable()
+    .optional(),
   error: z.object({ code: text, message: z.string() }).nullable(),
   artifacts: z.array(
     z.object({

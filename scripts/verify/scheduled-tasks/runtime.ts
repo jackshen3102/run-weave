@@ -2,10 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type {
-  ScheduledRun,
-  ScheduledTask,
-} from "@runweave/shared/scheduled-tasks";
+import { DEFAULT_FIXED_AGY_SCHEDULED_MODEL, type ScheduledRun, type ScheduledTask } from "@runweave/shared/scheduled-tasks";
 import { ScheduledTaskRuntime } from "../../../backend/src/scheduled-tasks/runtime";
 import { agyScheduledArgs } from "../../../backend/src/scheduled-tasks/providers/agy-resume";
 import { codexScheduledEnvironment } from "../../../backend/src/scheduled-tasks/providers/codex";
@@ -20,7 +17,7 @@ import { ScheduledTaskStore } from "../../../backend/src/scheduled-tasks/storage
 import { parseRun, parseTask } from "../../../backend/src/scheduled-tasks/storage/validation";
 
 import { verifyProjectMigration } from "./project-migration";
-import { verifyProjectIndependent, verifyPreviousBlocker } from "./project-independent";
+import { verifyProjectIndependent, verifyPreviousBlocker, verifyCrossProviderFallback } from "./project-independent";
 import { verifyMaintenance } from "./maintenance";
 import { verifyContinuation } from "./continuation";
 import { verifyMigrations } from "./migrations";
@@ -45,8 +42,8 @@ const cases: Record<string, () => Promise<void>> = {
   catchUp: verifyCatchUp,
   catchUpExecution: verifyCatchUpExecution,
   previousBlocker: () => withStore((store, directory) => verifyPreviousBlocker(store, directory, taskFixture, runFixture)),
-  concurrent: () =>
-    withStore((store) => verifyConcurrent(store, taskFixture, runFixture)),
+  crossProviderFallback: () => withStore((store, directory) => verifyCrossProviderFallback(store, directory, taskFixture, runFixture)),
+  concurrent: () => withStore((store) => verifyConcurrent(store, taskFixture, runFixture)),
   fullAccess: verifyFullAccess,
   agyProbe: verifyAgyProbe,
   archive: () =>
@@ -85,7 +82,7 @@ async function verifyFullAccess(): Promise<void> {
     "--config",
     'model_reasoning_effort="high"',
   ]);
-  assert.deepEqual(agyScheduledArgs({}), ["--dangerously-skip-permissions"]);
+  assert.deepEqual(agyScheduledArgs({}), ["--dangerously-skip-permissions", "--model", DEFAULT_FIXED_AGY_SCHEDULED_MODEL]);
   assert.deepEqual(
     agyScheduledArgs({ model: "gemini-3.8-flash-low", effort: "medium" }),
     ["--dangerously-skip-permissions", "--model", "gemini-3.8-flash-low", "--effort", "medium"],
@@ -565,6 +562,9 @@ function runFixture(
       name: task.name,
       provider: task.provider,
       prompt: task.prompt,
+      ...(task.model ? { model: task.model } : {}),
+      ...(task.effort ? { effort: task.effort } : {}),
+      ...(task.fallback ? { fallback: task.fallback } : {}),
       schedule: task.schedule,
       misfirePolicy: task.misfirePolicy,
     },

@@ -1,4 +1,5 @@
 import { RunContinuation } from "./run-continuation";
+import { fallbackPolicySummary } from "./fallback-settings";
 import {
   quickInputRunLabel,
   quickInputRunRuntimeLabel,
@@ -115,6 +116,19 @@ export function RunRecord({
         </div>
       ) : null}
       {run.summary ? <RunSummary text={run.summary} /> : null}
+      {run.fallbackExecution ? (
+        <p className="mt-2 break-words text-xs text-muted-foreground">
+          已自动回退：{run.fallbackExecution.fromProvider}
+          {run.fallbackExecution.fromModel
+            ? ` (${run.fallbackExecution.fromModel})`
+            : ""}{" "}
+          → {run.fallbackExecution.toProvider}
+          {run.fallbackExecution.toModel
+            ? ` (${run.fallbackExecution.toModel})`
+            : ""}{" "}
+          · {run.fallbackExecution.triggerCode}
+        </p>
+      ) : null}
       {run.status === "completed" && !run.outcome ? (
         <p className="mt-2 text-xs text-muted-foreground">
           此历史运行未记录任务结果，请根据摘要确认是否完成。
@@ -204,7 +218,8 @@ export function RunRecord({
           )}
           <p className="mt-1">
             模型：{run.snapshot.model || "默认"} · 推理：
-            {run.snapshot.effort || "默认"}
+            {run.snapshot.effort || "默认"} · 备选：
+            {fallbackPolicySummary(run.snapshot)}
           </p>
           <p className="mt-2 whitespace-pre-wrap break-words">
             {run.snapshot.prompt}
@@ -269,6 +284,8 @@ export function TaskDetail({
           ) : null}
           <p className="mt-3 break-words text-sm text-muted-foreground">
             {task.data.provider}
+            {task.data.model ? ` · ${task.data.model}` : ""} · 备选{" "}
+            {fallbackPolicySummary(task.data)}
           </p>
           {task.data.origin?.kind === "quick-input" ? null : (
             <p className="mt-2 text-sm">{scheduleLabel(task.data.schedule)}</p>

@@ -25,7 +25,9 @@ async function runAel004(tmpRoot: string): Promise<void> {
   ]);
   const agyCmd = buildFullAccessAgentCommand("agy", "fix bug", "/tmp/wt");
   assert.equal(agyCmd.bin, "agy");
-  assert.deepEqual(agyCmd.args, ["-p", "fix bug", "--dangerously-skip-permissions", "--effort", "high"]);
+  assert.deepEqual(agyCmd.args, [
+    "-p", "fix bug", "--dangerously-skip-permissions", "--model", "gemini-4-neon-high", "--effort", "high",
+  ]);
 
   const stdinEofRes = await defaultCommandRunner(
     process.execPath,
