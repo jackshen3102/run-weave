@@ -226,47 +226,36 @@ export class TerminalStateTraceRecorder {
   }
 
   private serializeBoundedSnapshot(): string {
-    const entries = Array.from(this.traces.entries());
-    const buildPayload = (
-      slice: Array<[string, TerminalStateTraceEntry[]]>,
-    ): string => {
-      const sessions: Record<string, TerminalStateTraceEntry[]> = {};
-      for (const [sessionId, list] of slice) {
-        if (list.length > 0) sessions[sessionId] = list;
-      }
-      const snapshot: PersistedTraceSnapshot = {
-        version: 1,
-        updatedAt: new Date().toISOString(),
-        maxSeq: this.seq,
-        sessions,
-      };
-      return JSON.stringify(snapshot);
+    const snapshot: PersistedTraceSnapshot = {
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      maxSeq: this.seq,
+      sessions: {},
     };
-
-    let current = entries;
-    let json = buildPayload(current);
-    while (
-      Buffer.byteLength(json, "utf8") > this.maxSnapshotBytes &&
-      current.length > 1
-    ) {
-      current = current.slice(1);
-      json = buildPayload(current);
-    }
-    if (
-      Buffer.byteLength(json, "utf8") > this.maxSnapshotBytes &&
-      current.length === 1
-    ) {
-      const [sessionId, list] = current[0]!;
-      let trimmed = list;
-      while (
-        Buffer.byteLength(json, "utf8") > this.maxSnapshotBytes &&
-        trimmed.length > 1
-      ) {
-        trimmed = trimmed.slice(Math.ceil(trimmed.length / 2));
-        json = buildPayload([[sessionId, trimmed]]);
+    // Budget from newest to oldest. Re-encoding the entire snapshot for each
+    // eviction makes a single flush quadratic in the number of sessions.
+    let remaining =
+      this.maxSnapshotBytes - Buffer.byteLength(JSON.stringify(snapshot));
+    const retained: Array<[string, TerminalStateTraceEntry[]]> = [];
+    for (const [id, entries] of Array.from(this.traces).reverse()) {
+      if (!entries.length) continue;
+      // The envelope already includes the braces around sessions.
+      const size = (list: TerminalStateTraceEntry[]) =>
+        Buffer.byteLength(JSON.stringify({ [id]: list })) - 2;
+      let list = entries;
+      let bytes = size(list);
+      if (retained.length && bytes > remaining) break;
+      // Preserve the newest session, halving its history down to one entry.
+      while (bytes > remaining && list.length > 1) {
+        list = list.slice(Math.ceil(list.length / 2));
+        bytes = size(list);
       }
+      retained.push([id, list]);
+      if (list !== entries) break; // Trimming only starts after all older sessions are evicted.
+      remaining -= bytes + 1; // Comma before the next session.
     }
-    return json;
+    snapshot.sessions = Object.fromEntries(retained.reverse());
+    return JSON.stringify(snapshot);
   }
 
   async dispose(): Promise<void> {
