@@ -503,3 +503,8 @@ export function isRegularFileSync(filePath: string): boolean {
     return false;
   }
 }
+
+export {
+  appendUserToolchainPathEntries,
+  resolveUserToolchainBinDirs,
+} from "./user-toolchain-path";

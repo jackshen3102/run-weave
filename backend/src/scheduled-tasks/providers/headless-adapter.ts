@@ -8,6 +8,7 @@ import {
   HeadlessExecutionService,
   type AgentProviderRegistry,
 } from "../../agent-providers";
+import { backfillAgyRawEventsFromTranscriptSync } from "../../agent-providers/providers/agy/transcript-backfill";
 import { verifyScheduledHeadlessResult } from "../../task-contract";
 import { ScheduledTaskError } from "../errors";
 import {
@@ -55,7 +56,14 @@ export function finalizeHeadlessScheduledResult(params: {
   prompt: string;
   rawText: string;
   rawEvents: unknown[];
+  agyBrainDirectory?: string;
 }): ScheduledProviderResult {
+  if (params.provider === "agy") {
+    backfillAgyRawEventsFromTranscriptSync(params.rawEvents, {
+      threadId: params.threadId,
+      brainDirectory: params.agyBrainDirectory,
+    });
+  }
   const parsed = parseScheduledResult(params.rawText);
   return verifyScheduledHeadlessResult({
     provider: params.provider,

@@ -170,13 +170,13 @@ export function extractVerificationSpecs(text: string): VerificationTokenSpec[] 
 
   // Evolution Flywheel primary orchestration commands (WP2.1)
   for (const evoMatch of text.matchAll(
-    /\bpnpm\s+(?:run\s+)?evolution-loop(?:\s+--)?\s+(cycle|daily|weekly)\b((?:[ \t]+--(?:state-root|eval-home|ledger|ledger-path|profile-dir|repo-root|limit|wait-lease-seconds|trigger-run-id|exclude-run-id|health-url|suite|mode)(?:=[^\s`"'，。！？；|&;()]+|[ \t]+[^\s`"'，。！？；|&;()]+)|[ \t]+--(?:dry-run|json|detached))*)/gi,
+    /\bpnpm(?:\s+(?:-s|--silent|-q|--quiet))*\s+(?:run\s+)?evolution-loop(?:\s+--)?\s+(cycle|daily|weekly)\b((?:[ \t]+--(?:state-root|eval-home|ledger|ledger-path|profile-dir|repo-root|limit|wait-lease-seconds|trigger-run-id|exclude-run-id|health-url|suite|mode)(?:=[^\s`"'，。！？；|&;()]+|[ \t]+[^\s`"'，。！？；|&;()]+)|[ \t]+--(?:dry-run|json|detached))*)/gi,
   )) {
     const subcommand = evoMatch[1]!.toLowerCase();
     const trailingFlags = evoMatch[2] ?? "";
     const promptRequestsDryRun = /(?:^|\s)--dry-run(?:\s|=|$)/i.test(trailingFlags);
     const evoInvocationRe = new RegExp(
-      `(?:\\bpnpm\\s+(?:run\\s+)?evolution-loop|\\bevolution-loop\\/cli\\.mts)\\b(?:\\s+--)?\\s+${subcommand}\\b`,
+      `(?:\\bpnpm(?:\\s+(?:-s|--silent|-q|--quiet|(?:--dir|-C)\\s+\\S+))*\\s+(?:run\\s+)?evolution-loop|\\bevolution-loop\\/cli\\.mts)\\b(?:\\s+--)?\\s+${subcommand}\\b`,
       "i",
     );
     add(
