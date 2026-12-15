@@ -245,7 +245,7 @@ export async function submitTerminalInput(
   if (input.operationId) terminalLogger.info("terminal.input.requested", { operationId: input.operationId, terminalSessionId: session.id });
   const payload = await sendInputToSession(
     terminalSessionManager,
-    { ...options, codexInputContext: input.codexInputContext },
+    { ...options, codexInputContext: input.codexInputContext, exitCopyMode: input.exitCopyMode },
     session,
     input.data,
     inputMode,

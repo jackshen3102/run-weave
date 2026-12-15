@@ -165,6 +165,7 @@ public final class SessionController: ObservableObject {
   }
 
   private var connectionDiagnostics: ClientDiagnosticOperation?
+  private var supportsExitCopyModeOnInput = false
 
   public func connect() {
     disconnect()
@@ -338,19 +339,18 @@ public final class SessionController: ObservableObject {
     inputBusy = true
     failure = nil
     let exitsCopyMode = runtimeKind == "tmux" && mode != "tmux_exit_copy_mode"
+    let exitOnInput = exitsCopyMode && supportsExitCopyModeOnInput
     var submissionStarted = false
     let operation = Task {
-      if exitsCopyMode {
-        // Scrollback consumes ordinary input as navigation keys. Leave it before sending
-        // any command, even after reconnect when our local scroll position was reset.
+      if exitsCopyMode && !exitOnInput {
+        // Older backends need a separate request even when local scroll state looks live.
         try await api.terminalInput(id: terminalID, data: "", mode: "tmux_exit_copy_mode")
-        guard generation == epoch, !Task.isCancelled else { throw CancellationError() }
       }
       guard generation == epoch, !Task.isCancelled else { throw CancellationError() }
       submissionStarted = true
       action.stage(.requestStarted)
       try await api.terminalInput(id: terminalID, data: text, mode: mode, recordQuickInput: recordQuickInput,
-        submitKey: submitKey, operationID: action.id)
+        submitKey: submitKey, operationID: action.id, exitCopyMode: exitOnInput)
     }
     commandTask = operation
     defer {
@@ -397,12 +397,13 @@ public final class SessionController: ObservableObject {
 
   private func consume(_ message: TerminalMessage, attemptID: String) throws {
     switch message {
-    case .connected(let id, let kind, let recovery, let supportsScroll):
+    case .connected(let id, let kind, let recovery, let supportsScroll, let exitOnInput):
       scrollTransport.reset()
       scrollTransport.enabled = kind == "tmux" && supportsScroll
       localHistory.handleConnected(runtimeKind: kind)
       updateScrollState()
       guard id == terminalID else { throw APIError.invalidResponse }
+      supportsExitCopyModeOnInput = exitOnInput
       connected = true
       connectionDiagnostics?.stage(.confirmed)
       connectionDiagnostics?.stage(.stateUpdated)

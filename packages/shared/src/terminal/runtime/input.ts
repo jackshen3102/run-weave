@@ -76,6 +76,8 @@ export interface UpdateTerminalQuickInputRequest {
 }
 
 export interface SendTerminalInputRequest {
+  /** Leave tmux copy mode on the input pane before writing. Ignored for PTY sessions. */
+  exitCopyMode?: boolean;
   codexInputContext?: CodexInputContext;
   textAttachmentIds?: string[];
   data: string;

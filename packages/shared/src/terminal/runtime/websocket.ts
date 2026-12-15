@@ -98,6 +98,8 @@ export type TerminalServerMessage =
       /** Ctrl-wheel (SGR 80/81) moves one row; ordinary wheel remains five rows. */
       tmuxScrollMode?: "single-row";
       scrollInput?: "normalized-v1";
+      /** The HTTP input endpoint can leave copy mode on the targeted pane before writing. */
+      supportsExitCopyModeOnInput?: boolean;
       /** Opt-in grid changes are fenced by the display stream cursor. */
       resizeMode?: "ordered";
       recovery?: TerminalOutputRecovery;
