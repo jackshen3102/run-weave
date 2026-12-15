@@ -7350,6 +7350,38 @@
     "reason": "用户显式指定的配置导入或字段值输入；解析校验后只由 ConfigurationStore 写入。"
   },
   {
+    "file": "packages/runweave-cli/src/commands/eval-capture-review.ts",
+    "kind": "environment",
+    "expression": "env.RUNWEAVE_CODE_REVIEW_STATE",
+    "count": 1,
+    "category": "tooling",
+    "reason": "沿用评测采集工具的 Review 状态文件路径覆盖，定位评审 ID 对应的本地归档目录。"
+  },
+  {
+    "file": "packages/runweave-cli/src/commands/eval-capture-review.ts",
+    "kind": "environment",
+    "expression": "env.RUNWEAVE_HOME",
+    "count": 1,
+    "category": "tooling",
+    "reason": "为评审样本采集指定本机数据根目录，用于搜索各实例的 Review 归档。"
+  },
+  {
+    "file": "packages/runweave-cli/src/commands/eval-capture-review.ts",
+    "kind": "file-io",
+    "expression": "readFileSync(filePath)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取指定 Review 归档内的冻结快照、需求和原始报告，用于生成私有评测样本。"
+  },
+  {
+    "file": "packages/runweave-cli/src/commands/eval-capture-review.ts",
+    "kind": "file-io",
+    "expression": "readFileSync(savedPath)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "读取 Backend 已归档且由评审报告引用的证据文件，用于生成私有评测样本。"
+  },
+  {
     "file": "packages/runweave-cli/src/commands/eval-run-store.ts",
     "kind": "file-io",
     "expression": "readFile(filePath)",

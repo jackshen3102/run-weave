@@ -38,9 +38,8 @@ function locateLocalReviewDirectory(reviewId: string, env: NodeJS.ProcessEnv): s
   if (stateOverride) {
     candidates.push(path.join(path.dirname(path.resolve(stateOverride)), reviewId));
   }
-  const runweaveHome = env.RUNWEAVE_HOME?.trim()
-    ? path.resolve(env.RUNWEAVE_HOME.trim())
-    : path.join(os.homedir(), ".runweave");
+  const homeOverride = env.RUNWEAVE_HOME?.trim();
+  const runweaveHome = homeOverride ? path.resolve(homeOverride) : path.join(os.homedir(), ".runweave");
 
   const scanProfileParent = (parentDir: string, nestedSubdir?: string) => {
     if (!existsSync(parentDir)) return;
