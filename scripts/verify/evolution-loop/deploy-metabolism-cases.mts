@@ -267,18 +267,47 @@ export async function runAel008(tmpRoot: string): Promise<void> {
     if (reclaimed.acquired) ledger.releaseLease("cycle:global", reclaimed.ownerToken);
 
     // 4. North Star regression detection + Weekly ablation real PR ship + logging.
+    // Expiring 50 fast samples raises the rolling P95 even though both new recoveries are faster.
+    const qualityDir = path.join(stateRoot, "quality-workflow");
+    fs.mkdirSync(qualityDir, { recursive: true });
+    const evidence = new Sqlite(path.join(qualityDir, "evidence.sqlite"));
+    const perf = new Sqlite(path.join(qualityDir, "perf-telemetry.sqlite"));
+    const iso = (minutes: number) => new Date(BASE_MS + minutes * 60_000).toISOString();
+    evidence.exec("CREATE TABLE operation_durations (action TEXT, elapsedMs INTEGER, at TEXT); CREATE TABLE events (receivedAt TEXT, body TEXT)");
+    perf.exec("CREATE TABLE perf_records (kind TEXT, at TEXT, body TEXT)");
+    const recover = evidence.prepare("INSERT INTO operation_durations VALUES ('connection_recover', ?, ?)");
+    const paint = perf.prepare("INSERT INTO perf_records VALUES ('terminal_output_paint', ?, ?)");
+    for (let i = 0; i < 50; i++) paint.run(iso(-1410), '{"paintMs":10}');
+    for (const ms of [...Array(75).fill(100), 510, 677, 807, 1000, 1000, 1000, 1000]) recover.run(ms, iso(-60));
     const pre = computeNorthStarMetrics(ledger, { stateRoot, nowIso: BASE_ISO });
-    pre.crashFailureRate = 0.02;
-    pre.coreInteractionP95Ms = 100;
+    assert.equal(pre.coreInteractionP95Ms, 510);
+    assert.equal(pre.sampleCounts.perfSamples, 132);
     ledger.createDeployment({
       id: "dep-ns-1", targetCommitSha: initialSha, updateMode: "runtime", prNumbers: [888],
       issueFingerprints: [], rollbackAnchor: {}, status: "succeeded", healthRevision: initialSha,
-      rollbackReason: null, revertPrUrl: null, preMetrics: pre, postMetrics: null, startedAt: BASE_ISO, finishedAt: BASE_ISO,
+      rollbackReason: null, revertPrUrl: null, preMetrics: pre, postMetrics: null, startedAt: BASE_ISO, finishedAt: iso(1),
     });
-    const post = { ...pre, crashFailureRate: 0.12, coreInteractionP95Ms: 180 };
-    const nsEval = await evaluatePostDeployNorthStar(ledger, "dep-ns-1", {
-      stateRoot, repoRoot: repoDir, postMetrics: post, nowIso: new Date(BASE_MS + 3600_000).toISOString(),
+    const evaluate = (minutes: number) => evaluatePostDeployNorthStar(ledger, "dep-ns-1", {
+      stateRoot, repoRoot: repoDir, nowIso: iso(minutes),
     });
+    paint.run(iso(61), '{"paintMs":900}');
+    perf.close();
+    const quiet = await evaluate(31);
+    assert.equal(quiet.postMetrics.postDeployInteraction?.p95Ms, null);
+    assert.equal(quiet.regressed, false);
+    recover.run(413, iso(32));
+    recover.run(239, iso(40));
+    const drift = await evaluate(60);
+    assert.equal(drift.postMetrics.coreInteractionP95Ms, 807);
+    assert.equal(drift.postMetrics.sampleCounts.perfSamples, 84);
+    assert.equal(drift.regressed, false);
+    assert.equal(drift.regressionIssue, null);
+    assert.equal(drift.postMetrics.postDeployInteraction?.p95Ms, 413);
+    assert.equal(drift.postMetrics.postDeployInteraction?.sampleCount, 2);
+    evidence.prepare("INSERT INTO events VALUES (?, ?)").run(iso(61), '{"status":500}');
+    evidence.close();
+    const nsEval = await evaluate(62);
+    assert.equal(nsEval.postMetrics.postDeployInteraction?.p95Ms, 900);
     assert.equal(nsEval.regressed, true);
     assert.equal(nsEval.reasons.length, 2);
     assert.ok(nsEval.regressionIssue?.fingerprint.startsWith("north_star_regression:"));
