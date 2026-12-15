@@ -454,13 +454,13 @@ export async function runEvolutionCli(
       let northStar = null;
       let postDeployCheck = null;
       if (args.subcommand === "daily") {
-        northStar = computeNorthStarMetrics(ledger, { stateRoot, evalHome, profileDir: args.profileDir });
         const latestDep = ledger.getLatestDeployment();
         if (latestDep && latestDep.status === "succeeded") {
           postDeployCheck = await evaluatePostDeployNorthStar(ledger, latestDep.id, {
-            stateRoot, evalHome, profileDir: args.profileDir, repoRoot, postMetrics: northStar,
+            stateRoot, evalHome, profileDir: args.profileDir, repoRoot,
           });
         }
+        northStar = postDeployCheck?.postMetrics ?? computeNorthStarMetrics(ledger, { stateRoot, evalHome, profileDir: args.profileDir });
       }
 
       const prSync = args.dryRun ? [] : await syncOpenPrs(ledger, { ...deps?.shipOptions, repoRoot });

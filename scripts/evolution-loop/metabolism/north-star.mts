@@ -9,7 +9,6 @@ import {
   resolveEvolutionStateRoot,
   safeJsonParse,
   type SqliteDatabase,
-  type SqliteStatement,
 } from "../harvester/paths.mts";
 import { resolveEvolutionRepoRoot, type EvolutionLedgerStore } from "../ledger/store.mts";
 import { shipRevertPr, type RevertPrResult } from "../repair/pr-shipper.mts";
@@ -42,6 +41,7 @@ export interface ComputeNorthStarOptions {
   evalHome?: string;
   windowHours?: number;
   nowIso?: string;
+  deployedAt?: string;
 }
 
 function nearestRankP95(values: number[]): number | null {
@@ -52,9 +52,9 @@ function nearestRankP95(values: number[]): number | null {
 }
 
 function iterateRows<T>(db: SqliteDatabase, sql: string, ...params: unknown[]): Iterable<T> {
-  const stmt = db.prepare(sql) as SqliteStatement & { iterate?: (...args: unknown[]) => IterableIterator<T> };
+  const stmt = db.prepare(sql);
   if (typeof stmt.iterate === "function") {
-    return stmt.iterate(...params);
+    return stmt.iterate(...params) as IterableIterator<T>;
   }
   return stmt.all(...params) as T[];
 }
@@ -108,6 +108,13 @@ export function computeNorthStarMetrics(
   let firstPassEligible = 0;
   let firstPassSucceeded = 0;
   const perfSamples: number[] = [];
+  const postDeploySince = options.deployedAt && (options.deployedAt < sinceIso ? sinceIso : options.deployedAt);
+  const postDeploySamples: number[] = [];
+  const addInteraction = (at: string, ms: number) => {
+    if (at > nowIso || !Number.isFinite(ms) || ms < 0) return;
+    perfSamples.push(ms);
+    if (postDeploySince && at >= postDeploySince) postDeploySamples.push(ms);
+  };
 
   // 1. Scheduled runs (readonly production DB, full window without truncation)
   const schDb = openReadonlySqlite(sources.scheduledTasksDb);
@@ -186,7 +193,7 @@ export function computeNorthStarMetrics(
           sinceIso,
         )) {
           if (d.action === "terminal_send" || d.action === "connection_recover" || d.action === "terminal_output_paint") {
-            if (typeof d.elapsedMs === "number" && Number.isFinite(d.elapsedMs)) perfSamples.push(d.elapsedMs);
+            addInteraction(d.at, d.elapsedMs);
           }
         }
       }
@@ -207,9 +214,9 @@ export function computeNorthStarMetrics(
         )) {
           const body = safeJsonParse<{ paintMs?: number; recoveryMs?: number; wsHandshakeMs?: number; writeMs?: number }>(p.body);
           if (!body) continue;
-          if (p.kind === "terminal_output_paint" && typeof body.paintMs === "number") perfSamples.push(body.paintMs);
-          else if (p.kind === "connection_recover_stages" && typeof body.recoveryMs === "number") perfSamples.push(body.recoveryMs);
-          else if (p.kind === "terminal_send" && typeof body.writeMs === "number") perfSamples.push(body.writeMs);
+          if (p.kind === "terminal_output_paint" && typeof body.paintMs === "number") addInteraction(p.at, body.paintMs);
+          else if (p.kind === "connection_recover_stages" && typeof body.recoveryMs === "number") addInteraction(p.at, body.recoveryMs);
+          else if (p.kind === "terminal_send" && typeof body.writeMs === "number") addInteraction(p.at, body.writeMs);
         }
       }
     } finally {
@@ -221,7 +228,7 @@ export function computeNorthStarMetrics(
   let negationDeductions = 0;
   const fallbackToLedgerCounts = totalRuns === 0 && !sources.qualityEvidenceDb && !sources.scheduledTasksDb;
   const fallbackToLedgerPerf = perfSamples.length === 0;
-  const consumeLedgerSignal = (source: string, isHealthy: boolean, meta: Record<string, unknown>) => {
+  const consumeLedgerSignal = (source: string, isHealthy: boolean, meta: Record<string, unknown>, occurredAt: string) => {
     if (meta.oracleKind === "implicit_user_feedback") {
       negationDeductions += 1;
     }
@@ -234,19 +241,19 @@ export function computeNorthStarMetrics(
     }
     if (fallbackToLedgerPerf && (source === "quality-workflow:perf" || source === "quality-workflow:durations")) {
       const ms = Number(meta.metricMs ?? meta.elapsedMs);
-      if (Number.isFinite(ms) && ms > 0) perfSamples.push(ms);
+      if (ms > 0) addInteraction(occurredAt, ms);
     }
   };
   const ledgerRo = openReadonlySqlite(ledger.ledgerPath);
   if (ledgerRo) {
     try {
       if (hasTable(ledgerRo, "signals")) {
-        for (const row of iterateRows<{ source: string; is_healthy: number; metadata_json: string }>(
+        for (const row of iterateRows<{ source: string; is_healthy: number; metadata_json: string; occurred_at: string }>(
           ledgerRo,
-          "SELECT source, is_healthy, metadata_json FROM signals WHERE occurred_at >= ?",
+          "SELECT source, is_healthy, metadata_json, occurred_at FROM signals WHERE occurred_at >= ?",
           sinceIso,
         )) {
-          consumeLedgerSignal(row.source, Number(row.is_healthy) === 1, safeJsonParse<Record<string, unknown>>(row.metadata_json) ?? {});
+          consumeLedgerSignal(row.source, Number(row.is_healthy) === 1, safeJsonParse<Record<string, unknown>>(row.metadata_json) ?? {}, row.occurred_at);
         }
       }
     } finally {
@@ -254,7 +261,7 @@ export function computeNorthStarMetrics(
     }
   } else {
     for (const sig of ledger.listRecentSignals(sinceIso, 1_000_000)) {
-      consumeLedgerSignal(sig.source, sig.isHealthy, sig.metadata ?? {});
+      consumeLedgerSignal(sig.source, sig.isHealthy, sig.metadata ?? {}, sig.occurredAt);
     }
   }
   if (negationDeductions > 0 && firstPassEligible > 0) {
@@ -303,6 +310,13 @@ export function computeNorthStarMetrics(
     crashFailureRate,
     firstPassSuccessRate,
     coreInteractionP95Ms: nearestRankP95(perfSamples),
+    ...(postDeploySince && {
+      postDeployInteraction: {
+        since: postDeploySince,
+        sampleCount: postDeploySamples.length,
+        p95Ms: nearestRankP95(postDeploySamples),
+      },
+    }),
     livingEvalCoverageRate: Math.round(livingEvalCoverageRate * 10_000) / 10_000,
     livingEvalPassRate: livingEvalPassRate === null ? null : Math.round(livingEvalPassRate * 10_000) / 10_000,
     mttrMinutes,
@@ -322,7 +336,6 @@ export function computeNorthStarMetrics(
 
 export interface EvaluatePostDeployNorthStarOptions extends ComputeNorthStarOptions {
   repoRoot?: string;
-  postMetrics?: NorthStarMetricsSnapshot;
   autoRevertOnRegression?: boolean;
   enforceWindow24h?: boolean;
   revertShipper?: (badCommits: string[], reason: string) => Promise<RevertPrResult>;
@@ -349,7 +362,8 @@ export async function evaluatePostDeployNorthStar(
   if (!deployment) throw new Error(`Deployment not found: ${deploymentId}`);
 
   const nowIso = options.nowIso ?? new Date().toISOString();
-  const postMetrics = options.postMetrics ?? computeNorthStarMetrics(ledger, options);
+  const deployedAt = deployment.finishedAt ?? deployment.startedAt;
+  const postMetrics = computeNorthStarMetrics(ledger, { ...options, nowIso, deployedAt });
   ledger.updateDeployment(deploymentId, { postMetrics });
 
   const preRaw = deployment.preMetrics as Partial<NorthStarMetricsSnapshot> | null;
@@ -358,7 +372,7 @@ export async function evaluatePostDeployNorthStar(
     : null;
 
   const reasons: string[] = [];
-  const deployedAtMs = Date.parse(deployment.finishedAt ?? deployment.startedAt);
+  const deployedAtMs = Date.parse(deployedAt);
   const nowMs = Date.parse(nowIso);
   const within24h = options.enforceWindow24h === false || !Number.isFinite(deployedAtMs) || nowMs - deployedAtMs <= 24 * HOUR_MS;
 
@@ -369,13 +383,17 @@ export async function evaluatePostDeployNorthStar(
         `crashFailureRate rose by ${(crashDelta * 100).toFixed(2)}pp (${(preMetrics.crashFailureRate * 100).toFixed(2)}% -> ${(postMetrics.crashFailureRate * 100).toFixed(2)}%)`,
       );
     }
+    // Fast samples aging out can raise the rolling P95 without any new slow interaction.
+    const freshP95 = postMetrics.postDeployInteraction?.p95Ms;
     if (
       typeof preMetrics.coreInteractionP95Ms === "number" &&
       preMetrics.coreInteractionP95Ms > 0 &&
-      typeof postMetrics.coreInteractionP95Ms === "number"
+      typeof postMetrics.coreInteractionP95Ms === "number" &&
+      typeof freshP95 === "number"
     ) {
       const ratio = (postMetrics.coreInteractionP95Ms - preMetrics.coreInteractionP95Ms) / preMetrics.coreInteractionP95Ms;
-      if (ratio >= P95_REGRESSION_RATIO) {
+      const freshRatio = (freshP95 - preMetrics.coreInteractionP95Ms) / preMetrics.coreInteractionP95Ms;
+      if (ratio >= P95_REGRESSION_RATIO && freshRatio >= P95_REGRESSION_RATIO) {
         reasons.push(
           `coreInteractionP95Ms regressed by ${(ratio * 100).toFixed(1)}% (${preMetrics.coreInteractionP95Ms}ms -> ${postMetrics.coreInteractionP95Ms}ms)`,
         );
