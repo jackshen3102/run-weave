@@ -206,7 +206,7 @@ function loadActiveEvolutionIssues(
         ok: true,
         issues: ledger
           .listIssues({ limit: 5000 })
-          .filter((item) => item.status !== "verified" && item.lastSeenAt >= sinceIso),
+          .filter((item) => item.status !== "verified" && item.status !== "archived" && item.lastSeenAt >= sinceIso),
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -230,7 +230,7 @@ function loadActiveEvolutionIssues(
                 block_reason, strategy_escalation, cooldown_until, branch_name, pr_number, pr_url,
                 merge_commit_sha, deployment_id, deployed_revision, deployed_at, updated_at
          FROM issues
-         WHERE status != 'verified' AND last_seen_at >= ?
+         WHERE status NOT IN ('verified', 'archived') AND last_seen_at >= ?
          ORDER BY last_seen_at DESC`,
       )
       .all(sinceIso) as Array<Record<string, unknown>>;

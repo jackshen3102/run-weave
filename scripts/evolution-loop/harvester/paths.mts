@@ -152,6 +152,7 @@ export interface HarvestedLivingCandidate {
 }
 
 export interface DomainHarvestOutput {
+  reclassifiedReviewIssues?: string[];
   stats: HarvestSourceStats[];
   signals: EvolutionSignalRecord[];
   issues: HarvestedIssueDraft[];

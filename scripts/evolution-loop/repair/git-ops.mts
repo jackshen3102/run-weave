@@ -8,6 +8,7 @@ export interface ExecResult {
   exitCode: number;
   stdout: string;
   stderr: string;
+  rawStderr?: string;
   timedOut?: boolean;
   signal?: NodeJS.Signals | null;
 }
@@ -44,7 +45,7 @@ export const defaultCommandRunner: CommandRunner = (bin, args, options) =>
       },
       (error, stdout, stderr) => {
         if (!error) {
-          resolve({ exitCode: 0, stdout: stdout ?? "", stderr: stderr ?? "", timedOut: false, signal: null });
+          resolve({ exitCode: 0, stdout: stdout ?? "", stderr: stderr ?? "", rawStderr: stderr ?? "", timedOut: false, signal: null });
           return;
         }
         const errObj = error as NodeJS.ErrnoException & {
@@ -67,6 +68,7 @@ export const defaultCommandRunner: CommandRunner = (bin, args, options) =>
           exitCode,
           stdout: stdout ?? "",
           stderr: safeStderr,
+          rawStderr: stderr ?? "",
           timedOut,
           signal,
         });

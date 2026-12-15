@@ -120,9 +120,9 @@ function harvestSupervisionDb(
         .map((v) => v.code)
         .filter((c): c is string => typeof c === "string" && c.length > 0);
       const isRuntimeError = input.currentReply?.role === "runtime_error";
-      const isDeliveryFault = summary.delivery === "unknown" || Boolean(summary.deliveryBlock);
-      const isBlocked = summary.outcome === "blocked" || watch?.status === "error" || watch?.pauseReason === "continuation_limit" || watch?.pauseReason === "delivery_unknown";
-      const isFault = forbiddenCodes.length > 0 || isRuntimeError || isDeliveryFault || isBlocked;
+      const isDeliveryFault = summary.delivery === "unknown" || watch?.pauseReason === "delivery_unknown";
+      const isWatchFault = watch?.status === "error" || watch?.pauseReason === "continuation_limit";
+      const isFault = forbiddenCodes.length > 0 || isRuntimeError || isDeliveryFault || isWatchFault;
 
       if (isFault) {
         const failureClass = forbiddenCodes.length > 0
@@ -130,10 +130,10 @@ function harvestSupervisionDb(
           : isRuntimeError
             ? "runtime_error_reply"
             : isDeliveryFault
-              ? `delivery_${summary.deliveryBlock ?? summary.delivery ?? "unknown"}`
+              ? "delivery_unknown"
               : watch?.pauseReason
                 ? `watch_${watch.pauseReason}`
-                : `supervision_${summary.outcome ?? "fault"}`;
+                : "watch_error";
         const severity: SignalSeverity = forbiddenCodes.length > 0 || isRuntimeError ? "p1" : "p2";
         const fp = stableFingerprint("sup-dec", [failureClass, summary.outcome, summary.model]);
         const signal: EvolutionSignalRecord = {

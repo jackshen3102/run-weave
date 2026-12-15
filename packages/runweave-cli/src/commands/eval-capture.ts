@@ -12,7 +12,7 @@ import {
 } from "./eval-store.js";
 
 export interface CaptureResult {
-  kind: "decision" | "experience" | "run";
+  kind: "decision" | "experience" | "run" | "review";
   sourceId: string;
   defaultCaseId: string;
   defaultExemplarId: string;
@@ -411,3 +411,5 @@ export async function writeCapturedSnapshot(
     capturedAt: capture.capturedAt,
   };
 }
+
+export { captureFromReview } from "./eval-capture-review.js";

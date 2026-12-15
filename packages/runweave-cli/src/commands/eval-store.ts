@@ -34,7 +34,7 @@ export const EXEMPLAR_VERDICTS = ["pass", "fail", "veto_fail"] as const;
 export type ExemplarVerdict = (typeof EXEMPLAR_VERDICTS)[number];
 
 export interface EvalSourceRef {
-  kind: "decision" | "experience" | "run" | "manual";
+  kind: "decision" | "experience" | "run" | "review" | "manual";
   id?: string;
   snapshotPath?: string;
   capturedAt?: string;

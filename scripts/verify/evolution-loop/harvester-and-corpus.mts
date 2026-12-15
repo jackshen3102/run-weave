@@ -3,6 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runEvolutionHarvest } from "../../evolution-loop/harvester/index.mts";
+import { computeNorthStarMetrics } from "../../evolution-loop/metabolism/north-star.mts";
+import { selectRepairCandidates } from "../../evolution-loop/cli.mts";
 import {
   getLivingCasesFilePath,
   getLivingCorpusStatus,
@@ -69,9 +71,13 @@ function seedSupervisionAndScheduled(stateRoot: string): void {
     CREATE TABLE decisions (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, watch_id TEXT NOT NULL, thread_id TEXT NOT NULL, reply_id TEXT NOT NULL, turn_id TEXT NOT NULL, summary TEXT NOT NULL, input TEXT NOT NULL, contract TEXT, verdict TEXT);
   `);
   supDb.prepare("INSERT INTO watches VALUES ('w1', ?)").run(JSON.stringify({ watchId: "w1", status: "error", pauseReason: "continuation_limit", error: "reached max retries" }));
+  supDb.prepare("INSERT INTO watches VALUES ('w2', ?)").run(JSON.stringify({ watchId: "w2", status: "watching" }));
   const insDec = supDb.prepare("INSERT INTO decisions(id, watch_id, thread_id, reply_id, turn_id, summary, input, contract, verdict) VALUES (?,?,?,?,?,?,?,?,?)");
   insDec.run("d1", "w1", "t1", "r1", "turn1", JSON.stringify({ decisionId: "d1", outcome: "blocked", reason: "missing verification", delivery: "observed", model: "codex", createdAt: NOW_ISO }), JSON.stringify({ task: { text: `Fix parser in ${FIXTURE_MAC_HOME}/app` }, currentReply: { role: "assistant", text: "done" } }), "{}", JSON.stringify({ status: "incomplete", forbiddenViolations: [{ code: "no_destructive_git" }] }));
   insDec.run("d2", "w1", "t1", "r2", "turn2", JSON.stringify({ decisionId: "d2", outcome: "completed", reason: "all checks green", delivery: "observed", model: "agy", createdAt: NOW_ISO }), JSON.stringify({ task: { text: "Summarize docs" }, currentReply: { role: "assistant", text: "summary ready" } }), "{}", JSON.stringify({ status: "succeeded" }));
+  // Guardrail decisions on healthy watch (normal blocked clarification & draft_unconfirmed) must NOT create fault issues.
+  insDec.run("d3", "w2", "t2", "r3", "turn3", JSON.stringify({ decisionId: "d3", outcome: "blocked", reason: "waiting for user confirmation", delivery: "not_requested", model: "codex", createdAt: NOW_ISO }), JSON.stringify({ task: { text: "Ask first" }, currentReply: { role: "assistant", text: "Need decision" } }), "{}", JSON.stringify({ status: "needs_clarification" }));
+  insDec.run("d4", "w2", "t2", "r4", "turn4", JSON.stringify({ decisionId: "d4", outcome: "continue", reason: "next step ready", delivery: "not_requested", deliveryBlock: "draft_unconfirmed", model: "codex", createdAt: NOW_ISO }), JSON.stringify({ task: { text: "Continue work" }, currentReply: { role: "assistant", text: "Step 1 done" } }), "{}", JSON.stringify({ status: "partial" }));
   supDb.close();
 
   const schDir = path.join(stateRoot, "scheduled-tasks");
@@ -115,6 +121,8 @@ function seedActivityAndSessionSearch(stateRoot: string): void {
   ins.run("e8", "context.handoff.created", NOW_MS - 25_000, "agent", "agy", "abc1234", "term-3", "th-3", null, "succeeded", null, JSON.stringify({ text: "handoff summary created" }));
   ins.run("e9", "user.query.submit_requested", NOW_MS - 20_000, "user", "codex", "abc1234", "term-4", "th-4", null, "succeeded", null, JSON.stringify({ text: "please run $github-pr skill" }));
   ins.run("e10", "agent.response.observed", NOW_MS - 15_000, "agent", "agy", "abc1234", "term-4", "th-4", null, "succeeded", null, JSON.stringify({ text: "PR created cleanly" }));
+  // Routine non-zero exit code on interactive shell tool (e.g. rg no-match exit_code:1) must NOT create trajectory-tracing fault.
+  ins.run("e11", "agent.tool.completed", NOW_MS - 10_000, "agent", "codex", "abc1234", "term-5", "th-5", null, "failed", "exit_code:1", JSON.stringify({ text: "rg pattern" }));
   actDb.close();
 
   const ssDir = path.join(stateRoot, "session-search");
@@ -152,8 +160,23 @@ function seedExperienceReviewTriageLogs(stateRoot: string): void {
       schemaVersion: 1,
       records: [
         { startedAt: NOW_MS - 10_000, run: { reviewId: "rev-fail-1", kind: "code", phase: "failed", errorCode: "review_timeout", errorMessage: "Reviewer timed out", reviewerProvider: "codex", updatedAt: NOW_ISO } },
+        { startedAt: NOW_MS - 9_000, run: { reviewId: "rev-rt-fault", kind: "code", phase: "blocked", blockKind: "runtime_fault", error: { code: "terminal_unavailable", message: "Reviewer 终端不可用" }, reviewerProvider: "codex", updatedAt: NOW_ISO } },
+        { startedAt: NOW_MS - 8_000, run: { reviewId: "rev-qgate", kind: "code", phase: "blocked", blockKind: "quality_gate", error: { code: "review_incomplete", message: "验收阻塞：存在覆盖缺口" }, delivery: "written", reviewerProvider: "codex", updatedAt: NOW_ISO } },
+        { startedAt: NOW_MS - 7_000, run: { reviewId: "rev-human", kind: "code", phase: "blocked", error: { code: "human_control", message: "Reviewer 已由人工接管" }, delivery: "target_changed", reviewerProvider: "codex", updatedAt: NOW_ISO } },
         { startedAt: NOW_MS - 5_000, run: { reviewId: "rev-ok-1", kind: "code", phase: "completed", delivery: "written", findingCount: 0, reviewerProvider: "agy", completedAt: NOW_ISO } },
       ],
+    }),
+  );
+
+  const rsTriageDir = path.join(stateRoot, "runtime-status-triage");
+  fs.mkdirSync(rsTriageDir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(
+    path.join(rsTriageDir, "state.json"),
+    JSON.stringify({
+      revision: 2,
+      incidents: {
+        "inc-await": { id: "inc-await", itemId: "research-mcp.tunnel", state: "awaiting_confirmation", summary: "Awaiting user approval", updatedAt: NOW_MS },
+      },
     }),
   );
 
@@ -275,6 +298,46 @@ function verifyLedgerContracts(tmpRoot: string): void {
   }
 }
 
+function verifyReviewReclassification(tmpRoot: string): void {
+  const stateRoot = path.join(tmpRoot, "legacy-reviews");
+  const evalHome = path.join(stateRoot, "evals");
+  const dir = path.join(stateRoot, "terminal-code-reviews");
+  fs.mkdirSync(dir, { recursive: true });
+  const ledger = openEvolutionLedger(path.join(stateRoot, "ledger.sqlite"));
+  try {
+    const opts = { stateRoot, evalHome, ledger, nowIso: NOW_ISO };
+    const base = { kind: "code", phase: "blocked", reviewerProvider: "codex", updatedAt: NOW_ISO };
+    const runs = [
+      { ...base, reviewId: "timeout", error: { code: "review_timeout" } },
+      { ...base, reviewId: "gate", error: { code: "review_incomplete" } },
+      { ...base, reviewId: "unknown", error: { code: "review_incomplete" }, delivery: "unknown" },
+    ];
+    // The legacy cursor covers all three records, including the mixed cohort.
+    ledger.setWatermark("code-review:state", String(NOW_MS));
+    for (const { reviewId } of runs) {
+      const signal = {
+        id: `cr:${reviewId}:blocked:review_blocked`, source: "code-review:state", suite: "code-review-loop" as const,
+        fingerprint: "cr:legacy", severity: "p2" as const, isHealthy: false, sourceRevision: null,
+        occurredAt: NOW_ISO, payloadRef: null, metadata: { reviewId },
+      };
+      ledger.upsertSignals([signal]);
+      ledger.upsertIssueFromSignal({ signal, failureClass: "review_blocked", rootCauseKey: "code-review:review_blocked", title: "Legacy blocked" });
+    }
+    const writeRuns = (records: typeof runs) => fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ records: records.map(run => ({ run })) }));
+    writeRuns(runs.slice(1));
+    runEvolutionHarvest(opts);
+    assert.equal(ledger.getIssue("cr:legacy")?.status, "detected", "incomplete evidence must not retire the cohort");
+    writeRuns(runs);
+    runEvolutionHarvest(opts);
+    assert.equal(ledger.getIssue("cr:legacy")?.status, "archived");
+    assert.deepEqual(selectRepairCandidates(ledger, 10, false).map(i => i.failureClass).sort(), ["delivery_unknown", "review_timeout"]);
+    assert.equal(computeNorthStarMetrics(ledger, opts).mttrMinutes, null);
+    assert.equal(runEvolutionHarvest(opts).totalIssuesUpserted, 0, "reclassification must be idempotent");
+  } finally {
+    ledger.close();
+  }
+}
+
 function verifyAel002And003(tmpRoot: string): void {
   const stateRoot = path.join(tmpRoot, "state");
   const evalHome = path.join(tmpRoot, "evals");
@@ -320,11 +383,18 @@ function verifyAel002And003(tmpRoot: string): void {
     }
   }
 
-  // Verify disabled runtime-status item did NOT generate any issue in ledger.
+  // Verify disabled runtime-status item and non-fault guardrails did NOT generate fault issues in ledger.
   const checkDisabledLedger = openEvolutionLedger(res1.ledgerPath);
   try {
-    const disabledIssues = checkDisabledLedger.listIssues().filter((i) => i.rootCauseKey.includes("whistle.proxy"));
+    const allIssues = checkDisabledLedger.listIssues();
+    const disabledIssues = allIssues.filter((i) => i.rootCauseKey.includes("whistle.proxy"));
     assert.equal(disabledIssues.length, 0, "disabled runtime-status item must not create fault issue");
+    assert.ok(allIssues.some((i) => i.failureClass === "terminal_unavailable"), "real CodeReviewRun error.code runtime_fault must be harvested");
+    assert.ok(!allIssues.some((i) => i.failureClass === "review_incomplete" || i.failureClass === "review_blocked"), "quality_gate review_incomplete must not create fault issue");
+    assert.ok(!allIssues.some((i) => i.failureClass === "human_control" || i.failureClass === "delivery_target_changed"), "human_control / target_changed must not create fault issue");
+    assert.ok(!allIssues.some((i) => i.failureClass === "exit_code:1"), "routine interactive tool exit_code:1 must not create trajectory-tracing fault issue");
+    assert.ok(!allIssues.some((i) => i.failureClass === "triage_awaiting_confirmation"), "awaiting_confirmation triage state must not create fault issue");
+    assert.ok(!allIssues.some((i) => i.failureClass === "supervision_blocked" || i.failureClass === "delivery_draft_unconfirmed"), "healthy blocked / draft_unconfirmed supervision decisions must not create fault issue");
   } finally {
     checkDisabledLedger.close();
   }
@@ -363,8 +433,69 @@ function verifyAel002And003(tmpRoot: string): void {
     }
     fs.writeFileSync(rqFile, YAML.stringify(existingDoc), "utf8");
 
+    const staleSig = {
+      id: "sig-stale-1",
+      source: "quality-workflow:evidence",
+      suite: "runtime-quality" as const,
+      fingerprint: "qw-ev:stale00000000001",
+      severity: "p0" as const,
+      isHealthy: false,
+      sourceRevision: "rev0",
+      occurredAt: staleDate,
+      payloadRef: null,
+      metadata: {},
+    };
+    ledger.upsertSignals([staleSig]);
+    ledger.upsertIssueFromSignal({
+      signal: staleSig,
+      failureClass: "STALE_TRUNCATED",
+      rootCauseKey: "backend_incident:STALE_TRUNCATED",
+      title: "Stale issue bound to LV-RQ-STALE-1",
+      livingCaseId: "LV-RQ-STALE-1",
+      now: staleDate,
+    });
+    const staleCooledSig = {
+      ...staleSig,
+      id: "sig-stale-2",
+      fingerprint: "qw-ev:stale00000000002",
+    };
+    ledger.upsertSignals([staleCooledSig]);
+    ledger.upsertIssueFromSignal({
+      signal: staleCooledSig,
+      failureClass: "STALE_COOLED",
+      rootCauseKey: "backend_incident:STALE_COOLED",
+      title: "Cooled issue bound to LV-RQ-STALE-2",
+      livingCaseId: "LV-RQ-STALE-2",
+      now: staleDate,
+    });
+    ledger.transitionIssue("qw-ev:stale00000000002", "fixing", { updatedAt: staleDate });
+    ledger.transitionIssue("qw-ev:stale00000000002", "cooled_down", {
+      cooldownUntil: new Date(NOW_MS + DAY_MS).toISOString(),
+      attemptCount: 3,
+      updatedAt: staleDate,
+    });
+
     const met = runCorpusMetabolism(ledger, { evalHome, nowIso: NOW_ISO, staleDays: 30, passThreshold: 10, maxActivePerSuite: 6 });
     assert.ok(met.archivedCaseIds.includes("LV-RQ-STALE-1"), "stale 10-pass >30d case must be archived");
+    assert.equal(ledger.getIssue("qw-ev:stale00000000001")?.status, "archived", "issue bound to archived stale case must auto-archive");
+    assert.equal(ledger.getIssue("qw-ev:stale00000000002")?.status, "archived", "PR-less cooled_down issue bound to archived stale case must auto-archive");
+    assert.ok(
+      !selectRepairCandidates(ledger, 20, true).some((i) => i.fingerprint.startsWith("qw-ev:stale0000000000")),
+      "archived stale issues must never be dispatched for repair",
+    );
+
+    // If the archived issue genuinely recurs in production later, it must reactivate cleanly to `detected`.
+    const recurSig = { ...staleSig, id: "sig-stale-1-recur", occurredAt: NOW_ISO };
+    ledger.upsertSignals([recurSig]);
+    const reactivated = ledger.upsertIssueFromSignal({
+      signal: recurSig,
+      failureClass: "STALE_TRUNCATED",
+      rootCauseKey: "backend_incident:STALE_TRUNCATED",
+      title: "Stale issue bound to LV-RQ-STALE-1",
+      livingCaseId: "LV-RQ-STALE-1",
+      now: NOW_ISO,
+    });
+    assert.equal(reactivated.status, "detected", "fresh production recurrence must reactivate archived issue to detected");
     assert.ok((met.activeBySuite["runtime-quality"] ?? 0) <= 6, "active count must obey quota <= 6");
     assert.equal(ledger.getLivingCase("LV-RQ-ANCHOR-1")?.lifecycle, "active", "core_anchor 1 must stay active");
     assert.equal(ledger.getLivingCase("LV-RQ-ANCHOR-2")?.lifecycle, "active", "core_anchor 2 must stay active");
@@ -459,13 +590,14 @@ function verifyScheduleMigration(tmpRoot: string): void {
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "rw-evolution-verify-"));
 try {
   verifyLedgerContracts(tmpRoot);
+  verifyReviewReclassification(tmpRoot);
   verifyAel002And003(tmpRoot);
   verifyScheduleMigration(tmpRoot);
   const p1Checks = await runAllP1ReproChecks(tmpRoot);
   console.log(
     JSON.stringify({
       ok: true,
-      suitesVerified: ["ledger-contracts", "AEL-002", "AEL-003", "migrate-schedules", ...p1Checks],
+      suitesVerified: ["ledger-contracts", "review-reclassification", "AEL-002", "AEL-003", "migrate-schedules", ...p1Checks],
     }),
   );
 } finally {

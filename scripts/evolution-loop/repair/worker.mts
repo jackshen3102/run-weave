@@ -2,6 +2,7 @@ import path from "node:path";
 import { findLivingCaseDoc } from "../harvester/living-corpus.mts";
 import { resolveEvolutionRepoRoot, type EvolutionLedgerStore } from "../ledger/store.mts";
 import type { EvolutionIssueRecord, LeaseRecord, LivingCaseRecord } from "../types.mts";
+import { extractAgentExitDiagnostic, inspectAgyTranscriptFailure } from "./exit-diagnostics.mts";
 import {
   assertEvolutionBranch,
   buildEvolutionBranchName,
@@ -199,10 +200,17 @@ export function buildRepairPrompt(params: {
   return lines.join("\n");
 }
 
+export { extractAgentExitDiagnostic, inspectAgyTranscriptFailure };
+
 const DEFAULT_AGENT_TIMEOUT_MS = 600_000;
 
-export async function defaultAgentExecutor(ctx: AgentExecutorContext, runner: CommandRunner): Promise<AgentExecutorResult> {
+export async function defaultAgentExecutor(
+  ctx: AgentExecutorContext,
+  runner: CommandRunner,
+  options?: { agyBrainDir?: string },
+): Promise<AgentExecutorResult> {
   const timeoutMs = Math.max(100, ctx.timeoutMs ?? DEFAULT_AGENT_TIMEOUT_MS);
+  const startedAtMs = Date.now();
   const res = await runner(ctx.command.bin, ctx.command.args, { cwd: ctx.worktreeDir, timeoutMs });
   if (res.timedOut) {
     return {
@@ -211,7 +219,10 @@ export async function defaultAgentExecutor(ctx: AgentExecutorContext, runner: Co
     };
   }
   if (res.exitCode !== 0) {
-    const tail = (res.stderr || res.stdout).trim().slice(-1200);
+    const tail = extractAgentExitDiagnostic(ctx, res, {
+      startedAtMs,
+      agyBrainDir: options?.agyBrainDir,
+    });
     return { ok: false, error: `${ctx.provider} exited ${res.exitCode}: ${tail}` };
   }
   return { ok: true, summary: res.stdout.trim().slice(0, 600) };

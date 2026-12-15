@@ -213,8 +213,19 @@ export function selectRepairCandidates(
   p0Only: boolean,
 ): EvolutionIssueRecord[] {
   const actionable = ledger
-    .listIssues({ status: ["reopened_regression", "detected", "case_ready"], limit: 50 })
-    .filter((issue) => (!p0Only ? true : issue.priorityScore >= 500 || issue.status === "reopened_regression"));
+    .listIssues({ status: ["reopened_regression", "detected", "case_ready"], limit: 200 })
+    .filter((issue) => {
+      if (p0Only && issue.priorityScore < 500 && issue.status !== "reopened_regression") {
+        return false;
+      }
+      if (issue.status !== "reopened_regression" && issue.livingCaseId) {
+        const lc = ledger.getLivingCase(issue.livingCaseId);
+        if (lc?.lifecycle === "archived" && issue.lastSeenAt <= lc.lastSeenProdAt) {
+          return false;
+        }
+      }
+      return true;
+    });
 
   const deferredCapped =
     ledger.countOpenPrIssues() < 3

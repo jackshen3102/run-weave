@@ -2,7 +2,7 @@ suite: code-review-loop
 cases:
   - id: CRL-REPLAY-REPORT
     suite: code-review-loop
-    title: Report schema, fingerprint, and static-vs-runtime contract replay (7 scenarios)
+    title: Report schema, fingerprint, and static-vs-runtime contract replay (8 scenarios)
     executionKind: snapshot_replay
     group: crl-replay-report
     split: regression

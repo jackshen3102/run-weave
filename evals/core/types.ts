@@ -209,7 +209,7 @@ export interface EvalCaseInput {
 }
 
 export interface EvalSourceRef {
-  kind: "decision" | "experience" | "run" | "manual";
+  kind: "decision" | "experience" | "run" | "review" | "manual";
   id?: string;
   snapshotPath?: string;
   capturedAt?: string;

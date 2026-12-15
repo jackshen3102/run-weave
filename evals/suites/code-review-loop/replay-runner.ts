@@ -16,6 +16,7 @@ import { captureReviewRequirements } from "../../../backend/src/terminal/code-re
 import { CodeReviewService } from "../../../backend/src/terminal/code-review/service";
 import { reviewDigest } from "../../../backend/src/terminal/code-review/snapshot";
 import { CodeReviewError, CodeReviewStore, type ReviewRecord } from "../../../backend/src/terminal/code-review/store";
+import { runCapturedCodeReviewReplay } from "./captured-review-replay.ts";
 import { buildResilienceScenarios } from "./resilience-scenarios.ts";
 import { buildSleepAndBlockClassificationScenarios } from "./sleep-block-scenarios.ts";
 import type {
@@ -140,7 +141,48 @@ function makeBaseRecord(tmpDir: string, overrides?: Partial<ReviewRecord>): Revi
   };
 }
 
-function buildReportScenarios(): ReplayScenarioSpec[] {
+function makeRuntimeReport(snap: CodeReviewSnapshot): CodeReviewReport {
+  return {
+    schemaVersion: 1,
+    reviewId: "r1",
+    snapshotId: snap.snapshotId,
+    fingerprint: snap.fingerprint,
+    scope: "code",
+    summary: "Found P1 bug",
+    findings: [
+      {
+        severity: "P1",
+        title: "limit=0 fallback bug",
+        path: "src/parse-limit.mjs",
+        changeKind: "working",
+        side: "new",
+        lineStart: 2,
+        lineEnd: 2,
+        impact: "0 falls back to 10",
+        basis: "runtime",
+        evidenceRefs: ["repro-1"],
+      },
+    ],
+    checks: [
+      {
+        description: "Run parseLimit(0)",
+        status: "failed",
+        environment: "node",
+        observedResult: "returned 10 instead of 0",
+        evidenceRefs: ["repro-1"],
+        beforeFingerprint: snap.fingerprint,
+        afterFingerprint: snap.fingerprint,
+      },
+    ],
+    reviewedChanges: [{ path: "src/parse-limit.mjs", changeKind: "working" }],
+    limitations: [],
+    coverageComplete: true,
+    cleanup: "none",
+    artifacts: [{ artifactId: "repro-1", path: "repro.txt", mimeType: "text/plain" }],
+  };
+}
+
+function buildReportScenarios(evalCase: EvalCase, ctx: SuiteExecutionContext): ReplayScenarioSpec[] {
   return [
     {
       id: "CRL-REP-RPT-001",
@@ -151,47 +193,44 @@ function buildReportScenarios(): ReplayScenarioSpec[] {
         await store.prepare("r1");
         fs.writeFileSync(path.join(store.output("r1"), "repro.txt"), "parseLimit(0) => 10\n", "utf8");
         const snap = makeCodeSnapshot(tmpDir);
-        const payload = JSON.stringify({
-          schemaVersion: 1,
-          reviewId: "r1",
-          snapshotId: snap.snapshotId,
-          fingerprint: snap.fingerprint,
-          scope: "code",
-          summary: "Found P1 bug",
-          findings: [
-            {
-              severity: "P1",
-              title: "limit=0 fallback bug",
-              path: "src/parse-limit.mjs",
-              changeKind: "working",
-              side: "new",
-              lineStart: 2,
-              lineEnd: 2,
-              impact: "0 falls back to 10",
-              basis: "runtime",
-              evidenceRefs: ["repro-1"],
-            },
-          ],
-          checks: [
-            {
-              description: "Run parseLimit(0)",
-              status: "failed",
-              environment: "node",
-              observedResult: "returned 10 instead of 0",
-              evidenceRefs: ["repro-1"],
-              beforeFingerprint: snap.fingerprint,
-              afterFingerprint: snap.fingerprint,
-            },
-          ],
-          reviewedChanges: [{ path: "src/parse-limit.mjs", changeKind: "working" }],
-          limitations: [],
-          coverageComplete: true,
-          cleanup: "none",
-          artifacts: [{ artifactId: "repro-1", path: "repro.txt", mimeType: "text/plain" }],
-        });
+        const payload = JSON.stringify(makeRuntimeReport(snap));
         const saved = await saveReviewReport(store, "r1", snap, payload, null);
         const passed = saved.findings.length === 1 && saved.findings[0]?.severity === "P1";
         return { passed, detail: `Saved valid report with ${saved.findings.length} finding(s)`, candidateOutput: JSON.stringify(saved.summary) };
+      },
+    },
+    {
+      id: "CRL-REP-RPT-008",
+      title: "Captured report requires independent evidence and preserves blocking findings",
+      async run(tmpDir) {
+        const snapshot = makeCodeSnapshot(tmpDir);
+        const report = makeRuntimeReport(snapshot);
+        // Keep coverage and phase identical when the P1 disappears.
+        report.checks[0]!.status = "passed";
+        const run = { ...makeBaseRecord(tmpDir).run, reviewId: report.reviewId };
+        const textPreview = "parseLimit(0) => 10";
+        const capture = {
+          kind: "review", reviewId: run.reviewId, fullSnapshot: snapshot, detail: { run, snapshot, report },
+          artifactManifest: [{ ...report.artifacts[0], textPreview, sizeBytes: Buffer.byteLength(textPreview) }],
+        };
+        const snapshotRef = path.join(tmpDir, "capture.json");
+        const outcomes: string[] = [];
+        for (const [name, patch, phase] of [
+          ["valid", {}, "completed"],
+          ["no-report", { detail: { run: { ...run, phase: "reviewing" }, snapshot, report: null } }, "reviewing"],
+          ["no-evidence", { artifactManifest: [] }, "completed"],
+          ["no-snapshot", { fullSnapshot: null }, "completed"],
+          ["lost-finding", { rawOutputReport: { ...report, findings: [] } }, "completed"],
+          ["downgrade", { rawOutputReport: { ...report, findings: [{ ...report.findings[0], severity: "P2" }] } }, "completed"],
+        ] as const) {
+          fs.writeFileSync(snapshotRef, JSON.stringify({ ...capture, ...patch }));
+          const [trial] = await runCapturedCodeReviewReplay({
+            ...evalCase, input: { snapshotRef },
+            expected: { expectedDecision: phase === "reviewing" ? { phase } : { phase, coverageComplete: true, findingCount: 1 } },
+          }, 1, 1, { ...ctx, options: { ...ctx.options, ablationFlags: {} } });
+          if (trial?.passed !== (name === "valid")) outcomes.push(name);
+        }
+        return { passed: !outcomes.length, detail: `Unexpected verdicts: ${outcomes.join(", ") || "none"}`, candidateOutput: JSON.stringify(outcomes) };
       },
     },
     {
@@ -843,7 +882,7 @@ export async function runCodeReviewReplayBatch(
 ): Promise<EvalTrialRecord[]> {
   const batchKey = String(evalCase.input.extra?.replayBatch ?? "");
   let specs: ReplayScenarioSpec[];
-  if (batchKey === "report_validation") specs = buildReportScenarios();
+  if (batchKey === "report_validation") specs = buildReportScenarios(evalCase, ctx);
   else if (batchKey === "severity_and_budget") specs = buildBudgetScenarios();
   else if (batchKey === "delivery_and_timeout") specs = buildDeliveryAndTimeoutScenarios();
   else if (batchKey === "requirements_and_gaps") specs = buildRequirementsAndGapScenarios();

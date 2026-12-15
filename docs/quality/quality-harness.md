@@ -57,7 +57,8 @@
 - **统一账本与四领域只读采集**：`~/.runweave/evolution-loop/ledger.sqlite`（`user_version = 1`、WAL、
   `cycle:global` / `repair:<fingerprint>` / `deploy:stable` 三级互斥租约）记录增量水位、故障状态机、活体题库、
   发布记录与发布冻结闸。四领域只读采集器覆盖全部 10 条 `EVAL_SUITES`（含新增的 `runtime-quality`）及独立
-  `terminal-state`，排除 `disabled` 服务等非故障状态，按三层客观真值（Auto-Oracle：`hard_runtime`、
+  `terminal-state`，排除 `disabled` 服务、Review `quality_gate` / `human_handoff` 门禁、Triage `awaiting_confirmation` 待人工确认、监控草稿保护/正常 `blocked` 裁决及普通交互命令 `exit_code:<n>` 等非故障状态。
+  历史 Review 按原始信号逐条回查，证据不齐时保留原记录。已确认的误报和已重新分类的旧条目进入 `archived`，不计入修复时长。投递结果为 `unknown` 时独立记录 `delivery_unknown`。按三层客观真值（Auto-Oracle：`hard_runtime`、
   `implicit_user_feedback`、`cross_model_consensus`）自动沉淀可执行活体用例到
   `~/.runweave/evals/suites/<suite>/cases/living-cases.yaml`，绝不覆盖人工维护的 `user-cases.yaml`。
 - **全权 Worktree 修复与严格 Git PR 合并**：`scripts/evolution-loop/repair/{worker,verify,pr-shipper}.mts`

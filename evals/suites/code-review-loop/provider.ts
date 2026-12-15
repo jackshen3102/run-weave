@@ -5,6 +5,10 @@ import type {
   SuiteExecutionContext,
 } from "../../core/types.ts";
 import {
+  isCapturedReviewReplayCase,
+  runCapturedCodeReviewReplay,
+} from "./captured-review-replay.ts";
+import {
   runCodeReviewLiveCase,
   runCodeReviewLivePlanCrossProviderCase,
   runCodeReviewLiveTerminalLoopCase,
@@ -23,7 +27,9 @@ export const suiteModule: EvalSuiteModule = {
     ctx: SuiteExecutionContext,
   ): Promise<SuiteCaseExecutionResult> {
     if (evalCase.executionKind === "snapshot_replay") {
-      const trials = await runCodeReviewReplayBatch(evalCase, trialIndex, totalTrials, ctx);
+      const trials = isCapturedReviewReplayCase(evalCase)
+        ? await runCapturedCodeReviewReplay(evalCase, trialIndex, totalTrials, ctx)
+        : await runCodeReviewReplayBatch(evalCase, trialIndex, totalTrials, ctx);
       return { trials };
     }
     if (evalCase.executionKind === "live_terminal") {

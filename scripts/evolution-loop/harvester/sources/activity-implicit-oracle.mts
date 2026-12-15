@@ -51,9 +51,9 @@ function extractTextFromPayload(payload: Record<string, unknown> | null): string
 
 function resolveDistributionSuite(row: ActivityFactRow, text: string): EvolutionSuiteName | null {
   const name = row.event_name.toLowerCase();
-  if (name.includes("handoff") || /handoff|交接|继续上次|resume/i.test(text)) return "handoff-continuity";
-  if (name.includes("skill") || /\$[a-z0-9-]+|\/[a-z0-9-]+|skill/i.test(text)) return "skill-routing";
   if (name.startsWith("agent.tool.") || name.includes("lifecycle") || name.includes("trace")) return "trajectory-tracing";
+  if (name.includes("handoff") || /handoff|交接|继续上次|resume/i.test(text)) return "handoff-continuity";
+  if (name.includes("skill") || /(?:^|\s)[$/][a-z][a-z0-9-]*/i.test(text) || /\bskill\b/i.test(text)) return "skill-routing";
   if (name.includes("response") || name.includes("thread.started") || row.actor_agent) return "agent-role-prompts";
   return null;
 }
@@ -219,6 +219,12 @@ function harvestActivityDb(
       // Recent 30-day distribution sampling across trajectory-tracing, handoff-continuity, skill-routing, agent-role-prompts.
       const distSuite = resolveDistributionSuite(row, text);
       if (distSuite && row.occurred_at_ms >= cutoff30dMs) {
+        // Routine non-zero exit codes on interactive shell tool calls (e.g. `rg` no-match exit_code:1)
+        // are normal user/agent activity, not trajectory-tracing harness failures.
+        const isRoutineToolExit =
+          evName === "agent.tool.completed" &&
+          (!row.result_code || /^exit_code:\d+$/i.test(row.result_code));
+        if (row.result_status === "failed" && isRoutineToolExit) continue;
         const failed = row.result_status === "failed";
         const fp = stableFingerprint(`act-${distSuite}`, [row.event_name, row.actor_agent, row.result_code ?? "ok"]);
         if (failed) {

@@ -150,15 +150,67 @@ function harvestExperienceStores(
   if (changed) out.watermarks.push({ source: "experience:production", cursor: nextJson });
 }
 
+interface ReviewStateRun {
+  reviewId?: string; kind?: string; phase?: string; blockKind?: string;
+  delivery?: string; deliveryError?: { code?: string; message?: string } | string | null;
+  error?: { code?: string; message?: string } | string | null;
+  errorCode?: string; errorMessage?: string; findingCount?: number; reviewerProvider?: string;
+  updatedAt?: string; completedAt?: string; createdAt?: string;
+}
+
 interface CodeReviewStateFile {
-  records?: Array<{
-    startedAt?: number;
-    run?: {
-      reviewId?: string; kind?: string; phase?: string; delivery?: string; deliveryError?: string;
-      errorCode?: string; errorMessage?: string; findingCount?: number; reviewerProvider?: string;
-      updatedAt?: string; completedAt?: string; createdAt?: string;
-    };
-  }>;
+  records?: Array<{ startedAt?: number; run?: ReviewStateRun }>;
+}
+
+const NON_FAULT_REVIEW_CODES = new Set([
+  "review_goal_failed",
+  "review_incomplete",
+  "no_changes",
+  "no_reviewable_changes",
+  "review_stale",
+  "human_control",
+  "restart_requires_human",
+  "reviewer_interrupted",
+]);
+
+function classifyReview(run: ReviewStateRun) {
+  const errorCode = (typeof run.error === "string" ? run.error : run.error?.code) ?? run.errorCode;
+  const guardrail = run.blockKind === "quality_gate" || run.blockKind === "human_handoff" ||
+    run.phase === "cancelled" || (run.blockKind !== "runtime_fault" && !!errorCode && NON_FAULT_REVIEW_CODES.has(errorCode));
+  const faults = new Set<string>();
+  if (!guardrail && (run.phase === "failed" || run.phase === "blocked" || run.blockKind === "runtime_fault" || errorCode)) {
+    faults.add(errorCode || `review_${run.phase ?? "fault"}`);
+  }
+  if (run.delivery === "unknown") faults.add("delivery_unknown");
+  return { errorCode, guardrail, faults };
+}
+
+// The old collector grouped unrelated blocked reviews by provider. Only replace a
+// group if every original signal can be accounted for, including behind the cursor.
+function planReviewReclassification(ledger: EvolutionLedgerStore, records: NonNullable<CodeReviewStateFile["records"]>) {
+  const runs = new Map(records.map(({ run }) => [run?.reviewId, run]));
+  const replayIds = new Set<string>();
+  const fingerprints: string[] = [];
+  for (const issue of ledger.listIssues({ suite: "code-review-loop", status: ["detected", "case_ready", "verified"] })) {
+    if (issue.status === "verified" && issue.blockReason !== "reconciled_non_fault_guardrail") continue;
+    if (!NON_FAULT_REVIEW_CODES.has(issue.failureClass) &&
+        !["review_blocked", "delivery_unavailable", "delivery_target_changed"].includes(issue.failureClass)) continue;
+    const signals = ledger.listSignalsForFingerprint(issue.fingerprint, undefined, issue.occurrences);
+    if (!signals.length || signals.length !== issue.occurrences) continue;
+    const ids: string[] = [];
+    for (const signal of signals) {
+      const id = signal.metadata.reviewId;
+      const run = typeof id === "string" ? runs.get(id) : undefined;
+      if (!run?.reviewId || signal.source !== "code-review:state") break;
+      const { faults, guardrail } = classifyReview(run);
+      if (faults.has(issue.failureClass) || (!faults.size && !guardrail && run.phase !== "completed")) break;
+      ids.push(run.reviewId);
+    }
+    if (ids.length !== signals.length) continue;
+    fingerprints.push(issue.fingerprint);
+    for (const id of ids) replayIds.add(id);
+  }
+  return { replayIds, fingerprints };
 }
 
 function harvestCodeReviewState(ledger: EvolutionLedgerStore, statePath: string | null, nowIso: string, out: DomainHarvestOutput): void {
@@ -173,22 +225,23 @@ function harvestCodeReviewState(ledger: EvolutionLedgerStore, statePath: string 
     let maxTsMs = prevCursorMs;
     let healthySamples = 0;
 
-    for (const rec of data?.records ?? []) {
+    const records = data?.records ?? [];
+    const migration = planReviewReclassification(ledger, records);
+    for (const rec of records) {
       const run = rec.run;
       if (!run?.reviewId) continue;
       const tsStr = run.completedAt ?? run.updatedAt ?? run.createdAt;
       const tsMs = tsStr ? Date.parse(tsStr) : Number(rec.startedAt ?? 0);
       const effectiveMs = Number.isFinite(tsMs) && tsMs > 0 ? tsMs : Date.parse(nowIso);
-      if (effectiveMs <= prevCursorMs) continue;
+      if (effectiveMs <= prevCursorMs && !migration.replayIds.has(run.reviewId)) continue;
       if (effectiveMs > maxTsMs) maxTsMs = effectiveMs;
       const occurredAt = new Date(effectiveMs).toISOString();
 
-      const isFault =
-        run.phase === "failed" || run.phase === "blocked" || Boolean(run.errorCode) ||
-        run.delivery === "unknown" || run.delivery === "unavailable" || run.delivery === "target_changed";
-
-      if (isFault) {
-        const code = run.errorCode ?? (run.delivery === "unknown" || run.delivery === "unavailable" ? `delivery_${run.delivery}` : `review_${run.phase ?? "fault"}`);
+      const { errorCode, guardrail, faults } = classifyReview(run);
+      const errMsg = (typeof run.error === "string" ? run.error : run.error?.message) ?? run.errorMessage;
+      const deliveryMsg = typeof run.deliveryError === "string" ? run.deliveryError : run.deliveryError?.message;
+      for (const code of faults) {
+        const message = code === "delivery_unknown" ? deliveryMsg : errMsg;
         const fp = stableFingerprint("cr", [run.kind ?? "code", code, run.reviewerProvider]);
         const severity: SignalSeverity = code.includes("timeout") || run.phase === "failed" ? "p1" : "p2";
         const title = redactSensitiveText(`Code review ${code} (${run.reviewerProvider ?? "codex"})`).slice(0, 140);
@@ -197,24 +250,25 @@ function harvestCodeReviewState(ledger: EvolutionLedgerStore, statePath: string 
             id: `cr:${run.reviewId}:${run.phase ?? "x"}:${code}`, source: "code-review:state", suite: "code-review-loop",
             fingerprint: fp, severity, isHealthy: false, sourceRevision: null, occurredAt,
             payloadRef: `code-reviews#state.json:${run.reviewId}`,
-            metadata: redactObject({ reviewId: run.reviewId, phase: run.phase, delivery: run.delivery, errorCode: code, provider: run.reviewerProvider }),
+            metadata: redactObject({ reviewId: run.reviewId, phase: run.phase, blockKind: run.blockKind, delivery: run.delivery, errorCode: code, provider: run.reviewerProvider }),
           },
           failureClass: code, rootCauseKey: `code-review:${code}`, title,
-          description: redactSensitiveText(run.errorMessage ?? run.deliveryError ?? title).slice(0, 280),
+          description: redactSensitiveText(message ?? title).slice(0, 280),
           oracleKind: "hard_runtime", impactScore: severity === "p1" ? 45 : 25,
           oracle: { kind: "hard_runtime", expectedHealthy: true, forbiddenErrorCodes: [code] },
-          snapshot: { reviewId: run.reviewId, kind: run.kind, phase: run.phase, delivery: run.delivery, errorCode: code, errorMessage: run.errorMessage },
+          snapshot: { reviewId: run.reviewId, kind: run.kind, phase: run.phase, blockKind: run.blockKind, delivery: run.delivery, errorCode: code, errorMessage: message },
         });
-      } else if (run.phase === "completed") {
+      }
+      if (!faults.size && (run.phase === "completed" || guardrail)) {
         const fp = stableFingerprint("cr-ok", [run.kind ?? "code", run.reviewerProvider]);
         out.signals.push({
-          id: `cr:${run.reviewId}:completed`, source: "code-review:state", suite: "code-review-loop",
+          id: `cr:${run.reviewId}:${run.phase ?? "ok"}`, source: "code-review:state", suite: "code-review-loop",
           fingerprint: fp, severity: "info", isHealthy: true, sourceRevision: null, occurredAt,
           payloadRef: `code-reviews#state.json:${run.reviewId}`,
-          metadata: { reviewId: run.reviewId, findingCount: run.findingCount ?? 0, provider: run.reviewerProvider },
+          metadata: { reviewId: run.reviewId, phase: run.phase, blockKind: run.blockKind, errorCode, findingCount: run.findingCount ?? 0, provider: run.reviewerProvider },
         });
         stat.signalsIngested += 1;
-        if (healthySamples < 3) {
+        if (run.phase === "completed" && healthySamples < 3) {
           healthySamples += 1;
           out.candidates.push({
             caseId: makeLivingCaseId("code-review-loop", `${fp}:ok:${run.reviewId.slice(0, 8)}`),
@@ -229,6 +283,7 @@ function harvestCodeReviewState(ledger: EvolutionLedgerStore, statePath: string 
         }
       }
     }
+    out.reclassifiedReviewIssues = migration.fingerprints;
     stat.nextCursor = String(maxTsMs);
     if (maxTsMs > prevCursorMs) out.watermarks.push({ source: "code-review:state", cursor: String(maxTsMs) });
   } catch (err) {
@@ -315,16 +370,20 @@ function harvestRuntimeStatus(
         nextRev = rev;
         for (const inc of Object.values(triage?.incidents ?? {})) {
           if (!inc?.id) continue;
-          const resolved = inc.state === "resolved";
+          const nonFault =
+            inc.state === "resolved" ||
+            inc.state === "awaiting_confirmation" ||
+            inc.state === "dismissed" ||
+            inc.state === "ignored";
           const occurredAt = inc.updatedAt ? new Date(inc.updatedAt).toISOString() : nowIso;
           const fp = stableFingerprint("rt-triage", [inc.itemId ?? inc.id, inc.state ?? "open"]);
           const signal: EvolutionSignalRecord = {
             id: `rt-triage:${inc.id}:r${rev}`, source: "runtime-status:triage", suite: "runtime-status-triage",
-            fingerprint: fp, severity: resolved ? "info" : "p1", isHealthy: resolved, sourceRevision: null,
+            fingerprint: fp, severity: nonFault ? "info" : "p1", isHealthy: nonFault, sourceRevision: null,
             occurredAt, payloadRef: `runtime-status-triage/state.json#${inc.id}`,
             metadata: redactObject({ incidentId: inc.id, itemId: inc.itemId, state: inc.state }),
           };
-          if (!resolved) {
+          if (!nonFault) {
             const title = redactSensitiveText(`Runtime triage incident (${inc.state ?? "open"}): ${inc.itemId ?? inc.id}`).slice(0, 140);
             emitFault(out, stat, {
               signal, failureClass: `triage_${inc.state ?? "open"}`, rootCauseKey: `triage:${inc.itemId ?? inc.id}`,
