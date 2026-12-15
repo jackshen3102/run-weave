@@ -58,6 +58,7 @@ import {
 export { normalizeCodexSlashCommand } from "./input-sequences";
 
 type TerminalInputDispatchOptions = {
+  exitCopyMode?: boolean;
   /** Verified app login from the HTTP boundary; never accepted from request JSON. */
   mobileReplySessionId?: string;
   codexInputContext?: CodexInputContext;
@@ -300,6 +301,7 @@ export async function sendInputToSession(
       } else if (exitTmuxCopyMode) {
         await options.tmuxService.cancelCopyMode(target);
       } else if (codexSlashCommand) {
+        if (options.exitCopyMode) await options.tmuxService.cancelCopyMode(target, { strict: true });
         await options.tmuxService.sendKeySequence(
           target,
           buildCodexSlashCommandSequence(codexSlashCommand, panelSubmitKey),
@@ -345,6 +347,7 @@ export async function sendInputToSession(
           ),
         );
       } else if (mode === "line") {
+        if (options.exitCopyMode) await options.tmuxService.cancelCopyMode(target, { strict: true });
         options.validateSupervisorTarget?.();
         const lineSubmitKey =
           agyQueuedMessages !== null
@@ -364,6 +367,7 @@ export async function sendInputToSession(
           ),
         );
       } else {
+        if (options.exitCopyMode) await options.tmuxService.cancelCopyMode(target, { strict: true });
         await options.tmuxService.sendInput(target, dispatchData ?? "");
         if (
           intent.kind === "interrupt" &&

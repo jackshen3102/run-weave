@@ -116,6 +116,7 @@ export function createTerminalOutputRecovery(options: {
           runtimeKind: registry.getRuntime(runtimeId)?.hosted ? "pty" : "tmux",
           tmuxScrollMode: registry.getRuntime(runtimeId)?.hosted ? undefined : "single-row",
           scrollInput: registry.getRuntime(runtimeId)?.hosted ? undefined : "normalized-v1",
+          supportsExitCopyModeOnInput: registry.getRuntime(runtimeId)?.hosted ? undefined : true,
           resizeMode: orderedResize ? "ordered" : undefined,
           recovery: includeSnapshot
             ? { mode: resume ? "resume" : "snapshot", reason }

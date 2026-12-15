@@ -414,7 +414,7 @@ export function registerTerminalPanelRoutes(
         parsed.data.operationId ?? buildTerminalInputOperationId();
       const payload = await sendInputToSession(
         terminalSessionManager,
-        options,
+        { ...options, exitCopyMode: parsed.data.exitCopyMode },
         session,
         parsed.data.data,
         parsed.data.mode as TerminalInputMode | undefined,

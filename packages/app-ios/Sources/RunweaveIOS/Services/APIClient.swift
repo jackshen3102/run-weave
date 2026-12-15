@@ -302,8 +302,9 @@ public actor APIClient {
 
   /// Acceptance is not process completion. Never automatically retry a business write.
   func terminalInput(id: String, data: String, mode: String, recordQuickInput: Bool? = nil,
-    submitKey: TerminalPromptSubmitKey? = nil, operationID: String = UUID().uuidString) async throws {
+    submitKey: TerminalPromptSubmitKey? = nil, operationID: String = UUID().uuidString, exitCopyMode: Bool = false) async throws {
     var body: [String: Any] = ["data": data, "mode": mode, "operationId": operationID]
+    if exitCopyMode { body["exitCopyMode"] = true }
     if let recordQuickInput { body["recordQuickInput"] = recordQuickInput }
     if let submitKey {
       body["submit"] = true

@@ -532,6 +532,7 @@ export function attachTerminalWebSocketServer(
         runtimeKind: session && isTmuxBackedSession(session) ? "tmux" : "pty",
         tmuxScrollMode: session && isTmuxBackedSession(session) ? "single-row" : undefined,
         scrollInput: session && isTmuxBackedSession(session) ? "normalized-v1" : undefined,
+        supportsExitCopyModeOnInput: session && isTmuxBackedSession(session) ? true : undefined,
       });
       if (session) {
         if (sendInitialSnapshot) {
