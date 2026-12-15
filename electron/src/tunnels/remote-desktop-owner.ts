@@ -65,20 +65,22 @@ export async function refreshRemoteDesktop(h: RemoteDesktopOwner, current: () =>
     }
   } catch (error) {
     const detail = failure(error);
-    const verifiedTimeout = active() && detail.code === "REMOTE_DESKTOP_TIMEOUT" && channel !== null &&
+    const verified = active() && channel !== null &&
       h.runtime.remoteDesktop?.address === channel.address;
+    const verifiedTimeout = verified && detail.code === "REMOTE_DESKTOP_TIMEOUT";
     if (verifiedTimeout && channel?.alive && ++h.remoteDesktopTimeouts < 3) {
       h.runtime.remoteDesktop = { ...childState("reconnecting", detail), address: channel.address, checkedAt: Date.now() };
       return;
     }
+    // A socket error invalidates the relay. Only a previously verified channel gets a fast rebuild.
+    const rebuild = verifiedTimeout || (verified && detail.code === "REMOTE_DESKTOP_UNAVAILABLE");
     await channel?.stop();
     if (active()) {
       h.remoteDesktop = null;
       h.remoteDesktopTimeouts = 0;
-      // Rebuild on the next tick if SSH exited during the probe or the timeout budget ran out.
-      h.remoteDesktopChecked = verifiedTimeout ? 0 : Date.now();
+      h.remoteDesktopChecked = rebuild ? 0 : Date.now();
       h.runtime.remoteDesktop = {
-        ...childState(verifiedTimeout ? "reconnecting" : isSshAuthErrorCode(detail.code) ? "needs_auth" : "failed", detail),
+        ...childState(rebuild ? "reconnecting" : isSshAuthErrorCode(detail.code) ? "needs_auth" : "failed", detail),
         address: null, checkedAt: Date.now(),
       };
     }

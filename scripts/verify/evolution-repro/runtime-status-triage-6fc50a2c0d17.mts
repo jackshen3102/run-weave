@@ -5,6 +5,7 @@ import { refreshRemoteDesktop } from "../../../electron/src/tunnels/remote-deskt
 
 const issue = "rt-status:6fc50a2c0d179c1b";
 const timeout = "REMOTE_DESKTOP_TIMEOUT: RemoteDesk 连接检查超时";
+const unavailable = "REMOTE_DESKTOP_UNAVAILABLE: 无法连接 RemoteDesk，请检查共享服务与网络";
 const relay = {
   enabled: true,
   listenAddress: "10.123.45.10",
@@ -14,27 +15,25 @@ const relay = {
   certificateFingerprint: "0".repeat(64),
 };
 
-// Supply probe outcomes while exercising the production owner and its status transitions.
-class FixtureChannel extends RemoteDesktopChannel {
-  probeError: string | undefined;
-  exitDuringProbe = false;
-  private sshExited = false;
-  stops = 0;
-
-  override get alive() {
-    return !this.sshExited && this.stops === 0;
-  }
-
-  override async verify() {
-    ok(this.alive);
-    if (this.exitDuringProbe) this.sshExited = true;
-    if (this.probeError) throw new Error(this.probeError);
-  }
-
-  override async stop() {
-    this.stops += 1;
-  }
-}
+// Let the owner create and replace channels normally, without opening SSH or TLS sockets.
+let now = 1_000_000;
+Date.now = () => now;
+let probeError: string | undefined;
+let exitDuringProbe = false;
+const stopped: RemoteDesktopChannel[] = [];
+RemoteDesktopChannel.prototype.start = async function () {
+  let alive = true;
+  Object.defineProperty(this, "alive", { get: () => alive });
+  this.verify = async () => {
+    ok(alive);
+    if (exitDuringProbe) alive = false;
+    if (probeError) throw new Error(probeError);
+  };
+  this.stop = async () => {
+    alive = false;
+    stopped.push(this);
+  };
+};
 
 const host = createTunnelHost({
   id: "fixture-remote-desktop",
@@ -45,28 +44,26 @@ const host = createTunnelHost({
   browser: { enabled: false, backendPort: 5001, profileId: "profile-1", approvedBrowserGroupId: null },
   remoteDesktop: relay,
 });
-let channel = new FixtureChannel(host.config.sshTarget, relay);
-host.remoteDesktop = channel;
 host.runtime.state = "ready";
 
-async function refresh(probeError?: string) {
-  channel.probeError = probeError;
-  // Make the next scheduled refresh eligible without sleeping.
-  host.remoteDesktopChecked = 0;
+async function refresh(error?: string, ms = 15_000) {
+  probeError = error;
+  now += ms;
   await refreshRemoteDesktop(host, () => true, () => {});
   const remote = host.runtime.remoteDesktop;
   ok(remote);
   return remote;
 }
 
-async function expectRebuildAfterTimeout() {
-  const remote = await refresh(timeout);
+async function expectRebuild(probeError: string) {
+  const channel = host.remoteDesktop;
+  ok(channel);
+  const remote = await refresh(probeError);
   equal(host.runtime.state, "ready");
-  equal(remote.error?.code, "REMOTE_DESKTOP_TIMEOUT");
-  equal(remote.error.message, "RemoteDesk 连接检查超时");
+  equal(`${remote.error?.code}: ${remote.error?.message}`, probeError);
   equal(remote.address, null);
   equal(host.remoteDesktop, null);
-  equal(channel.stops, 1);
+  equal(stopped.at(-1), channel);
   // The Electron reporter maps a failed RemoteDesk child on a ready SSH host to unhealthy.
   if (remote.state === "failed") {
     console.log(`REPRO_FAILED:${issue}:unhealthy`);
@@ -81,32 +78,52 @@ async function expectRebuildAfterTimeout() {
 equal((await refresh()).state, "ready");
 equal((await refresh(timeout)).state, "reconnecting");
 equal((await refresh(timeout)).state, "reconnecting");
-equal(channel.stops, 0);
+equal(stopped.length, 0);
 
 // The third timeout closes the verified channel so the owner can rebuild it.
-await expectRebuildAfterTimeout();
+await expectRebuild(timeout);
 
 // A freshly built channel that verifies returns to ready.
-channel = new FixtureChannel(host.config.sshTarget, relay);
-host.remoteDesktop = channel;
-const rebuilt = await refresh();
+const rebuilt = await refresh(undefined, 5_000);
 equal(rebuilt.state, "ready");
 equal(rebuilt.error, null);
-equal(rebuilt.address, channel.address);
+equal(rebuilt.address, `${relay.listenAddress}:${relay.port}`);
 
 // The relay's SSH process can exit while the TLS probe is waiting for a response.
-channel.exitDuringProbe = true;
-await expectRebuildAfterTimeout();
+exitDuringProbe = true;
+await expectRebuild(timeout);
+exitDuringProbe = false;
 
 // A freshly built channel that never verified still reports genuine timeouts as failed.
-channel = new FixtureChannel(host.config.sshTarget, relay);
-host.remoteDesktop = channel;
-host.runtime.remoteDesktop = { state: "starting", error: null, address: null, checkedAt: null };
-const fresh = await refresh(timeout);
+const fresh = await refresh(timeout, 5_000);
 equal(fresh.state, "failed");
 equal(fresh.error?.code, "REMOTE_DESKTOP_TIMEOUT");
 equal(host.remoteDesktop, null);
-equal(channel.stops, 1);
+equal(stopped.length, 3);
+ok(host.remoteDesktopChecked > 0);
+
+// A socket error on a verified relay should trigger one prompt rebuild.
+equal((await refresh()).state, "ready");
+await expectRebuild(unavailable);
+
+const recovered = await refresh(undefined, 5_000);
+equal(recovered.state, "ready");
+equal(recovered.error, null);
+equal(recovered.address, rebuilt.address);
+
+// A repeated socket error on the replacement must surface and respect back-off.
+await expectRebuild(unavailable);
+const persistent = await refresh(unavailable, 5_000);
+equal(persistent.state, "failed");
+equal(persistent.error?.code, "REMOTE_DESKTOP_UNAVAILABLE");
+equal(host.remoteDesktop, null);
+equal(await refresh(undefined, 5_000), persistent);
+
+// A certificate mismatch is never eligible for expedited recovery.
+equal((await refresh()).state, "ready");
+const mismatch = await refresh("REMOTE_DESKTOP_IDENTITY_MISMATCH: Invalid certificate");
+equal(mismatch.state, "failed");
+equal(host.remoteDesktop, null);
 ok(host.remoteDesktopChecked > 0);
 
 console.log(`REPRO_PASSED:${issue}`);
