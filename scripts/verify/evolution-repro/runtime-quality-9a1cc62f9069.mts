@@ -1,5 +1,6 @@
 import { deepEqual, equal } from "node:assert/strict";
 import { writeTerminalHistoryOutput } from "../../../packages/common/src/terminal/history-output.ts";
+import { writeTerminalOutput } from "../../../packages/common/src/terminal/output-write.ts";
 
 const fingerprint = "qw-perf:9a1cc62f90690449";
 const maxWriteChars = 16 * 1024;
@@ -30,9 +31,29 @@ deepEqual(events, ["size"]);
 writes.at(-1)?.callback?.();
 deepEqual(events, ["size", "size", "scroll"]);
 
-// xterm checks its time slice between writes. Check the largest indivisible
-// parser input directly so a faster or slower host cannot change the result.
-if (writes.some(({ data }) => data.length > maxWriteChars)) {
+// At the home position each erase clears the whole viewport. A single 16 KiB
+// write can force 5,461 clears before xterm checks its time slice. Count
+// completed commands per write instead of timing a particular machine.
+const erase = "\x1b[J";
+const burst = erase.repeat(Math.floor(maxWriteChars / erase.length));
+const chunks: string[] = [];
+let completed = 0;
+writeTerminalOutput(
+  {
+    write(data, callback) {
+      chunks.push(data);
+      callback?.();
+    },
+  },
+  burst,
+  () => {
+    equal(chunks.join(""), burst);
+    completed++;
+  },
+);
+equal(completed, 1);
+const maxErases = Math.max(...chunks.map((data) => data.split("J").length - 1));
+if (maxErases > 128 || writes.some(({ data }) => data.length > maxWriteChars)) {
   console.log(`REPRO_FAILED:${fingerprint}:perf_terminal_render_jank`);
   process.exitCode = 42;
 } else {
