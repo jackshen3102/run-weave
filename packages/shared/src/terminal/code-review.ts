@@ -120,6 +120,12 @@ export interface CodeReviewArtifact {
   path: string;
   mimeType: "text/plain" | "application/json" | "image/png" | "image/jpeg";
 }
+/** Private eval snapshot. Older captures may only contain a complete small text file. */
+export interface CapturedReviewArtifact extends CodeReviewArtifact {
+  sizeBytes: number;
+  contentBase64?: string;
+  textPreview?: string;
+}
 export interface CodeReviewReport {
   /** Absent in historical reports. Coverage applies only to this declared scope. */
   scope?: CodeReviewScope;

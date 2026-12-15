@@ -140,7 +140,55 @@ export function findLivingCaseDoc(
   if (!evalHome || !caseId) return null;
   const filePath = getLivingCasesFilePath(evalHome, suite);
   const docs = readCaseArray<LivingEvalCaseDoc>(filePath, suite, repoRoot);
-  return docs.find((doc) => doc && doc.id === caseId) ?? null;
+  const found = docs.find((doc) => doc && doc.id === caseId);
+  if (found) return found;
+  const snapPath = getLivingSnapshotPath(evalHome, suite, caseId);
+  if (!fs.existsSync(snapPath)) return null;
+  try {
+    const snap = JSON.parse(fs.readFileSync(snapPath, "utf8")) as Record<string, unknown>;
+    if (!snap || typeof snap !== "object" || snap.caseId !== caseId) return null;
+    const oracle =
+      snap.oracle && typeof snap.oracle === "object" && !Array.isArray(snap.oracle)
+        ? (snap.oracle as Record<string, unknown>)
+        : {};
+    const originKind =
+      snap.originKind === "prod_distribution_sample" || snap.originKind === "seed_anchor"
+        ? snap.originKind
+        : "failure_harvest";
+    const oracleKind: LivingCaseOracleKind =
+      snap.oracleKind === "implicit_user_feedback" || snap.oracleKind === "cross_model_consensus"
+        ? snap.oracleKind
+        : "hard_runtime";
+    const occurredAt = typeof snap.occurredAt === "string" ? snap.occurredAt : new Date(0).toISOString();
+    const fingerprint = typeof snap.fingerprint === "string" ? snap.fingerprint : caseId;
+    const source = typeof snap.source === "string" ? snap.source : "archived_snapshot";
+    const expectedHealthy = Boolean(oracle.expectedHealthy);
+    return buildLivingCaseDoc(
+      {
+        caseId,
+        suite,
+        source,
+        originKind,
+        oracleKind,
+        isCoreAnchor: originKind === "seed_anchor",
+        fingerprint,
+        title: fingerprint,
+        description: fingerprint,
+        group: `archived-${suite}`,
+        occurredAt,
+        expectedHealthy,
+        oracle,
+        snapshot:
+          snap.snapshot && typeof snap.snapshot === "object" && !Array.isArray(snap.snapshot)
+            ? (snap.snapshot as Record<string, unknown>)
+            : {},
+      },
+      snapPath,
+      occurredAt,
+    );
+  } catch {
+    return null;
+  }
 }
 
 function writeLivingCasesFile(filePath: string, suite: EvolutionSuiteName, cases: LivingEvalCaseDoc[], repoRoot: string): void {
@@ -311,7 +359,15 @@ export function runCorpusMetabolism(
 
   for (const suite of ALL_CORPUS_SUITES) {
     const active = ledger.listLivingCases(suite, "active");
-    if (active.length === 0) { activeBySuite[suite] = 0; continue; }
+    if (active.length === 0) {
+      activeBySuite[suite] = 0;
+      // Reconciliation can archive the last case before this pass. Keep untracked docs intact.
+      const filePath = getLivingCasesFilePath(evalHome, suite);
+      const docs = readCaseArray<LivingEvalCaseDoc>(filePath, suite, repoRoot);
+      const kept = docs.filter((doc) => ledger.getLivingCase(doc.id)?.lifecycle !== "archived");
+      if (kept.length !== docs.length) writeLivingCasesFile(filePath, suite, kept, repoRoot);
+      continue;
+    }
 
     const initialCore = resolveProtectedCoreAnchors(active, coreCap);
     const remaining: LivingCaseRecord[] = [];
@@ -343,6 +399,7 @@ export function runCorpusMetabolism(
       writeLivingCasesFile(filePath, suite, filtered, repoRoot);
     }
   }
+  ledger.archiveIssuesWithArchivedCases(nowIso);
   return { archivedCaseIds, activeBySuite };
 }
 

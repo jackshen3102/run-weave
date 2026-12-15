@@ -9,6 +9,7 @@ import { writeOutput } from "../output/format.js";
 import {
   captureFromDecision,
   captureFromExperience,
+  captureFromReview,
   captureFromRun,
   resolveCaptureAuth,
   writeCapturedSnapshot,
@@ -138,8 +139,9 @@ async function addCaseAction(suite: EvalSuiteName, options: ParsedOptions, posit
   const fromDecision = getStringOption(options, "from-decision");
   const fromExperience = getStringOption(options, "from-experience");
   const fromRun = getStringOption(options, "from-run");
-  const captureCount = [fromDecision, fromExperience, fromRun].filter(Boolean).length;
-  if (captureCount > 1) throw new CliError("Specify at most one of --from-decision, --from-experience, or --from-run", 2);
+  const fromReview = getStringOption(options, "from-review");
+  const captureCount = [fromDecision, fromExperience, fromRun, fromReview].filter(Boolean).length;
+  if (captureCount > 1) throw new CliError("Specify at most one of --from-decision, --from-experience, --from-run, or --from-review", 2);
 
   let capture: CaptureResult | null = null;
   if (captureCount === 1) {
@@ -152,6 +154,7 @@ async function addCaseAction(suite: EvalSuiteName, options: ParsedOptions, posit
     if (fromDecision) capture = await captureFromDecision(auth, fromDecision, getStringOption(options, "watch-id"));
     else if (fromExperience) capture = await captureFromExperience(auth, fromExperience, path.resolve(getStringOption(options, "cwd") ?? process.cwd()));
     else if (fromRun) capture = await captureFromRun(auth, fromRun, suite);
+    else if (fromReview) capture = await captureFromReview(auth, fromReview, io.env);
   }
 
   const patch = await readPatchPayload(options, io.stdin);
@@ -274,16 +277,21 @@ async function runCaseCommand(args: string[], io: CliIo, ctx: EvalStoreContext):
 async function addExemplarAction(suite: EvalSuiteName, options: ParsedOptions, positionals: string[], io: CliIo, ctx: EvalStoreContext): Promise<unknown> {
   const fromDecision = getStringOption(options, "from-decision");
   const fromRun = getStringOption(options, "from-run");
-  if (fromDecision && fromRun) throw new CliError("Specify at most one of --from-decision or --from-run", 2);
+  const fromReview = getStringOption(options, "from-review");
+  if ([fromDecision, fromRun, fromReview].filter(Boolean).length > 1) {
+    throw new CliError("Specify at most one of --from-decision, --from-run, or --from-review", 2);
+  }
   let capture: CaptureResult | null = null;
-  if (fromDecision || fromRun) {
+  if (fromDecision || fromRun || fromReview) {
     const auth = await resolveCaptureAuth({
       profileName: getStringOption(options, "profile"),
       backendPort: getStringOption(options, "backend-port"),
       target: getStringOption(options, "target"),
       env: io.env,
     });
-    capture = fromDecision ? await captureFromDecision(auth, fromDecision, getStringOption(options, "watch-id")) : await captureFromRun(auth, fromRun!, suite);
+    if (fromDecision) capture = await captureFromDecision(auth, fromDecision, getStringOption(options, "watch-id"));
+    else if (fromRun) capture = await captureFromRun(auth, fromRun, suite);
+    else if (fromReview) capture = await captureFromReview(auth, fromReview, io.env);
   }
   const patch = await readPatchPayload(options, io.stdin);
   const exemplarId = getStringOption(options, "id") ?? positionals[0] ?? (typeof patch.id === "string" ? patch.id : undefined) ?? capture?.defaultExemplarId ?? `EX-${randomUUID().slice(0, 8)}`;

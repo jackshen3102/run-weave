@@ -274,7 +274,8 @@ export function computeNorthStarMetrics(
   const livingEvalPassRate = evalRunPassRate ?? (allCases.length > 0 ? passedCases / allCases.length : null);
 
   // 7. MTTR across verified issues (firstSeenAt -> updatedAt in minutes)
-  const verifiedIssues = ledger.listIssues({ status: "verified" });
+  const verifiedIssues = ledger.listIssues({ status: "verified" })
+    .filter((issue) => issue.blockReason !== "reconciled_non_fault_guardrail");
   let mttrMinutes: number | null = null;
   if (verifiedIssues.length > 0) {
     let totalMin = 0;

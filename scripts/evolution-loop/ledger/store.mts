@@ -236,6 +236,10 @@ export class EvolutionLedgerStore {
       if (shouldReopen) {
         this.db.prepare("UPDATE issues SET title = ?, priority_score = ?, occurrences = ?, last_seen_at = ?, status = 'reopened_regression', living_case_id = ?, branch_name = NULL, pr_number = NULL, pr_url = NULL, merge_commit_sha = NULL, deployment_id = NULL, block_reason = NULL, updated_at = ? WHERE fingerprint = ?")
           .run(title || existing.title, existing.priorityScore + 200, occurrences, lastSeenAt, caseId, now, signal.fingerprint);
+      } else if (existing.status === "archived" && signal.occurredAt >= existing.lastSeenAt) {
+        const priority = Math.max(existing.priorityScore, computePriorityScore(signal.severity, occurrences, impactScore));
+        this.db.prepare("UPDATE issues SET title = ?, priority_score = ?, occurrences = ?, last_seen_at = ?, status = 'detected', living_case_id = ?, attempt_count = 0, pr_retry_count = 0, block_reason = NULL, cooldown_until = NULL, branch_name = NULL, updated_at = ? WHERE fingerprint = ?")
+          .run(title || existing.title, priority, occurrences, lastSeenAt, caseId, now, signal.fingerprint);
       } else {
         const priority = Math.max(existing.priorityScore, computePriorityScore(signal.severity, occurrences, impactScore));
         this.db.prepare("UPDATE issues SET title = ?, priority_score = ?, occurrences = ?, last_seen_at = ?, living_case_id = ?, updated_at = ? WHERE fingerprint = ?")
@@ -249,7 +253,8 @@ export class EvolutionLedgerStore {
     return this.db.transaction(() => {
       const cur = this.getIssue(fingerprint);
       if (!cur) throw new Error(`Issue not found: ${fingerprint}`);
-      if (!ISSUE_ALLOWED_TRANSITIONS[cur.status].includes(nextStatus)) {
+      if (!ISSUE_ALLOWED_TRANSITIONS[cur.status].includes(nextStatus) ||
+          (cur.status === "verified" && nextStatus === "archived" && cur.blockReason !== "reconciled_non_fault_guardrail")) {
         throw new Error(`Illegal issue transition for ${fingerprint}: ${cur.status} -> ${nextStatus}`);
       }
       const pick = <K extends keyof IssueTransitionPatch>(k: K, fb: EvolutionIssueRecord[K]) => (patch[k] !== undefined ? patch[k] : fb);
@@ -267,13 +272,51 @@ export class EvolutionLedgerStore {
   wakeExpiredCooldowns(now = new Date().toISOString()): EvolutionIssueRecord[] {
     return this.db.transaction(() => {
       const rows = this.db.prepare("SELECT * FROM issues WHERE status = 'cooled_down' AND cooldown_until IS NOT NULL AND cooldown_until <= ?").all(now) as SqlRow[];
-      return rows.map((r) => {
+      const woken: EvolutionIssueRecord[] = [];
+      for (const r of rows) {
         const cur = mapIssue(r);
-        return this.transitionIssue(cur.fingerprint, "detected", {
-          attemptCount: 0, prRetryCount: 0, cooldownUntil: null, blockReason: null,
-          strategyEscalation: nextEscalation(cur.strategyEscalation), updatedAt: now,
-        });
-      });
+        if (cur.prNumber === null && cur.livingCaseId) {
+          const lc = this.getLivingCase(cur.livingCaseId);
+          if (lc?.lifecycle === "archived" && cur.lastSeenAt <= lc.lastSeenProdAt) {
+            this.transitionIssue(cur.fingerprint, "archived", {
+              cooldownUntil: null,
+              branchName: null,
+              blockReason: "living_case_archived",
+              updatedAt: now,
+            });
+            continue;
+          }
+        }
+        woken.push(
+          this.transitionIssue(cur.fingerprint, "detected", {
+            attemptCount: 0, prRetryCount: 0, cooldownUntil: null, blockReason: null,
+            strategyEscalation: nextEscalation(cur.strategyEscalation), updatedAt: now,
+          }),
+        );
+      }
+      return woken;
+    })();
+  }
+
+  archiveIssuesWithArchivedCases(now = new Date().toISOString()): EvolutionIssueRecord[] {
+    return this.db.transaction(() => {
+      const rows = this.db
+        .prepare(
+          `SELECT i.* FROM issues i
+           INNER JOIN living_cases lc ON lc.case_id = i.living_case_id
+           WHERE lc.lifecycle = 'archived'
+             AND i.last_seen_at <= lc.last_seen_prod_at
+             AND (i.status IN ('detected', 'case_ready') OR (i.status = 'cooled_down' AND i.pr_number IS NULL))`,
+        )
+        .all() as SqlRow[];
+      return rows.map((r) =>
+        this.transitionIssue(String(r.fingerprint), "archived", {
+          cooldownUntil: null,
+          branchName: null,
+          blockReason: "living_case_archived",
+          updatedAt: now,
+        }),
+      );
     })();
   }
 

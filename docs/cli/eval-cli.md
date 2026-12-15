@@ -89,6 +89,7 @@ rw eval case add --suite <suite> \
   [--from-decision <decisionId|watchId:decisionId>] [--watch-id <watchId>] \
   [--from-experience <experienceId>] [--cwd <path>] \
   [--from-run <runId>] \
+  [--from-review <reviewId>] \
   [--group <group>] [--split calibration|regression|capability] \
   [--origin production_harvest|prod_distribution_sample|bloom_variant|manual] \
   [--execution-kind live_terminal|live_service|snapshot_replay] \
@@ -113,6 +114,7 @@ rw eval case delete <caseId> --suite <suite> [--repo] [--json]
 - `--from-decision`：调用真实 Stable 的 `/api/task-supervision/:watchId/decisions/:decisionId`（未传 `--watch-id` 时自动遍历 `/api/terminal/session` + `/api/task-supervision` 定位活跃 watch）。
 - `--from-experience`：调用 `/api/experience/records/:id?cwd=...`。
 - `--from-run`：调用 `/api/scheduled-tasks/runs/:runId`（及 `/output`）与 `/api/runtime-status/triage` + `/api/runtime-status`。
+- `--from-review`：读取 `/api/terminal/code-reviews/:reviewId`，从本机对应目录补齐冻结快照、需求、原始报告及 Backend 已归档的证据文件（含图片，随私有快照保存）。`code-review-loop --mode replay` 核验快照指纹、报告契约、阻塞分类、覆盖状态、问题数及阻断项数。缺完整快照、报告或所需证据时回放失败；仅有元数据的旧样本需重新采集。加 `--ablation rerunReviewer=1` 可使用指定 `--provider` 在同一冻结快照重跑 Reviewer。
 - 完整现场快照自动原子落盘到 `~/.runweave/evals/suites/<suite>/snapshots/<id>.json`（`0600`），仅在校验通过后写入。
 
 ## 2. Few-Shot 判例库增删改查
@@ -122,7 +124,7 @@ rw eval exemplar list --suite <suite> [--dimension <dimId>] [--polarity positive
 rw eval exemplar show <exemplarId> --suite <suite> [--json]
 
 rw eval exemplar add --suite <suite> --dimension <dimId> --polarity <positive|negative> \
-  [--id <exemplarId>] [--from-decision <decisionId> | --from-run <runId>] [--watch-id <watchId>] \
+  [--id <exemplarId>] [--from-decision <decisionId> | --from-run <runId> | --from-review <reviewId>] [--watch-id <watchId>] \
   [--input-summary "..."] [--candidate-output "..."] \
   [--expected-score <1..4>] [--expected-verdict <pass|fail|veto_fail>] \
   [--reason "..."] [--source-group <group>] \

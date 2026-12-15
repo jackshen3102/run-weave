@@ -28,11 +28,12 @@ export type IssueStatus =
   | "verified"
   | "rollback_triggered"
   | "reopened_regression"
-  | "cooled_down";
+  | "cooled_down"
+  | "archived";
 
 export const ISSUE_ALLOWED_TRANSITIONS: Readonly<Record<IssueStatus, readonly IssueStatus[]>> = {
-  detected: ["case_ready", "fixing", "verified"],
-  case_ready: ["fixing", "verified"],
+  detected: ["case_ready", "fixing", "verified", "archived"],
+  case_ready: ["fixing", "verified", "archived"],
   fixing: ["pr_open", "cooled_down"],
   pr_open: ["merged", "fixing", "cooled_down"],
   merged: ["deploying"],
@@ -40,8 +41,9 @@ export const ISSUE_ALLOWED_TRANSITIONS: Readonly<Record<IssueStatus, readonly Is
   rollback_triggered: ["detected"],
   deployed_observing: ["verified", "reopened_regression"],
   reopened_regression: ["fixing"],
-  verified: ["reopened_regression"],
-  cooled_down: ["detected", "pr_open"],
+  verified: ["reopened_regression", "archived"],
+  cooled_down: ["detected", "pr_open", "archived"],
+  archived: ["detected"],
 };
 
 export type LivingCaseOriginKind =

@@ -95,6 +95,21 @@ export function describeBlockReason(reason: string | null | undefined): string {
   if (reason === "flow_control_capped") return "进行中 PR 已达上限，暂缓提交";
   if (/timed?[\s_-]*out|ETIMEDOUT|timeout/i.test(reason)) return "修复超时未收敛";
   if (/privacy_leak_scan|\bleak\(/i.test(reason)) return "触发敏感信息或路径门禁";
+  if (/100-step|step[\s_-]*limit|max[\s_-]*steps/i.test(reason)) return "触及单轮 100 步上限未收敛";
+  if (/RESOURCE_EXHAUSTED|\b429\b|quota|rate[\s_-]*limit/i.test(reason)) return "模型配额或限流（429）";
+  if (/\bNOT_FOUND\b|code\s*404|\b404\b/i.test(reason)) return "模型或接口 404 不可用";
+  if (/UNAUTHENTICATED|PERMISSION_DENIED|\b401\b|\b403\b|authentication_required/i.test(reason)) return "模型鉴权异常";
+  if (/no commits ahead of base/i.test(reason)) return "子代理未产出代码提交";
+  const verifyMatch = /^verify\(([a-z0-9_:-]+)\)/i.exec(reason.trim());
+  if (verifyMatch?.[1]) return `验证未通过（${verifyMatch[1]}）`;
+  const exitDetailMatch = /^(codex|agy)\s+exited\s+(\d+):\s*(.+)$/is.exec(reason.trim());
+  if (exitDetailMatch) {
+    const [, provider, code, rawDetail] = exitDetailMatch;
+    const detail = rawDetail!.trim();
+    if (detail && !/^command exited with code \d+/i.test(detail)) {
+      return `子代理异常退出（${provider} exit ${code}：${cleanText(detail, 28)}）`;
+    }
+  }
   if (/exited\s+\d+|Command failed/i.test(reason)) return "自动修复执行未收敛";
   return cleanText(reason, 40);
 }

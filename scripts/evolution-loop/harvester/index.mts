@@ -62,6 +62,33 @@ function runHarvesterIsolated(
   }
 }
 
+function isRetiredNonFaultIssue(suite: string, failureClass: string, rootCauseKey: string): boolean {
+  if (rootCauseKey.endsWith(":agent.tool.completed") && (failureClass === "agent.tool.completed" || /^exit_code:\d+$/i.test(failureClass))) return true;
+  if (suite === "runtime-status-triage" && (failureClass === "runtime_disabled" || failureClass === "triage_awaiting_confirmation" || failureClass === "triage_dismissed" || failureClass === "triage_ignored")) return true;
+  if (suite === "task-supervision" && (failureClass === "supervision_blocked" || failureClass === "delivery_draft_unconfirmed" || failureClass === "delivery_not_sent")) return true;
+  return false;
+}
+
+function reconcileNonFaultHistoricalIssues(
+  ledger: EvolutionLedgerStore, nowIso: string, reclassified: Set<string>, currentFaults: Set<string>,
+): number {
+  let archivedCases = 0;
+  for (const issue of ledger.listIssues({ status: ["detected", "case_ready", "verified"] })) {
+    if (issue.status === "verified" && issue.blockReason !== "reconciled_non_fault_guardrail") continue;
+    if (currentFaults.has(issue.fingerprint)) continue;
+    const replaced = reclassified.has(issue.fingerprint);
+    if (!replaced && !isRetiredNonFaultIssue(issue.suite, issue.failureClass, issue.rootCauseKey)) continue;
+    ledger.transitionIssue(issue.fingerprint, "archived", {
+      blockReason: replaced ? "review_reclassified" : "reconciled_non_fault_guardrail",
+      updatedAt: nowIso,
+    });
+    if (issue.livingCaseId && ledger.archiveLivingCase(issue.livingCaseId, nowIso)) {
+      archivedCases += 1;
+    }
+  }
+  return archivedCases;
+}
+
 export function runEvolutionHarvest(options: EvolutionHarvestOptions = {}): HarvestRunResult {
   const ranAt = options.nowIso ?? new Date().toISOString();
   const stateRoot = resolveEvolutionStateRoot(options.stateRoot);
@@ -126,6 +153,11 @@ export function runEvolutionHarvest(options: EvolutionHarvestOptions = {}): Harv
       ledger.setWatermark(wm.source, wm.cursor, wm.epoch ?? null, ranAt);
     }
 
+    const reconciledArchived = reconcileNonFaultHistoricalIssues(
+      ledger, ranAt, new Set(domainResults.flatMap((r) => r.reclassifiedReviewIssues ?? [])),
+      new Set(allIssues.map((i) => i.signal.fingerprint)),
+    );
+
     const corpusResult = syncLivingCorpus(ledger, allCandidates, {
       evalHome,
       stateRoot,
@@ -134,7 +166,7 @@ export function runEvolutionHarvest(options: EvolutionHarvestOptions = {}): Harv
       maxActivePerSuite: options.maxActivePerSuite,
     });
 
-    let archivedCount = corpusResult.archivedCount;
+    let archivedCount = reconciledArchived + corpusResult.archivedCount;
     if (options.runMetabolism) {
       const extra = runCorpusMetabolism(ledger, {
         evalHome,

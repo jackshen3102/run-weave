@@ -6,7 +6,13 @@ import { openEvolutionLedger } from "../../evolution-loop/ledger/store.mts";
 import { defaultCommandRunner } from "../../evolution-loop/repair/git-ops.mts";
 import { assertEvolutionBranch, shipRepairPr, syncOpenPrs } from "../../evolution-loop/repair/pr-shipper.mts";
 import { scanDiffForLeaks, verifyCandidateWorktree } from "../../evolution-loop/repair/verify.mts";
-import { buildFullAccessAgentCommand, runRepairForIssue } from "../../evolution-loop/repair/worker.mts";
+import {
+  buildFullAccessAgentCommand,
+  defaultAgentExecutor,
+  extractAgentExitDiagnostic,
+  runRepairForIssue,
+} from "../../evolution-loop/repair/worker.mts";
+import { describeBlockReason } from "../../evolution-loop/summary.mts";
 import { runAel006And007, runAel008 } from "./deploy-metabolism-cases.mts";
 import { createFakeGhServer, createIsolatedGitRepos, gitSync, seedTestIssue } from "./fixtures.mts";
 import { runP1CycleAndMetabolismRegressions } from "./p1-cycle-metabolism-regressions.mts";
@@ -36,6 +42,89 @@ async function runAel004(tmpRoot: string): Promise<void> {
   );
   assert.equal(stdinEofRes.exitCode, 0);
   assert.equal(stdinEofRes.stdout, "eof");
+
+  // Verify real stdout failure diagnostic is NOT swallowed by synthetic "command exited with code 1" stderr.
+  const stdoutOnlyFail = await defaultCommandRunner(
+    process.execPath,
+    ["-e", 'process.stdout.write("fatal: custom repair failure on stdout\\n"); process.exit(1);'],
+    { cwd: tmpRoot, timeoutMs: 5_000 },
+  );
+  const dummyIssue = {
+    fingerprint: "qw-ev:diag100step00001",
+    suite: "runtime-quality" as const,
+    failureClass: "TEST",
+    rootCauseKey: "TEST",
+    title: "Test diag",
+    priorityScore: 600,
+    occurrences: 1,
+    firstSeenAt: BASE_ISO,
+    lastSeenAt: BASE_ISO,
+    status: "fixing" as const,
+    livingCaseId: null,
+    attemptCount: 1,
+    prRetryCount: 0,
+    blockReason: null,
+    strategyEscalation: null,
+    cooldownUntil: null,
+    branchName: "evolve/runtime-quality/diag100step0",
+    prNumber: null,
+    prUrl: null,
+    mergeCommitSha: null,
+    deploymentId: null,
+    deployedRevision: null,
+    deployedAt: null,
+    updatedAt: BASE_ISO,
+  };
+  const stdoutDiag = extractAgentExitDiagnostic({ provider: "agy", issue: dummyIssue }, stdoutOnlyFail);
+  assert.ok(stdoutDiag.includes("fatal: custom repair failure on stdout"), `expected stdout failure detail, got: ${stdoutDiag}`);
+
+  // Verify AGY 100-step single-turn ceiling is extracted from transcript when stdout/stderr are empty.
+  const fakeBrain = path.join(tmpRoot, "fake-agy-brain");
+  const convLogDir = path.join(fakeBrain, "conv-100-step", ".system_generated", "logs");
+  fs.mkdirSync(convLogDir, { recursive: true });
+  const startedMs = Date.now() - 100;
+  fs.writeFileSync(
+    path.join(convLogDir, "transcript.jsonl"),
+    [
+      JSON.stringify({ step_index: 0, type: "USER_INPUT", content: `Issue: ${dummyIssue.fingerprint}` }),
+      JSON.stringify({ step_index: 98, type: "PLANNER_RESPONSE", tool_calls: [{ name: "run_command", args: {} }] }),
+      JSON.stringify({ step_index: 99, type: "GENERIC", status: "DONE" }),
+    ].join("\n") + "\n",
+    "utf8",
+  );
+  const silentExit1 = await defaultCommandRunner(process.execPath, ["-e", "process.exit(1);"], { cwd: tmpRoot, timeoutMs: 5_000 });
+  const stepLimitDiag = extractAgentExitDiagnostic(
+    { provider: "agy", issue: dummyIssue },
+    silentExit1,
+    { startedAtMs: startedMs, agyBrainDir: fakeBrain },
+  );
+  assert.ok(stepLimitDiag.includes("100-step single-turn limit"), `expected 100-step diagnostic, got: ${stepLimitDiag}`);
+  assert.equal(describeBlockReason(`agy exited 1: ${stepLimitDiag}`), "触及单轮 100 步上限未收敛");
+
+  // Verify AGY_ERROR JSON extraction & human classification.
+  const agy404Exec = await defaultAgentExecutor(
+    {
+      provider: "agy",
+      command: { bin: "agy", args: ["-p", "x"] },
+      prompt: "x",
+      worktreeDir: tmpRoot,
+      branchName: "evolve/runtime-quality/diag100step0",
+      baseCommit: "0000",
+      attempt: 1,
+      issue: dummyIssue,
+      livingCase: null,
+      priorFailureLogs: [],
+    },
+    async () => ({
+      exitCode: 3,
+      stdout: "",
+      stderr: 'error: NOT_FOUND\nAGY_ERROR: {"short_error":"NOT_FOUND (code 404): Requested entity was not found.","status":"NOT_FOUND","error_code":404}',
+      rawStderr: 'error: NOT_FOUND\nAGY_ERROR: {"short_error":"NOT_FOUND (code 404): Requested entity was not found.","status":"NOT_FOUND","error_code":404}',
+    }),
+  );
+  assert.equal(agy404Exec.ok, false);
+  assert.ok(agy404Exec.error?.includes("NOT_FOUND (code 404)"));
+  assert.equal(describeBlockReason(agy404Exec.error), "模型或接口 404 不可用");
 
   const syntheticDiff = [
     "+++ b/src/leak.ts",
