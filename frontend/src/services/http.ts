@@ -59,14 +59,39 @@ export async function requestText(
 
 export type HttpRequestInit = RequestInit & {
   priority?: "high" | "low" | "auto";
+  /** Replay a safe request once after an offline fetch failure. Requires a lifetime signal. */
+  retryWhenOnline?: boolean;
 };
+
+function waitForOnline(signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    window.addEventListener("online", () => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, { once: true, signal });
+  });
+}
 
 export async function requestJson<T>(
   apiBase: string,
   path: string,
   init?: HttpRequestInit,
 ): Promise<T> {
-  const response = await fetch(buildUrl(apiBase, path), init);
+  const url = buildUrl(apiBase, path);
+  let response: Response;
+  try {
+    response = await fetch(url, init);
+  } catch (error) {
+    if (!init?.retryWhenOnline || !init.signal || !(error instanceof TypeError) || navigator.onLine !== false) {
+      throw error;
+    }
+    await waitForOnline(init.signal);
+    init.signal.throwIfAborted();
+    response = await fetch(url, init);
+  }
 
   if (!response.ok) {
     throw await buildHttpError(response, path, init);

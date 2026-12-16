@@ -109,6 +109,7 @@ export function useTerminalConnection(params: {
     setInputError(null);
     setNotice(null);
     let cancelled = false;
+    const ticketController = new AbortController();
     let recoveryAttempts = 0;
     let lastRecoveryAt = 0;
     const scope = JSON.stringify([apiBase, terminalSessionId]);
@@ -163,7 +164,7 @@ export function useTerminalConnection(params: {
         if (cancelled) { stageTracker.abort(); return; }
         diagnostics.stage("request_started");
         stageTracker.markRequestStarted();
-        const ticketPayload = await createTerminalWsTicket(apiBase, tokenRef.current, terminalSessionId);
+        const ticketPayload = await createTerminalWsTicket(apiBase, tokenRef.current, terminalSessionId, ticketController.signal);
         if (cancelled) { stageTracker.abort(); return; }
         stageTracker.markTicketReceived();
 
@@ -449,10 +450,11 @@ export function useTerminalConnection(params: {
         });
       } catch (error) {
         stageTracker.abort();
-        settleRecover(() => diagnostics.stage("failed", getTerminalConnectErrorDiagnostic(error)));
         if (cancelled) {
+          settleRecover(() => diagnostics.stage("cancelled"));
           return;
         }
+        settleRecover(() => diagnostics.stage("failed", getTerminalConnectErrorDiagnostic(error)));
 
         if (error instanceof HttpError && error.status === 401) {
           onAuthExpired?.();
@@ -489,6 +491,7 @@ export function useTerminalConnection(params: {
 
     return () => {
       cancelled = true;
+      ticketController.abort();
       connectedAtRef.current = null;
       closeReasonRef.current = null;
       reconnectCountRef.current = 0;
