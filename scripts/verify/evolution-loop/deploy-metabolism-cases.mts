@@ -202,6 +202,8 @@ export async function runAel008(tmpRoot: string): Promise<void> {
       fingerprint: obs.fingerprint, severity: "p1", isHealthy: false, sourceRevision: initialSha,
       occurredAt: new Date(BASE_MS + 120_000).toISOString(), payloadRef: null, metadata: {},
     }]);
+    // With only ledger signals, the later recurrence must stay out of the baseline.
+    assert.equal(computeNorthStarMetrics(ledger, { stateRoot, nowIso: BASE_ISO }).sampleCounts.failedRuns, 1);
     const obsCheck = await verifyDeployedObservingIssues(ledger, {
       nowIso: new Date(BASE_MS + 180_000).toISOString(),
       healthFetcher: async () => ({ status: "ok", sourceRevision: initialSha, sourceDirty: false }),
@@ -291,6 +293,7 @@ export async function runAel008(tmpRoot: string): Promise<void> {
       stateRoot, repoRoot: repoDir, nowIso: iso(minutes),
     });
     paint.run(iso(61), '{"paintMs":900}');
+    evidence.prepare("INSERT INTO events VALUES (?, ?)").run(iso(61), '{"status":500}');
     perf.close();
     const quiet = await evaluate(31);
     assert.equal(quiet.postMetrics.postDeployInteraction?.p95Ms, null);
@@ -304,7 +307,6 @@ export async function runAel008(tmpRoot: string): Promise<void> {
     assert.equal(drift.regressionIssue, null);
     assert.equal(drift.postMetrics.postDeployInteraction?.p95Ms, 413);
     assert.equal(drift.postMetrics.postDeployInteraction?.sampleCount, 2);
-    evidence.prepare("INSERT INTO events VALUES (?, ?)").run(iso(61), '{"status":500}');
     evidence.close();
     const nsEval = await evaluate(62);
     assert.equal(nsEval.postMetrics.postDeployInteraction?.p95Ms, 900);
