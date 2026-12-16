@@ -8,6 +8,7 @@ import { configuration, configurationPath, settingText } from '@runweave/config-
 import type { AnalysisClaim, AnalysisReceipt, AnalysisResult, AnalysisStatus } from '@runweave/shared/screen-recording';
 import { readConfigurationPath } from '@runweave/shared/configuration';
 import { AnalysisCollector } from './collector';
+import { ScreenRecordingFailure } from '../screen-recording/client';
 import { AnalysisProvider } from './provider';
 import { AnalysisResultCache } from './result-cache';
 import { representativeFrames, idleObservation } from './batching';
@@ -66,6 +67,17 @@ export class ScreenRecordingAnalysisRuntime {
       }).finally(() => { this.active = undefined; this.schedule(nextDelay); });
     },delay); this.timer.unref();
   }
+  private async readStatus(signal?: AbortSignal): Promise<AnalysisStatus> {
+    this.tickStage = 'analysis_status';
+    try {
+      return await this.collector.request<AnalysisStatus>('analysisStatus', {}, signal);
+    } catch (error) {
+      // Only replay the read, never the claim or other writes in this tick.
+      if (!(error instanceof ScreenRecordingFailure) || error.code !== 'TIMEOUT' || !error.retryable ||
+          this.closed || signal?.aborted || settingText('screenRecording.analysis.enabled') !== 'true') throw error;
+      return this.collector.request<AnalysisStatus>('analysisStatus', {}, signal);
+    }
+  }
   private async tick(): Promise<void> {
     this.tickStage = 'cleanup';
     await cleanAbandonedJobs(configurationPath("storage.screenAnalysisDirectory","screen-analysis"));
@@ -83,8 +95,7 @@ export class ScreenRecordingAnalysisRuntime {
     // After the collector confirms completion, wait for the next window
     // without making the same status request on every maintenance tick.
     if (this.completedWindow?.deviceID === deviceID && this.completedWindow.throughMs === throughMs) return;
-    this.tickStage = 'analysis_status';
-    const status = await this.collector.request<AnalysisStatus>('analysisStatus',{});
+    const status = await this.readStatus();
     if (this.closed || settingText('screenRecording.analysis.enabled') !== 'true') return;
     if (status.deviceID !== deviceID) throw new Error('DEVICE_MISMATCH');
     if (status.dailyScheduleVersion !== 1) throw new Error('UPDATE_REQUIRED');
@@ -105,8 +116,7 @@ export class ScreenRecordingAnalysisRuntime {
         this.tickStage = 'claim';
         const claim = await this.collector.request<AnalysisClaim | null>('claimAnalysis',{ workerID: this.workerID,expectedDeviceID: deviceID,effectiveFrom,throughMs },signal);
         if (!claim) {
-          this.tickStage = 'analysis_status';
-          const current = await this.collector.request<AnalysisStatus>('analysisStatus',{},signal);
+          const current = await this.readStatus(signal);
           if (current.windowThroughMs === throughMs && current.windowDrained) {
             this.tickStage = 'complete_day';
             await this.collector.request('completeAnalysisDay',{ expectedDeviceID: deviceID,throughMs },signal);
