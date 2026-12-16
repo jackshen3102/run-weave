@@ -6,7 +6,7 @@ import { ProviderProcessError } from "../../../backend/src/evolution/providers/o
 import { TaskSupervisionClassifier } from "../../../backend/src/task-supervision/classifier.ts";
 import { supervisionLogger } from "../../../backend/src/task-supervision/diagnostics.ts";
 import { processSupervisionReply } from "../../../backend/src/task-supervision/reply-processing.ts";
-import { terminalInputAdmission } from "../../../backend/src/terminal/runtime/input-admission.ts";
+import { beginTerminalInput, hasPendingTerminalInput, terminalInputAdmission } from "../../../backend/src/terminal/runtime/input-admission.ts";
 import { emptyConfiguration, initializeConfiguration } from "../../../packages/config-node/src/index.ts";
 import type { TaskWatch } from "../../../packages/shared/src/task-supervision.ts";
 import type { SupervisionConversationResponse } from "../../../packages/shared/src/terminal/conversation.ts";
@@ -47,7 +47,7 @@ type Failure = { stage: unknown; code: unknown };
 async function processFixture(
   root: string,
   failures: Failure[],
-  options: { needsGoal?: boolean; errors: string[]; cancel?: boolean },
+  options: { needsGoal?: boolean; errors: string[]; cancel?: boolean; editOnCall?: number },
 ) {
   const watch: TaskWatch = {
     watchId: "watch", enabled: true, enabledAt: timestamp, target, taskStartMessageId: task.id,
@@ -72,6 +72,10 @@ async function processFixture(
       const isGoal = request.prompt.includes("目标整理器");
       invocations.push(isGoal ? "goal" : "classify");
       equal(request.maxWallTimeMs, 90_000);
+      if (invocations.length === options.editOnCall) {
+        const finish = beginTerminalInput(session);
+        finish();
+      }
       const code = options.errors[invocations.length - 1];
       if (code) {
         if (options.cancel) controller.abort();
@@ -101,6 +105,7 @@ async function processFixture(
     continuationOperations: () => { throw new Error("An answered question must not request continuation."); },
   }, watch.watchId, target, event, controller, terminalInputAdmission(session).inputWriteRevision);
   deepEqual(result, { action: "allow-stop" });
+  if (options.editOnCall) equal(hasPendingTerminalInput(session, null), true);
   return { watch, invocations, archivedReplies };
 }
 
@@ -117,15 +122,36 @@ try {
   await writeFile(join(directory, "settings.yaml"), JSON.stringify(emptyConfiguration(context)), { mode: 0o600 });
   initializeConfiguration(context);
 
-  const recovered = await processFixture(directory, failures, { errors: ["provider_timeout"] });
+  // A terminal edit invalidates the in-flight reply without canceling the provider.
+  const stale = await processFixture(directory, failures, { errors: ["provider_timeout"], editOnCall: 1 });
+  deepEqual(stale.invocations, ["classify"]);
+  deepEqual(stale.archivedReplies, []);
   if (failures.length > 0) {
     deepEqual(failures, [{ stage: "classify", code: "provider_timeout" }]);
-    deepEqual(recovered.invocations, ["classify"]);
-    equal(recovered.watch.status, "error");
-    deepEqual(recovered.archivedReplies, []);
+    equal(stale.watch.status, "error");
+    equal(stale.watch.error, "provider_timeout");
     console.log(`REPRO_FAILED:${fingerprint}:TASK_SUPERVISION_REPLY_FAILED`);
     process.exitCode = 42;
   } else {
+    equal(stale.watch.status, "watching");
+    equal(stale.watch.error, undefined);
+    equal(stale.watch.pendingReply, undefined);
+    equal(stale.watch.lastFinalMessageId, undefined);
+
+    // An edit during the retry invalidates either outcome of goal resolution.
+    for (const errors of [["provider_timeout"], ["provider_timeout", "provider_timeout"]]) {
+      const staleGoal = await processFixture(directory, failures, { needsGoal: true, errors, editOnCall: 2 });
+      deepEqual(staleGoal.invocations, ["goal", "goal"]);
+      deepEqual(staleGoal.archivedReplies, []);
+      equal(staleGoal.watch.status, "watching");
+      equal(staleGoal.watch.goalState, "checking");
+      equal(staleGoal.watch.goalDefinition, undefined);
+      equal(staleGoal.watch.pendingReply, undefined);
+      deepEqual(failures, []);
+    }
+
+    const recovered = await processFixture(directory, failures, { errors: ["provider_timeout"] });
+    deepEqual(failures, []);
     deepEqual(recovered.invocations, ["classify", "classify"]);
     deepEqual(recovered.archivedReplies, [reply.id]);
     equal(recovered.watch.verdictStatus, "succeeded");
