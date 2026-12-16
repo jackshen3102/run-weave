@@ -92,6 +92,26 @@ export async function processSupervisionReply(
       ...trace,
       reason,
     });
+  let configurationGeneration: number | undefined;
+  const configurationIsCurrent = () =>
+    configuration().domainGeneration("backend.taskSupervision") === configurationGeneration;
+  const isReplyCurrent = (watch: TaskWatch) =>
+    watch.enabled &&
+    !controller.signal.aborted &&
+    configurationIsCurrent() &&
+    watch.revision === revision &&
+    operations.current(target) &&
+    terminalInputAdmission(operations.manager.getSession(target.terminalSessionId)!)
+      .inputWriteRevision === inputRevision;
+  // Check both model successes and failures inside the transaction that records them.
+  const acceptModelResult = (watch: TaskWatch) => {
+    if (isReplyCurrent(watch)) return true;
+    if (watch.pendingReply?.eventId === event.eventId) delete watch.pendingReply;
+    if (watch.revision === revision && watch.status === "classifying")
+      watch.status = "watching";
+    skip("classification_superseded");
+    return false;
+  };
   supervisionLogger.info("task-supervision.reply.started", trace);
   try {
     const { source, messages, native } = await readFinalReply(
@@ -189,17 +209,7 @@ export async function processSupervisionReply(
     });
     if (!snapshot) return ALLOW;
     revision = snapshot.revision;
-    const configurationGeneration = configuration().domainGeneration("backend.taskSupervision");
-    const configurationIsCurrent = () =>
-      configuration().domainGeneration("backend.taskSupervision") === configurationGeneration;
-    const isReplyCurrent = (watch: TaskWatch) =>
-      watch.enabled &&
-      !controller.signal.aborted &&
-      configurationIsCurrent() &&
-      watch.revision === revision &&
-      operations.current(target) &&
-      terminalInputAdmission(operations.manager.getSession(target.terminalSessionId)!)
-        .inputWriteRevision === inputRevision;
+    configurationGeneration = configuration().domainGeneration("backend.taskSupervision");
     const modelOptions = { ...operations.modelOptions(), signal: controller.signal };
     // Goal resolution and classification share one extra attempt per final reply.
     let retriedModelTimeout = false;
@@ -261,7 +271,7 @@ export async function processSupervisionReply(
       snapshot = await operations.transaction(() => {
         if (controller.signal.aborted) return null;
         const w = operations.find(id);
-        if (!isReplyCurrent(w)) return null;
+        if (!acceptModelResult(w)) return null;
         w.goalState = resolved.needsClarification ? "needs_review" : "ready";
         w.goalReason = resolved.reason;
         w.goalCheckedMessageId = resolved.checkedMessageId;
@@ -391,13 +401,7 @@ export async function processSupervisionReply(
     const offer = await operations.transaction(() => {
       if (controller.signal.aborted) return ALLOW;
       const w = operations.find(id);
-      if (!isReplyCurrent(w)) {
-        if (w.pendingReply?.eventId === event.eventId) delete w.pendingReply;
-        if (w.revision === revision && w.status === "classifying")
-          w.status = "watching";
-        skip("classification_superseded");
-        return ALLOW;
-      }
+      if (!acceptModelResult(w)) return ALLOW;
       w.plans = snapshot.plans;
       delete w.pendingReply;
       w.evidenceMessageIds = [
@@ -468,23 +472,26 @@ export async function processSupervisionReply(
     );
     return ALLOW;
   } catch (error) {
-    if (controller.signal.aborted)
+    if (controller.signal.aborted) {
       supervisionLogger.info("task-supervision.reply.canceled", {
         ...trace,
         stage,
         durationMs: Date.now() - startedAt,
       });
-    else
-      supervisionLogger.warn("task-supervision.reply.failed", {
-        ...trace,
-        stage,
-        durationMs: Date.now() - startedAt,
-        error,
-      });
+      return ALLOW;
+    }
     await operations
       .transaction(() => {
         if (controller.signal.aborted) return;
         const w = operations.find(id);
+        if ((stage === "resolve_goal" || stage === "classify") && !acceptModelResult(w))
+          return;
+        supervisionLogger.warn("task-supervision.reply.failed", {
+          ...trace,
+          stage,
+          durationMs: Date.now() - startedAt,
+          error,
+        });
         if (
           !w.enabled ||
           controller.signal.aborted ||
