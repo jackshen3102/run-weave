@@ -1,4 +1,5 @@
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { mkdir, open, rename, rm, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { randomUUID } from "node:crypto";
@@ -7,7 +8,7 @@ import { isRuntimeStatusCapabilityId, isRuntimeStatusState } from "@runweave/sha
 import type { RuntimeBuildInfo } from "@runweave/shared/runtime-version";
 import { runtimeBuildInfo, runtimeVersionFacts, runtimeInstallationFacts } from "@runweave/shared/runtime-version";
 import { configuration } from "./runtime";
-import { assertPrivateDirectory, readPrivateFile } from "./private-file";
+import { assertPrivateDirectory, assertPrivateDirectoryAsync, readPrivateFile } from "./private-file";
 
 export const LOCAL_RUNTIME_STATUS_SOURCES = ["electron", "snapshot-host", "push-gateway", "suiji-server"] as const;
 export type LocalRuntimeStatusSource = typeof LOCAL_RUNTIME_STATUS_SOURCES[number];
@@ -52,27 +53,42 @@ export function startLocalRuntimeStatusReporter(source: LocalRuntimeStatusSource
   let stopped = false;
   let inFlight: Promise<void> | null = null;
   let latest: RuntimeStatusReport | null = null;
-  const write = (snapshot: RuntimeStatusReport, stopping = false) => {
-    mkdirSync(root, { recursive: true, mode: 0o700 });
-    assertPrivateDirectory(root);
+  const write = async (snapshot: RuntimeStatusReport, stopping = false): Promise<void> => {
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    await assertPrivateDirectoryAsync(root);
     if (snapshot.source.id !== source) throw new Error("Runtime status owner mismatch");
     if (stopping) snapshot = { ...snapshot, observedAt: Date.now(), items: snapshot.items.map(item => ({ ...item, state: "disabled", summary: "服务已正常停止", recovery: null })) };
     const temporary = `${file}.${randomUUID()}.tmp`;
+    const payload = Buffer.from(JSON.stringify({ instanceId: configuration().context.instanceId, report: snapshot, stopped: stopping }), "utf8");
+    let handle: FileHandle | undefined;
+    let renamed = false;
     try {
-      writeFileSync(temporary, JSON.stringify({ instanceId: configuration().context.instanceId, report: snapshot, stopped: stopping }), { mode: 0o600, flag: "wx" });
-      renameSync(temporary, file);
-    } finally { rmSync(temporary, { force: true }); }
+      handle = await open(temporary, "wx", 0o600);
+      for (let offset = 0; offset < payload.length;) {
+        const { bytesWritten } = await handle.write(payload, offset, payload.length - offset);
+        if (bytesWritten <= 0) throw new Error("Short write while publishing local runtime status");
+        offset += bytesWritten;
+      }
+      await handle.close();
+      handle = undefined;
+      if (stopped && !stopping) return;
+      await rename(temporary, file);
+      renamed = true;
+    } finally {
+      if (handle) await handle.close().catch(() => {});
+      if (!renamed) await rm(temporary, { force: true });
+    }
   };
   const publish = (): Promise<void> => {
     if (stopped) return Promise.resolve();
-    inFlight ??= Promise.resolve().then(report).then(snapshot => { latest = snapshot; if (!stopped) write(snapshot); })
+    inFlight ??= Promise.resolve().then(report).then(async snapshot => { latest = snapshot; if (!stopped) await write(snapshot); })
       .catch(() => { console.error("Local runtime status publication failed"); }).finally(() => { inFlight = null; });
     return inFlight;
   };
   void publish();
   const timer = setInterval(() => void publish(), 5_000);
   timer.unref();
-  return async () => { stopped = true; clearInterval(timer); await inFlight; try { if (latest) write(latest, true); } catch { console.error("Local runtime status shutdown publication failed"); } };
+  return async () => { stopped = true; clearInterval(timer); await inFlight; try { if (latest) await write(latest, true); } catch { console.error("Local runtime status shutdown publication failed"); } };
 }
 
 export function startLocalServiceProcessReporter(source: Exclude<LocalRuntimeStatusSource, "electron">, label: string, health: () => { ready: boolean; port: number; summary: string } | Promise<{ ready: boolean; port: number; summary: string }>): () => Promise<void> {

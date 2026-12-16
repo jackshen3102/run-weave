@@ -1,11 +1,19 @@
 import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync, type Stats } from "node:fs";
+import { lstat } from "node:fs/promises";
 import { ConfigurationError } from "./errors";
 import { assertWindowsPrivatePath, assertWindowsPrivatePathAsync } from "./windows-permissions";
 
-function privateDirectoryStat(directory: string): Stats {
-  const stat = lstatSync(directory);
+function validatePrivateDirectoryStat(stat: Stats): Stats {
   if (!stat.isDirectory() || stat.isSymbolicLink() || process.platform !== "win32" && stat.mode & 0o077 || typeof process.getuid === "function" && stat.uid !== process.getuid()) throw new ConfigurationError("CONFIG_ROOT_PERMISSIONS_INVALID");
   return stat;
+}
+
+function privateDirectoryStat(directory: string): Stats {
+  return validatePrivateDirectoryStat(lstatSync(directory));
+}
+
+async function privateDirectoryStatAsync(directory: string): Promise<Stats> {
+  return validatePrivateDirectoryStat(await lstat(directory));
 }
 
 function privateDescriptorStat(fd: number, maxBytes: number): Stats {
@@ -31,17 +39,20 @@ export function assertPrivateDescriptor(fd: number, maxBytes = 1024 * 1024, file
   if (stat.size > maxBytes) throw new ConfigurationError("CONFIG_FILE_TOO_LARGE");
 }
 
-function assertUnchangedPath(file: string, before: Stats): void {
-  const after = lstatSync(file);
+function validateUnchangedPath(file: string, before: Stats, after: Stats): void {
   if (after.isSymbolicLink() || before.dev !== after.dev || before.ino !== after.ino || before.ctimeMs !== after.ctimeMs)
     throw new ConfigurationError("CONFIG_PRIVATE_PATH_CHANGED", [file]);
 }
 
+function assertUnchangedPath(file: string, before: Stats): void {
+  validateUnchangedPath(file, before, lstatSync(file));
+}
+
 export async function assertPrivateDirectoryAsync(directory: string): Promise<void> {
-  const before = privateDirectoryStat(directory);
+  const before = await privateDirectoryStatAsync(directory);
   await assertWindowsPrivatePathAsync(directory);
-  privateDirectoryStat(directory);
-  assertUnchangedPath(directory, before);
+  const after = await privateDirectoryStatAsync(directory);
+  validateUnchangedPath(directory, before, after);
 }
 
 export async function readPrivateFileAsync(file: string, maxBytes = 1024 * 1024): Promise<string> {
