@@ -51,6 +51,21 @@ function nearestRankP95(values: number[]): number | null {
   return Math.round(clean[idx]! * 100) / 100;
 }
 
+function interactionSamples() {
+  const values: number[] = [];
+  const groups = new Map<string, number[]>();
+  return {
+    values,
+    add(group: string, ms: number) {
+      values.push(ms);
+      const bucket = groups.get(group);
+      if (bucket) bucket.push(ms);
+      else groups.set(group, [ms]);
+    },
+    p95ByGroup: () => Object.fromEntries(Array.from(groups, ([key, bucket]) => [key, nearestRankP95(bucket)!])),
+  };
+}
+
 function iterateRows<T>(db: SqliteDatabase, sql: string, ...params: unknown[]): Iterable<T> {
   const stmt = db.prepare(sql);
   if (typeof stmt.iterate === "function") {
@@ -107,13 +122,13 @@ export function computeNorthStarMetrics(
   let repeatedMonitorSamples = 0;
   let firstPassEligible = 0;
   let firstPassSucceeded = 0;
-  const perfSamples: number[] = [];
+  const perfSamples = interactionSamples();
   const postDeploySince = options.deployedAt && (options.deployedAt < sinceIso ? sinceIso : options.deployedAt);
-  const postDeploySamples: number[] = [];
-  const addInteraction = (at: string, ms: number) => {
+  const postDeploySamples = interactionSamples();
+  const addInteraction = (at: string, ms: number, group: string) => {
     if (at > nowIso || !Number.isFinite(ms) || ms < 0) return;
-    perfSamples.push(ms);
-    if (postDeploySince && at >= postDeploySince) postDeploySamples.push(ms);
+    perfSamples.add(group, ms);
+    if (postDeploySince && at >= postDeploySince) postDeploySamples.add(group, ms);
   };
 
   // 1. Scheduled runs (readonly production DB, full window without truncation)
@@ -189,13 +204,13 @@ export function computeNorthStarMetrics(
         }
       }
       if (hasTable(evDb, "operation_durations")) {
-        for (const d of iterateRows<{ action: string; elapsedMs: number; at: string }>(
+        for (const d of iterateRows<{ client: string; action: string; elapsedMs: number; at: string }>(
           evDb,
-          "SELECT action, elapsedMs, at FROM operation_durations WHERE at >= ?",
-          sinceIso,
+          "SELECT client, action, elapsedMs, at FROM operation_durations WHERE at BETWEEN ? AND ?",
+          sinceIso, nowIso,
         )) {
           if (d.action === "terminal_send" || d.action === "connection_recover" || d.action === "terminal_output_paint") {
-            addInteraction(d.at, d.elapsedMs);
+            addInteraction(d.at, d.elapsedMs, `durations:${d.client}:${d.action}`);
           }
         }
       }
@@ -209,16 +224,17 @@ export function computeNorthStarMetrics(
   if (perfDb) {
     try {
       if (hasTable(perfDb, "perf_records")) {
-        for (const p of iterateRows<{ kind: string; at: string; body: string }>(
+        for (const p of iterateRows<{ client: string; kind: string; at: string; body: string }>(
           perfDb,
-          "SELECT kind, at, body FROM perf_records WHERE at >= ?",
-          sinceIso,
+          "SELECT client, kind, at, body FROM perf_records WHERE at BETWEEN ? AND ?",
+          sinceIso, nowIso,
         )) {
           const body = safeJsonParse<{ paintMs?: number; recoveryMs?: number; wsHandshakeMs?: number; writeMs?: number }>(p.body);
           if (!body) continue;
-          if (p.kind === "terminal_output_paint" && typeof body.paintMs === "number") addInteraction(p.at, body.paintMs);
-          else if (p.kind === "connection_recover_stages" && typeof body.recoveryMs === "number") addInteraction(p.at, body.recoveryMs);
-          else if (p.kind === "terminal_send" && typeof body.writeMs === "number") addInteraction(p.at, body.writeMs);
+          const group = `perf:${p.client}:${p.kind}`;
+          if (p.kind === "terminal_output_paint" && typeof body.paintMs === "number") addInteraction(p.at, body.paintMs, group);
+          else if (p.kind === "connection_recover_stages" && typeof body.recoveryMs === "number") addInteraction(p.at, body.recoveryMs, group);
+          else if (p.kind === "terminal_send" && typeof body.writeMs === "number") addInteraction(p.at, body.writeMs, group);
         }
       }
     } finally {
@@ -229,7 +245,7 @@ export function computeNorthStarMetrics(
   // 5. Supplement from ledger signals (streamed across full window without truncation)
   let negationDeductions = 0;
   const fallbackToLedgerCounts = totalRuns === 0 && !sources.qualityEvidenceDb && !sources.scheduledTasksDb;
-  const fallbackToLedgerPerf = perfSamples.length === 0;
+  const fallbackToLedgerPerf = perfSamples.values.length === 0;
   const consumeLedgerSignal = (source: string, isHealthy: boolean, meta: Record<string, unknown>, occurredAt: string) => {
     if (meta.oracleKind === "implicit_user_feedback") {
       negationDeductions += 1;
@@ -243,7 +259,10 @@ export function computeNorthStarMetrics(
     }
     if (fallbackToLedgerPerf && (source === "quality-workflow:perf" || source === "quality-workflow:durations")) {
       const ms = Number(meta.metricMs ?? meta.elapsedMs);
-      if (ms > 0) addInteraction(occurredAt, ms);
+      const group = source === "quality-workflow:perf"
+        ? `perf:${meta.client}:${meta.kind}`
+        : `durations:${meta.client}:${meta.action}`;
+      if (ms > 0) addInteraction(occurredAt, ms, group);
     }
   };
   const ledgerRo = openReadonlySqlite(ledger.ledgerPath);
@@ -312,12 +331,14 @@ export function computeNorthStarMetrics(
     windowHours,
     crashFailureRate,
     firstPassSuccessRate,
-    coreInteractionP95Ms: nearestRankP95(perfSamples),
+    coreInteractionP95Ms: nearestRankP95(perfSamples.values),
+    coreInteractionP95ByGroup: perfSamples.p95ByGroup(),
     ...(postDeploySince && {
       postDeployInteraction: {
         since: postDeploySince,
-        sampleCount: postDeploySamples.length,
-        p95Ms: nearestRankP95(postDeploySamples),
+        sampleCount: postDeploySamples.values.length,
+        p95Ms: nearestRankP95(postDeploySamples.values),
+        p95ByGroup: postDeploySamples.p95ByGroup(),
       },
     }),
     livingEvalCoverageRate: Math.round(livingEvalCoverageRate * 10_000) / 10_000,
@@ -329,7 +350,7 @@ export function computeNorthStarMetrics(
       repeatedMonitorSamples,
       firstPassEligible,
       firstPassSucceeded,
-      perfSamples: perfSamples.length,
+      perfSamples: perfSamples.values.length,
       coveredSuites: coveredSet.size,
       totalSuites: EVOLUTION_SUITES.length,
       verifiedIssues: verifiedIssues.length,
@@ -354,6 +375,22 @@ export interface PostDeployNorthStarEvaluation {
   regressionIssue: EvolutionIssueRecord | null;
   reopenedIssues: string[];
   revertResult: RevertPrResult | null;
+}
+
+function baselineInteractionGroups(
+  ledger: EvolutionLedgerStore,
+  pre: NorthStarMetricsSnapshot,
+  options: ComputeNorthStarOptions,
+) {
+  if (pre.coreInteractionP95ByGroup) return pre.coreInteractionP95ByGroup;
+  // Only trust a legacy window replay if it reproduces the stored aggregate.
+  if (!Number.isFinite(Date.parse(pre.computedAt)) || !pre.sampleCounts?.perfSamples) return;
+  const replay = computeNorthStarMetrics(ledger, {
+    ...options, deployedAt: undefined, nowIso: pre.computedAt, windowHours: pre.windowHours,
+  });
+  if (replay.sampleCounts.perfSamples === pre.sampleCounts.perfSamples && replay.coreInteractionP95Ms === pre.coreInteractionP95Ms) {
+    return replay.coreInteractionP95ByGroup;
+  }
 }
 
 export async function evaluatePostDeployNorthStar(
@@ -387,19 +424,27 @@ export async function evaluatePostDeployNorthStar(
       );
     }
     // Fast samples aging out can raise the rolling P95 without any new slow interaction.
-    const freshP95 = postMetrics.postDeployInteraction?.p95Ms;
+    const fresh = postMetrics.postDeployInteraction;
+    const pooled = preMetrics.coreInteractionP95Ms;
     if (
-      typeof preMetrics.coreInteractionP95Ms === "number" &&
-      preMetrics.coreInteractionP95Ms > 0 &&
+      typeof pooled === "number" && pooled > 0 &&
       typeof postMetrics.coreInteractionP95Ms === "number" &&
-      typeof freshP95 === "number"
+      typeof fresh?.p95Ms === "number"
     ) {
-      const ratio = (postMetrics.coreInteractionP95Ms - preMetrics.coreInteractionP95Ms) / preMetrics.coreInteractionP95Ms;
-      const freshRatio = (freshP95 - preMetrics.coreInteractionP95Ms) / preMetrics.coreInteractionP95Ms;
+      const ratio = (postMetrics.coreInteractionP95Ms - pooled) / pooled;
+      const freshRatio = (fresh.p95Ms - pooled) / pooled;
       if (ratio >= P95_REGRESSION_RATIO && freshRatio >= P95_REGRESSION_RATIO) {
-        reasons.push(
-          `coreInteractionP95Ms regressed by ${(ratio * 100).toFixed(1)}% (${preMetrics.coreInteractionP95Ms}ms -> ${postMetrics.coreInteractionP95Ms}ms)`,
-        );
+        // More recoveries relative to paints can raise both pooled P95s with no slowdown.
+        const baseline = baselineInteractionGroups(ledger, preMetrics, options);
+        const groupRegressed = !baseline || !fresh.p95ByGroup || Object.entries(fresh.p95ByGroup).some(([group, ms]) => {
+          const before = baseline[group] ?? pooled;
+          return ms > before && ms - before >= P95_REGRESSION_RATIO * before;
+        });
+        if (groupRegressed) {
+          reasons.push(
+            `coreInteractionP95Ms regressed by ${(ratio * 100).toFixed(1)}% (${pooled}ms -> ${postMetrics.coreInteractionP95Ms}ms)`,
+          );
+        }
       }
     }
   }

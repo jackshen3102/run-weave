@@ -275,10 +275,10 @@ export async function runAel008(tmpRoot: string): Promise<void> {
     const evidence = new Sqlite(path.join(qualityDir, "evidence.sqlite"));
     const perf = new Sqlite(path.join(qualityDir, "perf-telemetry.sqlite"));
     const iso = (minutes: number) => new Date(BASE_MS + minutes * 60_000).toISOString();
-    evidence.exec("CREATE TABLE operation_durations (action TEXT, elapsedMs INTEGER, at TEXT); CREATE TABLE events (receivedAt TEXT, body TEXT)");
-    perf.exec("CREATE TABLE perf_records (kind TEXT, at TEXT, body TEXT)");
-    const recover = evidence.prepare("INSERT INTO operation_durations VALUES ('connection_recover', ?, ?)");
-    const paint = perf.prepare("INSERT INTO perf_records VALUES ('terminal_output_paint', ?, ?)");
+    evidence.exec("CREATE TABLE operation_durations (client TEXT, action TEXT, elapsedMs INTEGER, at TEXT); CREATE TABLE events (receivedAt TEXT, body TEXT)");
+    perf.exec("CREATE TABLE perf_records (client TEXT, kind TEXT, at TEXT, body TEXT)");
+    const recover = evidence.prepare("INSERT INTO operation_durations VALUES ('desktop', 'connection_recover', ?, ?)");
+    const paint = perf.prepare("INSERT INTO perf_records VALUES ('desktop', 'terminal_output_paint', ?, ?)");
     for (let i = 0; i < 50; i++) paint.run(iso(-1410), '{"paintMs":10}');
     for (const ms of [...Array(75).fill(100), 510, 677, 807, 1000, 1000, 1000, 1000]) recover.run(ms, iso(-60));
     const pre = computeNorthStarMetrics(ledger, { stateRoot, nowIso: BASE_ISO });
@@ -307,12 +307,49 @@ export async function runAel008(tmpRoot: string): Promise<void> {
     assert.equal(drift.regressionIssue, null);
     assert.equal(drift.postMetrics.postDeployInteraction?.p95Ms, 413);
     assert.equal(drift.postMetrics.postDeployInteraction?.sampleCount, 2);
+    // More recoveries alone can exceed the pooled baseline (510ms) without
+    // exceeding the baseline for desktop recovery (807ms).
+    recover.run(807, iso(60));
+    const mix = await evaluate(60);
+    assert.equal(mix.postMetrics.coreInteractionP95Ms, 807);
+    assert.equal(mix.postMetrics.postDeployInteraction?.p95Ms, 807);
+    assert.equal(mix.regressionIssue, null);
     evidence.close();
     const nsEval = await evaluate(62);
     assert.equal(nsEval.postMetrics.postDeployInteraction?.p95Ms, 900);
     assert.equal(nsEval.regressed, true);
     assert.equal(nsEval.reasons.length, 2);
     assert.ok(nsEval.regressionIssue?.fingerprint.startsWith("north_star_regression:"));
+
+    // Same action, different clients. Only the share of slower iOS recoveries grows.
+    const durations = new Sqlite(path.join(qualityDir, "evidence.sqlite"));
+    const insert = durations.prepare("INSERT INTO operation_durations VALUES (?, 'connection_recover', ?, ?)");
+    const addMix = (minute: number, iosCount: number) => {
+      for (let i = 0; i < 100; i++) {
+        if (i < iosCount) insert.run("ios", 351, iso(minute));
+        else insert.run("desktop", 133, iso(minute));
+      }
+    };
+    addMix(1500, 4);
+    addMix(2941, 15);
+    const baseline = computeNorthStarMetrics(ledger, { stateRoot, nowIso: iso(1510) });
+    assert.equal(baseline.coreInteractionP95Ms, 133);
+    ledger.createDeployment({
+      ...ledger.getDeployment("dep-ns-1")!, id: "dep-mix", preMetrics: baseline, postMetrics: null,
+      startedAt: iso(1510), finishedAt: iso(1511),
+    });
+    const checkMix = () => evaluatePostDeployNorthStar(ledger, "dep-mix", { stateRoot, nowIso: iso(2942) });
+    const mixed = await checkMix();
+    assert.equal(mixed.postMetrics.coreInteractionP95Ms, 351);
+    assert.equal(mixed.postMetrics.postDeployInteraction?.p95Ms, 351);
+    assert.equal(mixed.regressed, false);
+    ledger.updateDeployment("dep-mix", { preMetrics: { ...baseline, coreInteractionP95ByGroup: undefined } });
+    assert.equal((await checkMix()).regressed, false, "replay legacy snapshot");
+    insert.run("ios", 460, iso(2942));
+    durations.close();
+    const slowdown = await checkMix();
+    assert.equal(slowdown.postMetrics.postDeployInteraction?.p95ByGroup?.["durations:ios:connection_recover"], 460);
+    assert.match(slowdown.reasons[0]!, /coreInteractionP95Ms regressed/);
 
     const abl = await runWeeklyAblation(ledger, {
       repoRoot: repoDir,
