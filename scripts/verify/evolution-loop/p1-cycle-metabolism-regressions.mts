@@ -271,16 +271,33 @@ async function verifyP1Bug8And9AblationAndNorthStar(tmpRoot: string): Promise<vo
     assert.equal(postMetrics.sampleCounts.failedRuns, 200);
     assert.equal(postMetrics.crashFailureRate, 0.0909);
 
-    const preBaseline = { ...postMetrics, crashFailureRate: 0 };
+    // Replay the baseline from the same database, with all later failures retained.
+    const deployedAt = new Date(BASE_MS - 1_800_000).toISOString();
+    const preBaseline = computeNorthStarMetrics(ledger, { stateRoot, nowIso: deployedAt });
+    assert.equal(preBaseline.sampleCounts.totalRuns, 2000);
+    assert.equal(preBaseline.crashFailureRate, 0);
     ledger.createDeployment({
       id: "dep-p1-bug9", targetCommitSha: "abc123456789", updateMode: "runtime", prNumbers: [901],
       issueFingerprints: [], rollbackAnchor: {}, status: "succeeded", healthRevision: "abc123456789",
       rollbackReason: null, revertPrUrl: null, preMetrics: preBaseline, postMetrics: null,
-      startedAt: new Date(BASE_MS - 1_800_000).toISOString(), finishedAt: new Date(BASE_MS - 1_800_000).toISOString(),
+      startedAt: deployedAt, finishedAt: deployedAt,
     });
     const nsRes = await evaluatePostDeployNorthStar(ledger, "dep-p1-bug9", { stateRoot, repoRoot: repoDir, nowIso: BASE_ISO });
     assert.equal(nsRes.regressed, true);
     assert.equal(nsRes.postMetrics.crashFailureRate, 0.0909);
+
+    // A run already created but still in progress at deployment has no outcome yet.
+    const scheduledRoot = path.join(ablDir, "scheduled-state");
+    const scheduledDir = path.join(scheduledRoot, "scheduled-tasks");
+    fs.mkdirSync(scheduledDir, { recursive: true });
+    const scheduled = new Sqlite(path.join(scheduledDir, "scheduled-tasks.sqlite"));
+    scheduled.exec("CREATE TABLE scheduled_runs (created_at TEXT, status TEXT, payload_json TEXT)");
+    const run = scheduled.prepare("INSERT INTO scheduled_runs VALUES (?, 'failed', ?)");
+    run.run(deployedAt, JSON.stringify({ finishedAt: BASE_ISO }));
+    run.run(BASE_ISO, "{}");
+    scheduled.close();
+    assert.equal(computeNorthStarMetrics(ledger, { stateRoot: scheduledRoot, nowIso: deployedAt }).sampleCounts.totalRuns, 0);
+    assert.equal(computeNorthStarMetrics(ledger, { stateRoot: scheduledRoot, nowIso: BASE_ISO }).sampleCounts.failedRuns, 2);
 
     // Older log readers stamped normal input stages with codes and reported sleep as a crash.
     const logs = new Sqlite(evDbPath);

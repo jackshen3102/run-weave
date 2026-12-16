@@ -123,11 +123,13 @@ export function computeNorthStarMetrics(
       if (hasTable(schDb, "scheduled_runs")) {
         for (const r of iterateRows<{ status: string; created_at: string; payload_json: string }>(
           schDb,
-          "SELECT status, created_at, payload_json FROM scheduled_runs WHERE created_at >= ?",
-          sinceIso,
+          "SELECT status, created_at, payload_json FROM scheduled_runs WHERE created_at BETWEEN ? AND ?",
+          sinceIso, nowIso,
         )) {
           if (r.status !== "completed" && r.status !== "failed") continue;
-          const payload = safeJsonParse<{ outcome?: string; continuation?: { count?: number } }>(r.payload_json);
+          const payload = safeJsonParse<{ outcome?: string; finishedAt?: string; continuation?: { count?: number } }>(r.payload_json);
+          // A retained row can already contain an outcome that was unknown at the snapshot time.
+          if (payload?.finishedAt && payload.finishedAt > nowIso) continue;
           const isFail = r.status === "failed" || payload?.outcome === "failed";
           totalRuns += 1;
           if (isFail) failedRuns += 1;
@@ -147,7 +149,7 @@ export function computeNorthStarMetrics(
       if (hasTable(supDb, "decisions")) {
         for (const r of iterateRows<{ summary: string }>(supDb, "SELECT summary FROM decisions ORDER BY seq DESC")) {
           const s = safeJsonParse<{ outcome?: string; createdAt?: string }>(r.summary);
-          if (!s?.createdAt || s.createdAt < sinceIso) continue;
+          if (!s?.createdAt || s.createdAt < sinceIso || s.createdAt > nowIso) continue;
           firstPassEligible += 1;
           if (s.outcome === "completed") firstPassSucceeded += 1;
         }
@@ -165,8 +167,8 @@ export function computeNorthStarMetrics(
         const monitors = new Set<string>();
         for (const r of iterateRows<{ receivedAt: string; body: string }>(
           evDb,
-          "SELECT receivedAt, body FROM events WHERE receivedAt >= ?",
-          sinceIso,
+          "SELECT receivedAt, body FROM events WHERE receivedAt BETWEEN ? AND ?",
+          sinceIso, nowIso,
         )) {
           const ev = readQualityEvent(r.body);
           if (!ev) continue;
@@ -250,8 +252,8 @@ export function computeNorthStarMetrics(
       if (hasTable(ledgerRo, "signals")) {
         for (const row of iterateRows<{ source: string; is_healthy: number; metadata_json: string; occurred_at: string }>(
           ledgerRo,
-          "SELECT source, is_healthy, metadata_json, occurred_at FROM signals WHERE occurred_at >= ?",
-          sinceIso,
+          "SELECT source, is_healthy, metadata_json, occurred_at FROM signals WHERE occurred_at BETWEEN ? AND ?",
+          sinceIso, nowIso,
         )) {
           consumeLedgerSignal(row.source, Number(row.is_healthy) === 1, safeJsonParse<Record<string, unknown>>(row.metadata_json) ?? {}, row.occurred_at);
         }
@@ -261,6 +263,7 @@ export function computeNorthStarMetrics(
     }
   } else {
     for (const sig of ledger.listRecentSignals(sinceIso, 1_000_000)) {
+      if (sig.occurredAt > nowIso) continue;
       consumeLedgerSignal(sig.source, sig.isHealthy, sig.metadata ?? {}, sig.occurredAt);
     }
   }
