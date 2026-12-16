@@ -155,7 +155,8 @@ export interface NorthStarMetricsSnapshot {
   crashFailureRate: number;
   firstPassSuccessRate: number;
   coreInteractionP95Ms: number | null;
-  postDeployInteraction?: { since: string; sampleCount: number; p95Ms: number | null };
+  coreInteractionP95ByGroup?: Record<string, number>;
+  postDeployInteraction?: { since: string; sampleCount: number; p95Ms: number | null; p95ByGroup?: Record<string, number> };
   livingEvalCoverageRate: number;
   livingEvalPassRate: number | null;
   mttrMinutes: number | null;
