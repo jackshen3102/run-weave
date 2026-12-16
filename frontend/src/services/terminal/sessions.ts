@@ -300,6 +300,7 @@ export async function createTerminalWsTicket(
   apiBase: string,
   token: string,
   terminalSessionId: string,
+  signal: AbortSignal,
 ): Promise<CreateTerminalWsTicketResponse> {
   return requestJson<CreateTerminalWsTicketResponse>(
     apiBase,
@@ -308,6 +309,8 @@ export async function createTerminalWsTicket(
       method: "POST",
       headers: { Authorization: `Bearer ${token}` },
       priority: "high",
+      signal,
+      retryWhenOnline: true,
     },
   );
 }
