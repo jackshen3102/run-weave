@@ -143,8 +143,11 @@ function handlePreviewError(req: Request, res: Response, error: unknown) {
     if (error.statusCode === 409) {
       const mutation = ["PUT", "PATCH", "DELETE"].includes(req.method)
         || req.route?.path === "/project/:id/preview/git-change/reset";
-      // A stale diff asks the client to refresh its list. Warnings feed the quality incident ledger.
-      const level = req.method === "GET" && error.code === "terminal_preview_stale_diff" ? "info" : "warn";
+      // Stale diffs and pane layouts ask the client to refresh. Warnings feed the incident ledger.
+      const refreshRequired =
+        (req.method === "GET" && error.code === "terminal_preview_stale_diff") ||
+        (req.method === "POST" && error.code === "terminal_file_link_panel_context_stale");
+      const level = refreshRequired ? "info" : "warn";
       terminalPreviewLogger[level](
         mutation ? "terminal-preview.file.mutation.conflict" : "terminal-preview.read.conflict",
         {
