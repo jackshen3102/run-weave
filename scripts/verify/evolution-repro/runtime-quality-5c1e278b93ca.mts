@@ -1,4 +1,5 @@
 import { equal, ok } from "node:assert/strict";
+import { appendFileSync } from "node:fs";
 import { appendFile, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -69,14 +70,30 @@ try {
   equal((await stat(filePath)).size, 0);
   ok(watched.outputBuffer.totalBytes <= retentionBytes);
 
+  ok(recorded.join("") === initialOutput + emoji.toString() + burst, "the recorder must receive the whole burst in order");
+  equal(watched.generation, 1);
+
+  // Append once after the poll has fixed its read range, before it checks the
+  // transport under lock. No timer or competing process is needed.
+  recorded.length = 0;
+  const tail = "尾部\n";
+  watched.recorder.onData = (output) => {
+    recorded.push(output);
+    if (recorded.length === 1) {
+      appendFileSync(filePath, Buffer.concat([emoji.subarray(2), Buffer.from(tail)]));
+    }
+  };
+  await appendFile(filePath, Buffer.concat([Buffer.from(burst), emoji.subarray(0, 2)]));
+  equal(await poller.pollPane(watched), true);
+  equal((await stat(filePath)).size, 0);
   const actual = recorded.join("");
-  const truncatedOutput = Buffer.from(burst).subarray(-retentionBytes).toString();
-  if (watched.generation === 2 && actual === initialOutput + truncatedOutput) {
+  if (watched.generation === 2 && actual === burst) {
     console.log(`REPRO_FAILED:${fingerprint}:TERMINAL_TMUX_OUTPUT_WATCH_TRANSPORT_TRUNCATED`);
     process.exitCode = 42;
   } else {
-    ok(actual === initialOutput + emoji.toString() + burst, "the recorder must receive the whole burst in order");
+    ok(actual === burst + emoji.toString() + tail, "the recorder must receive the concurrent append exactly once");
     equal(watched.generation, 1);
+    ok(watched.outputBuffer.totalBytes <= retentionBytes);
     console.log(`REPRO_PASSED:${fingerprint}`);
   }
 } finally {
