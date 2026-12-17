@@ -29,10 +29,14 @@ type Operation =
   | { cols: number; rows: number };
 
 const MAX_QUEUED_OPERATIONS = 8192;
+const MAX_ACTIVE_SNAPSHOTS = 2;
+const MAX_PENDING_SNAPSHOTS = 8;
+const SNAPSHOT_TIMEOUT_MS = 2000;
 
 /** A mirror of the SAME output stream, never another tmux client. */
 export class TerminalOutputScreen {
-  private static pendingSnapshots = 0;
+  // Only the first two screens may capture. Waiting shares the same 2s deadline.
+  private static readonly pendingSnapshots: TerminalOutputScreen[] = [];
   private readonly terminal: Terminal;
   private readonly serializer = new serialize.SerializeAddon();
   private queue: Operation[] = [];
@@ -110,14 +114,14 @@ export class TerminalOutputScreen {
     if (this.disposed)
       return Promise.reject(new Error("Terminal mirror unavailable"));
     if (this.snapshotFlight) return this.snapshotFlight;
-    if (TerminalOutputScreen.pendingSnapshots >= 2)
+    const pending = TerminalOutputScreen.pendingSnapshots;
+    if (pending.length >= MAX_PENDING_SNAPSHOTS)
       return Promise.reject(new Error("Terminal snapshot capacity reached"));
-    TerminalOutputScreen.pendingSnapshots++;
+    pending.push(this);
     const flight = new Promise<TerminalScreenSnapshot>((resolve, reject) => {
-      const timeout = setTimeout(
-        () => finish(new Error("Terminal snapshot timed out")),
-        2000,
-      );
+      const deadline = performance.now() + SNAPSHOT_TIMEOUT_MS;
+      const expire = () => finish(new Error("Terminal snapshot timed out"));
+      const timeout = setTimeout(expire, SNAPSHOT_TIMEOUT_MS);
       const finish = (error?: Error) => {
         clearTimeout(timeout);
         this.completeSnapshot = undefined;
@@ -149,28 +153,30 @@ export class TerminalOutputScreen {
       };
       this.rejectSnapshot = finish;
       this.completeSnapshot = () => {
+        if (this.writing || this.queue.length || pending.indexOf(this) >= MAX_ACTIVE_SNAPSHOTS)
+          return;
+        // Promotion runs in a microtask, possibly before an already due timer.
+        if (performance.now() >= deadline) return expire();
         // A partial CSI/OSC/DCS cannot be reconstructed by SerializeAddon. Wait
         // for a real parser boundary; never silently lose its pending prefix.
-        if (
-          !this.writing &&
-          !this.queue.length &&
-          screenParserIsIdle(this.terminal)
-        )
-          finish();
+        try {
+          if (screenParserIsIdle(this.terminal)) finish();
+        } catch (cause) {
+          finish(cause instanceof Error ? cause : new Error(String(cause)));
+        }
       };
       this.completeSnapshot();
     });
     this.snapshotFlight = flight;
-    void flight.then(
-      () => {
-        TerminalOutputScreen.pendingSnapshots--;
-        this.snapshotFlight = undefined;
-      },
-      () => {
-        TerminalOutputScreen.pendingSnapshots--;
-        this.snapshotFlight = undefined;
-      },
-    );
+    const release = () => {
+      this.snapshotFlight = undefined;
+      const index = pending.indexOf(this);
+      pending.splice(index, 1);
+      // The promoted screen may already be idle with no further writes to wake it.
+      if (index < MAX_ACTIVE_SNAPSHOTS)
+        pending[MAX_ACTIVE_SNAPSHOTS - 1]?.completeSnapshot?.();
+    };
+    void flight.then(release, release);
     return flight;
   }
 
