@@ -28,7 +28,7 @@ export async function waitForTmuxPaneReady(
 ): Promise<void> {
   const startedAt = Date.now();
   let lastCapture = "";
-  let stableSince = 0;
+  let stableSince = startedAt;
   let waitingForShellPrompt = false;
   let effectiveTimeoutMs = InteractivePaneReadyTimeoutMs;
 
@@ -55,22 +55,19 @@ export async function waitForTmuxPaneReady(
 
     try {
       const currentCapture = (await capturePaneText()).trimEnd();
-      if (currentCapture && currentCapture === lastCapture) {
-        if (stableSince === 0) {
-          stableSince = Date.now();
-        }
-        if (
-          Date.now() - startedAt >= InteractivePaneReadyMinWaitMs &&
-          Date.now() - stableSince >= InteractivePaneReadyStableMs
-        ) {
-          return;
-        }
-      } else {
+      const capturedAt = Date.now();
+      if (currentCapture !== lastCapture) {
         lastCapture = currentCapture;
-        stableSince = 0;
+        stableSince = capturedAt;
+      } else if (
+        currentCapture &&
+        capturedAt - startedAt >= InteractivePaneReadyMinWaitMs &&
+        capturedAt - stableSince >= InteractivePaneReadyStableMs
+      ) {
+        return;
       }
     } catch {
-      stableSince = 0;
+      lastCapture = "";
     }
     await delay(200);
   }
