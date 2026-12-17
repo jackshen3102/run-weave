@@ -57,10 +57,7 @@ export class TmuxOutputPoller {
 
   async truncateDrainedOnDispose(watched: WatchedTmuxPane): Promise<void> {
     if (watched.offset <= 0) return;
-    await this.truncateTransportIfDrained(
-      watched.terminalSessionId,
-      watched,
-    ).catch(() => undefined);
+    await this.truncateTransportIfDrained(watched).catch(() => undefined);
   }
 
   async pollPane(watched: WatchedTmuxPane): Promise<boolean> {
@@ -95,67 +92,20 @@ export class TmuxOutputPoller {
         watched.liveProgramOutputOffset = 0;
         this.invalidatePaneCursor(watched);
       }
-      if (fileStat.size === watched.offset) {
-        const now = Date.now();
-        if (
-          watched.programStatusRecords.size > 0 &&
-          now - (this.lastProgramStatusCheckAt.get(watched) ?? 0) >=
-            PROGRAM_STATUS_METADATA_RECHECK_MS
-        ) {
-          this.lastProgramStatusCheckAt.set(watched, now);
-          await this.observeProgramStatus(watched, [], isCurrent);
-          if (!isCurrent()) return false;
-        }
-        this.settleProgramStatus(watched);
-        // A preceding poll may have found the writer holding the lock. Retry
-        // compaction even if no new output arrives after that poll.
-        if (watched.offset >= this.compactTransportThreshold) {
-          await this.truncateTransportIfDrained(terminalSessionId, watched);
-        }
-        return true;
-      }
-      // Drain the observed file in stream-sized chunks. The scrollback limit
-      // bounds retained output even when a single burst exceeds that limit.
-      const stream = createReadStream(watched.filePath, {
-        start: watched.offset,
-        end: fileStat.size - 1,
-      });
-      for await (const chunk of stream) {
+      if (fileStat.size > watched.offset) {
+        await this.readThrough(watched, fileStat.size, isCurrent);
         if (!isCurrent()) return false;
-        const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        const historicalBytes = Math.min(
-          bytes.length,
-          Math.max(0, watched.liveProgramOutputOffset - watched.offset),
-        );
-        const reports: ProgramStatusReport[] = [];
-        let output = "";
-        if (historicalBytes > 0) {
-          output = watched.programStatusStream.write(
-            watched.decoder.write(bytes.subarray(0, historicalBytes)),
-            () => {},
-          );
-        }
-        if (historicalBytes < bytes.length) {
-          output += watched.programStatusStream.write(
-            watched.decoder.write(bytes.subarray(historicalBytes)),
-            (report) => reports.push(report),
-          );
-        }
-        if (output) {
-          appendToScrollbackBuffer(watched.outputBuffer, output);
-          if (watched.recordSessionOutput) {
-            watched.recorder.onData(output);
-          }
-        }
-        watched.offset += bytes.length;
-        if (reports.length > 0) {
-          this.lastProgramStatusCheckAt.set(watched, Date.now());
-          await this.observeProgramStatus(watched, reports, isCurrent);
-        }
       }
-      if (!isCurrent()) return false;
+      // Retry compaction even on idle polls if a writer previously held the lock.
       if (watched.offset >= this.compactTransportThreshold) {
-        await this.truncateTransportIfDrained(terminalSessionId, watched);
+        const pendingEnd = await this.truncateTransportIfDrained(watched);
+        if (pendingEnd !== undefined && isCurrent() && !this.isDisposed()) {
+          // A single late append is not sustained growth. Catch up once outside
+          // the writer lock before enforcing the quota on continued growth.
+          await this.readThrough(watched, pendingEnd, isCurrent);
+          if (!isCurrent()) return false;
+          await this.truncateTransportIfDrained(watched, { afterCatchUp: true });
+        }
       }
       const now = Date.now();
       if (
@@ -185,6 +135,52 @@ export class TmuxOutputPoller {
         error,
       });
       return false;
+    }
+  }
+
+  private async readThrough(
+    watched: WatchedTmuxPane,
+    endExclusive: number,
+    isCurrent: () => boolean,
+  ): Promise<void> {
+    // Drain the observed file in stream-sized chunks. The scrollback limit
+    // bounds retained output even when a single burst exceeds that limit.
+    const stream = createReadStream(watched.filePath, {
+      start: watched.offset,
+      end: endExclusive - 1,
+    });
+    for await (const chunk of stream) {
+      if (!isCurrent()) return;
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      const historicalBytes = Math.min(
+        bytes.length,
+        Math.max(0, watched.liveProgramOutputOffset - watched.offset),
+      );
+      const reports: ProgramStatusReport[] = [];
+      let output = "";
+      if (historicalBytes > 0) {
+        output = watched.programStatusStream.write(
+          watched.decoder.write(bytes.subarray(0, historicalBytes)),
+          () => {},
+        );
+      }
+      if (historicalBytes < bytes.length) {
+        output += watched.programStatusStream.write(
+          watched.decoder.write(bytes.subarray(historicalBytes)),
+          (report) => reports.push(report),
+        );
+      }
+      if (output) {
+        appendToScrollbackBuffer(watched.outputBuffer, output);
+        if (watched.recordSessionOutput) {
+          watched.recorder.onData(output);
+        }
+      }
+      watched.offset += bytes.length;
+      if (reports.length > 0) {
+        this.lastProgramStatusCheckAt.set(watched, Date.now());
+        await this.observeProgramStatus(watched, reports, isCurrent);
+      }
     }
   }
 
@@ -374,25 +370,27 @@ export class TmuxOutputPoller {
     return true;
   }
 
+  /** Return the end of an over-quota backlog for one more read before resetting. */
   private async truncateTransportIfDrained(
-    terminalSessionId: string,
     watched: WatchedTmuxPane,
-  ): Promise<void> {
+    { afterCatchUp = false }: { afterCatchUp?: boolean } = {},
+  ): Promise<number | undefined> {
     const file = await lockTmuxOutputTransport(watched.filePath);
     if (!file) return;
     try {
       const latestStat = await file.stat();
       if (latestStat.size !== watched.offset) {
         if (
-          latestStat.size <=
-          this.maxTransportBytes * FORCE_TRUNCATE_TRANSPORT_BYTES_MULTIPLIER
+          latestStat.size < watched.offset ||
+          latestStat.size <= this.maxTransportBytes * FORCE_TRUNCATE_TRANSPORT_BYTES_MULTIPLIER
         ) {
           return;
         }
+        if (!afterCatchUp || this.isDisposed()) return latestStat.size;
         tmuxOutputLogger.warn("terminal.tmux.output-watch.transport-reset", {
           message:
             "Tmux output transport exceeded hard quota; pending output will be dropped",
-          terminalSessionId,
+          terminalSessionId: watched.terminalSessionId,
           bytes: latestStat.size,
           maxBytes: this.maxTransportBytes,
         });
