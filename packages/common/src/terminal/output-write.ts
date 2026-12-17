@@ -10,18 +10,19 @@ export function writeTerminalOutput(
   data: string,
   callback: () => void,
 ): void {
-  // xterm checks its time budget only between writes. A few bytes can
-  // erase an entire viewport, so also bound escape-heavy parser work.
+  // xterm checks its time budget only between writes. Both ESC [ and
+  // single-character CSI can erase a viewport, so share one budget.
   let start = 0;
-  let escape = data.indexOf("\x1b");
-  while (start < data.length) {
-    let end = start + MAX_WRITE_CHARS;
-    for (let count = 0; escape !== -1 && escape < end; count++) {
-      if (count === MAX_WRITE_ESCAPES) {
-        end = escape;
+  while (data.length - start > MAX_WRITE_ESCAPES) {
+    let end = Math.min(start + MAX_WRITE_CHARS, data.length);
+    let escapes = 0;
+    for (let i = start; i < end; i++) {
+      const code = data.charCodeAt(i);
+      if (code !== 0x1b && code !== 0x9b) continue;
+      if (++escapes > MAX_WRITE_ESCAPES) {
+        end = i;
         break;
       }
-      escape = data.indexOf("\x1b", escape + 1);
     }
     if (end >= data.length) break;
     const lastChar = data.charCodeAt(end - 1);

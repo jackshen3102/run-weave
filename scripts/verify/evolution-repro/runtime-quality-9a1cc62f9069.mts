@@ -31,28 +31,30 @@ deepEqual(events, ["size"]);
 writes.at(-1)?.callback?.();
 deepEqual(events, ["size", "size", "scroll"]);
 
-// At the home position each erase clears the whole viewport. A single 16 KiB
-// write can force 5,461 clears before xterm checks its time slice. Count
-// completed commands per write instead of timing a particular machine.
-const erase = "\x1b[J";
-const burst = erase.repeat(Math.floor(maxWriteChars / erase.length));
-const chunks: string[] = [];
-let completed = 0;
-writeTerminalOutput(
-  {
-    write(data, callback) {
-      chunks.push(data);
-      callback?.();
+// ESC [ and C1 CSI dispatch the same xterm command. At the home position
+// each J clears the viewport, up to 8,192 times in one unbounded C1 write.
+// Count clears between time-budget checks independently of machine speed.
+let maxErases = 0;
+for (const erase of ["\x1b[J", "\x9bJ", "\x1b[J\x9bJ"]) {
+  const burst = erase.repeat(Math.floor(maxWriteChars / erase.length));
+  const chunks: string[] = [];
+  let completed = 0;
+  writeTerminalOutput(
+    {
+      write(data, callback) {
+        chunks.push(data);
+        maxErases = Math.max(maxErases, data.split("J").length - 1);
+        callback?.();
+      },
     },
-  },
-  burst,
-  () => {
-    equal(chunks.join(""), burst);
-    completed++;
-  },
-);
-equal(completed, 1);
-const maxErases = Math.max(...chunks.map((data) => data.split("J").length - 1));
+    burst,
+    () => {
+      equal(chunks.join(""), burst);
+      completed++;
+    },
+  );
+  equal(completed, 1);
+}
 if (maxErases > 128 || writes.some(({ data }) => data.length > maxWriteChars)) {
   console.log(`REPRO_FAILED:${fingerprint}:perf_terminal_render_jank`);
   process.exitCode = 42;
