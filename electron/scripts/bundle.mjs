@@ -3,7 +3,7 @@ import { buildResourceSampler } from "../../backend/scripts/build-resource-sampl
 import { buildTmuxOutputWriter } from "../../backend/scripts/build-tmux-output-writer.mjs";
 import { copyNativeLockRuntime } from "../../packages/runweave-cli/scripts/native-lock-runtime.mjs";
 import { buildAgentAssets } from "../../scripts/agents/build.mjs";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { configurationLibrary } from "../../scripts/lib/configuration.mjs";
 import { build } from "esbuild";
 import path from "node:path";
@@ -174,6 +174,32 @@ await build({
   format: "cjs",
   external: ["better-sqlite3", "fs-native-extensions"],
 });
+await build({
+  ...shared,
+  ...importMetaUrlShim,
+  entryPoints: ["../backend/src/experience/embedding-worker.ts"],
+  outfile: path.resolve(
+    outputDir,
+    "backend",
+    "experience-embedding-worker.cjs",
+  ),
+  format: "cjs",
+  external: ["better-sqlite3", "fs-native-extensions"],
+});
+const ortWasmDistDir = path.resolve(
+  "../backend/node_modules/onnxruntime-web/dist",
+);
+const ortWasmBundleDir = path.resolve(outputDir, "backend", "ort-wasm");
+mkdirSync(ortWasmBundleDir, { recursive: true });
+for (const wasmAsset of [
+  "ort-wasm-simd-threaded.wasm",
+  "ort-wasm-simd-threaded.mjs",
+]) {
+  cpSync(
+    path.join(ortWasmDistDir, wasmAsset),
+    path.join(ortWasmBundleDir, wasmAsset),
+  );
+}
 finalizeActivitySqliteRuntime(
   activityWorkerEntry,
   evolutionWorkerEntry,

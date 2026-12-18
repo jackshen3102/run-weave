@@ -259,6 +259,8 @@ async function prepareIsolatedBuild(buildRoot, baseBuilderConfig, env) {
               "scheduled-tasks-sqlite-worker.cjs",
               "quality-workflow-sqlite-worker.cjs",
               "session-search-worker.cjs",
+              "experience-embedding-worker.cjs",
+              "ort-wasm/**/*",
               "activity-sqlite-runtime-manifest.json",
               "node_modules/**/*",
             ],

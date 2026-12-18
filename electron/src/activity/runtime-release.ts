@@ -114,6 +114,8 @@ export function validateBundledActivityRuntime(resourcesPath: string): boolean {
       manifest.scheduledTasksWorkerEntry,
       "quality-workflow-sqlite-worker.cjs",
       "session-search-worker.cjs",
+      "experience-embedding-worker.cjs",
+      "ort-wasm",
       "node_modules/better-sqlite3",
     ].map((relative) => path.join(root, relative));
     const actual = roots

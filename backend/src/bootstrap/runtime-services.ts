@@ -125,11 +125,8 @@ async function assembleRuntimeServices(
     eventFactory: activityEventFactory,
     instanceId: activityInstanceId,
   } = activity;
-  const {
-    experienceService,
-    experienceLearning,
-    experienceProactiveInjector,
-  } = createExperienceLearning(activityStore, runtimeChannel);
+  const { experienceService, experienceLearning, experienceProactiveInjector, experienceEmbedding } = createExperienceLearning(activityStore, runtimeChannel);
+  resources.defer("experience-embedding", () => experienceEmbedding.dispose());
   resources.defer("experience-learning", () => experienceLearning.dispose());
   const terminalActivity = {
     recorder: activityRecorder,

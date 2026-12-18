@@ -1,9 +1,10 @@
 import { configuration, settingText } from "@runweave/config-node";
 import type { ActivityStore } from "../activity/recording/store";
 import { logger } from "../logging/index";
-import { ExperienceService } from "./service";
+import { ExperienceEmbeddingRuntime } from "./embedding-runtime";
 import { ExperienceLearningRuntime } from "./learning-runtime";
 import { ExperienceProactiveInjector } from "./proactive-injector";
+import { ExperienceService } from "./service";
 import { resolveExperienceStorage } from "./storage";
 
 export function createExperienceLearning(
@@ -11,16 +12,31 @@ export function createExperienceLearning(
   channel: "stable" | "beta" | "dev",
 ) {
   const storage = resolveExperienceStorage();
-  const experienceService = new ExperienceService(storage);
+  const experienceEmbedding = new ExperienceEmbeddingRuntime(storage);
+  try {
+    experienceEmbedding.bindConfigDispose(
+      configuration().register("knowledge", () => {
+        experienceEmbedding.onConfigurationReload();
+      }),
+    );
+  } catch {
+    // Configuration runtime may be uninitialized in isolated unit fixtures.
+  }
+  const experienceService = new ExperienceService(storage, experienceEmbedding);
   const experienceProactiveInjector = new ExperienceProactiveInjector(
     experienceService,
   );
   let valid = true;
-  try { configuration().requireDomain("knowledge"); } catch { valid = false; }
-  const enabled = valid && (
-    settingText("knowledge.experience.learning") === "true" ||
-    (channel === "stable" &&
-      settingText("knowledge.experience.learning") !== "false"));
+  try {
+    configuration().requireDomain("knowledge");
+  } catch {
+    valid = false;
+  }
+  const enabled =
+    valid &&
+    (settingText("knowledge.experience.learning") === "true" ||
+      (channel === "stable" &&
+        settingText("knowledge.experience.learning") !== "false"));
   const experienceLearning = new ExperienceLearningRuntime(
     storage,
     experienceService,
@@ -33,5 +49,6 @@ export function createExperienceLearning(
     experienceService,
     experienceLearning,
     experienceProactiveInjector,
+    experienceEmbedding,
   };
 }

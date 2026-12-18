@@ -19,9 +19,9 @@ const PLAN_EXECUTION_TEMPLATE_RE =
 const SUIJI_WORKER_DISPATCH_RE =
   /^你是随记夜间自动执行\s*Worker\b|^##\s*派发元数据\b/mu;
 const PASTED_REVIEW_FINDING_RE =
-  /^P[0-3]\s*(?:严重|高|中|低|阻断)\b/u;
-const ROUTINE_SINGLE_REPO_PR_SKILL_RE =
-  /^(?:(?:\$toolkit:|\/toolkit:)github-pr|调用\s*github-pr\s*技能)$/iu;
+  /^P[0-3]\s*(?:严重|高|中|低|阻断)(?:\s|$)/u;
+const ROUTINE_SKILL_INVOKE_RE =
+  /^(?:(?:\$toolkit:|\/toolkit:)[a-z0-9_-]+|调用\s*[a-z0-9_-]+\s*技能)$/iu;
 const SHORT_DIAGNOSTIC_SIGNAL_RE =
   /(?:报错|失败|异常|不通|打不开|卡死|超时|冲突|缺失|为什么|怎么|排查|修复|故障|问题|没继续|未继续|error|fail|timeout|404|403|409|500)/iu;
 const READONLY_REVIEW_PATH_RE = /(?:^|[/\\])terminal-code-reviews[/\\]/iu;
@@ -82,7 +82,7 @@ export function isNoisyProactivePrompt(
     PLAN_EXECUTION_TEMPLATE_RE.test(searchableQuery) ||
     SUIJI_WORKER_DISPATCH_RE.test(searchableQuery) ||
     PASTED_REVIEW_FINDING_RE.test(searchableQuery) ||
-    ROUTINE_SINGLE_REPO_PR_SKILL_RE.test(searchableQuery)
+    ROUTINE_SKILL_INVOKE_RE.test(searchableQuery)
   ) {
     return true;
   }
@@ -286,8 +286,7 @@ export function formatProactiveInjectionBlock(
     });
     let entryBytes = Buffer.byteLength(`${entry}\n`, "utf8");
     if (entryBytes > remainingBytes) {
-      if (blocks.length > 0) break;
-      // Never silently drop the #1 ranked match solely because dense UTF-8 text exceeds budget.
+      // Try compact formatting before dropping #2 or truncating #1 so dense UTF-8 pairs fit 1800B.
       for (const compact of [
         { title: 72, applicability: 100, check: 100, avoidItem: 75, actionItem: 75, maxItems: 2 },
         { title: 64, applicability: 80, check: 80, avoidItem: 72, actionItem: 72, maxItems: 1 },
@@ -297,6 +296,7 @@ export function formatProactiveInjectionBlock(
         if (entryBytes <= remainingBytes) break;
       }
       if (entryBytes > remainingBytes) {
+        if (blocks.length > 0) break;
         entry = truncateUtf8(entry, Math.max(0, remainingBytes - 1));
         entryBytes = Buffer.byteLength(`${entry}\n`, "utf8");
       }

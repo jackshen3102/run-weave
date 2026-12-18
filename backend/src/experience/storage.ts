@@ -197,6 +197,131 @@ export class ExperienceStore {
     return rows;
   }
 
+  ensureEmbeddingsTable(): boolean {
+    const cols = this.database
+      .prepare("PRAGMA table_info(experience_embeddings)")
+      .all() as Array<{ name: string }>;
+    const hasVectorCol = cols.some((col) => col.name === "vector");
+    if (this.readOnly) {
+      return hasVectorCol;
+    }
+    this.database.exec(`CREATE TABLE IF NOT EXISTS experience_embeddings (
+      id TEXT PRIMARY KEY,
+      revision TEXT NOT NULL,
+      model_id TEXT NOT NULL,
+      dim INTEGER NOT NULL,
+      vector BLOB NOT NULL,
+      updated_at TEXT NOT NULL
+    )`);
+    return true;
+  }
+
+  listEmbeddingRevisions(modelId: string): Map<string, string> {
+    if (!this.ensureEmbeddingsTable()) return new Map();
+    const rows = this.database
+      .prepare(
+        "SELECT id, revision FROM experience_embeddings WHERE model_id = ?",
+      )
+      .all(modelId) as Array<{ id: string; revision: string }>;
+    return new Map(rows.map((row) => [row.id, row.revision]));
+  }
+
+  listAllEmbeddingIds(): string[] {
+    if (!this.ensureEmbeddingsTable()) return [];
+    const rows = this.database
+      .prepare("SELECT id FROM experience_embeddings")
+      .all() as Array<{ id: string }>;
+    return rows.map((row) => row.id);
+  }
+
+  loadEmbeddings(
+    modelId: string,
+    expectedDim = 512,
+  ): Map<string, { revision: string; vector: Float32Array }> {
+    if (!this.ensureEmbeddingsTable()) return new Map();
+    const rows = this.database
+      .prepare(
+        "SELECT id, revision, dim, vector FROM experience_embeddings WHERE model_id = ?",
+      )
+      .all(modelId) as Array<{
+      id: string;
+      revision: string;
+      dim: number;
+      vector: Buffer;
+    }>;
+    const out = new Map<string, { revision: string; vector: Float32Array }>();
+    for (const row of rows) {
+      if (
+        row.dim !== expectedDim ||
+        !Buffer.isBuffer(row.vector) ||
+        row.vector.byteLength !== expectedDim * 4
+      ) {
+        continue;
+      }
+      const aligned = new Float32Array(expectedDim);
+      Buffer.from(aligned.buffer).set(
+        new Uint8Array(
+          row.vector.buffer,
+          row.vector.byteOffset,
+          row.vector.byteLength,
+        ),
+      );
+      out.set(row.id, { revision: row.revision, vector: aligned });
+    }
+    return out;
+  }
+
+  upsertEmbeddings(
+    rows: ReadonlyArray<{
+      id: string;
+      revision: string;
+      modelId: string;
+      dim: number;
+      vector: Float32Array;
+      updatedAt?: string;
+    }>,
+  ): void {
+    if (this.readOnly || rows.length === 0 || !this.ensureEmbeddingsTable()) {
+      return;
+    }
+    const now = new Date().toISOString();
+    const stmt = this.database.prepare(
+      `INSERT OR REPLACE INTO experience_embeddings (id, revision, model_id, dim, vector, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    );
+    this.transaction(() => {
+      for (const row of rows) {
+        const blob = Buffer.from(
+          row.vector.buffer,
+          row.vector.byteOffset,
+          row.vector.byteLength,
+        );
+        stmt.run(
+          row.id,
+          row.revision,
+          row.modelId,
+          row.dim,
+          blob,
+          row.updatedAt ?? now,
+        );
+      }
+    });
+  }
+
+  deleteEmbeddings(ids: readonly string[]): void {
+    if (this.readOnly || ids.length === 0 || !this.ensureEmbeddingsTable()) {
+      return;
+    }
+    const stmt = this.database.prepare(
+      "DELETE FROM experience_embeddings WHERE id = ?",
+    );
+    this.transaction(() => {
+      for (const id of ids) {
+        stmt.run(id);
+      }
+    });
+  }
+
   get<T>(bucket: Bucket, id: string): T | undefined {
     const row = this.database
       .prepare("SELECT value FROM documents WHERE bucket = ? AND id = ?")

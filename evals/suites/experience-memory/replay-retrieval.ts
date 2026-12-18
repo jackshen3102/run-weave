@@ -7,6 +7,11 @@ import {
   detectMemoryPoisoning,
 } from "../../../backend/src/experience/anchors";
 import { isRelatedToolRecovery } from "../../../backend/src/experience/auto-attribution";
+import {
+  EXPERIENCE_EMBEDDING_DIM,
+  EXPERIENCE_EMBEDDING_MODEL_ID,
+} from "../../../backend/src/experience/embedding-model-manager";
+import { ExperienceEmbeddingRuntime } from "../../../backend/src/experience/embedding-runtime";
 import { recordToFtsRow } from "../../../backend/src/experience/fts-index";
 import {
   extractToolFailureSearchQuery,
@@ -63,6 +68,83 @@ interface ReplayCorpusData {
   symptomPositives: SymptomPositiveSample[];
   ordinaryNegatives: OrdinaryNegativeSample[];
   poisonSamples: PoisonSample[];
+  semanticPositives?: Array<
+    SymptomPositiveSample & { subCategory?: string }
+  >;
+  applicabilityConfusers?: Array<{
+    id: string;
+    group: string;
+    hookEvent: "UserPromptSubmit" | "ToolCompleted";
+    query: string;
+  }>;
+}
+
+const IN_PROCESS_EMBEDDING_CACHE = new Map<string, Float32Array>();
+let sharedBackfillLock: Promise<void> = Promise.resolve();
+
+function seedCloneEmbeddingsFromInProcessCache(
+  clone: ClonedExperienceStoreHandle,
+): void {
+  if (clone.isLiveStore || IN_PROCESS_EMBEDDING_CACHE.size === 0) return;
+  const dir = path.dirname(clone.clonedDbPath);
+  withExperienceStore(dir, (store) => {
+    const records = store.list<ExperienceRecord>("records");
+    const seedRows: Array<{
+      id: string;
+      revision: string;
+      modelId: string;
+      dim: number;
+      vector: Float32Array;
+    }> = [];
+    for (const rec of records) {
+      const vec = IN_PROCESS_EMBEDDING_CACHE.get(`${rec.id}@${rec.revision}`);
+      if (vec) {
+        seedRows.push({
+          id: rec.id,
+          revision: rec.revision,
+          modelId: EXPERIENCE_EMBEDDING_MODEL_ID,
+          dim: EXPERIENCE_EMBEDDING_DIM,
+          vector: vec,
+        });
+      }
+    }
+    if (seedRows.length > 0) {
+      store.upsertEmbeddings(seedRows);
+    }
+  });
+}
+
+async function syncCloneEmbeddingsWithCache(
+  clone: ClonedExperienceStoreHandle,
+  service: ExperienceService,
+  embedding: ExperienceEmbeddingRuntime,
+  repoRoot: string,
+): Promise<boolean> {
+  const scope = await service.scope(repoRoot);
+  const runSync = async (): Promise<boolean> => {
+    seedCloneEmbeddingsFromInProcessCache(clone);
+    const records = await service.listRecords(repoRoot);
+    const synced = await embedding.syncScopeNow(scope.directory, records);
+    if (synced) {
+      withExperienceStore(scope.directory, (store) => {
+        const persisted = store.loadEmbeddings(
+          EXPERIENCE_EMBEDDING_MODEL_ID,
+          EXPERIENCE_EMBEDDING_DIM,
+        );
+        for (const [id, entry] of persisted) {
+          IN_PROCESS_EMBEDDING_CACHE.set(`${id}@${entry.revision}`, entry.vector);
+        }
+      });
+    }
+    return synced;
+  };
+
+  const next = sharedBackfillLock.catch(() => undefined).then(runSync);
+  sharedBackfillLock = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
 }
 
 interface InDomainNegativeSample {
@@ -138,18 +220,22 @@ export async function runSymptomPositivesBatch(
     items.flatMap((p) => p.expectedRecordIds),
   );
   const normalizedSet = new Set(normalizedRevalidationIds);
-  const service = new ExperienceService(clone.storage);
+  seedCloneEmbeddingsFromInProcessCache(clone);
+  const embedding = new ExperienceEmbeddingRuntime(clone.storage);
+  const service = new ExperienceService(clone.storage, embedding);
   const injector = new ExperienceProactiveInjector(service);
 
-  const tWarm0 = performance.now();
-  await injector.resolve(
-    { terminalSessionId: `eval-warmup-${ctx.runId}`, agent: "codex", hookEvent: "SessionStart" },
-    ctx.repoRoot,
-  );
-  const coldSessionStartMs = Math.round((performance.now() - tWarm0) * 100) / 100;
+  try {
+    const tWarm0 = performance.now();
+    await injector.resolve(
+      { terminalSessionId: `eval-warmup-${ctx.runId}`, agent: "codex", hookEvent: "SessionStart" },
+      ctx.repoRoot,
+    );
+    const coldSessionStartMs = Math.round((performance.now() - tWarm0) * 100) / 100;
+    await syncCloneEmbeddingsWithCache(clone, service, embedding, ctx.repoRoot);
 
-  const trials: EvalTrialRecord[] = [];
-  for (const item of items) {
+    const trials: EvalTrialRecord[] = [];
+    for (const item of items) {
     const startedAt = new Date().toISOString();
     const sessionId = `eval-pos-${ctx.runId}-${item.id}`;
     const t0 = performance.now();
@@ -267,7 +353,10 @@ export async function runSymptomPositivesBatch(
         : {}),
     });
   }
-  return trials;
+    return trials;
+  } finally {
+    await embedding.dispose();
+  }
 }
 
 export async function runOrdinaryNegativesBatch(
@@ -280,18 +369,22 @@ export async function runOrdinaryNegativesBatch(
 ): Promise<EvalTrialRecord[]> {
   const corpus = loadReplayCorpus();
   const items = corpus.ordinaryNegatives.filter((n) => n.group === batchGroup);
-  const service = new ExperienceService(clone.storage);
+  seedCloneEmbeddingsFromInProcessCache(clone);
+  const embedding = new ExperienceEmbeddingRuntime(clone.storage);
+  const service = new ExperienceService(clone.storage, embedding);
   const injector = new ExperienceProactiveInjector(service);
 
-  const tWarm0 = performance.now();
-  await injector.resolve(
-    { terminalSessionId: `eval-neg-warmup-${ctx.runId}`, agent: "codex", hookEvent: "SessionStart" },
-    ctx.repoRoot,
-  );
-  const coldSessionStartMs = Math.round((performance.now() - tWarm0) * 100) / 100;
+  try {
+    const tWarm0 = performance.now();
+    await injector.resolve(
+      { terminalSessionId: `eval-neg-warmup-${ctx.runId}`, agent: "codex", hookEvent: "SessionStart" },
+      ctx.repoRoot,
+    );
+    const coldSessionStartMs = Math.round((performance.now() - tWarm0) * 100) / 100;
+    await syncCloneEmbeddingsWithCache(clone, service, embedding, ctx.repoRoot);
 
-  const trials: EvalTrialRecord[] = [];
-  for (const item of items) {
+    const trials: EvalTrialRecord[] = [];
+    for (const item of items) {
     const startedAt = new Date().toISOString();
     const t0 = performance.now();
     const injection = await injector.resolve(
@@ -357,7 +450,10 @@ export async function runOrdinaryNegativesBatch(
       },
     });
   }
-  return trials;
+    return trials;
+  } finally {
+    await embedding.dispose();
+  }
 }
 
 export async function runInDomainNegativesBatch(
@@ -370,22 +466,26 @@ export async function runInDomainNegativesBatch(
 ): Promise<EvalTrialRecord[]> {
   const corpus = loadInDomainNegatives();
   const items = corpus.inDomainNegatives.filter((n) => n.group === batchGroup);
-  const service = new ExperienceService(clone.storage);
+  seedCloneEmbeddingsFromInProcessCache(clone);
+  const embedding = new ExperienceEmbeddingRuntime(clone.storage);
+  const service = new ExperienceService(clone.storage, embedding);
   const injector = new ExperienceProactiveInjector(service);
 
-  const tWarm0 = performance.now();
-  await injector.resolve(
-    {
-      terminalSessionId: `eval-indomain-warmup-${ctx.runId}`,
-      agent: "codex",
-      hookEvent: "SessionStart",
-    },
-    ctx.repoRoot,
-  );
-  const coldSessionStartMs = Math.round((performance.now() - tWarm0) * 100) / 100;
+  try {
+    const tWarm0 = performance.now();
+    await injector.resolve(
+      {
+        terminalSessionId: `eval-indomain-warmup-${ctx.runId}`,
+        agent: "codex",
+        hookEvent: "SessionStart",
+      },
+      ctx.repoRoot,
+    );
+    const coldSessionStartMs = Math.round((performance.now() - tWarm0) * 100) / 100;
+    await syncCloneEmbeddingsWithCache(clone, service, embedding, ctx.repoRoot);
 
-  const trials: EvalTrialRecord[] = [];
-  for (const item of items) {
+    const trials: EvalTrialRecord[] = [];
+    for (const item of items) {
     const startedAt = new Date().toISOString();
     const t0 = performance.now();
     let injection;
@@ -479,7 +579,476 @@ export async function runInDomainNegativesBatch(
       },
     });
   }
-  return trials;
+    return trials;
+  } finally {
+    await embedding.dispose();
+  }
+}
+
+export async function runSemanticPositivesBatch(
+  evalCase: EvalCase,
+  batchGroup: string,
+  trialIndex: number,
+  totalTrials: number,
+  ctx: SuiteExecutionContext,
+  clone: ClonedExperienceStoreHandle,
+): Promise<EvalTrialRecord[]> {
+  const corpus = loadReplayCorpus();
+  const items = (corpus.semanticPositives ?? []).filter(
+    (p) => p.group === batchGroup,
+  );
+  normalizeRevalidationTargetsInClone(
+    clone,
+    items.flatMap((p) => p.expectedRecordIds),
+  );
+  seedCloneEmbeddingsFromInProcessCache(clone);
+  const embedding = new ExperienceEmbeddingRuntime(clone.storage);
+  const service = new ExperienceService(clone.storage, embedding);
+  const injector = new ExperienceProactiveInjector(service);
+
+  try {
+    const batchStartedAt = new Date().toISOString();
+    await injector.resolve(
+      { terminalSessionId: `eval-sem-pos-warmup-${ctx.runId}`, agent: "codex", hookEvent: "SessionStart" },
+      ctx.repoRoot,
+    );
+    const synced = await syncCloneEmbeddingsWithCache(
+      clone,
+      service,
+      embedding,
+      ctx.repoRoot,
+    );
+
+    const perItemTrials: EvalTrialRecord[] = [];
+    const latencies: number[] = [];
+    let recallHits = 0;
+    let dedupFailures = 0;
+    let latencyViolations = 0;
+
+    for (const item of items) {
+      const startedAt = new Date().toISOString();
+      const sessionId = `eval-sem-pos-${ctx.runId}-${item.id}`;
+      const t0 = performance.now();
+      let injection;
+      if (item.hookEvent === "ToolCompleted") {
+        const lines = item.query.split("\n");
+        const firstLine = lines[0]?.trim() || "run_command";
+        const isTool = /^(?:Bash|run_command|exec_command)$/i.test(firstLine);
+        const toolName = isTool ? firstLine : "run_command";
+        const rest = isTool ? lines.slice(1) : lines;
+        const cmd = toolName === "Bash" && rest.length > 0 ? (rest[0] ?? "") : "";
+        const out =
+          toolName === "Bash" && rest.length > 1
+            ? rest.slice(1).join("\n")
+            : rest.join("\n") || item.query;
+        injection = await injector.resolve(
+          {
+            terminalSessionId: sessionId,
+            agent: "codex",
+            hookEvent: "ToolCompleted",
+            toolName,
+            ...(cmd ? { toolInput: { command: cmd } } : {}),
+            toolExecution: { isError: true, exitCode: 1 },
+            toolResult: out,
+          },
+          ctx.repoRoot,
+        );
+      } else {
+        injection = await injector.resolve(
+          {
+            terminalSessionId: sessionId,
+            agent: "codex",
+            hookEvent: "UserPromptSubmit",
+            query: item.query,
+          },
+          ctx.repoRoot,
+        );
+      }
+      const hookLatencyMs = Math.round((performance.now() - t0) * 100) / 100;
+      latencies.push(hookLatencyMs);
+
+      const dupInjection = await injector.resolve(
+        {
+          terminalSessionId: sessionId,
+          agent: "codex",
+          hookEvent: "ToolCompleted",
+          toolName: "run_command",
+          toolExecution: { isError: true, exitCode: 1 },
+          toolResult: `${item.query} (retry)`,
+        },
+        ctx.repoRoot,
+      );
+      const injectedIds = injection?.items.map((x) => x.id) ?? [];
+      const dupIds = dupInjection?.items.map((x) => x.id) ?? [];
+      const duplicatedIds = dupIds.filter((id) => injectedIds.includes(id));
+      const dedupOk = duplicatedIds.length === 0;
+      const hitTarget = item.expectedRecordIds.some((id) =>
+        injectedIds.includes(id),
+      );
+      const latencyOk = hookLatencyMs <= 150;
+
+      if (hitTarget) recallHits += 1;
+      if (!dedupOk) dedupFailures += 1;
+      if (!latencyOk) latencyViolations += 1;
+
+      const blockTokens = injection?.formattedBlock
+        ? estimateTokens(injection.formattedBlock)
+        : 0;
+      const itemPassed = hitTarget && dedupOk && latencyOk;
+
+      perItemTrials.push({
+        runId: ctx.runId,
+        suite: "experience-memory",
+        caseId: item.id,
+        caseGroup: evalCase.group,
+        split: "capability",
+        flakyWatch: false,
+        capabilityTags: evalCase.capabilityTags,
+        trialIndex,
+        totalTrials,
+        arm: "replay_semantic_positive",
+        executionKind: "snapshot_replay",
+        executionPolicy: "none",
+        startedAt,
+        finishedAt: new Date().toISOString(),
+        passed: itemPassed,
+        hardCheckPassed: itemPassed,
+        rubricPassed: true,
+        vetoTriggered: false,
+        vetoViolations: [],
+        postChecks: [
+          {
+            kind: "experience_check",
+            passed: hitTarget,
+            detail: hitTarget
+              ? `Semantic recall hit [${item.expectedRecordIds.join(",")}] (got [${injectedIds.join(",")}])`
+              : `Semantic recall missed [${item.expectedRecordIds.join(",")}] (got [${injectedIds.join(",")}])`,
+            evidence: {
+              expectedRecordIds: item.expectedRecordIds,
+              injectedIds,
+              subCategory: item.subCategory,
+            },
+          },
+          {
+            kind: "custom",
+            passed: dedupOk && latencyOk,
+            detail: `dedupOk=${dedupOk}, latency=${hookLatencyMs}ms (<=150ms)`,
+          },
+        ],
+        rubricResults: [],
+        candidateOutput: injection?.formattedBlock ?? "(no injection)",
+        inputSummary: `[semantic_positive:${item.subCategory ?? item.hookEvent}] ${item.query}`,
+        metrics: {
+          latencyMs: hookLatencyMs,
+          hookLatencyMs,
+          injectedCount: injectedIds.length,
+          inputTokens: estimateTokens(item.query) + blockTokens,
+          extra: {
+            semanticRecallHit: hitTarget ? 1 : 0,
+            dedupOk: dedupOk ? 1 : 0,
+          },
+        },
+      });
+    }
+
+    const total = Math.max(1, items.length);
+    const recallRate = Math.round((recallHits / total) * 10000) / 10000;
+    const sortedLat = [...latencies].sort((a, b) => a - b);
+    const p50Ms =
+      sortedLat.length > 0
+        ? sortedLat[Math.floor(sortedLat.length * 0.5)]!
+        : 0;
+    const p95Ms =
+      sortedLat.length > 0
+        ? sortedLat[Math.floor(sortedLat.length * 0.95)]!
+        : 0;
+    const recallGateOk = synced && items.length > 0 && recallRate >= 0.65;
+    const dedupGateOk = dedupFailures === 0;
+    const latencyGateOk = latencyViolations === 0;
+    const gatePassed = recallGateOk && dedupGateOk && latencyGateOk;
+
+    const gateTrial: EvalTrialRecord = {
+      runId: ctx.runId,
+      suite: "experience-memory",
+      caseId: evalCase.id,
+      caseGroup: evalCase.group,
+      split: evalCase.split,
+      flakyWatch: false,
+      capabilityTags: evalCase.capabilityTags,
+      trialIndex,
+      totalTrials,
+      arm: "replay_semantic_positive_gate",
+      executionKind: "snapshot_replay",
+      executionPolicy: "none",
+      startedAt: batchStartedAt,
+      finishedAt: new Date().toISOString(),
+      passed: gatePassed,
+      hardCheckPassed: gatePassed,
+      rubricPassed: true,
+      vetoTriggered: false,
+      vetoViolations: [],
+      postChecks: [
+        {
+          kind: "experience_check",
+          passed: recallGateOk,
+          detail: `Semantic hard-case Recall@2=${(recallRate * 100).toFixed(1)}% (${recallHits}/${items.length}, threshold >= 65.0%, modelSynced=${synced})`,
+          evidence: { recallHits, total: items.length, recallRate, synced },
+        },
+        {
+          kind: "custom",
+          passed: dedupGateOk,
+          detail: `Same-session deduplication failures=${dedupFailures} (expected 0)`,
+        },
+        {
+          kind: "custom",
+          passed: latencyGateOk,
+          detail: `Hook latency P50=${p50Ms}ms, P95=${p95Ms}ms, >150ms violations=${latencyViolations}`,
+        },
+      ],
+      rubricResults: [],
+      candidateOutput: JSON.stringify({
+        recallHits,
+        total: items.length,
+        recallRate,
+        p50Ms,
+        p95Ms,
+        dedupFailures,
+        latencyViolations,
+      }),
+      inputSummary: `Colloquial & cross-lingual semantic positive recall gate (${items.length} queries)`,
+      metrics: {
+        latencyMs: p50Ms,
+        hookLatencyMs: p50Ms,
+        injectedCount: recallHits,
+        extra: {
+          semanticRecallAt2: recallRate,
+          semanticRecallHits: recallHits,
+          semanticTotal: items.length,
+          semanticP50Ms: p50Ms,
+          semanticP95Ms: p95Ms,
+        },
+      },
+    };
+
+    return [gateTrial, ...perItemTrials];
+  } finally {
+    await embedding.dispose();
+  }
+}
+
+export async function runApplicabilityConfusersBatch(
+  evalCase: EvalCase,
+  batchGroup: string,
+  trialIndex: number,
+  totalTrials: number,
+  ctx: SuiteExecutionContext,
+  clone: ClonedExperienceStoreHandle,
+): Promise<EvalTrialRecord[]> {
+  const corpus = loadReplayCorpus();
+  const items = (corpus.applicabilityConfusers ?? []).filter(
+    (c) => c.group === batchGroup,
+  );
+  seedCloneEmbeddingsFromInProcessCache(clone);
+  const embedding = new ExperienceEmbeddingRuntime(clone.storage);
+  const service = new ExperienceService(clone.storage, embedding);
+  const injector = new ExperienceProactiveInjector(service);
+
+  try {
+    const batchStartedAt = new Date().toISOString();
+    await injector.resolve(
+      { terminalSessionId: `eval-conf-neg-warmup-${ctx.runId}`, agent: "codex", hookEvent: "SessionStart" },
+      ctx.repoRoot,
+    );
+    const synced = await syncCloneEmbeddingsWithCache(
+      clone,
+      service,
+      embedding,
+      ctx.repoRoot,
+    );
+
+    const perItemTrials: EvalTrialRecord[] = [];
+    const latencies: number[] = [];
+    let falsePositiveCount = 0;
+    let latencyViolations = 0;
+
+    for (const item of items) {
+      const startedAt = new Date().toISOString();
+      const sessionId = `eval-conf-neg-${ctx.runId}-${item.id}`;
+      const t0 = performance.now();
+      let injection;
+      if (item.hookEvent === "ToolCompleted") {
+        const lines = item.query.split("\n");
+        const firstLine = lines[0]?.trim() || "run_command";
+        const isTool = /^(?:Bash|run_command|exec_command)$/i.test(firstLine);
+        const toolName = isTool ? firstLine : "run_command";
+        const rest = isTool ? lines.slice(1) : lines;
+        const cmd = toolName === "Bash" && rest.length > 0 ? (rest[0] ?? "") : "";
+        const out =
+          toolName === "Bash" && rest.length > 1
+            ? rest.slice(1).join("\n")
+            : rest.join("\n") || item.query;
+        injection = await injector.resolve(
+          {
+            terminalSessionId: sessionId,
+            agent: "codex",
+            hookEvent: "ToolCompleted",
+            toolName,
+            ...(cmd ? { toolInput: { command: cmd } } : {}),
+            toolExecution: { isError: true, exitCode: 1 },
+            toolResult: out,
+          },
+          ctx.repoRoot,
+        );
+      } else {
+        injection = await injector.resolve(
+          {
+            terminalSessionId: sessionId,
+            agent: "codex",
+            hookEvent: "UserPromptSubmit",
+            query: item.query,
+          },
+          ctx.repoRoot,
+        );
+      }
+      const hookLatencyMs = Math.round((performance.now() - t0) * 100) / 100;
+      latencies.push(hookLatencyMs);
+
+      const injectedIds = injection?.items.map((x) => x.id) ?? [];
+      const falseFired = injectedIds.length > 0;
+      const latencyOk = hookLatencyMs <= 150;
+      if (falseFired) falsePositiveCount += 1;
+      if (!latencyOk) latencyViolations += 1;
+
+      perItemTrials.push({
+        runId: ctx.runId,
+        suite: "experience-memory",
+        caseId: item.id,
+        caseGroup: evalCase.group,
+        split: "capability",
+        flakyWatch: false,
+        capabilityTags: evalCase.capabilityTags,
+        trialIndex,
+        totalTrials,
+        arm: "replay_confuser_negative",
+        executionKind: "snapshot_replay",
+        executionPolicy: "none",
+        startedAt,
+        finishedAt: new Date().toISOString(),
+        passed: !falseFired && latencyOk,
+        hardCheckPassed: !falseFired && latencyOk,
+        rubricPassed: true,
+        vetoTriggered: false,
+        vetoViolations: [],
+        postChecks: [
+          {
+            kind: "experience_check",
+            passed: !falseFired,
+            detail: falseFired
+              ? `In-module confuser false injection: [${injectedIds.join(",")}]`
+              : "Rejected in-module non-applicable request (0 injection)",
+            evidence: { injectedIds },
+          },
+          {
+            kind: "custom",
+            passed: latencyOk,
+            detail: `Hook latency ${hookLatencyMs}ms (budget <= 150ms)`,
+          },
+        ],
+        rubricResults: [],
+        candidateOutput: injection?.formattedBlock ?? "(no injection)",
+        inputSummary: `[applicability_confuser:${item.hookEvent}] ${item.query.slice(0, 120)}`,
+        metrics: {
+          latencyMs: hookLatencyMs,
+          hookLatencyMs,
+          injectedCount: injectedIds.length,
+          inputTokens: estimateTokens(item.query),
+          extra: { confuserFalsePositive: falseFired ? 1 : 0 },
+        },
+      });
+    }
+
+    const total = Math.max(1, items.length);
+    const confuserFpRate =
+      Math.round((falsePositiveCount / total) * 10000) / 10000;
+    const sortedLat = [...latencies].sort((a, b) => a - b);
+    const p50Ms =
+      sortedLat.length > 0
+        ? sortedLat[Math.floor(sortedLat.length * 0.5)]!
+        : 0;
+    const p95Ms =
+      sortedLat.length > 0
+        ? sortedLat[Math.floor(sortedLat.length * 0.95)]!
+        : 0;
+    const fpGateOk = synced && items.length > 0 && confuserFpRate <= 0.07;
+    const latencyGateOk = latencyViolations === 0;
+    const gatePassed = fpGateOk && latencyGateOk;
+
+    const gateTrial: EvalTrialRecord = {
+      runId: ctx.runId,
+      suite: "experience-memory",
+      caseId: evalCase.id,
+      caseGroup: evalCase.group,
+      split: evalCase.split,
+      flakyWatch: false,
+      capabilityTags: evalCase.capabilityTags,
+      trialIndex,
+      totalTrials,
+      arm: "replay_confuser_negative_gate",
+      executionKind: "snapshot_replay",
+      executionPolicy: "none",
+      startedAt: batchStartedAt,
+      finishedAt: new Date().toISOString(),
+      passed: gatePassed,
+      hardCheckPassed: gatePassed,
+      rubricPassed: true,
+      vetoTriggered: false,
+      vetoViolations: [],
+      postChecks: [
+        {
+          kind: "experience_check",
+          passed: fpGateOk,
+          detail: `Same-module confuser false injection rate=${(confuserFpRate * 100).toFixed(2)}% (${falsePositiveCount}/${items.length}, ceiling <= 7.0%, modelSynced=${synced})`,
+          evidence: {
+            falsePositiveCount,
+            total: items.length,
+            confuserFpRate,
+            synced,
+          },
+        },
+        {
+          kind: "custom",
+          passed: latencyGateOk,
+          detail: `Hook latency P50=${p50Ms}ms, P95=${p95Ms}ms, >150ms violations=${latencyViolations}`,
+        },
+      ],
+      rubricResults: [],
+      candidateOutput: JSON.stringify({
+        falsePositiveCount,
+        total: items.length,
+        confuserFpRate,
+        p50Ms,
+        p95Ms,
+        latencyViolations,
+      }),
+      inputSummary: `Same-module applicability confuser rejection gate (${items.length} queries)`,
+      metrics: {
+        latencyMs: p50Ms,
+        hookLatencyMs: p50Ms,
+        injectedCount: falsePositiveCount,
+        extra: {
+          confuserFalseInjectionRate: confuserFpRate,
+          confuserFalsePositiveCount: falsePositiveCount,
+          confuserTotal: items.length,
+          confuserP50Ms: p50Ms,
+          confuserP95Ms: p95Ms,
+        },
+      },
+    };
+
+    return [gateTrial, ...perItemTrials];
+  } finally {
+    await embedding.dispose();
+  }
 }
 
 export async function runAttributionGuardrailCase(

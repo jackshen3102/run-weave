@@ -814,3 +814,65 @@ cases:
     input: { extra: { replayKind: attribution_guardrail } }
     expected:
       { postChecks: [{ kind: experience_check, maxHookLatencyMs: 250 }] }
+
+  - id: EM-REPLAY-SEMANTIC-POS-01
+    suite: experience-memory
+    title: Colloquial, cross-lingual & indirect-error semantic recall gate (50 cases)
+    executionKind: snapshot_replay
+    group: em-replay-semantic-pos-01
+    split: regression
+    origin: manual
+    gold: true
+    difficulty: L2
+    capabilityTags:
+      [
+        replay_recall,
+        semantic_hybrid_recall,
+        hook_latency_guardrail,
+        session_dedup,
+      ]
+    rationale: 50 symbol-stripped colloquial paraphrases, English-to-Chinese cross-lingual queries, and indirect tool error symptoms evaluated on the cloned production DB enforcing Recall@2 >= 65% and <=150ms Hook latency.
+    setup: { experienceStoreMode: cloned_prod }
+    input:
+      {
+        extra:
+          {
+            replayKind: semantic_positives_batch,
+            batchGroup: em-replay-semantic-pos-01,
+          },
+      }
+    expected:
+      { postChecks: [{ kind: experience_check, maxHookLatencyMs: 150 }] }
+
+  - id: EM-REPLAY-CONFUSER-NEG-01
+    suite: experience-memory
+    title: Same-module greenfield & applicability confusion rejection gate (30 cases)
+    executionKind: snapshot_replay
+    group: em-replay-confuser-neg-01
+    split: regression
+    origin: manual
+    gold: true
+    difficulty: L2
+    capabilityTags:
+      [false_injection_guardrail, in_domain_negative, hook_latency_guardrail]
+    rationale: 30 high-similarity same-module greenfield feature, UI formatting, conceptual explanation, and generic build/lint error queries on the cloned production DB enforcing <=7% false injection rate and <=150ms Hook latency.
+    setup: { experienceStoreMode: cloned_prod }
+    input:
+      {
+        extra:
+          {
+            replayKind: applicability_confusers_batch,
+            batchGroup: em-replay-confuser-neg-01,
+          },
+      }
+    expected:
+      {
+        postChecks:
+          [
+            {
+              kind: experience_check,
+              expectNoInjection: true,
+              maxHookLatencyMs: 150,
+            },
+          ],
+      }

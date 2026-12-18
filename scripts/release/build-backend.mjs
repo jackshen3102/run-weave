@@ -135,12 +135,35 @@ for (const [source, output] of [
     "backend/src/scheduled-tasks/storage/sqlite-worker.ts",
     "scheduled-tasks-sqlite-worker.cjs",
   ],
+  [
+    "backend/src/experience/embedding-worker.ts",
+    "experience-embedding-worker.cjs",
+  ],
 ]) {
   await build({
     ...shared,
     entryPoints: [path.join(repoRoot, source)],
     outfile: path.join(backendDir, output),
   });
+}
+
+const ortWasmSourceDir = path.join(
+  repoRoot,
+  "backend",
+  "node_modules",
+  "onnxruntime-web",
+  "dist",
+);
+const ortWasmTargetDir = path.join(backendDir, "ort-wasm");
+mkdirSync(ortWasmTargetDir, { recursive: true });
+for (const wasmAsset of [
+  "ort-wasm-simd-threaded.wasm",
+  "ort-wasm-simd-threaded.mjs",
+]) {
+  cpSync(
+    path.join(ortWasmSourceDir, wasmAsset),
+    path.join(ortWasmTargetDir, wasmAsset),
+  );
 }
 
 copyNativePackage(

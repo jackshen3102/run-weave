@@ -111,6 +111,8 @@ export function finalizeActivitySqliteRuntime(
     scheduledTasksWorkerEntry,
     path.join(resourcesBackendDir, "quality-workflow-sqlite-worker.cjs"),
     path.join(resourcesBackendDir, "session-search-worker.cjs"),
+    path.join(resourcesBackendDir, "experience-embedding-worker.cjs"),
+    path.join(resourcesBackendDir, "ort-wasm"),
     ...runtimePackageNames.map((packageName) =>
       path.join(runtimeNodeModules, packageName),
     ),

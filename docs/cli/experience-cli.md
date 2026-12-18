@@ -170,7 +170,9 @@ catalog 作用域；`--cursor` 不能与 `--all` 同用。分页不是跨请求�
 }
 ```
 
-检索使用仓库内派生的 SQLite FTS5 混合索引（中英双字/词元分词 + `triggers` 软加权 + 可选 `errorPatterns` 报错特征匹配 + IDF 症状覆盖硬门禁），避免单组未命中导致漏召回，同时拦截仅含高频组件词的普通任务误报；ASCII 词保留完整词边界。
+检索采用「本地零延迟查询理解 + 前置有效候选池与替代重定向 + 精确词法快路 + SQLite FTS5 BM25 与独立 Worker 本地量化 ONNX 向量（`BAAI/bge-small-zh-v1.5`，512 维，缓存于 `experience_embeddings` 衍生表）双路 `RRF(k=20)` 融合 + 结构语义双通道拒答门禁」。
+保留原始查询 `rawQuery` 跑精确触发词组与 `errorPatterns` 快路（ASCII 词保留完整词边界，不稀释原始 IDF）；快路未饱和且语义检索就绪时，结合领域双语扩展查询 `expandedQuery` 召回口语症状改写与跨语言排障描述，并在主动 Hook `prompt_submit` / `tool_failure` 通道拦截同模块新功能开发与无锚点泛化讨论。
+语义向量能力默认开启，可通过 `knowledge.experience.semanticSearch`（默认 `true`，`apply: reload` 热生效）关闭；量化模型资产按需后台懒下载并经固定 SHA-256 校验缓存至 `<experienceHome>/_models/bge-small-zh-v1.5-q8/`（离线验收可通过 `RUNWEAVE_EXPERIENCE_MODEL_DIR` 显式指定预置本地模型目录）。模型未下载、离线网络不可达（5 秒超时 + 10 分钟退避）或单次 Worker 推理超过 120 毫秒时，自动 Fail-Open 无损降级至纯词法快路，不阻塞 Backend 启动与终端 Hook。
 返回最多三条记录，保留适用条件、反例、行动、验证方式、准入层级 `tier`（`L0_hot` / `L1_verified` / `L1_probation_static`）和证据索引，`matchedTerms` 说明命中原因。
 当旧错误假说已退役（`state: "retired"`）且 `supersededBy` 指向仍处于 `active` 的新根因经验时，按旧表层症状检索会自动沿替代链（最多 3 跳并防环）重定向返回新经验，并附 `redirectedFrom` 说明来源。
 检索响应不附带 `evidence[].archived` 历史摘录；需要核对原文时用 `show` 读取完整记录。
@@ -323,6 +325,8 @@ id 与 revision。其他项目、未召回的记录或伪造版本不能冒充�
 
 实现入口：[Backend service](../../backend/src/experience/service.ts)、
 [混合检索索引](../../backend/src/experience/fts-index.ts)、
+[查询理解](../../backend/src/experience/query-understanding.ts)、
+[本地向量运行时](../../backend/src/experience/embedding-runtime.ts)、
 [漂移复验](../../backend/src/experience/revalidation.ts)、
 [主动注入器](../../backend/src/experience/proactive-injector.ts)、
 [HTTP 路由](../../backend/src/routes/experience.ts)、
@@ -331,8 +335,9 @@ id 与 revision。其他项目、未召回的记录或伪造版本不能冒充�
 验收合同：[普通会话经验测试计划](../testing/experience/ordinary-session.testplan.yaml)、
 [主动经验触达与防漂移自进化](../testing/experience/active-self-evolution.testplan.yaml)。
 采集与自进化隔离验收：[学习来源采集](../testing/experience/learning-ingestion.testplan.yaml)，
-执行 `pnpm --filter @runweave/backend exec tsx ../scripts/verify/experience/ingestion.mts` 与
-`pnpm --filter @runweave/backend exec tsx ../scripts/verify/experience/active-self-evolution.mts`。
+执行 `pnpm --filter @runweave/backend exec tsx ../scripts/verify/experience/ingestion.mts`、
+`pnpm --filter @runweave/backend exec tsx ../scripts/verify/experience/active-self-evolution.mts` 与
+`pnpm --dir backend exec tsx ../scripts/verify/experience/hybrid-semantic-retrieval.mts`。
 它们使用独占临时存储、真实 HTTP 路由、真实 Provider 与 SQLite worker，不向 production 写入验收记录。
 
 ## 未处理经验与处理闭环
