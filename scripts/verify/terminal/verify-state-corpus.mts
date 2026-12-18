@@ -590,11 +590,16 @@ async function replayBackendCase(c: CorpusCase): Promise<{
 
     const observationPort: TerminalStateObservationPort = {
       nowMs: () => step.env?.nowMs ?? Date.now(),
-      ...(step.env?.agyHierarchyResolved
-        ? {
-            resolveAgyHierarchy: () => step.env!.agyHierarchyResolved!,
-          }
-        : {}),
+      resolveAgyHierarchy: (conversationId) => {
+        // A filtered child hook and the focused reader can refer to different conversations.
+        if (step.env?.agyHierarchyResolved && step.input.agy?.conversationId === conversationId) {
+          return step.env.agyHierarchyResolved;
+        }
+        return {
+          isSubagent: false, parentConversationId: null, rootConversationId: conversationId,
+          depth: 0, source: "none",
+        };
+      },
       readCodexRolloutMeta: () => step.env?.codexRolloutResolved ?? null,
       // Corpus panels have no native context file or live Codex App Server.
       readCodexContext: () => ({ managed: false, context: null }),
@@ -847,7 +852,7 @@ async function replayBackendCase(c: CorpusCase): Promise<{
 
     // Read the focused panel before any workspace reconciliation can repair it.
     if (step.expected.readerThreadId !== undefined) {
-      const { target } = await resolveReadingTarget(manager, session.id, undefined, undefined, true);
+      const { target } = await resolveReadingTarget(manager, session.id, undefined, undefined, true, observationPort);
       const expected = step.expected.readerThreadId;
       if ((target?.threadId ?? null) !== expected ||
           (target && (target.provider !== step.expected.terminalState.agent ||
