@@ -1765,6 +1765,20 @@ tmux 可执行文件
 | 约束              | 按字段类型校验              |
 | 显式迁移来源      | new-field:no-legacy-source  |
 
+### knowledge.experience.semanticSearch
+
+启用经验检索的本地轻量语义向量召回与混合重排（模型未就绪时自动回退词法检索）
+
+| 属性              | 合同                        |
+| ----------------- | --------------------------- |
+| 类型              | boolean；允许 null 恢复默认 |
+| 默认              | true                        |
+| 所属模块          | backend/experience          |
+| 生效              | 所属消费者重载              |
+| 敏感 / 远端可修改 | 否 / 否                     |
+| 约束              | 按字段类型校验              |
+| 显式迁移来源      | new-field:no-legacy-source  |
+
 ## 日志
 
 配置域：`logging`。

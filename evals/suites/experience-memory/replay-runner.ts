@@ -10,10 +10,12 @@ import {
 } from "./replay-lifecycle.ts";
 import { runColdStorePerfCase } from "./replay-cold-perf.ts";
 import {
+  runApplicabilityConfusersBatch,
   runAttributionGuardrailCase,
   runInDomainNegativesBatch,
   runOrdinaryNegativesBatch,
   runPoisonSampleCase,
+  runSemanticPositivesBatch,
   runSymptomPositivesBatch,
 } from "./replay-retrieval.ts";
 
@@ -60,6 +62,24 @@ export async function executeReplayCase(
       );
     } else if (replayKind === "in_domain_negatives") {
       trials = await runInDomainNegativesBatch(
+        evalCase,
+        String(extra.batchGroup ?? evalCase.group),
+        trialIndex,
+        totalTrials,
+        ctx,
+        clone,
+      );
+    } else if (replayKind === "semantic_positives_batch") {
+      trials = await runSemanticPositivesBatch(
+        evalCase,
+        String(extra.batchGroup ?? evalCase.group),
+        trialIndex,
+        totalTrials,
+        ctx,
+        clone,
+      );
+    } else if (replayKind === "applicability_confusers_batch") {
+      trials = await runApplicabilityConfusersBatch(
         evalCase,
         String(extra.batchGroup ?? evalCase.group),
         trialIndex,

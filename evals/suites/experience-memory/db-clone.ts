@@ -1,4 +1,4 @@
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, linkSync, mkdtempSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -264,6 +264,26 @@ export async function prepareExperienceStoreClone(
   const clonedDbPath = path.join(targetDir, "store.sqlite");
 
   await cloneSqliteFile(prodDbPath, clonedDbPath);
+
+  // Stage any local cached ONNX embedding model assets read-only into the disposable clone
+  // so offline/replay evals reuse verified local model binaries without redundant downloads.
+  const prodModelsDir = path.join(storage.home, "_models", "bge-small-zh-v1.5-q8");
+  if (existsSync(prodModelsDir)) {
+    const clonedModelsDir = path.join(clonedHomeDir, "_models", "bge-small-zh-v1.5-q8");
+    mkdirSync(clonedModelsDir, { recursive: true, mode: 0o700 });
+    for (const fileName of readdirSync(prodModelsDir)) {
+      if (fileName.includes(".part.")) continue;
+      const srcFile = path.join(prodModelsDir, fileName);
+      const dstFile = path.join(clonedModelsDir, fileName);
+      if (!statSync(srcFile).isFile()) continue;
+      try {
+        linkSync(srcFile, dstFile);
+      } catch {
+        copyFileSync(srcFile, dstFile);
+        chmodSync(dstFile, 0o600);
+      }
+    }
+  }
 
   // Ensure FTS index and current partial-index schema exist in the writable clone.
   const cloneCount = withExperienceStore(targetDir, (store) => {

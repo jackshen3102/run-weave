@@ -954,6 +954,30 @@
     "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；readFile(resolved)"
   },
   {
+    "file": "backend/src/experience/embedding-model-manager.ts",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_EXPERIENCE_MODEL_DIR",
+    "count": 1,
+    "category": "test",
+    "reason": "RUNWEAVE_EXPERIENCE_MODEL_DIR：确定性离线验收与回放评测显式指定预置本地向量模型目录的测试上下文变量，不作为持久配置默认值。"
+  },
+  {
+    "file": "backend/src/experience/embedding-worker.ts",
+    "kind": "file-io",
+    "expression": "readFileSync(options.modelOnnxPath)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "在独立 Worker 线程加载经 SHA-256 校验的本地量化 ONNX 向量模型二进制资产，不作为业务配置来源。"
+  },
+  {
+    "file": "backend/src/experience/embedding-worker.ts",
+    "kind": "file-io",
+    "expression": "readFileSync(options.vocabPath)",
+    "count": 1,
+    "category": "runtime-state",
+    "reason": "在独立 Worker 线程加载经 SHA-256 校验的 WordPiece 词表资产文件 vocab.txt，不作为业务配置来源。"
+  },
+  {
     "file": "backend/src/experience/learning-analysis.ts",
     "kind": "file-io",
     "expression": "writeFile(outputSchemaPath)",

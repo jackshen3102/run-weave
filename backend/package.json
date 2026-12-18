@@ -15,6 +15,9 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",
+    "@runweave/agent-history-node": "workspace:*",
+    "@runweave/config-node": "workspace:*",
+    "@runweave/pty-host": "workspace:*",
     "@runweave/shared": "workspace:*",
     "@xterm/addon-serialize": "0.14.0",
     "@xterm/addon-unicode11": "0.9.0",
@@ -25,16 +28,14 @@
     "fs-native-extensions": "1.5.1",
     "lowdb": "^7.0.1",
     "node-pty": "1.2.0-beta.14",
+    "onnxruntime-web": "1.31.1",
     "uuid": "^11.1.0",
     "winston": "^3.19.0",
     "winston-daily-rotate-file": "^5.0.0",
     "ws": "^8.18.1",
     "yaml": "^2.8.2",
     "zod": "^3.24.2",
-    "zod-to-json-schema": "^3.25.2",
-    "@runweave/config-node": "workspace:*",
-    "@runweave/pty-host": "workspace:*",
-    "@runweave/agent-history-node": "workspace:*"
+    "zod-to-json-schema": "^3.25.2"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",

@@ -156,6 +156,8 @@ if (
 }
 if (!existsSync(path.join(resourcesBackendDir, "quality-workflow-sqlite-worker.cjs"))) throw new Error("Quality SQLite runtime is missing");
 if (!existsSync(path.join(resourcesBackendDir, "session-search-worker.cjs"))) throw new Error("Session search runtime is missing");
+if (!existsSync(path.join(resourcesBackendDir, "experience-embedding-worker.cjs"))) throw new Error("Experience embedding worker runtime is missing");
+if (!existsSync(path.join(resourcesBackendDir, "ort-wasm", "ort-wasm-simd-threaded.wasm"))) throw new Error("Experience embedding ONNX WASM runtime is missing");
 const activityRuntimeManifest = JSON.parse(
   readFileSync(
     path.join(resourcesBackendDir, "activity-sqlite-runtime-manifest.json"),
