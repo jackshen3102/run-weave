@@ -39,6 +39,7 @@ import {
 } from "../state/terminal-state-service";
 import { acknowledgeTerminalPrompt } from "../runtime/input-admission";
 import { isWrapperActiveCommand } from "../tmux/node-wrapped-command";
+import { bindPanelAgentOnStart } from "./bind-panel-agent-on-start";
 import { persistNodeWrapperAgentIdentity } from "./node-wrapper-agent-identity";
 import { RUNWEAVE_TASK_RESULT_PREFIX } from "@runweave/shared/terminal/task";
 import type { TerminalStateTraceEnvSnapshot } from "@runweave/shared/terminal/events";
@@ -489,19 +490,10 @@ async function processTerminalAgentHookCore(
       (targetActiveCommand === null || isWrapperActiveCommand(targetActiveCommand) ||
         (panel.activeCommand === null && sessionAgent === "agy"));
     if (input.hookEvent === "SessionStart" && (operationIdentityMatched || nativeAgyStart)) {
-      // Bind the verified launch before a Node wrapper or synchronous hook is
-      // observed as the foreground process. Panel reconciliation can then retain
-      // the Agent identity until its process exits or another command replaces it.
-      await options.terminalSessionManager.observePanelActiveCommand(
-        session.id, panel.id, panel.activeCommand, effectiveAgent,
+      await bindPanelAgentOnStart(
+        options.terminalSessionManager, session, panel, effectiveAgent,
+        nativeAgyStart && runningPanelCount === 1,
       );
-      panel.activeCommand = effectiveAgent;
-      await options.terminalSessionManager.upsertPanel(panel);
-      if (nativeAgyStart && runningPanelCount === 1) {
-        await options.terminalSessionManager.updateSessionMetadata(session.id, {
-          cwd: session.cwd, activeCommand: effectiveAgent,
-        });
-      }
     }
     const panelTerminalState = resolveAgentHookTerminalState(
       effectiveAgent,
