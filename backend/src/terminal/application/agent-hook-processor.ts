@@ -38,6 +38,8 @@ import {
   type TerminalStateService,
 } from "../state/terminal-state-service";
 import { acknowledgeTerminalPrompt } from "../runtime/input-admission";
+import { isWrapperActiveCommand } from "../tmux/node-wrapped-command";
+import { bindPanelAgentOnStart } from "./bind-panel-agent-on-start";
 import { persistNodeWrapperAgentIdentity } from "./node-wrapper-agent-identity";
 import { RUNWEAVE_TASK_RESULT_PREFIX } from "@runweave/shared/terminal/task";
 import type { TerminalStateTraceEnvSnapshot } from "@runweave/shared/terminal/events";
@@ -131,9 +133,10 @@ async function processTerminalAgentHookCore(
   }
 
   const panelResolution = resolveHookPanel(options.terminalSessionManager, session.id, input.panelId ?? null, input.tmuxPaneId ?? null);
+  const runningPanelCount = options.terminalSessionManager.listPanels(session.id).filter((c) => c.status === "running").length;
   traceEnv.paneLookup = {
     resolvedPanelId: panelResolution.ok ? (panelResolution.panel?.id ?? null) : null,
-    runningPanelCount: options.terminalSessionManager.listPanels(session.id).filter((c) => c.status === "running").length,
+    runningPanelCount,
   };
   if (!panelResolution.ok) {
     return {
@@ -481,15 +484,16 @@ async function processTerminalAgentHookCore(
   let terminalState: TerminalState;
   const coordinator = options.terminalSessionManager.stateCoordinator;
   if (panel) {
-    if (input.hookEvent === "SessionStart" && operationIdentityMatched) {
-      // Bind the verified launch before a Node wrapper or synchronous hook is
-      // observed as the foreground process. Panel reconciliation can then retain
-      // the Agent identity until its process exits or another command replaces it.
-      await options.terminalSessionManager.observePanelActiveCommand(
-        session.id, panel.id, panel.activeCommand, effectiveAgent,
+    // A native AGY root can start before either command is observed. Split
+    // sessions keep their command unset, so bind the accepted panel directly.
+    const nativeAgyStart = input.agent === "agy" && input.agy?.event === "sessionstart" &&
+      (targetActiveCommand === null || isWrapperActiveCommand(targetActiveCommand) ||
+        (panel.activeCommand === null && sessionAgent === "agy"));
+    if (input.hookEvent === "SessionStart" && (operationIdentityMatched || nativeAgyStart)) {
+      await bindPanelAgentOnStart(
+        options.terminalSessionManager, session, panel, effectiveAgent,
+        nativeAgyStart && runningPanelCount === 1,
       );
-      panel.activeCommand = effectiveAgent;
-      await options.terminalSessionManager.upsertPanel(panel);
     }
     const panelTerminalState = resolveAgentHookTerminalState(
       effectiveAgent,

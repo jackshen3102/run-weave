@@ -5,6 +5,9 @@
  * streams, and independent external physical facts (tmux/ps, Codex rollout
  * JSONL, AGY conversation_summaries.db / .system_generated/subagents/).
  */
+import { randomUUID } from "node:crypto";
+import { hashTraceIdentifier } from "../../../backend/src/terminal/state/terminal-state-trace-helpers";
+import type { TerminalConversationResponse } from "../../../packages/shared/src/terminal/conversation";
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { chmod, mkdir, open, rename, writeFile } from "node:fs/promises";
@@ -486,65 +489,47 @@ async function runAgentLifecycleScenario(
     };
   }
   ctx.consumeCall();
+  const marker = `OK-${randomUUID()}`;
   const sessionId = await createSession(ctx, `${scenarioId}-t${trialIndex}`);
   const ws = openWsCollector(ctx.baseUrl, ctx.token, sessionId);
   await ws.ready;
   try {
     await new Promise((r) => setTimeout(r, 1_500));
-    await apiRequest(
-      ctx.baseUrl,
-      ctx.token,
-      `/api/terminal/session/${encodeURIComponent(sessionId)}/agent/prepare`,
-      {
-        method: "POST",
-        body: {
-          agent,
-          prompt: "Reply with exactly OK and nothing else.",
-        },
-      },
-    );
-
-    const sawActiveOrIdle = await waitUntil(async () => {
-      const s = await apiRequest<TerminalStateResponse>(
-        ctx.baseUrl,
-        ctx.token,
-        `/api/terminal/session/${encodeURIComponent(sessionId)}/state?explain=1&trace=1`,
+    const sessionPath = `/api/terminal/session/${encodeURIComponent(sessionId)}`;
+    const prompt = `Reply with exactly ${marker} and nothing else.`;
+    let panelId: string;
+    if (scenarioId === "S2b-agy-shell-wrapper") {
+      // Only inspect the workspace before launch. An ordinary shell invocation
+      // has no preparation lease or operation ID to establish the Agent identity.
+      const workspace = await apiRequest<TerminalPanelWorkspace>(
+        ctx.baseUrl, ctx.token, `${sessionPath}/panels`,
       );
-      return (
-        s.terminalState.agent === agent &&
-        (s.terminalState.state === "agent_running" ||
-          s.terminalState.state === "agent_idle")
+      if (!workspace.activePanelId) throw new Error("No focused shell panel");
+      panelId = workspace.activePanelId;
+      await sendInput(ctx, sessionId, `env agy -i '${prompt}'\r`, panelId);
+    } else {
+      const prepared = await apiRequest<{ panelId: string }>(
+        ctx.baseUrl, ctx.token, `${sessionPath}/agent/prepare`,
+        { method: "POST", body: { agent, prompt } },
       );
-    }, 90_000, 1_000);
-
-    if (!sawActiveOrIdle) {
-      veto.stuckTerminalStateCount += 1;
-      const captured = await freezeBadcase(
-        ctx,
-        scenarioId,
-        sessionId,
-        `${agent} never left agent_starting within 60s`,
-      );
-      return {
-        scenarioId,
-        trialIndex,
-        status: "fail",
-        durationMs: Date.now() - started,
-        detail: `${agent} stuck in starting`,
-        veto,
-        capturedBadcasePath: captured,
-      };
+      panelId = prepared.panelId;
     }
 
+    // SessionStart alone can already report idle. Require evidence of this turn.
+    let threadHash: string | null = null;
+    let panelCommand: string | null | undefined;
     const settledIdle = await waitUntil(async () => {
       const s = await apiRequest<TerminalStateResponse>(
-        ctx.baseUrl,
-        ctx.token,
-        `/api/terminal/session/${encodeURIComponent(sessionId)}/state?explain=1`,
+        ctx.baseUrl, ctx.token, `${sessionPath}/state?explain=1&trace=1`,
       );
-      return (
-        s.terminalState.agent === agent && s.terminalState.state === "agent_idle"
-      );
+      const panel = s.explain?.panels.find((p) => p.panelId === panelId);
+      panelCommand = panel?.activeCommand;
+      const submitted = s.explain?.trace?.findLast(({ input, outcome }) =>
+        input.kind === "agent_hook" && input.agent === agent && input.panelId === panelId &&
+        input.hookEvent === "UserPromptSubmit" && outcome !== "ignored");
+      if (submitted?.input.kind === "agent_hook") threadHash = submitted.input.threadIdHash;
+      return !!submitted && panel?.terminalState?.agent === agent &&
+        panel.terminalState.state === "agent_idle" && s.terminalState.state === "agent_idle";
     }, 90_000, 1_000);
 
     if (!settledIdle) {
@@ -560,10 +545,27 @@ async function runAgentLifecycleScenario(
         trialIndex,
         status: "fail",
         durationMs: Date.now() - started,
-        detail: `${agent} stuck in running`,
+        detail: `${agent} did not complete a submitted turn`,
         veto,
         capturedBadcasePath: captured,
       };
+    }
+
+    // GET /panels reconciles tmux metadata and can mask a broken first read.
+    const conversation = await apiRequest<TerminalConversationResponse>(
+      ctx.baseUrl, ctx.token, `${sessionPath}/conversation`,
+    );
+    const { target, availability, turns } = conversation;
+    const messages = turns.at(-1)?.messages ?? [];
+    const promptIndex = messages.findIndex((m) => m.role === "user" && m.text.includes(marker));
+    const answered = promptIndex >= 0 && messages.some((m, i) =>
+      i > promptIndex && m.role === "assistant" && m.text.includes(marker));
+    if (!panelId || panelCommand !== agent || target?.terminalSessionId !== sessionId ||
+        target.panelId !== panelId || !threadHash || hashTraceIdentifier(target.threadId) !== threadHash ||
+        target.provider !== agent ||
+        availability !== "available" || !answered) {
+      veto.crossSurfaceDriftCount += 1;
+      throw new Error(`${agent} first conversation read failed: panelCommand=${panelCommand}, availability=${availability}, provider=${target?.provider}, turns=${turns.length}, answered=${answered}`);
     }
 
     const parity = await checkFourApiParity(ctx, sessionId);
@@ -630,7 +632,7 @@ async function runAgentLifecycleScenario(
       trialIndex,
       status: "pass",
       durationMs: Date.now() - started,
-      detail: `${agent} converged to agent_idle with 4-API parity (wsEvents=${ws.events.length}, rev=${rev})`,
+      detail: `${agent} completed a readable turn before 4-API parity (wsEvents=${ws.events.length}, rev=${rev})`,
       veto,
     };
   } catch (error) {
@@ -1446,6 +1448,7 @@ export async function runScenarioById(
     case "S1-codex-full-cycle":
       return runAgentLifecycleScenario(ctx, scenarioId, "codex", trialIndex);
     case "S2-agy-full-cycle":
+    case "S2b-agy-shell-wrapper":
       return runAgentLifecycleScenario(ctx, scenarioId, "agy", trialIndex);
     case "S3-other-agents-probe":
       return runOtherAgentsProbe(ctx, trialIndex);

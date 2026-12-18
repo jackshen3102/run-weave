@@ -95,7 +95,7 @@ Markdown 块连续选取。会话统计与上下文交接见[原生 iOS 会话�
 `GET /threads/:threadId/conversation`。共享合同见
 [Conversation DTO](../../packages/shared/src/terminal/conversation.ts)。Backend 只观察 manager
 的 session/panel 归属，显式 panel 无效时返回 404，不恢复 tmux、不改焦点、不发送输入。
-会话阅读使用当前线程绑定，受管 Codex 面板优先采用本次启动实际显示的线程。仅有历史绑定时返回空正文。
+会话阅读使用当前线程绑定，受管 Codex 面板优先采用本次启动实际显示的线程。当前 Agent 空闲且与最近线程的提供方一致时可继续阅读，回到 Shell 后仅有历史绑定时返回空正文。
 读取前后核对 thread/provider；刷新携带 `expectedThreadId`，目标变化返回 409，关闭重开后才能
 读取新会话。两端同时隔离连接代际和迟到请求，关闭阅读页即取消并释放正文。
 

@@ -5,6 +5,7 @@
  *   pnpm terminal:audit-state -- [--target stable|<url>] [--strict-structural] [--json]
  *   pnpm terminal:capture-state -- --capture <terminalSessionId> [--target stable|<url>] [--out <path>] [--ws-ms 500]
  */
+import { isWrapperActiveCommand } from "../../../backend/src/terminal/tmux/node-wrapped-command";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmod, mkdir, open, rename } from "node:fs/promises";
@@ -693,11 +694,12 @@ async function runAuditLive(): Promise<void> {
     }
 
     const explain = stateRes.explain;
-    const runningPanels = (workspace?.panels ?? []).filter(
+    // /panels can reconcile the stale command. Compare the pre-refresh snapshot.
+    const runningPanels = (explain?.panels ?? workspace?.panels ?? []).filter(
       (panel) => panel.status === "running",
     );
 
-    // A1: single panel activeCommand drift or leaked "."/"node"
+    // A1: single-panel command drift or a launch wrapper hiding the Agent.
     if (runningPanels.length === 1) {
       const onlyPanel = runningPanels[0]!;
       const sessionCmd = commandBasename(session.activeCommand);
@@ -710,7 +712,7 @@ async function runAuditLive(): Promise<void> {
           detail: `single running panel command mismatch: session.activeCommand=${JSON.stringify(sessionCmd)} vs panel.activeCommand=${JSON.stringify(panelCmd)}`,
         });
       } else if (
-        (sessionCmd === "." || sessionCmd === "node") &&
+        isWrapperActiveCommand(sessionCmd) &&
         onlyPanel.terminalState?.agent
       ) {
         findings.push({

@@ -33,6 +33,7 @@ import {
   normalizeAgentProviderId,
   type AgentProviderId,
 } from "../../../packages/shared/src/agent-providers/index";
+import { resolveReadingTarget } from "../../../backend/src/terminal/application/conversation";
 import { processTerminalAgentHook } from "../../../backend/src/terminal/application/agent-hook-processor";
 import {
   recordPanelEvent,
@@ -88,6 +89,7 @@ interface ExpectedParityFrame {
   outcome?: "applied" | "noop" | "ignored";
   reasonDetail?: string | null;
   threadId?: string | null;
+  readerThreadId?: string | null;
   unlabelable?: boolean;
 }
 
@@ -588,11 +590,16 @@ async function replayBackendCase(c: CorpusCase): Promise<{
 
     const observationPort: TerminalStateObservationPort = {
       nowMs: () => step.env?.nowMs ?? Date.now(),
-      ...(step.env?.agyHierarchyResolved
-        ? {
-            resolveAgyHierarchy: () => step.env!.agyHierarchyResolved!,
-          }
-        : {}),
+      resolveAgyHierarchy: (conversationId) => {
+        // A filtered child hook and the focused reader can refer to different conversations.
+        if (step.env?.agyHierarchyResolved && step.input.agy?.conversationId === conversationId) {
+          return step.env.agyHierarchyResolved;
+        }
+        return {
+          isSubagent: false, parentConversationId: null, rootConversationId: conversationId,
+          depth: 0, source: "none",
+        };
+      },
       readCodexRolloutMeta: () => step.env?.codexRolloutResolved ?? null,
       // Corpus panels have no native context file or live Codex App Server.
       readCodexContext: () => ({ managed: false, context: null }),
@@ -843,6 +850,17 @@ async function replayBackendCase(c: CorpusCase): Promise<{
       ? manager.getPanel(step.input.panelId)
       : runningPanels[0];
 
+    // Read the focused panel before any workspace reconciliation can repair it.
+    if (step.expected.readerThreadId !== undefined) {
+      const { target } = await resolveReadingTarget(manager, session.id, undefined, undefined, true, observationPort);
+      const expected = step.expected.readerThreadId;
+      if ((target?.threadId ?? null) !== expected ||
+          (target && (target.provider !== step.expected.terminalState.agent ||
+            target.panelId !== (targetPanel?.id ?? null)))) {
+        diffs.push(`backend.step[${i}].reader: expected=${expected} actual=${JSON.stringify(target)}`);
+      }
+    }
+
     let actualForCompare = {
       status: currentSession.status,
       terminalState: effectiveState,
@@ -957,6 +975,7 @@ interface ProviderCoverageBucket {
   running: number;
   idle: number;
   guardOrExit: number;
+  readerIdle: number;
 }
 
 function evaluateRegisteredProviderCoverage(
@@ -970,7 +989,7 @@ function evaluateRegisteredProviderCoverage(
   const providerCoverage = Object.fromEntries(
     registeredProviders.map((id) => [
       id,
-      { running: 0, idle: 0, guardOrExit: 0 },
+      { running: 0, idle: 0, guardOrExit: 0, readerIdle: 0 },
     ]),
   ) as Record<AgentProviderId, ProviderCoverageBucket>;
 
@@ -1003,6 +1022,15 @@ function evaluateRegisteredProviderCoverage(
         providerCoverage[expectedAgent]
       ) {
         providerCoverage[expectedAgent].idle += 1;
+        // Claude requires a live native registration. A hook alone must not
+        // authorize a historical thread when no tmux identity is available.
+        if (step.input.kind === "agent_hook" && step.expected.outcome === "applied" &&
+            inputAgent === expectedAgent && (expectedAgent === "claude"
+              ? step.input.hookEvent === "AgentMetadata" && step.expected.readerThreadId === null
+              : step.input.hookEvent === "Stop" && !!step.expected.readerThreadId &&
+                step.expected.readerThreadId === step.input.threadId)) {
+          providerCoverage[expectedAgent].readerIdle += 1;
+        }
       }
       const isGuardOrExit =
         step.expected.outcome === "ignored" ||
@@ -1025,6 +1053,7 @@ function evaluateRegisteredProviderCoverage(
     if (bucket.running < 1) missing.push("running");
     if (bucket.idle < 1) missing.push("idle");
     if (bucket.guardOrExit < 1) missing.push("guardOrExit");
+    if (bucket.readerIdle < 1) missing.push("readerIdle");
     if (missing.length > 0) {
       missingBuckets.push({ provider: id, missing });
     }

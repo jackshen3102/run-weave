@@ -26,6 +26,7 @@ import {
 const QUICK_SCENARIOS = [
   "S1-codex-full-cycle",
   "S2-agy-full-cycle",
+  "S2b-agy-shell-wrapper",
   "S4-multipane-isolation",
   "S7-codex-multi-agent-live",
 ];
@@ -33,6 +34,7 @@ const QUICK_SCENARIOS = [
 const FULL_SCENARIOS = [
   "S1-codex-full-cycle",
   "S2-agy-full-cycle",
+  "S2b-agy-shell-wrapper",
   "S3-other-agents-probe",
   "S4-multipane-isolation",
   "S5a-backend-restart-recovery",
