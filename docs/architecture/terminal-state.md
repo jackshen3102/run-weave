@@ -136,7 +136,9 @@ Backend 与 Web 共用纯投影合同 [@runweave/shared/terminal/state-projectio
 
 CI（`.github/workflows/ci.yml`）与本地质量门禁（`scripts/quality/gate.mjs`）接入 Layer 2 回放门禁
 `pnpm terminal:verify-state -- --require-zero-expected-fail`（macOS 下联动 `pnpm terminal:verify-state:ios`），
-并自动校验 `AGENT_PROVIDER_MANIFEST_LIST` 中全部已注册 CLI 均具备 `running`/`idle`/`guardOrExit` 语料覆盖；
+并自动校验 `AGENT_PROVIDER_MANIFEST_LIST` 中全部已注册 CLI 均具备 `running`、`idle`、`guardOrExit` 和 `readerIdle` 语料覆盖。
+`readerIdle` 在面板同步前核对阅读目标。Claude 缺少原生登记时必须拒绝历史线程，其他现有 Agent 完成一轮后应能读到对应线程。
+手动启动 AGY 时，即使命令尚未同步或仍是启动包装命令，通过原生根会话校验的 SessionStart 也会将目标面板绑定到 agy。只有单面板时才同步终端命令。
 按需回放与隔离 Dev Session 活体评测统一通过 `rw eval run --suite terminal-state --mode replay|quick|full` 执行并落盘。
 
 Terminal 列表、状态 API、App Home 与 Attention 的 working 判断共用

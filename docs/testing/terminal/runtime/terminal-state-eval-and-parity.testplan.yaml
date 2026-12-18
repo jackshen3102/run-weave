@@ -152,3 +152,15 @@ cases:
     steps:
       - 执行活体场景 S8-agy-multi-agent-and-delegation-live：先在真实 AGY 终端运行并行 2 个只读子 Agent 的任务并核对 subagents/ 外部证据与 fullyIdle=false 至 fullyIdle=true 全过程，再通过同 Worktree 委派拉起子终端执行回传直至子终端回收退出。
       - 确认 AGY 等待子 Agent 期间父终端不误变 agent_idle、conversationId 不被子 Agent 或 Swarm 覆盖、汇总完成后才收敛 agent_idle；同 Worktree 委派期间父子终端四接口与 WS 增量在 STATE_PARITY_FIELDS 上完全独立、子终端完成或退出不改写父终端状态，Veto 违例为 0%。
+
+  - id: TSE-013
+    name: 手动启动 AGY 后首次阅读命中本轮问答
+    required: true
+    description: >
+      验证没有准备操作 ID 的 AGY 在一轮结束后，用户无需先刷新面板列表即可读取当前线程。
+    preconditions:
+      - 已用隔离 Dev Session 启动本次源码，目标 Backend 已认证，真实 AGY CLI 可在该工作目录完成交互。
+    steps:
+      - 对该环境运行 rw eval run --suite terminal-state --mode quick --target <隔离 Backend URL> --scenarios S2b-agy-shell-wrapper，确认新建终端从 Shell 通过 env agy 启动并提交唯一标记。
+      - 确认提交事件被接受，目标面板和终端回到 agent_idle，回复后先读取 conversation 再查询 panels。首次读取应为 available，面板和线程与提交事件对应，同一轮提问和后续回复都含该标记。
+      - 核对 live-summary.json 中此场景实际执行且通过，无跳过或 Veto。确认本次创建的终端已清理。

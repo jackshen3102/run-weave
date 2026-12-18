@@ -51,7 +51,7 @@ export function resolveConversationTarget(manager: TerminalSessionManager, sessi
   } : null };
 }
 
-async function resolveReadingTarget(manager: TerminalSessionManager, sessionId: string, panelId?: string, tmux?: TmuxService, reader = false) {
+export async function resolveReadingTarget(manager: TerminalSessionManager, sessionId: string, panelId?: string, tmux?: TmuxService, reader = false) {
   const { session, owner, selectedPanelId } = resolveConversationOwner(manager, sessionId, panelId);
   const agent = getTerminalSessionAgent(owner);
   const panel = selectedPanelId ? manager.getPanel(selectedPanelId) : null;

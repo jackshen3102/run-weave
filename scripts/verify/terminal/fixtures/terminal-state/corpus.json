@@ -90,7 +90,8 @@
               },
               "displayStatus": "running",
               "displayStatusLabel": "Agent Running",
-              "outcome": "applied"
+              "outcome": "applied",
+              "readerThreadId": "thread-codex-1"
             }
           },
           {
@@ -120,7 +121,8 @@
               },
               "displayStatus": "agent-idle",
               "displayStatusLabel": "Agent Idle",
-              "outcome": "applied"
+              "outcome": "applied",
+              "readerThreadId": "thread-codex-1"
             }
           },
           {
@@ -145,7 +147,8 @@
               "programStatus": null,
               "displayStatus": "idle",
               "displayStatusLabel": "Idle",
-              "sessionActiveCommand": null
+              "sessionActiveCommand": null,
+              "readerThreadId": null
             }
           }
         ]
@@ -417,7 +420,8 @@
               },
               "displayStatus": "running",
               "displayStatusLabel": "Agent Running",
-              "outcome": "applied"
+              "outcome": "applied",
+              "readerThreadId": "aaaaaaaa-1111-4111-8111-111111111111"
             }
           },
           {
@@ -464,7 +468,8 @@
               },
               "displayStatus": "agent-idle",
               "displayStatusLabel": "Agent Idle",
-              "outcome": "applied"
+              "outcome": "applied",
+              "readerThreadId": "aaaaaaaa-1111-4111-8111-111111111111"
             }
           }
         ]
@@ -776,7 +781,8 @@
               },
               "displayStatus": "running",
               "displayStatusLabel": "Agent Running",
-              "outcome": "noop"
+              "outcome": "noop",
+              "readerThreadId": null
             }
           },
           {
@@ -816,7 +822,8 @@
               },
               "displayStatus": "agent-idle",
               "displayStatusLabel": "Agent Idle",
-              "outcome": "applied"
+              "outcome": "applied",
+              "readerThreadId": null
             }
           }
         ]
@@ -1140,7 +1147,8 @@
               },
               "displayStatus": "running",
               "displayStatusLabel": "Agent Running",
-              "outcome": "applied"
+              "outcome": "applied",
+              "readerThreadId": "pi-sess-1"
             }
           },
           {
@@ -1182,7 +1190,8 @@
               },
               "displayStatus": "agent-idle",
               "displayStatusLabel": "Agent Idle",
-              "outcome": "applied"
+              "outcome": "applied",
+              "readerThreadId": "pi-sess-1"
             }
           }
         ]
@@ -1437,7 +1446,8 @@
               },
               "displayStatus": "running",
               "displayStatusLabel": "Agent Running",
-              "outcome": "applied"
+              "outcome": "applied",
+              "readerThreadId": "trae-1"
             }
           },
           {
@@ -1467,7 +1477,8 @@
               },
               "displayStatus": "agent-idle",
               "displayStatusLabel": "Agent Idle",
-              "outcome": "applied"
+              "outcome": "applied",
+              "readerThreadId": "trae-1"
             }
           }
         ]
@@ -1692,7 +1703,8 @@
               },
               "displayStatus": "running",
               "displayStatusLabel": "Agent Running",
-              "outcome": "applied"
+              "outcome": "applied",
+              "readerThreadId": "traex-1"
             }
           },
           {
@@ -1722,7 +1734,8 @@
               },
               "displayStatus": "agent-idle",
               "displayStatusLabel": "Agent Idle",
-              "outcome": "applied"
+              "outcome": "applied",
+              "readerThreadId": "traex-1"
             }
           },
           {
@@ -1742,7 +1755,8 @@
               },
               "programStatus": null,
               "displayStatus": "exited",
-              "displayStatusLabel": "Exited"
+              "displayStatusLabel": "Exited",
+              "readerThreadId": null
             }
           },
           {
@@ -1769,7 +1783,8 @@
               "programStatus": null,
               "displayStatus": "exited",
               "displayStatusLabel": "Exited",
-              "outcome": "ignored"
+              "outcome": "ignored",
+              "readerThreadId": null
             }
           }
         ]
@@ -1987,7 +2002,8 @@
               },
               "displayStatus": "running",
               "displayStatusLabel": "Agent Running",
-              "outcome": "applied"
+              "outcome": "applied",
+              "readerThreadId": "traecli-1"
             }
           },
           {
@@ -2017,7 +2033,8 @@
               },
               "displayStatus": "agent-idle",
               "displayStatusLabel": "Agent Idle",
-              "outcome": "applied"
+              "outcome": "applied",
+              "readerThreadId": "traecli-1"
             }
           }
         ]
@@ -2982,6 +2999,411 @@
             },
             "displayStatus": "running",
             "displayStatusLabel": "Agent Running"
+          }
+        ]
+      }
+    },
+    {
+      "id": "C2-06-agy-wrapper-before-first-read",
+      "category": "C2",
+      "description": "AGY launched behind env without an operation ID: read the focused thread before any panel refresh, then reject history after shell exit.",
+      "backendReplay": {
+        "initialSession": {
+          "id": "s-c2-06",
+          "projectId": "p-1",
+          "status": "running",
+          "activeCommand": "agy",
+          "terminalState": {
+            "state": "agent_starting",
+            "agent": "agy"
+          }
+        },
+        "initialPanels": [
+          {
+            "id": "pan-1",
+            "alias": "main",
+            "role": "main",
+            "status": "running",
+            "focused": true,
+            "tmuxPaneId": "%1",
+            "activeCommand": "env",
+            "terminalState": {
+              "state": "shell_idle",
+              "agent": null
+            }
+          }
+        ],
+        "steps": [
+          {
+            "input": {
+              "kind": "agent_hook",
+              "agent": "agy",
+              "hookEvent": "SessionStart",
+              "panelId": "pan-1",
+              "tmuxPaneId": "%1",
+              "operationId": null,
+              "commandName": "agy",
+              "threadIdHash": "222222222222",
+              "threadId": "agy-wrapper-root",
+              "agy": {
+                "version": 1,
+                "instanceId": "1001:1764700000000",
+                "startedAt": 1764700000000,
+                "observedAt": 1764700001000,
+                "eventId": "ev-1",
+                "conversationId": "agy-wrapper-root",
+                "event": "sessionstart"
+              }
+            },
+            "env": {
+              "nowMs": 1764700001000,
+              "agyHierarchyResolved": {
+                "isSubagent": false,
+                "parentConversationId": null,
+                "rootConversationId": "agy-wrapper-root",
+                "depth": 0,
+                "source": "none"
+              }
+            },
+            "expected": {
+              "status": "running",
+              "terminalState": {
+                "state": "agent_idle",
+                "agent": "agy"
+              },
+              "programStatus": {
+                "state": "idle",
+                "source": "hook"
+              },
+              "displayStatus": "agent-idle",
+              "displayStatusLabel": "Agent Idle",
+              "outcome": "applied"
+            }
+          },
+          {
+            "input": {
+              "kind": "agent_hook",
+              "agent": "agy",
+              "hookEvent": "UserPromptSubmit",
+              "panelId": "pan-1",
+              "tmuxPaneId": "%1",
+              "operationId": null,
+              "commandName": "agy",
+              "threadIdHash": "222222222222",
+              "threadId": "agy-wrapper-root",
+              "agy": {
+                "version": 1,
+                "instanceId": "1001:1764700000000",
+                "startedAt": 1764700000000,
+                "observedAt": 1764700002000,
+                "eventId": "ev-2",
+                "conversationId": "agy-wrapper-root",
+                "event": "preinvocation"
+              }
+            },
+            "env": {
+              "nowMs": 1764700002000,
+              "agyHierarchyResolved": {
+                "isSubagent": false,
+                "parentConversationId": null,
+                "rootConversationId": "agy-wrapper-root",
+                "depth": 0,
+                "source": "none"
+              }
+            },
+            "expected": {
+              "status": "running",
+              "terminalState": {
+                "state": "agent_running",
+                "agent": "agy"
+              },
+              "programStatus": {
+                "state": "working",
+                "source": "hook"
+              },
+              "displayStatus": "running",
+              "displayStatusLabel": "Agent Running",
+              "outcome": "applied",
+              "readerThreadId": "agy-wrapper-root"
+            }
+          },
+          {
+            "input": {
+              "kind": "agent_hook",
+              "agent": "agy",
+              "hookEvent": "Stop",
+              "panelId": "pan-1",
+              "tmuxPaneId": "%1",
+              "operationId": null,
+              "commandName": "agy",
+              "threadIdHash": "222222222222",
+              "threadId": "agy-wrapper-root",
+              "agy": {
+                "version": 1,
+                "instanceId": "1001:1764700000000",
+                "startedAt": 1764700000000,
+                "observedAt": 1764700004000,
+                "eventId": "ev-3",
+                "conversationId": "agy-wrapper-root",
+                "event": "stop",
+                "fullyIdle": true
+              }
+            },
+            "env": {
+              "nowMs": 1764700004000,
+              "agyHierarchyResolved": {
+                "isSubagent": false,
+                "parentConversationId": null,
+                "rootConversationId": "agy-wrapper-root",
+                "depth": 0,
+                "source": "none"
+              }
+            },
+            "expected": {
+              "status": "running",
+              "terminalState": {
+                "state": "agent_idle",
+                "agent": "agy"
+              },
+              "programStatus": {
+                "state": "idle",
+                "source": "hook"
+              },
+              "displayStatus": "agent-idle",
+              "displayStatusLabel": "Agent Idle",
+              "outcome": "applied",
+              "readerThreadId": "agy-wrapper-root"
+            }
+          },
+          {
+            "input": {
+              "kind": "metadata_sync",
+              "panelId": "pan-1",
+              "activeCommandName": null,
+              "activeCommandSource": "pane_current_command",
+              "paneCommandName": "zsh",
+              "agentPrepareCommandName": null,
+              "agentPreparePending": false
+            },
+            "env": {
+              "nowMs": 1764700008000
+            },
+            "expected": {
+              "status": "running",
+              "terminalState": {
+                "state": "shell_idle",
+                "agent": null
+              },
+              "programStatus": null,
+              "displayStatus": "idle",
+              "displayStatusLabel": "Idle",
+              "sessionActiveCommand": null,
+              "readerThreadId": null
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "C2-07-agy-shell-before-panel-sync",
+      "category": "C2",
+      "description": "Shell reports env on the session only. Accepted native startup must bind the panel without a prepare operation.",
+      "backendReplay": {
+        "initialSession": {
+          "id": "s-c2-07",
+          "projectId": "p-1",
+          "status": "running",
+          "activeCommand": "env",
+          "terminalState": {
+            "state": "shell_idle",
+            "agent": null
+          }
+        },
+        "initialPanels": [
+          {
+            "id": "pan-1",
+            "alias": "main",
+            "role": "main",
+            "status": "running",
+            "focused": true,
+            "tmuxPaneId": "%1",
+            "activeCommand": null,
+            "terminalState": {
+              "state": "shell_idle",
+              "agent": null
+            }
+          }
+        ],
+        "steps": [
+          {
+            "input": {
+              "kind": "agent_hook",
+              "agent": "agy",
+              "hookEvent": "SessionStart",
+              "panelId": "pan-1",
+              "tmuxPaneId": "%1",
+              "operationId": null,
+              "commandName": "env",
+              "threadIdHash": "222222222222",
+              "threadId": "agy-wrapper-root",
+              "agy": {
+                "version": 1,
+                "instanceId": "1001:1764700000000",
+                "startedAt": 1764700000000,
+                "observedAt": 1764700001000,
+                "eventId": "ev-1",
+                "conversationId": "agy-wrapper-root",
+                "event": "sessionstart"
+              }
+            },
+            "env": {
+              "nowMs": 1764700001000,
+              "agyHierarchyResolved": {
+                "isSubagent": false,
+                "parentConversationId": null,
+                "rootConversationId": "agy-wrapper-root",
+                "depth": 0,
+                "source": "none"
+              }
+            },
+            "expected": {
+              "status": "running",
+              "terminalState": {
+                "state": "agent_idle",
+                "agent": "agy"
+              },
+              "programStatus": {
+                "state": "idle",
+                "source": "hook"
+              },
+              "displayStatus": "agent-idle",
+              "displayStatusLabel": "Agent Idle",
+              "outcome": "applied",
+              "sessionActiveCommand": "agy"
+            }
+          },
+          {
+            "input": {
+              "kind": "agent_hook",
+              "agent": "agy",
+              "hookEvent": "UserPromptSubmit",
+              "panelId": "pan-1",
+              "tmuxPaneId": "%1",
+              "operationId": null,
+              "commandName": "env",
+              "threadIdHash": "222222222222",
+              "threadId": "agy-wrapper-root",
+              "agy": {
+                "version": 1,
+                "instanceId": "1001:1764700000000",
+                "startedAt": 1764700000000,
+                "observedAt": 1764700002000,
+                "eventId": "ev-2",
+                "conversationId": "agy-wrapper-root",
+                "event": "preinvocation"
+              }
+            },
+            "env": {
+              "nowMs": 1764700002000,
+              "agyHierarchyResolved": {
+                "isSubagent": false,
+                "parentConversationId": null,
+                "rootConversationId": "agy-wrapper-root",
+                "depth": 0,
+                "source": "none"
+              }
+            },
+            "expected": {
+              "status": "running",
+              "terminalState": {
+                "state": "agent_running",
+                "agent": "agy"
+              },
+              "programStatus": {
+                "state": "working",
+                "source": "hook"
+              },
+              "displayStatus": "running",
+              "displayStatusLabel": "Agent Running",
+              "outcome": "applied",
+              "readerThreadId": "agy-wrapper-root",
+              "sessionActiveCommand": "agy"
+            }
+          },
+          {
+            "input": {
+              "kind": "agent_hook",
+              "agent": "agy",
+              "hookEvent": "Stop",
+              "panelId": "pan-1",
+              "tmuxPaneId": "%1",
+              "operationId": null,
+              "commandName": "env",
+              "threadIdHash": "222222222222",
+              "threadId": "agy-wrapper-root",
+              "agy": {
+                "version": 1,
+                "instanceId": "1001:1764700000000",
+                "startedAt": 1764700000000,
+                "observedAt": 1764700004000,
+                "eventId": "ev-3",
+                "conversationId": "agy-wrapper-root",
+                "event": "stop",
+                "fullyIdle": true
+              }
+            },
+            "env": {
+              "nowMs": 1764700004000,
+              "agyHierarchyResolved": {
+                "isSubagent": false,
+                "parentConversationId": null,
+                "rootConversationId": "agy-wrapper-root",
+                "depth": 0,
+                "source": "none"
+              }
+            },
+            "expected": {
+              "status": "running",
+              "terminalState": {
+                "state": "agent_idle",
+                "agent": "agy"
+              },
+              "programStatus": {
+                "state": "idle",
+                "source": "hook"
+              },
+              "displayStatus": "agent-idle",
+              "displayStatusLabel": "Agent Idle",
+              "outcome": "applied",
+              "readerThreadId": "agy-wrapper-root",
+              "sessionActiveCommand": "agy"
+            }
+          },
+          {
+            "input": {
+              "kind": "metadata_sync",
+              "panelId": "pan-1",
+              "activeCommandName": null,
+              "activeCommandSource": "pane_current_command",
+              "paneCommandName": "zsh",
+              "agentPrepareCommandName": null,
+              "agentPreparePending": false
+            },
+            "env": {
+              "nowMs": 1764700008000
+            },
+            "expected": {
+              "status": "running",
+              "terminalState": {
+                "state": "shell_idle",
+                "agent": null
+              },
+              "programStatus": null,
+              "displayStatus": "idle",
+              "displayStatusLabel": "Idle",
+              "sessionActiveCommand": null,
+              "readerThreadId": null
+            }
           }
         ]
       }
@@ -7767,7 +8189,8 @@
               "displayStatusLabel": "Agent Running",
               "outcome": "ignored",
               "reasonDetail": "subagent_filtered",
-              "threadId": "dddddddd-1111-4111-8111-111111111111"
+              "threadId": "dddddddd-1111-4111-8111-111111111111",
+              "readerThreadId": "dddddddd-1111-4111-8111-111111111111"
             }
           }
         ]
@@ -9119,7 +9542,8 @@
               },
               "displayStatus": "agent-starting",
               "displayStatusLabel": "Agent Starting",
-              "outcome": "ignored"
+              "outcome": "ignored",
+              "readerThreadId": null
             }
           }
         ]
@@ -9199,7 +9623,7 @@
     {
       "id": "C4-07",
       "category": "C4",
-      "description": "Split-panel AGY with null activeCommand on both panel and session still settles to agent_idle when Stop(fullyIdle=true) arrives for active running thread",
+      "description": "AGY SessionStart precedes command sync on the focused split panel. Keep the session command unset and the current thread readable after Stop.",
       "backendReplay": {
         "initialSession": {
           "id": "s-c4-07",
@@ -9283,7 +9707,8 @@
               },
               "displayStatus": "agent-idle",
               "displayStatusLabel": "Agent Idle",
-              "outcome": "applied"
+              "outcome": "applied",
+              "sessionActiveCommand": null
             }
           },
           {
@@ -9329,7 +9754,9 @@
               },
               "displayStatus": "running",
               "displayStatusLabel": "Agent Running",
-              "outcome": "applied"
+              "outcome": "applied",
+              "sessionActiveCommand": null,
+              "readerThreadId": "conv-agy-split-1"
             }
           },
           {
@@ -9376,7 +9803,9 @@
               },
               "displayStatus": "agent-idle",
               "displayStatusLabel": "Agent Idle",
-              "outcome": "applied"
+              "outcome": "applied",
+              "sessionActiveCommand": null,
+              "readerThreadId": "conv-agy-split-1"
             }
           }
         ]
