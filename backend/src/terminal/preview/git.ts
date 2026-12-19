@@ -1,4 +1,4 @@
-import { readChangeContent } from "./change-content";
+import { openChangePdfSource, readChangeContent } from "./change-content";
 import { resolveReadonlyLocalBaseComparison } from "../git/home-branch-status";
 import { execFile } from "node:child_process";
 import { lstat, realpath, unlink } from "node:fs/promises";
@@ -551,4 +551,18 @@ export async function readPreviewChangeAsset(params: ChangeRequest & {
     throw new TerminalPreviewError("Image format is not supported", 415);
   }
   return { content: content.bytes, mimeType: content.side.mimeType! };
+}
+
+export async function openPreviewChangePdf(params: ChangeRequest & {
+  side: "old" | "new"; version: string;
+}) {
+  const comparison = await readComparison(params);
+  const content = params.side === "old" ? comparison.old : comparison.next;
+  if (content.side.state === "too-large") throw new TerminalPreviewError("PDF file exceeds 50 MiB preview limit", 413);
+  if (content.side.state === "read-failed") throw new TerminalPreviewError("Unable to read PDF; retry", 500);
+  if (content.side.version !== params.version) throw new TerminalPreviewError("PDF changed; reload preview", 409);
+  if (content.side.state !== "ready" || content.side.contentKind !== "pdf" || !content.pdfSource) {
+    throw new TerminalPreviewError("PDF format is not supported", 415);
+  }
+  return openChangePdfSource(content.pdfSource);
 }

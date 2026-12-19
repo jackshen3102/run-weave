@@ -573,4 +573,5 @@ export {
   TerminalMonacoViewer,
   TerminalSvgPreview,
   TerminalImagePreview,
+  TerminalPdfPreview,
 };

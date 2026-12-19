@@ -4,8 +4,12 @@ import path from "node:path";
 import { resolvePreviewPath, TerminalPreviewError } from "./paths";
 
 export const PDF_PREVIEW_MAX_BYTES = 50 * 1024 * 1024;
-const PDF_HEADER_SCAN_BYTES = 1024;
+export const PDF_HEADER_SCAN_BYTES = 1024;
 const PDF_MAGIC_SIGNATURE = Buffer.from("%PDF-", "ascii");
+
+export function hasPdfMagicSignature(sample: Buffer): boolean {
+  return sample.includes(PDF_MAGIC_SIGNATURE);
+}
 
 /** Open one validated file descriptor for streaming; never buffer the full PDF in Node memory. */
 export async function openPreviewPdf(
@@ -64,7 +68,7 @@ export async function openPreviewPdf(
       offset += bytesRead;
     }
     const sample = header.subarray(0, offset);
-    if (!sample.includes(PDF_MAGIC_SIGNATURE)) {
+    if (!hasPdfMagicSignature(sample)) {
       throw new TerminalPreviewError("File is not a valid PDF document", 415);
     }
     return {

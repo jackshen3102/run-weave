@@ -371,15 +371,33 @@ export function getTerminalProjectPreviewPdf(
   token: string,
   projectId: string,
   filePath: string,
-  signal?: AbortSignal,
+  options?: {
+    signal?: AbortSignal;
+    change?: {
+      kind: TerminalPreviewChangeKind;
+      side: "old" | "new";
+      version: string;
+      baseOid?: string;
+      commitOid?: string;
+    };
+  },
 ): Promise<Blob> {
   const query = new URLSearchParams({ path: filePath });
+  const change = options?.change;
+  if (change) {
+    query.set("kind", change.kind);
+    query.set("side", change.side);
+    query.set("version", change.version);
+    if (change.baseOid) query.set("baseOid", change.baseOid);
+    if (change.commitOid) query.set("commitOid", change.commitOid);
+  }
+  const resource = change ? "change-pdf" : "pdf";
   return requestBlob(
     apiBase,
-    `/api/terminal/project/${encodeURIComponent(projectId)}/preview/pdf?${query.toString()}`,
+    `/api/terminal/project/${encodeURIComponent(projectId)}/preview/${resource}?${query.toString()}`,
     {
       headers: { Authorization: `Bearer ${token}` },
-      signal,
+      signal: options?.signal,
     },
   );
 }

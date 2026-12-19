@@ -37,15 +37,14 @@
 
 ### 目标
 
-- **桌面 / Web 端**：从右侧 `Preview` 的 `Explorer`、`Open`（含绝对路径只读预览）、`Cmd/Ctrl+P` 快速搜索、Markdown 相对链接及终端 `.pdf` 文件链接打开 PDF 时，展示只读翻页/缩放预览器，顶栏固定 `READ ONLY`、无 `Save` 按钮，支持 `Refresh` 与 `Copy path`。
-- **原生 iOS 端**：从项目 `Files`（目录与全局搜索）及终端 `.pdf` 文件链接打开 PDF 时，展示系统 `PDFKit` 只读预览器，隐藏右上角“编辑”按钮，保留更多菜单中的“复制路径”（及项目内可写文件的既有“删除文件”菜单项），关闭返回原页面或原终端。
-- **后端**：鉴权流式读取 `.pdf` 普通文件，校验路径包含关系、大小上限（`50 MiB`）与前 1024 字节 `%PDF-` 魔数头，不在 Node 进程整块 `readFile` 缓冲大文件。
+- **桌面 / Web 端**：从右侧 `Preview` 的 `Changes`（未提交 / 暂存 / 相对主分支 / 本分支提交 / 已删除版本）、`Explorer`、`Open`（含绝对路径只读预览）、`Cmd/Ctrl+P` 快速搜索、Markdown 相对链接及终端 `.pdf` 文件链接打开 PDF 时，展示只读翻页/缩放预览器（`Changes` 中顶部标注版本来源），顶栏固定 `READ ONLY`、无 `Save` 按钮，支持 `Refresh` 与 `Copy path`。
+- **原生 iOS 端**：从项目 `Files`（目录与全局搜索）、`Changes`（未提交 / 暂存 / 相对主分支 / 本分支提交 / 已删除版本）及终端 `.pdf` 文件链接打开 PDF 时，展示系统 `PDFKit` 只读预览器（`Changes` 中展示版本来源标签），隐藏右上角“编辑”按钮与 Source/Preview 切换条，保留更多菜单中的“复制路径”，关闭返回原页面或原终端。
+- **后端**：鉴权流式读取普通 `.pdf` 文件（`/preview/pdf`）与 Git 变更对应侧版本（`/preview/change-pdf`，支持工作区单句柄校验与 Git blob 子进程流式输出），校验路径包含关系、大小上限（`50 MiB`）、前 1024 字节 `%PDF-` 魔数头与 SHA-256 版本摘要，不在 Node 进程整块 `readFile` 缓冲大文件。
 
 ### 非目标（明确不做）
 
 - **不做任何编辑、批注、高亮划线、表单填写、密码解锁弹窗、签章、页面增删或另存导出**。
-- **不做重型阅读器外围功能**：不做缩略图侧栏、目录大纲抽屉、双页拼接视图。
-- **不改 Git `Changes` 二进制降级合同**：[change-content.ts](../../backend/src/terminal/preview/change-content.ts) 中 `%PDF-` 仍保持二进制文件处理（与视频一致，不在 Git Diff 中做历史版本快照预览）。
+- **不做重型阅读器外围功能**：不做缩略图侧栏、目录大纲抽屉、双页拼接视图、双侧 PDF 像素级叠加对比。
 - **不扩大文件重命名接口范围**：保持 [preview.ts](../../backend/src/terminal/preview/preview.ts) `renamePreviewFile` 对二进制文件的既有边界。
 
 ---

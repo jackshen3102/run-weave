@@ -98,6 +98,16 @@ extension APIClient {
     try await authorized(previewPath(projectID, "pdf", ["path": path]), decode: { $0 })
   }
 
+  func changePdf(
+    projectID: String, path: String, kind: String, side: String, version: String,
+    baseOid: String? = nil, commitOid: String? = nil
+  ) async throws -> Data {
+    var query = ["path": path, "kind": kind, "side": side, "version": version]
+    if let baseOid { query["baseOid"] = baseOid }
+    if let commitOid { query["commitOid"] = commitOid }
+    return try await authorized(previewPath(projectID, "change-pdf", query), decode: { $0 })
+  }
+
   func mutatePreview(projectID: String, mutation: PreviewMutation) async throws {
     // Invalidate even on transport failure: the server may have applied the write.
     defer { invalidatePreview(projectID: projectID) }

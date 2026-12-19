@@ -399,7 +399,7 @@ export function TerminalPreviewPanel({
           setTarget: markdownReference.setTarget,
         }}
         selection={{
-          scope: changesScope,
+          active: activeTool === "preview", scope: changesScope,
           kind: selectedChangeKind,
           path: selectedChangePath,
           baseOid: activeBaseOid,
