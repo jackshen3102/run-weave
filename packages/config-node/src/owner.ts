@@ -71,7 +71,7 @@ export function withConfigurationUpgradeOwnership<T>(context: EnvironmentContext
   });
 }
 
-export function acquireConfigurationOwner(context: EnvironmentContext, role: "backend" | "app-server" | "desktop" | "snapshot-host" | "push-gateway" | "suiji-server" | "research-mcp-management"): { release(): void } {
+export function acquireConfigurationOwner(context: EnvironmentContext, role: "backend" | "app-server" | "desktop" | "snapshot-host" | "push-gateway" | "suiji-server"): { release(): void } {
   return withUpgradeGate(context, true, () => acquireOwner(context, role));
 }
 

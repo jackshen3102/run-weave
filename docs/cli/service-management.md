@@ -21,7 +21,7 @@ management.capabilities 复用共享聚合规则：生命周期 state 和 attent
 以及只读操作标识。关联是排查线索，不是根因判定或自动修改授权。
 
 management.services 与面板使用同一服务清单，固定保留 Backend、App Server、Desktop、节点 CLI、飞书 Bridge、
-调查 MCP、快照分享 Host、推送网关、随记和 RemoteDesk Host，并附加已报告的 Workspace Service、CDP、
+快照分享 Host、推送网关、随记和 RemoteDesk Host，并附加已报告的 Workspace Service、CDP、
 Companion、Whistle 和中转服务。缺失来源仍列出，不能因没有报告而推断未安装或正常。
 健康判断先检查启用意图：未配置启用的可选服务在清单中显示 `disabled`，不参与告警；已有部分部署配置、
 明确启用或已收到运行 owner 证据的服务继续检查。停用后不因历史报告失效产生告警，启用后缺失、过期和异常仍告警。
@@ -34,7 +34,6 @@ coverage 明确这是 Backend 节点所属实例快照，列出快照包含的 r
 Desktop 及独立服务通过同实例私有文件上报；RemoteDesk 是同用户本机共享服务。其他实例、云端服务、未受管理服务
 和 Frontend 页面连接不在此快照范围。返回成功表示读取成功，可能仍有 warning/error；404、认证失败或未知协议会以非零退出，
 不能把失败当成空列表或健康。诊断输出不会自动启动、停止或修复服务。
-Research MCP 的 `query_data(source=status)` 返回同一 Backend API 的数据。
 
 `rw health` 保留 Backend 可达性与认证字段，认证可用时同时返回 `services` 服务清单和 `coverage` 范围。
 `serviceCheck` 为 `available/unauthorized/unsupported/unavailable`；详细读取失败不会伪造空服务清单或宣称全部正常。

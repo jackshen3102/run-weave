@@ -1,17 +1,8 @@
-import { explicitConfigurationArguments, configurationLibrary } from "../lib/configuration.mjs";
+import { explicitConfigurationArguments } from "../lib/configuration.mjs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { commandName } from "./core.mjs";
 import { readJsonFile, runChecked, runCaptureChecked } from "./system.mjs";
-
-export async function runResearchMcpUpdate({ sourceRoot, sourceGuard }) {
-  const installation = configurationLibrary.readResearchMcpInstallation();
-  if (!installation) return { action: "skip", reason: "not installed" };
-  await sourceGuard.check("before Research MCP update");
-  await runChecked(process.execPath, ["./scripts/install/research-mcp.mjs", ...explicitConfigurationArguments()], { cwd: sourceRoot });
-  await sourceGuard.check("after Research MCP update");
-  return { action: "update", releaseId: configurationLibrary.readResearchMcpInstallation()?.releaseId };
-}
 
 export async function runRuntimeUpdate({
   channel,

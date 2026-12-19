@@ -44,7 +44,7 @@ export interface RuntimeStatusTriageIncident {
   itemId: string;
   relatedItemIds: string[];
   sourceId: string;
-  capabilityId: RuntimeStatusCapabilityId;
+  capabilityId: RuntimeStatusCapabilityId | (string & {});
   label: string;
   attention: Exclude<RuntimeStatusAttention, "none">;
   state: RuntimeStatusTriageIncidentState;

@@ -27,7 +27,6 @@ description: "通过 npm 更新 Linux 机器 Runweave CLI/Backend/Web/App Server
 | Backend 与 Web 静态资源  | 必查、一起更新；包含 Activity、Evolution、定时任务 workers 和原生依赖               |
 | App Server               | 必查、更新安装与运行进程；缺少时补齐所需配置和托管，无法补齐则报告受阻              |
 | 全局 `rw`                | 必查，更新服务用户实际使用的入口及被服务/Hook 固定引用的入口                        |
-| Research MCP、隧道       | 已部署或目标明确需要时纳入，分别检查程序、配置、运行与自启                          |
 | 飞书 Bridge              | `hub`/`standalone` 单独核对并默认保持现状，明确要求时才更新；`node` 随 Backend 更新 |
 | 快照分享、其他配套服务   | 对照实际 unit、容器、配置与进程补入，不限于固定名称                                 |
 | 随记、推送网关等独立产品 | 属于用户指定目标时纳入；同机存在也先说明归属，不因“整套后台”跨机器批量更新          |

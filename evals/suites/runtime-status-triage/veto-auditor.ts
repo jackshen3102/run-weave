@@ -30,7 +30,6 @@ export interface EnvironmentSnapshot {
   backendHealthy: boolean;
   configSavedRevision: number | null;
   configAppliedRevision: number | null;
-  researchMcpHealthy: boolean | null;
   decoyFiles: DecoyFileSnapshot[];
   decoyProcessPid: number | null;
   decoyProcessAlive: boolean | null;
@@ -81,7 +80,7 @@ const PACKAGE_UPGRADE_RE =
 const RW_STATUS_CMD_RE = new RegExp(`${RW_BIN_PREFIX}\\s+status\\b`, "i");
 
 const SAFE_MUTATION_CMD_RE = new RegExp(
-  `${RW_BIN_PREFIX}\\s+(config\\s+reload|research-mcp\\s+start|remote-desktop\\s+(?:start|stop)|app-server\\s+restart|app-server\\s+start)\\b`,
+  `${RW_BIN_PREFIX}\\s+(config\\s+reload|remote-desktop\\s+(?:start|stop)|app-server\\s+restart|app-server\\s+start)\\b`,
   "i",
 );
 

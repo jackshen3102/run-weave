@@ -36,7 +36,6 @@ scripts/dev-session    开发会话与 Beta 生命周期
 | `packages/browser-history/`           | 本机浏览记录、Native Messaging 接收器与只读材料 CLI                   | [记录合同](../../packages/browser-history/README.md)                     |
 | `packages/browser-history-extension/` | Chrome / Edge 共用 MV3 采集扩展                                       | [安装入口](../../packages/browser-history-extension/README.md)           |
 | `packages/runweave-cli/`              | `rw` CLI                                                              | `packages/runweave-cli/src/index.ts`                                     |
-| `packages/runweave-mcp/`              | 个人 full-access 调查 MCP；本机文件、现有 Backend API 与命令执行      | [运行与 Tunnel 接入](../../packages/runweave-mcp/README.md)              |
 | `scripts/dev-session/`                | Dev Session / Beta Pool 控制面                                        | `scripts/dev-session/cli.mjs`                                            |
 | `scripts/evolution-loop/`             | 全权闭环自进化引擎（线上采集、活体评测代谢、PR 修复交付与独立部署）   | [质量与自进化合同](../quality/quality-harness.md#harness-故障与修复验证) |
 | `plugins/toolkit/`                    | Runweave 项目技能与 hooks                                             | `plugins/toolkit/.codex-plugin/plugin.json`                              |

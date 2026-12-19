@@ -17,7 +17,6 @@ const domains: Readonly<Record<RuntimeStatusCapabilityId, readonly string[]>> = 
   "workspace-services": [],
   desktop: ["desktop.browser", "desktop.tunnels", "agents.companion"],
   "background-tasks": ["scheduledTasks", "knowledge"],
-  "research-mcp": ["backend.tunnelAuth", "desktop.tunnels"],
   "agent-toolchain": [],
 };
 
@@ -54,7 +53,7 @@ export interface ManagedRuntimeService {
 const SERVICE_CATALOG = [
   ["backend.process", "Backend", "backend"], ["app-server.process", "App Server", "app-server"],
   ["electron.process", "Desktop", "electron"], ["backend.cli-version", "CLI（节点 rw）", "backend"],
-  ["feishu.bridge-lease", "飞书 Bridge", "feishu-bridge"], ["research-mcp.process", "调查 MCP", "research-mcp"],
+  ["feishu.bridge-lease", "飞书 Bridge", "feishu-bridge"],
   ["snapshot-host.process", "快照分享 Host", "snapshot-host"], ["push-gateway.process", "推送网关", "push-gateway"],
   ["suiji-server.process", "随记服务", "suiji-server"], ["remote-desktop-host.process", "RemoteDesk Host", "remote-desktop-host"],
 ] as const;

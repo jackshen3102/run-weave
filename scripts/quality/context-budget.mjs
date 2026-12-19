@@ -16,8 +16,6 @@ const METRIC_KEYS = [
   "maxScopedAgentsMdBytes",
   "toolkitSkillFrontmatterTotalBytes",
   "maxSingleSkillDescriptionBytes",
-  "runweaveMcpInstructionsBytes",
-  "runweaveMcpToolsJsonBytes",
 ];
 
 function normalizeLf(text) {
@@ -120,28 +118,6 @@ function inspectSkillsFrontmatter() {
   return items;
 }
 
-function inspectRunweaveMcpSurface() {
-  const inlineScript = [
-    'import { inspectMcpSurfaceForBudget } from "../packages/runweave-mcp/src/tools.ts";',
-    "inspectMcpSurfaceForBudget().then((res) => process.stdout.write(JSON.stringify(res)));",
-  ].join(" ");
-  const result = spawnSync(
-    "pnpm",
-    ["--dir", "backend", "exec", "tsx", "-e", inlineScript],
-    {
-      cwd: REPO_ROOT,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
-  if (result.status !== 0) {
-    throw new Error(
-      `Failed to inspect runweave-mcp surface: ${result.stderr || result.stdout || `exit ${result.status}`}`,
-    );
-  }
-  return JSON.parse(result.stdout);
-}
-
 function readBudgetFile() {
   if (!existsSync(BUDGET_FILE_PATH)) {
     return null;
@@ -216,14 +192,11 @@ export function evaluateContextBudget(options = {}) {
     0,
   );
 
-  const mcpSurface = inspectRunweaveMcpSurface();
   const actuals = {
     rootAgentsMdBytes,
     maxScopedAgentsMdBytes,
     toolkitSkillFrontmatterTotalBytes,
     maxSingleSkillDescriptionBytes,
-    runweaveMcpInstructionsBytes: mcpSurface.instructionsBytes,
-    runweaveMcpToolsJsonBytes: mcpSurface.toolsJsonBytes,
   };
 
   if (options.update) {
@@ -299,9 +272,6 @@ export function evaluateContextBudget(options = {}) {
           a.skill.localeCompare(b.skill),
       )
       .slice(0, 5),
-    mcpTools: [...mcpSurface.tools]
-      .sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name))
-      .slice(0, 5),
   };
 
   const hasUnapprovedCeilingIncrease =
@@ -345,11 +315,6 @@ function formatHumanReport(report) {
           (item) =>
             `${item.skill} (desc=${item.descriptionBytes} B, fm=${item.bytes} B)`,
         )
-        .join(", ")}`,
-    );
-    lines.push(
-      `  mcp tools: ${report.topContributors.mcpTools
-        .map((item) => `${item.name} (${item.bytes} B)`)
         .join(", ")}`,
     );
   }

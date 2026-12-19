@@ -23,7 +23,6 @@ rw config doctor --instance <id> --json
 
 `status.management.capabilities` 使用统一 warning/error 与依赖聚合；先看上游故障，再看受阻项。diagnostics.configuration 是候选排查关联，不证明故障由配置导致。动态字段模式要替换成真实键；不要将占位符直接交给 explain/set。
 核对 node、profile、来源和 coverage；Backend 节点快照不包含 Electron IPC、当前页面连接和未上报独立服务。404/协议不支持/认证失败是读取能力或连接问题，不等于服务健康。`rw health` 可达不代表全部服务正常。
-Research MCP 也可通过 `query_data` 的 `source: status` 查询同一 Backend API；旧 Backend 没有 management 时只解释已有证据，不伪造完整覆盖。
 
 ## 修改与确认结果
 

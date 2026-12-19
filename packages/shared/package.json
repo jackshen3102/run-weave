@@ -44,7 +44,6 @@
     "./runtime-version": "./src/monitoring/runtime-version.ts",
     "./runtime-status": "./src/monitoring/runtime-status.ts",
     "./runtime-status-triage": "./src/monitoring/runtime-status-triage.ts",
-    "./research-mcp": "./src/monitoring/research-mcp.ts",
     "./race": "./src/race/index.ts",
     "./system-monitor": "./src/monitoring/system.ts",
     "./terminal": "./src/terminal/index.ts",
