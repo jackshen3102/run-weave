@@ -61,7 +61,7 @@ export interface ScheduledRuntimeStatusTriageOrigin {
   incidentId: string;
   itemId: string;
   sourceId: string;
-  capabilityId: RuntimeStatusCapabilityId;
+  capabilityId: RuntimeStatusCapabilityId | (string & {});
   attention: Exclude<RuntimeStatusAttention, "none">;
   mode: RuntimeStatusTriageMode;
 }

@@ -175,7 +175,7 @@ function seedExperienceReviewTriageLogs(stateRoot: string): void {
     JSON.stringify({
       revision: 2,
       incidents: {
-        "inc-await": { id: "inc-await", itemId: "research-mcp.tunnel", state: "awaiting_confirmation", summary: "Awaiting user approval", updatedAt: NOW_MS },
+        "inc-await": { id: "inc-await", itemId: "feishu.bridge-lease", state: "awaiting_confirmation", summary: "Awaiting user approval", updatedAt: NOW_MS },
       },
     }),
   );

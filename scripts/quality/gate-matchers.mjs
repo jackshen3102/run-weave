@@ -26,7 +26,6 @@ export function isContextBudgetFile(filePath) {
     filePath === "AGENTS.md" ||
     filePath.endsWith("/AGENTS.md") ||
     filePath.startsWith("plugins/toolkit/") ||
-    filePath.startsWith("packages/runweave-mcp/") ||
     filePath.startsWith("scripts/quality/context-budget.") ||
     filePath === "package.json"
   );

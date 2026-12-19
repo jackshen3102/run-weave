@@ -21,7 +21,6 @@ export const RUNTIME_STATUS_CAPABILITY_IDS = [
   "workspace-services",
   "desktop",
   "background-tasks",
-  "research-mcp",
   "agent-toolchain",
 ] as const;
 
@@ -64,7 +63,7 @@ export interface RuntimeStatusItem {
 
 export interface RuntimeStatusSource {
   id: string;
-  runtime: "frontend" | "backend" | "electron" | "app-server" | "feishu-bridge" | "research-mcp" | "snapshot-host" | "push-gateway" | "suiji-server" | "remote-desktop-host";
+  runtime: "frontend" | "backend" | "electron" | "app-server" | "feishu-bridge" | "snapshot-host" | "push-gateway" | "suiji-server" | "remote-desktop-host";
   instanceId: string;
   capabilityId: RuntimeStatusCapabilityId;
 }

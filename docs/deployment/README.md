@@ -19,7 +19,6 @@
 | 飞书应用通知与 Terminal 回复             | [feishu-app-integration.md](./feishu-app-integration.md)                                           |
 | 推送服务 Lightsail / Docker Compose 部署 | [push-gateway.md](./push-gateway.md)                                                               |
 | Evolution 仓库身份升级与恢复             | [evolution-repository-migration.md](./evolution-repository-migration.md)                           |
-| ChatGPT 连接本机代码、日志与运行数据     | [Runweave MCP 接入](./runweave-research-mcp.md)                                                    |
 | 官网静态构建、发布、回滚与 SEO           | [官网指南](../../packages/website/README.md#构建环境)                                              |
 | 公网终端快照托管                         | [snapshot-share.md](./snapshot-share.md)                                                           |
 

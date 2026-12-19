@@ -83,17 +83,7 @@ const config = z.object({
         incidentId: text,
         itemId: text,
         sourceId: text,
-        capabilityId: z.enum([
-          "node",
-          "terminal",
-          "feishu",
-          "app-server",
-          "workspace-services",
-          "desktop",
-          "background-tasks",
-          "research-mcp",
-          "agent-toolchain",
-        ]),
+        capabilityId: text,
         attention: z.enum(["warning", "error"]),
         mode: z
           .string()

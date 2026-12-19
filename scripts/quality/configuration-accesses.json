@@ -6806,14 +6806,6 @@
     "reason": "统一配置库负责私有文件、显式迁移或启动身份校验；readFileSync(fd)"
   },
   {
-    "file": "packages/config-node/src/research-mcp.ts",
-    "kind": "file-io",
-    "expression": "writeFileSync(temporary)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "调查 MCP 安装身份的原子状态文件，不作为 settings.yaml 的业务配置替代"
-  },
-  {
     "file": "packages/config-node/src/runtime-status.ts",
     "kind": "file-io",
     "expression": "readFileSync(existsSync(metadata) ? metadata : path.join(path.dirname(entry), \"build-info.json\"))",
@@ -7508,46 +7500,6 @@
     "reason": "读取用户通过 --text-file 明确指定的快捷命令更新正文，作为本次请求输入。"
   },
   {
-    "file": "packages/runweave-cli/src/commands/research-mcp.ts",
-    "kind": "environment",
-    "expression": "process.env.PATH",
-    "count": 2,
-    "category": "system",
-    "reason": "launchd 作业继承安装时系统 PATH；属于进程启动环境，不写入实例配置"
-  },
-  {
-    "file": "packages/runweave-cli/src/commands/research-mcp.ts",
-    "kind": "file-io",
-    "expression": "readFileSync(path.join(path.dirname(sourceEntry), \"release.json\"))",
-    "count": 1,
-    "category": "distribution",
-    "reason": "安装时读取 MCP 构建发布身份元数据，不作为 settings.yaml 的业务配置替代"
-  },
-  {
-    "file": "packages/runweave-cli/src/commands/research-mcp.ts",
-    "kind": "file-io",
-    "expression": "readFileSync(previous.entry)",
-    "count": 1,
-    "category": "distribution",
-    "reason": "校验已安装 MCP 发布包摘要以避免覆盖不匹配的产物"
-  },
-  {
-    "file": "packages/runweave-cli/src/commands/research-mcp.ts",
-    "kind": "file-io",
-    "expression": "readFileSync(sourceEntry)",
-    "count": 1,
-    "category": "distribution",
-    "reason": "安装时读取 MCP 构建发布包计算摘要，不作为 settings.yaml 的业务配置替代"
-  },
-  {
-    "file": "packages/runweave-cli/src/commands/research-mcp.ts",
-    "kind": "file-io",
-    "expression": "writeFileSync(job.file)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "为当前实例创建 launchd 服务作业定义，不作为 settings.yaml 的业务配置替代"
-  },
-  {
     "file": "packages/runweave-cli/src/commands/scheduled-task-migration.ts",
     "kind": "file-io",
     "expression": "readFile(file)",
@@ -7980,102 +7932,6 @@
     "count": 1,
     "category": "distribution",
     "reason": "读取随 CLI 安装包分发的发行或构建身份，供版本查询输出；不是实例业务配置"
-  },
-  {
-    "file": "packages/runweave-mcp/scripts/build.mjs",
-    "kind": "file-io",
-    "expression": "readFileSync(`${outputDir}/index.cjs`)",
-    "count": 1,
-    "category": "build",
-    "reason": "读取刚生成的 MCP 发布包计算构建身份摘要"
-  },
-  {
-    "file": "packages/runweave-mcp/scripts/build.mjs",
-    "kind": "file-io",
-    "expression": "writeFileSync(`${outputDir}/release.json`)",
-    "count": 1,
-    "category": "build",
-    "reason": "写入 MCP 构建发布元数据，不作为 settings.yaml 的业务配置替代"
-  },
-  {
-    "file": "packages/runweave-mcp/src/commands.ts",
-    "kind": "environment",
-    "expression": "process.env.PATH",
-    "count": 1,
-    "category": "system",
-    "reason": "沿用调用者的系统命令搜索路径，并补充当前 Node 所在目录，供 MCP shell 调用 rw 等已安装工具。"
-  },
-  {
-    "file": "packages/runweave-mcp/src/commands.ts",
-    "kind": "environment-forward",
-    "expression": "...process.env",
-    "count": 1,
-    "category": "runtime-context",
-    "reason": "个人 full-access 命令继承 MCP 启动账号的进程环境；实例持久配置仍由现有配置库解析。"
-  },
-  {
-    "file": "packages/runweave-mcp/src/commands.ts",
-    "kind": "file-io",
-    "expression": "appendFileSync(path.join(directory, name))",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "追加本工具创建的命令 stdout/stderr 临时输出，支持游标续读，关闭服务或淘汰记录时清理。"
-  },
-  {
-    "file": "packages/runweave-mcp/src/commands.ts",
-    "kind": "file-io",
-    "expression": "writeFile(path.join(directory, s))",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "在命令独有的临时目录初始化 stdout/stderr 输出文件，属于执行状态而非持久业务配置。"
-  },
-  {
-    "file": "packages/runweave-mcp/src/files.ts",
-    "kind": "environment-forward",
-    "expression": "...process.env",
-    "count": 1,
-    "category": "runtime-context",
-    "reason": "Git 证据查询继承当前进程环境并设置 GIT_OPTIONAL_LOCKS=0，用于读取工作区版本和修改状态。"
-  },
-  {
-    "file": "packages/runweave-mcp/src/runtime-status.ts",
-    "kind": "file-io",
-    "expression": "readFile(installation.tunnel.healthFile)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "读取隧道客户端发布的本地健康地址以检查运行状态"
-  },
-  {
-    "file": "packages/runweave-mcp/src/sources.ts",
-    "kind": "environment",
-    "expression": "process.env.CLAUDE_CONFIG_DIR",
-    "count": 1,
-    "category": "external-protocol",
-    "reason": "读取 Claude 自有配置目录以发现原生会话记录，遵循外部工具的目录合同，不建立 Runweave 配置副本。"
-  },
-  {
-    "file": "packages/runweave-mcp/src/sources.ts",
-    "kind": "environment",
-    "expression": "process.env.CODEX_HOME",
-    "count": 1,
-    "category": "external-protocol",
-    "reason": "读取 Codex 自有数据目录以发现原生会话记录，遵循外部工具的目录合同，不建立 Runweave 配置副本。"
-  },
-  {
-    "file": "packages/runweave-mcp/src/sources.ts",
-    "kind": "environment",
-    "expression": "process.env.PI_CODING_AGENT_DIR",
-    "count": 1,
-    "category": "external-protocol",
-    "reason": "读取 Pi 自有 Agent 目录以发现原生会话记录，遵循外部工具的目录合同，不建立 Runweave 配置副本。"
-  },
-  {
-    "file": "packages/runweave-mcp/src/tunnel-runner.ts",
-    "kind": "file-io",
-    "expression": "appendFileSync(log)",
-    "count": 1,
-    "category": "runtime-state",
-    "reason": "写入常驻隧道进程日志并轮转，不作为 settings.yaml 的业务配置替代"
   },
   {
     "file": "packages/runweave-server/bin/runtime.cjs",

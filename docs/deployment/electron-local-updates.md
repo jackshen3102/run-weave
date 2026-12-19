@@ -98,7 +98,7 @@ dry-run 尚未构建产物，因此不承诺新 App 版本；安装后的桌面�
 检测到变化会报告 `UPDATE_SOURCE_CHANGED`（源码变化）或 `UPDATE_ARTIFACT_SOURCE_MISMATCH`
 （产物身份不符），保留上一次成功 state，不输出全部完成；停止并发编辑后重新运行更新。
 这是阶段边界复核，不是不可变源码副本或原子更新：忽略文件和两次采样间改动后又还原的内容不在保证内。
-App Server、Research MCP 的内部安装步骤以及更早完成的组件可能已经生效，不承诺自动回滚；需依据
+App Server 的内部安装步骤以及更早完成的组件可能已经生效，不承诺自动回滚；需依据
 实际安装/运行身份检查后重试。runtime-only 更新也不要求未重建的 Desktop shell 与新 runtime 的 revision
 相同。隔离复现合同见[开发控制面计划](../testing/platform/development-control-plane.testplan.yaml)中的 DCP-019。
 

@@ -30,7 +30,6 @@ export default tseslint.config(
       "packages/runweave-cli/src/**/*.ts",
       "packages/runweave-server/**/*.cjs",
       "packages/runweave-server/src/**/*.ts",
-      "packages/runweave-mcp/src/**/*.ts",
       "packages/daily-record/src/**/*.ts",
       "packages/agent-history-node/src/**/*.ts",
       "packages/browser-history/src/**/*.ts",

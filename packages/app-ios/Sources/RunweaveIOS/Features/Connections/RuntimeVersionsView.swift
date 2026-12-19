@@ -26,7 +26,7 @@ struct RuntimeVersionsView: View {
   private let components = [
     ("backend.process", "Backend"), ("backend.cli-version", "CLI（节点 rw）"),
     ("app-server.process", "App Server"), ("electron.process", "Desktop"),
-    ("feishu.bridge-lease", "飞书 Bridge"), ("research-mcp.process", "调查 MCP")
+    ("feishu.bridge-lease", "飞书 Bridge")
   ]
   private let appFacts: [RuntimeVersionSnapshot.Fact] = {
     let fields = AppBuildMetadata.fields
