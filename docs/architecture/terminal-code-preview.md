@@ -207,15 +207,15 @@ Web/Electron 的文件名搜索、文本正文和 Diff 查询在没有观察者�
 - 删除、重命名只针对项目内支持的普通文件；不扩展到目录、项目外路径或批量操作。
 - Review changes 支持三档范围切换：`working`（默认，分 Staged / Working 两组）、`branch`（对比项目主分支共同祖先 `merge-base` 到当前工作区的净文件变更，包含已提交与未提交改动并抵消先增后还原文件）以及 `commits`（列出 `mergeBaseOid..HEAD` 最近最多 50 个本分支独占提交，按所选提交对比 `commit^1 → commit`）。所有模式均先读列表，再按选择懒加载单文件 diff；Diff Editor 只读。
 - `branch` 与 `commits` 复用所属父项目的 `mainBranch` 设置与本地远端跟踪引用解析，切换范围不自动执行联网 `git fetch`。非 Git 目录、浅克隆、无远端基准或无共同历史（`no-merge-base`）显式返回 `state: "unavailable"` 与具体原因，不伪造“0 个变更”。
-- 变更预览由 `file-diff` 的内容能力与两侧状态决定；图片直接预览，Markdown/SVG/HTML 保留 Diff/Preview，
+- 变更预览由 `file-diff` 的内容能力与两侧状态决定；图片与 PDF 直接预览，Markdown/SVG/HTML 保留 Diff/Preview，
   普通文本默认 Diff。空文件、无文本变化、不支持格式、超限和读取失败分别展示，不用空字符串隐去错误。
 - 原生 iOS 的[文本 Diff 渲染器](../../packages/app-ios/Sources/RunweaveIOS/Features/Preview/DiffView.swift)
   对服务端返回的文本按行比较。大文件也保留未变更上下文和对应的新旧行号，连续的未变更区段会折叠中间行；在单侧不超过 150 KiB 且总渲染行数不超过 800 行并可识别代码语言时，分别对新旧全文离线高亮后再按行切片回填以保持多行语法上下文，超限或纯文本自动降级为单色 Diff。
 - Staged 比较 HEAD → index，Working 比较 index → 工作区，`branch` 比较 `mergeBaseOid → 工作区`（携带必传 `baseOid`），`commit` 比较 `commitOid^1 → commitOid`（携带必传 `commitOid`）；重命名保留原路径。读取期间若 rebase 或 amend 导致 `mergeBaseOid` 变化或 `commitOid` 脱离当前分支窗口，返回 `409`（`terminal_preview_stale_diff`）并触发最多一次列表协调刷新。图片使用鉴权
-  `preview/change-asset`，参数限于 path、kind、side、version（及对应的 `baseOid` / `commitOid`），默认新侧，删除时展示旧侧并标注版本。
-  version 为响应字节摘要，变化返回 409 供重新加载；不会用磁盘图片冒充暂存或历史版本。旧 Backend 缺少能力字段时，
-  新客户端的图片回退必须标注工作区版本，已删除图片提示服务端不支持。
-- Git 图片按原始字节读取，文本限制 1 MiB，图片限制 5 MiB；不支持的二进制、冲突索引和特殊文件显式降级。
+  `preview/change-asset`，PDF 使用鉴权流式 `preview/change-pdf`，参数均限于 path、kind、side、version（及对应的 `baseOid` / `commitOid`），默认新侧，删除时展示旧侧并标注版本。
+  version 为响应字节摘要，变化返回 409 供重新加载；不会用磁盘文件冒充暂存或历史版本。旧 Backend 缺少能力字段时，
+  新客户端的图片回退必须标注工作区版本，已删除图片提示服务端不支持；旧 Backend 将 PDF 变更返回为二进制不支持时，客户端保持不支持提示。
+- Git 图片按原始字节读取，文本限制 1 MiB，图片限制 5 MiB；Git PDF 按流式读取校验 `%PDF-` 头部与版本摘要并流式输出，上限 50 MiB，不在 Backend 整块缓冲；不支持的二进制、冲突索引和特殊文件显式降级。
   读取期间文件变化不返回拼接内容，Git status 与只读 diff 禁用可选索引写入（`GIT_OPTIONAL_LOCKS=0`）。既有取消暂存、丢弃修改与删除确认语义不变。
 - 单文件 Reset Changes、删除与重命名仅在 `scope=working`（`staged` / `working`）下暴露；`branch` 与 `commits` 全程只读，后端 `POST /git-change/reset` 硬性校验 `kind: "staged" | "working"`。staged 执行 unstage，working 丢弃该文件工作区改动，untracked 普通文件删除。
   这不授权 stage、commit、checkout 或批量 reset。语义以 [Git service](../../backend/src/terminal/preview/git.ts) 为准。
@@ -226,15 +226,15 @@ iOS 连接旧 Backend 时，新增分支或提交列表路由返回 404 会提�
 
 ## 内容渲染
 
-| 内容          | 当前视图与边界                                                                                                                                                                                                                                                  |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 普通文本/代码 | 桌面/Web 使用 Monaco；原生 iOS 使用离线语法高亮与等宽行号视图（跟随深/浅色外观，超限或纯文本降级）；是否可编辑由文件能力决定，Diff 始终只读                                                                                                                     |
-| Markdown      | 默认 Preview，可切 Source/Split；沿用文件编辑权限，不创建新的顶层任务                                                                                                                                                                                           |
-| 独立 SVG      | 默认 Preview，可切 Source；XML 经净化后在无权限 sandbox iframe 中预览                                                                                                                                                                                           |
-| 本地 HTML     | 默认 Preview，可切 Source；短期票据提供同目录静态资源，隔离执行脚本                                                                                                                                                                                             |
-| 图片          | 独立 asset 读取；Web 使用公共图片预览与 lightbox，支持缩放和平移                                                                                                                                                                                                |
-| 视频          | MP4/M4V/MOV/WebM；Web 使用原生 video，iOS 使用 AVPlayer 系统控制条                                                                                                                                                                                              |
-| PDF           | 只读单文件流读取（上限 50 MiB）；Web 按需加载本地 worker 渲染单页翻页、缩放与文本选择（关闭批注/表单并拦截加密弹窗），原生 iOS 使用系统 PDFKit 连续浏览与缩放；Git Changes 仍按二进制降级，验收见 [PDF 预览计划](../testing/terminal/pdf-preview.testplan.yaml) |
+| 内容          | 当前视图与边界                                                                                                                                                                                                                                                                                                                                                        |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 普通文本/代码 | 桌面/Web 使用 Monaco；原生 iOS 使用离线语法高亮与等宽行号视图（跟随深/浅色外观，超限或纯文本降级）；是否可编辑由文件能力决定，Diff 始终只读                                                                                                                                                                                                                           |
+| Markdown      | 默认 Preview，可切 Source/Split；沿用文件编辑权限，不创建新的顶层任务                                                                                                                                                                                                                                                                                                 |
+| 独立 SVG      | 默认 Preview，可切 Source；XML 经净化后在无权限 sandbox iframe 中预览                                                                                                                                                                                                                                                                                                 |
+| 本地 HTML     | 默认 Preview，可切 Source；短期票据提供同目录静态资源，隔离执行脚本                                                                                                                                                                                                                                                                                                   |
+| 图片          | 独立 asset 读取；Web 使用公共图片预览与 lightbox，支持缩放和平移                                                                                                                                                                                                                                                                                                      |
+| 视频          | MP4/M4V/MOV/WebM；Web 使用原生 video，iOS 使用 AVPlayer 系统控制条                                                                                                                                                                                                                                                                                                    |
+| PDF           | 只读单文件与 Git 变更版本流式读取（上限 50 MiB）；Web 按需加载本地 worker 渲染单页翻页、缩放与文本选择（关闭批注/表单并拦截加密弹窗），原生 iOS 使用系统 PDFKit 连续浏览与缩放；Git Changes（未提交/暂存/相对主分支/本分支提交/已删除）经 `change-pdf` 按版本摘要流式只读预览对应快照并标注来源，验收见 [PDF 预览计划](../testing/terminal/pdf-preview.testplan.yaml) |
 
 Markdown 默认值以 store 为准，不能沿用旧草图中的 Split 默认值。Split 的滚动同步、行引用与选区行为见
 [Markdown renderer](../../frontend/src/components/terminal/preview/renderers/markdown.tsx)。

@@ -1,19 +1,279 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { open } from "node:fs/promises";
+import { open, type FileHandle } from "node:fs/promises";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import type { TerminalPreviewContentSide } from "@runweave/shared/terminal/preview";
 import { detectImageMimeType, IMAGE_PREVIEW_MAX_BYTES } from "./image-format";
 import { isLikelyBinary, resolvePreviewPath, TerminalPreviewError } from "./paths";
+import {
+  hasPdfMagicSignature,
+  PDF_HEADER_SCAN_BYTES,
+  PDF_PREVIEW_MAX_BYTES,
+} from "./pdf";
 
 const exec = promisify(execFile);
 const TEXT_LIMIT = 1024 * 1024;
-export type ChangeContent = { side: TerminalPreviewContentSide; text: string; bytes?: Buffer };
+const PDF_STREAM_CHUNK_BYTES = 64 * 1024;
+const GIT_BLOB_STREAM_TIMEOUT_MS = 15_000;
+const gitChildEnv = () => ({
+  ...process.env,
+  GIT_LITERAL_PATHSPECS: "1",
+  GIT_OPTIONAL_LOCKS: "0",
+});
+
+export type ChangePdfSource =
+  | {
+      kind: "working";
+      absolutePath: string;
+      size: number;
+      mtimeMs: number;
+      ctimeMs: number;
+    }
+  | {
+      kind: "git-blob";
+      repoRoot: string;
+      oid: string;
+      size: number;
+    };
+
+export type ChangeContent = {
+  side: TerminalPreviewContentSide;
+  text: string;
+  bytes?: Buffer;
+  pdfSource?: ChangePdfSource;
+};
+
+async function inspectWorkingPdfHandle(handle: FileHandle): Promise<{
+  totalRead: number;
+  headerSample: Buffer;
+  digest: string;
+}> {
+  const hash = createHash("sha256");
+  const chunk = Buffer.allocUnsafe(PDF_STREAM_CHUNK_BYTES);
+  const header = Buffer.alloc(PDF_HEADER_SCAN_BYTES);
+  let headerLength = 0;
+  let totalRead = 0;
+  while (totalRead <= PDF_PREVIEW_MAX_BYTES) {
+    const toRead = Math.min(chunk.length, PDF_PREVIEW_MAX_BYTES + 1 - totalRead);
+    const { bytesRead } = await handle.read(chunk, 0, toRead, totalRead);
+    if (!bytesRead) break;
+    const slice = chunk.subarray(0, bytesRead);
+    hash.update(slice);
+    if (headerLength < PDF_HEADER_SCAN_BYTES) {
+      const copyLen = Math.min(PDF_HEADER_SCAN_BYTES - headerLength, bytesRead);
+      slice.copy(header, headerLength, 0, copyLen);
+      headerLength += copyLen;
+    }
+    totalRead += bytesRead;
+  }
+  return {
+    totalRead,
+    headerSample: header.subarray(0, headerLength),
+    digest: hash.digest("hex"),
+  };
+}
+
+async function inspectGitBlobPdf(
+  repoRoot: string,
+  oid: string,
+  expectedSize: number,
+): Promise<{ headerSample: Buffer; digest: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn("git", ["cat-file", "blob", "--end-of-options", oid], {
+      cwd: repoRoot,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: gitChildEnv(),
+    });
+    const hash = createHash("sha256");
+    const header = Buffer.alloc(Math.min(expectedSize, PDF_HEADER_SCAN_BYTES));
+    let headerLength = 0;
+    let totalRead = 0;
+    let settled = false;
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) {
+        child.kill("SIGKILL");
+        reject(err);
+      } else {
+        resolve({
+          headerSample: header.subarray(0, headerLength),
+          digest: hash.digest("hex"),
+        });
+      }
+    };
+    const timer = setTimeout(
+      () => finish(new Error("Git PDF blob read timed out")),
+      GIT_BLOB_STREAM_TIMEOUT_MS,
+    );
+    child.on("error", (err) => finish(err));
+    child.stdout.on("data", (chunk: Buffer) => {
+      totalRead += chunk.length;
+      if (totalRead > PDF_PREVIEW_MAX_BYTES || totalRead > expectedSize) {
+        finish(new Error("Git PDF blob exceeded expected size"));
+        return;
+      }
+      hash.update(chunk);
+      if (headerLength < header.length) {
+        const copyLen = Math.min(header.length - headerLength, chunk.length);
+        chunk.copy(header, headerLength, 0, copyLen);
+        headerLength += copyLen;
+      }
+    });
+    child.on("close", (code, signal) => {
+      if (code !== 0 || signal !== null || totalRead !== expectedSize) {
+        finish(new Error("Git PDF blob stream ended unexpectedly"));
+        return;
+      }
+      finish();
+    });
+  });
+}
+
+export async function streamGitBlobToResponse(
+  repoRoot: string,
+  oid: string,
+  expectedSize: number,
+  res: NodeJS.WritableStream,
+  signal?: AbortSignal,
+): Promise<void> {
+  const child = spawn("git", ["cat-file", "blob", "--end-of-options", oid], {
+    cwd: repoRoot,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: gitChildEnv(),
+  });
+  let totalWritten = 0;
+  child.stdout.on("data", (chunk: Buffer) => {
+    totalWritten += chunk.length;
+  });
+  const onAbort = () => {
+    child.kill("SIGTERM");
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+  const exitPromise = new Promise<void>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", (code, exitSignal) => {
+      if (code === 0 && exitSignal === null && totalWritten === expectedSize) {
+        resolve();
+      } else {
+        reject(new Error("Git PDF blob stream terminated abnormally"));
+      }
+    });
+  });
+  try {
+    await Promise.all([pipeline(child.stdout, res), exitPromise]);
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL");
+    }
+  }
+}
+
+export interface OpenedChangePdfStream {
+  mimeType: "application/pdf";
+  size: number;
+  streamTo: (res: NodeJS.WritableStream, signal?: AbortSignal) => Promise<void>;
+  close: () => Promise<void>;
+}
+
+export async function openChangePdfSource(
+  source: ChangePdfSource,
+): Promise<OpenedChangePdfStream> {
+  if (source.kind === "git-blob") {
+    return {
+      mimeType: "application/pdf",
+      size: source.size,
+      streamTo: (res, signal) =>
+        streamGitBlobToResponse(
+          source.repoRoot,
+          source.oid,
+          source.size,
+          res,
+          signal,
+        ),
+      close: async () => undefined,
+    };
+  }
+  const handle = await open(
+    source.absolutePath,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  ).catch((error: unknown) => {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") {
+      throw new TerminalPreviewError("PDF changed; reload preview", 409);
+    }
+    throw error;
+  });
+  try {
+    const stats = await handle.stat();
+    if (
+      !stats.isFile() ||
+      stats.size !== source.size ||
+      stats.mtimeMs !== source.mtimeMs ||
+      stats.ctimeMs !== source.ctimeMs
+    ) {
+      throw new TerminalPreviewError("PDF changed; reload preview", 409);
+    }
+    return {
+      mimeType: "application/pdf",
+      size: stats.size,
+      streamTo: async (res) => {
+        await pipeline(
+          handle.createReadStream({
+            start: 0,
+            end: stats.size - 1,
+            autoClose: false,
+          }),
+          res,
+        );
+      },
+      close: () => handle.close().catch(() => undefined),
+    };
+  } catch (error) {
+    await handle.close().catch(() => undefined);
+    throw error;
+  }
+}
 async function git(root: string, args: string[], maxBuffer = 1024 * 1024) {
   return (await exec("git", args, { cwd: root, encoding: "buffer", maxBuffer, timeout: 5000,
-    env: { ...process.env, GIT_LITERAL_PATHSPECS: "1" } })).stdout;
+    env: gitChildEnv() })).stdout;
+}
+
+async function populateGitBlobPdfSide(
+  side: TerminalPreviewContentSide,
+  result: ChangeContent,
+  repoRoot: string,
+  oid: string,
+  size: number,
+): Promise<ChangeContent> {
+  if (size > PDF_PREVIEW_MAX_BYTES) {
+    side.contentKind = "pdf";
+    side.state = "too-large";
+    return result;
+  }
+  if (size <= 0) {
+    side.contentKind = "binary";
+    side.state = "unsupported";
+    return result;
+  }
+  const inspected = await inspectGitBlobPdf(repoRoot, oid, size);
+  if (!hasPdfMagicSignature(inspected.headerSample)) {
+    side.contentKind = "binary";
+    side.state = "unsupported";
+    return result;
+  }
+  side.sizeBytes = size;
+  side.version = inspected.digest;
+  side.contentKind = "pdf";
+  side.mimeType = "application/pdf";
+  side.state = "ready";
+  result.pdfSource = { kind: "git-blob", repoRoot, oid, size };
+  return result;
 }
 
 /** Read only bounded regular-file bytes. Git objects never pass through UTF-8 decoding first. */
@@ -25,6 +285,7 @@ export async function readChangeContent(options: {
   const { projectPath, repoRoot, repoPath, filePath, source, treeOid } = options;
   const side: TerminalPreviewContentSide = { source, path: filePath, state: "read-failed" };
   const result: ChangeContent = { side, text: "" };
+  const isPdfCandidate = path.extname(filePath).toLowerCase() === ".pdf";
   try {
     let bytes: Buffer;
     if (source === "working") {
@@ -41,6 +302,51 @@ export async function readChangeContent(options: {
         const stats = await handle.stat();
         side.sizeBytes = stats.size;
         if (!stats.isFile()) { side.state = "unsupported"; return result; }
+        if (isPdfCandidate) {
+          if (stats.size > PDF_PREVIEW_MAX_BYTES) {
+            side.contentKind = "pdf";
+            side.state = "too-large";
+            return result;
+          }
+          if (stats.size <= 0) {
+            side.contentKind = "binary";
+            side.state = "unsupported";
+            return result;
+          }
+          const inspected = await inspectWorkingPdfHandle(handle);
+          if (inspected.totalRead > PDF_PREVIEW_MAX_BYTES) {
+            side.contentKind = "pdf";
+            side.state = "too-large";
+            return result;
+          }
+          const after = await handle.stat();
+          if (
+            after.size !== stats.size ||
+            after.mtimeMs !== stats.mtimeMs ||
+            after.ctimeMs !== stats.ctimeMs ||
+            inspected.totalRead !== stats.size
+          ) {
+            return result;
+          }
+          if (!hasPdfMagicSignature(inspected.headerSample)) {
+            side.contentKind = "binary";
+            side.state = "unsupported";
+            return result;
+          }
+          side.sizeBytes = inspected.totalRead;
+          side.version = inspected.digest;
+          side.contentKind = "pdf";
+          side.mimeType = "application/pdf";
+          side.state = "ready";
+          result.pdfSource = {
+            kind: "working",
+            absolutePath: resolved.absolutePath,
+            size: stats.size,
+            mtimeMs: stats.mtimeMs,
+            ctimeMs: stats.ctimeMs,
+          };
+          return result;
+        }
         if (stats.size > IMAGE_PREVIEW_MAX_BYTES) { side.state = "too-large"; return result; }
         const buffer = Buffer.alloc(IMAGE_PREVIEW_MAX_BYTES + 1);
         let length = 0;
@@ -69,6 +375,9 @@ export async function readChangeContent(options: {
       if (!oid || !/^[a-f0-9]{40,64}$/.test(oid)) return result;
       const size = Number((await git(repoRoot, ["cat-file", "-s", "--end-of-options", oid])).toString());
       side.sizeBytes = size;
+      if (isPdfCandidate) {
+        return await populateGitBlobPdfSide(side, result, repoRoot, oid, size);
+      }
       if (size > IMAGE_PREVIEW_MAX_BYTES) { side.state = "too-large"; return result; }
       bytes = await git(repoRoot, ["cat-file", "blob", "--end-of-options", oid], IMAGE_PREVIEW_MAX_BYTES + 1);
     } else {
@@ -102,6 +411,9 @@ export async function readChangeContent(options: {
       if (!oid || !/^[a-f0-9]{40,64}$/.test(oid)) return result;
       const size = Number((await git(repoRoot, ["cat-file", "-s", "--end-of-options", oid])).toString());
       side.sizeBytes = size;
+      if (isPdfCandidate) {
+        return await populateGitBlobPdfSide(side, result, repoRoot, oid, size);
+      }
       if (size > IMAGE_PREVIEW_MAX_BYTES) { side.state = "too-large"; return result; }
       bytes = await git(repoRoot, ["cat-file", "blob", "--end-of-options", oid], IMAGE_PREVIEW_MAX_BYTES + 1);
     }

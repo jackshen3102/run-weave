@@ -1,6 +1,7 @@
 /** Disposable HTTP integration verifier for authenticated PDF preview streaming and safety guards. */
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
   access,
@@ -9,17 +10,21 @@ import {
   open,
   rm,
   symlink,
+  unlink,
   writeFile,
 } from "node:fs/promises";
 import http from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { createRequireAuth } from "../../backend/src/auth/middleware";
 import { AuthService } from "../../backend/src/auth/service";
 import { registerTerminalPreviewRoutes } from "../../backend/src/routes/terminal/preview/index";
 import type { TerminalSessionManager } from "../../backend/src/terminal/manager/manager";
 import { PDF_PREVIEW_MAX_BYTES } from "../../backend/src/terminal/preview/pdf";
+
+const execFileAsync = promisify(execFile);
 
 const require = createRequire(
   new URL("../../backend/package.json", import.meta.url),
@@ -78,8 +83,9 @@ const login = (await auth.login("fixture", password))!;
 let projectPath: string | null = root;
 const manager = {
   getProject: (id: string) =>
-    id === "fixture" ? { id, path: projectPath } : undefined,
+    id === "fixture" ? { id, path: projectPath, mainBranch: "main" } : undefined,
   getProjectContext: () => undefined,
+  resolveParentProjectId: (id: string) => id,
 } as unknown as TerminalSessionManager;
 
 const app = express();
@@ -179,7 +185,215 @@ try {
   assert.equal((await requestPdf("oversized.pdf")).status, 413);
   report.push("PDF-VALIDATION: non-pdf extension, fake magic, empty file (415) and >50MiB sparse PDF (413) rejected");
 
-  // 5. Null projectPath: explicit absolute path allowed read-only (200), relative path rejected (409)
+  // 5. Git Changes PDF version preview (working, staged snapshot isolation, deleted, branch, commit, 409/413/415)
+  const gitRepo = await mkdtemp(path.join(tmpdir(), "runweave-pdf-git-"));
+  try {
+    const runGit = async (args: string[]) =>
+      (
+        await execFileAsync("git", args, {
+          cwd: gitRepo,
+          env: {
+            ...process.env,
+            GIT_AUTHOR_NAME: "Verifier",
+            GIT_AUTHOR_EMAIL: "verifier@example.com",
+            GIT_COMMITTER_NAME: "Verifier",
+            GIT_COMMITTER_EMAIL: "verifier@example.com",
+          },
+        })
+      ).stdout.trim();
+
+    await runGit(["init", "-b", "main"]);
+    await runGit(["remote", "add", "origin", "https://example.com/repo.git"]);
+    const baseBytes = buildSamplePdfBuffer("Base Commit PDF v1");
+    const stagedBytes = buildSamplePdfBuffer("Staged Snapshot PDF v2");
+    const workingBytes = buildSamplePdfBuffer("Working Tree PDF v3");
+    const sha256 = (buf: Buffer) => createHash("sha256").update(buf).digest("hex");
+
+    await writeFile(path.join(gitRepo, "report.pdf"), baseBytes);
+    await writeFile(path.join(gitRepo, "deleted.pdf"), baseBytes);
+    await writeFile(path.join(gitRepo, "notes.txt"), "hello text\n");
+    await runGit(["add", "."]);
+    await runGit(["commit", "-m", "initial pdf baseline"]);
+    const baseOid = await runGit(["rev-parse", "HEAD"]);
+    await runGit(["update-ref", "refs/remotes/origin/main", baseOid]);
+    await runGit(["checkout", "-b", "feat/pdf-changes"]);
+
+    await writeFile(path.join(gitRepo, "report.pdf"), stagedBytes);
+    await unlink(path.join(gitRepo, "deleted.pdf"));
+    await runGit(["add", "report.pdf", "deleted.pdf"]);
+    await runGit(["commit", "-m", "commit v2 and delete pdf"]);
+    const commitOid = await runGit(["rev-parse", "HEAD"]);
+
+    // Stage v2->v2? Let's test staged vs working divergence on report.pdf:
+    const indexBytes = buildSamplePdfBuffer("Index Staged PDF v2.5");
+    await writeFile(path.join(gitRepo, "report.pdf"), indexBytes);
+    await runGit(["add", "report.pdf"]);
+    await writeFile(path.join(gitRepo, "report.pdf"), workingBytes);
+    await writeFile(path.join(gitRepo, "notes.txt"), "updated text\n");
+    await writeFile(path.join(gitRepo, "fake-change.pdf"), "not a pdf");
+
+    projectPath = gitRepo;
+    const authHeaders = { Authorization: `Bearer ${login.accessToken}` };
+    const fetchDiff = async (params: Record<string, string>) => {
+      const res = await fetch(
+        `${base}/api/terminal/project/fixture/preview/file-diff?${new URLSearchParams(params).toString()}`,
+        { headers: authHeaders },
+      );
+      assert.equal(res.status, 200);
+      return (await res.json()) as {
+        contentKind: string;
+        status: string;
+        oldSide?: { state: string; version?: string; contentKind?: string };
+        newSide?: { state: string; version?: string; contentKind?: string; mimeType?: string };
+      };
+    };
+    const fetchChangePdf = (params: Record<string, string>, method = "GET") =>
+      fetch(
+        `${base}/api/terminal/project/fixture/preview/change-pdf?${new URLSearchParams(params).toString()}`,
+        { method, headers: authHeaders },
+      );
+
+    // Working vs Staged snapshot isolation on the same path
+    const workingDiff = await fetchDiff({ path: "report.pdf", kind: "working" });
+    assert.equal(workingDiff.contentKind, "pdf");
+    assert.equal(workingDiff.newSide?.state, "ready");
+    assert.equal(workingDiff.newSide?.mimeType, "application/pdf");
+    assert.equal(workingDiff.newSide?.version, sha256(workingBytes));
+
+    const stagedDiff = await fetchDiff({ path: "report.pdf", kind: "staged" });
+    assert.equal(stagedDiff.contentKind, "pdf");
+    assert.equal(stagedDiff.newSide?.state, "ready");
+    assert.equal(stagedDiff.newSide?.version, sha256(indexBytes));
+
+    const workingPdfRes = await fetchChangePdf({
+      path: "report.pdf",
+      kind: "working",
+      side: "new",
+      version: workingDiff.newSide!.version!,
+    });
+    assert.equal(workingPdfRes.status, 200);
+    assert.equal(workingPdfRes.headers.get("cache-control"), "no-store");
+    assert.equal(workingPdfRes.headers.get("x-content-type-options"), "nosniff");
+    assert.deepEqual(Buffer.from(await workingPdfRes.arrayBuffer()), workingBytes);
+
+    const stagedPdfRes = await fetchChangePdf({
+      path: "report.pdf",
+      kind: "staged",
+      side: "new",
+      version: stagedDiff.newSide!.version!,
+    });
+    assert.equal(stagedPdfRes.status, 200);
+    assert.deepEqual(Buffer.from(await stagedPdfRes.arrayBuffer()), indexBytes);
+
+    const headChangeRes = await fetchChangePdf(
+      {
+        path: "report.pdf",
+        kind: "staged",
+        side: "new",
+        version: stagedDiff.newSide!.version!,
+      },
+      "HEAD",
+    );
+    assert.equal(headChangeRes.status, 200);
+    assert.equal(headChangeRes.headers.get("content-length"), String(indexBytes.length));
+    assert.equal((await headChangeRes.arrayBuffer()).byteLength, 0);
+
+    // Commit & Branch scopes (including deleted PDF oldSide recovery)
+    const commitDeletedDiff = await fetchDiff({
+      path: "deleted.pdf",
+      kind: "commit",
+      commitOid,
+    });
+    assert.equal(commitDeletedDiff.status, "deleted");
+    assert.equal(commitDeletedDiff.contentKind, "pdf");
+    assert.equal(commitDeletedDiff.oldSide?.state, "ready");
+    assert.equal(commitDeletedDiff.oldSide?.version, sha256(baseBytes));
+
+    const deletedPdfRes = await fetchChangePdf({
+      path: "deleted.pdf",
+      kind: "commit",
+      commitOid,
+      side: "old",
+      version: commitDeletedDiff.oldSide!.version!,
+    });
+    assert.equal(deletedPdfRes.status, 200);
+    assert.deepEqual(Buffer.from(await deletedPdfRes.arrayBuffer()), baseBytes);
+
+    const branchDiff = await fetchDiff({
+      path: "report.pdf",
+      kind: "branch",
+      baseOid,
+    });
+    assert.equal(branchDiff.contentKind, "pdf");
+    assert.equal(branchDiff.newSide?.version, sha256(workingBytes));
+    const branchPdfRes = await fetchChangePdf({
+      path: "report.pdf",
+      kind: "branch",
+      baseOid,
+      side: "new",
+      version: branchDiff.newSide!.version!,
+    });
+    assert.equal(branchPdfRes.status, 200);
+    assert.deepEqual(Buffer.from(await branchPdfRes.arrayBuffer()), workingBytes);
+
+    // Stale version (409), fake PDF unsupported, text change (415) & oversized >50MiB (413)
+    assert.equal(
+      (
+        await fetchChangePdf({
+          path: "report.pdf",
+          kind: "working",
+          side: "new",
+          version: "0".repeat(64),
+        })
+      ).status,
+      409,
+    );
+
+    const fakeDiff = await fetchDiff({ path: "fake-change.pdf", kind: "working" });
+    assert.equal(fakeDiff.contentKind, "binary");
+    assert.equal(fakeDiff.newSide?.state, "unsupported");
+
+    const textDiff = await fetchDiff({ path: "notes.txt", kind: "working" });
+    assert.equal(
+      (
+        await fetchChangePdf({
+          path: "notes.txt",
+          kind: "working",
+          side: "new",
+          version: textDiff.newSide!.version!,
+        })
+      ).status,
+      415,
+    );
+
+    const oversizedChange = path.join(gitRepo, "huge-change.pdf");
+    const hugeHandle = await open(oversizedChange, "w");
+    try {
+      await hugeHandle.write(validBytes);
+      await hugeHandle.truncate(PDF_PREVIEW_MAX_BYTES + 1);
+    } finally {
+      await hugeHandle.close();
+    }
+    const hugeDiff = await fetchDiff({ path: "huge-change.pdf", kind: "working" });
+    assert.equal(hugeDiff.contentKind, "pdf");
+    assert.equal(hugeDiff.newSide?.state, "too-large");
+    assert.equal(
+      (
+        await fetchChangePdf({
+          path: "huge-change.pdf",
+          kind: "working",
+          side: "new",
+          version: "0".repeat(64),
+        })
+      ).status,
+      413,
+    );
+    report.push("PDF-GIT-CHANGES: working/staged/branch/commit/deleted streaming and 409/413/415/unsupported guards verified");
+  } finally {
+    await rm(gitRepo, { recursive: true, force: true });
+  }
+
+  // 6. Null projectPath: explicit absolute path allowed read-only (200), relative path rejected (409)
   projectPath = null;
   const absRes = await requestPdf(outsideFile);
   assert.equal(absRes.status, 200);

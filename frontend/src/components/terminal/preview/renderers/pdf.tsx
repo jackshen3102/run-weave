@@ -1,3 +1,4 @@
+import type { TerminalPreviewChangeKind } from "@runweave/shared/terminal/preview";
 import { useMemoizedFn } from "ahooks";
 import {
   ChevronLeft,
@@ -38,15 +39,25 @@ const MAX_ZOOM = ZOOM_STEPS[7];
 const MIN_PAGE_WIDTH = 180;
 const VIEWPORT_HORIZONTAL_PADDING = 24;
 
+interface TerminalPdfPreviewChangeTarget {
+  kind: TerminalPreviewChangeKind;
+  side: "old" | "new";
+  version: string;
+  baseOid?: string;
+  commitOid?: string;
+}
+
 interface TerminalPdfPreviewProps {
   apiBase: string;
   token: string;
   projectId: string;
   path: string;
   onAuthExpired?: () => void;
+  change?: TerminalPdfPreviewChangeTarget;
+  onReload?: () => void;
 }
 
-function describePdfHttpError(error: unknown): string {
+function describePdfHttpError(error: unknown, isChange: boolean): string {
   if (error instanceof HttpError) {
     switch (error.status) {
       case 401:
@@ -56,7 +67,9 @@ function describePdfHttpError(error: unknown): string {
       case 404:
         return "PDF 文件不存在，或电脑版本尚不支持 PDF 预览";
       case 409:
-        return "请先设置项目路径，或当前项目上下文不可用";
+        return isChange
+          ? "PDF 版本已变化，请重新加载"
+          : "请先设置项目路径，或当前项目上下文不可用";
       case 413:
         return "PDF 文件超过 50 MiB 上限，暂不支持预览";
       case 415:
@@ -209,23 +222,130 @@ function PdfPreviewToolbar({
   );
 }
 
+function usePdfBlobLoader(params: {
+  apiBase: string;
+  token: string;
+  projectId: string;
+  path: string;
+  retry: number;
+  change?: TerminalPdfPreviewChangeTarget;
+  onAuthExpired?: () => void;
+  onResetDocumentState: () => void;
+}) {
+  const {
+    apiBase,
+    token,
+    projectId,
+    path,
+    retry,
+    change,
+    onAuthExpired,
+    onResetDocumentState,
+  } = params;
+  const [pdfBlob, setPdfBlob] = useState<Blob | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  const changeKind = change?.kind;
+  const changeSide = change?.side;
+  const changeVersion = change?.version;
+  const changeBaseOid = change?.baseOid;
+  const changeCommitOid = change?.commitOid;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const changeTarget =
+      changeKind && changeSide && changeVersion
+        ? {
+            kind: changeKind,
+            side: changeSide,
+            version: changeVersion,
+            baseOid: changeBaseOid,
+            commitOid: changeCommitOid,
+          }
+        : undefined;
+    setLoading(true);
+    setFailure(null);
+    setPdfBlob(null);
+    onResetDocumentState();
+
+    void getTerminalProjectPreviewPdf(apiBase, token, projectId, path, {
+      signal: controller.signal,
+      change: changeTarget,
+    })
+      .then((blob) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setPdfBlob(blob);
+        setLoading(false);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        if (error instanceof HttpError && error.status === 401) {
+          onAuthExpired?.();
+        }
+        setFailure(describePdfHttpError(error, Boolean(changeTarget)));
+        setLoading(false);
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [
+    apiBase,
+    changeBaseOid,
+    changeCommitOid,
+    changeKind,
+    changeSide,
+    changeVersion,
+    onAuthExpired,
+    onResetDocumentState,
+    path,
+    projectId,
+    retry,
+    token,
+  ]);
+
+  return { pdfBlob, setPdfBlob, loading, failure, setFailure };
+}
+
 export function TerminalPdfPreview({
   apiBase,
   token,
   projectId,
   path,
   onAuthExpired,
+  change,
+  onReload,
 }: TerminalPdfPreviewProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
-  const [pdfBlob, setPdfBlob] = useState<Blob | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [failure, setFailure] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const [numPages, setNumPages] = useState(0);
   const [pageNumber, setPageNumber] = useState(1);
   const [pageInput, setPageInput] = useState("1");
   const [zoom, setZoom] = useState<number>(1);
   const [baseWidth, setBaseWidth] = useState<number>(480);
+
+  const resetDocumentState = useMemoizedFn(() => {
+    setNumPages(0);
+    setPageNumber(1);
+    setPageInput("1");
+  });
+
+  const { pdfBlob, setPdfBlob, loading, failure, setFailure } =
+    usePdfBlobLoader({
+      apiBase,
+      token,
+      projectId,
+      path,
+      retry,
+      change,
+      onAuthExpired,
+      onResetDocumentState: resetDocumentState,
+    });
 
   useEffect(() => {
     const element = viewportRef.current;
@@ -252,45 +372,6 @@ export function TerminalPdfPreview({
     observer.observe(element);
     return () => observer.disconnect();
   }, [failure, loading]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true);
-    setFailure(null);
-    setPdfBlob(null);
-    setNumPages(0);
-    setPageNumber(1);
-    setPageInput("1");
-
-    void getTerminalProjectPreviewPdf(
-      apiBase,
-      token,
-      projectId,
-      path,
-      controller.signal,
-    )
-      .then((blob) => {
-        if (controller.signal.aborted) {
-          return;
-        }
-        setPdfBlob(blob);
-        setLoading(false);
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) {
-          return;
-        }
-        if (error instanceof HttpError && error.status === 401) {
-          onAuthExpired?.();
-        }
-        setFailure(describePdfHttpError(error));
-        setLoading(false);
-      });
-
-    return () => {
-      controller.abort();
-    };
-  }, [apiBase, onAuthExpired, path, projectId, retry, token]);
 
   const goToPage = useMemoizedFn((targetPage: number) => {
     if (numPages <= 0) {
@@ -381,9 +462,12 @@ export function TerminalPdfPreview({
           type="button"
           variant="ghost"
           size="sm"
-          onClick={() => setRetry((current) => current + 1)}
+          onClick={() => {
+            setRetry((current) => current + 1);
+            onReload?.();
+          }}
         >
-          重试
+          {change ? "重新加载" : "重试"}
         </Button>
       </div>
     );

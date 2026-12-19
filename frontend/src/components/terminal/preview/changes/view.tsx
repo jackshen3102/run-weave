@@ -5,6 +5,7 @@ import type {
   TerminalPreviewBranchCommitsResponse,
   TerminalPreviewChangeKind,
   TerminalPreviewChangeScope,
+  TerminalPreviewContentSide,
   TerminalPreviewFileDiffResponse,
   TerminalPreviewGitChangesResponse,
   TerminalPreviewWritableChangeKind,
@@ -23,6 +24,7 @@ import {
   TerminalImagePreview,
   TerminalMarkdownPreview,
   TerminalMonacoViewer,
+  TerminalPdfPreview,
   type TerminalPreviewLineTarget,
   TerminalSvgPreview,
 } from "../files/view";
@@ -55,12 +57,32 @@ interface DiffQueryState {
 }
 
 interface ChangesSelection {
+  active?: boolean;
   scope: TerminalPreviewChangeScope;
   kind?: TerminalPreviewChangeKind;
   path?: string;
   baseOid?: string;
   commitOid?: string;
   viewMode: TerminalChangesViewMode;
+}
+
+function describeChangeSideSource(
+  source: TerminalPreviewContentSide["source"] | undefined,
+): string {
+  switch (source) {
+    case "index":
+      return "暂存版本";
+    case "head":
+      return "已提交版本";
+    case "merge-base":
+      return "主分支共同祖先版本";
+    case "commit-parent":
+      return "提交前版本";
+    case "commit":
+      return "该提交版本";
+    default:
+      return "工作区版本";
+  }
 }
 
 interface ChangesMarkdownReference {
@@ -132,7 +154,8 @@ export function TerminalPreviewChangesView({
     const fileKind = getTerminalPreviewFileKind(displayPath, null);
     const side = currentFileDiff.status === "deleted" ? currentFileDiff.oldSide : currentFileDiff.newSide;
     const isImage = currentFileDiff.contentKind === "image" || (!currentFileDiff.contentKind && fileKind === "image");
-    const problem = isImage ? side : [currentFileDiff.newSide, currentFileDiff.oldSide]
+    const isPdf = currentFileDiff.contentKind === "pdf";
+    const problem = isImage || isPdf ? side : [currentFileDiff.newSide, currentFileDiff.oldSide]
       .find((value) => value && !["ready", "missing"].includes(value.state));
     if (problem && !["ready", "missing"].includes(problem.state)) {
       const message = problem.state === "too-large" ? "文件太大，无法预览"
@@ -144,18 +167,7 @@ export function TerminalPreviewChangesView({
     }
     if (isImage) {
       if (!side && currentFileDiff.status === "deleted") return renderPreviewEmpty("服务器尚不支持已删除图片的版本预览");
-      const label =
-        side?.source === "index"
-          ? "暂存版本"
-          : side?.source === "head"
-            ? "已提交版本"
-            : side?.source === "merge-base"
-              ? "主分支共同祖先版本"
-              : side?.source === "commit-parent"
-                ? "提交前版本"
-                : side?.source === "commit"
-                  ? "该提交版本"
-                  : "工作区版本";
+      const label = describeChangeSideSource(side?.source);
       return (
         <div className="flex h-full min-h-0 flex-col">
           <div className="px-3 py-1 text-xs text-slate-400">
@@ -179,6 +191,49 @@ export function TerminalPreviewChangesView({
                 onReload={() => commands.reloadDiff(currentFileDiff.path, currentFileDiff.changeKind)}
               />
             </Suspense>
+          </div>
+        </div>
+      );
+    }
+    if (isPdf) {
+      if (!side?.version) return renderPreviewEmpty("PDF 版本不可用，请重新加载");
+      const label = describeChangeSideSource(side.source);
+      return (
+        <div className="flex h-full min-h-0 flex-col">
+          <div
+            data-testid="change-pdf-version-bar"
+            className="shrink-0 border-b border-slate-800/80 px-3 py-1 text-xs text-slate-400"
+          >
+            {currentFileDiff.status === "deleted" ? "已删除 · 删除前版本 · " : ""}
+            {label}
+            {currentFileDiff.oldPath ? ` · 重命名自 ${currentFileDiff.oldPath}` : ""}
+          </div>
+          <div className="min-h-0 flex-1">
+            {selection.active !== false ? (
+              <Suspense fallback={renderPreviewEmpty("正在加载 PDF 预览…")}>
+                <TerminalPdfPreview
+                  key={`${currentFileDiff.changeKind}:${currentFileDiff.baseOid ?? currentFileDiff.commitOid ?? ""}:${displayPath}:${side.version}`}
+                  apiBase={apiBase}
+                  token={token}
+                  projectId={activeProject.projectId}
+                  path={currentFileDiff.path}
+                  change={{
+                    kind: currentFileDiff.changeKind,
+                    side: currentFileDiff.status === "deleted" ? "old" : "new",
+                    version: side.version,
+                    baseOid: currentFileDiff.baseOid,
+                    commitOid: currentFileDiff.commitOid,
+                  }}
+                  onAuthExpired={onAuthExpired}
+                  onReload={() =>
+                    commands.reloadDiff(
+                      currentFileDiff.path,
+                      currentFileDiff.changeKind,
+                    )
+                  }
+                />
+              </Suspense>
+            ) : null}
           </div>
         </div>
       );

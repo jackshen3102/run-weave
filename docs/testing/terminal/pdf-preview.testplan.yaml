@@ -1,8 +1,8 @@
 version: 1
 name: 终端文件 PDF 跨端只读预览
 description: >
-  验证普通 PDF 文件在桌面/Web 右侧文件预览、原生 iOS 文件预览及跨端终端文件链接中可按需只读渲染、
-  翻页缩放、显式报错恢复与释放资源，不包含任何编辑能力，不覆盖 Git PDF 历史快照对比。
+  验证普通 PDF 文件在桌面/Web 右侧文件预览与 Git Changes 变更预览、原生 iOS 文件/变更预览及跨端终端文件链接中可按需只读渲染、
+  标注 Git 版本来源、翻页缩放、显式报错恢复与释放资源，不包含任何编辑能力。
 
 cases:
   - id: PDF-001
@@ -83,14 +83,39 @@ cases:
       - 将 fake.pdf 替换为合法 PDF 原件，重新打开或点击重试；确认系统 PDFKit 正常渲染页面且错误提示消失，结束后清理 QA 临时文件。
 
   - id: PDF-007
-    name: HTTP 流式读取、鉴权、路径边界与魔数大小校验
+    name: HTTP 流式读取、Git 变更版本流式隔离、鉴权与魔数大小校验
     required: true
     description: >
-      后端 PDF 预览接口仅向已鉴权会话流式返回受控路径下不超过 50 MiB 且具备 %PDF- 魔数的普通文件，
-      正确拒绝越界、伪造、空文件与超限请求。
+      后端 PDF 预览接口与 Git 变更 PDF 接口仅向已鉴权会话流式返回受控路径或对应 Git blob 版本下不超过 50 MiB
+      且具备 %PDF- 魔数的内容，确保暂存快照与工作区及已删除版本严格隔离，正确拒绝越界、伪造、版本过期与超限请求。
     preconditions:
-      - 本地 Node/tsx 运行环境可用，独立 HTTP 集成脚本可创建并清理临时服务与临时目录。
+      - 本地 Node/tsx 与 Git 运行环境可用，独立 HTTP 集成脚本可创建并清理临时服务、临时仓库与临时目录。
     steps:
       - 运行 pnpm --dir backend exec tsx ../scripts/verify/preview-pdf.mts；确认合法 PDF 返回 200、Content-Type 为 application/pdf、携带 no-store 与 nosniff，且响应字节与原文件完全一致。
-      - 核对脚本同次断言输出：未鉴权或无效 token 返回 401，../escape.pdf 相对越界与越界软链接返回 403，缺失文件返回 404，非 GET/HEAD 方法或目录返回对应拒绝状态。
-      - 核对脚本同次断言输出：伪造扩展名文本文件与空文件返回 415，超过 50 MiB 的稀疏 PDF 文件返回 413，未设置项目路径时显式绝对路径只读返回 200 而相对路径返回 409，退出时临时目录已清理。
+      - 核对脚本对 Git Changes 链路的断言输出：同一路径存在暂存版本与后续工作区修改时，change-pdf 分别按 staged 与 working 版本摘要流式返回对应精确字节；branch、commit 与已删除 PDF（side=old）均能按对应版本流式返回；版本摘要不匹配返回 409，伪造 .pdf 在 file-diff 中降级为 unsupported，非 PDF 文本变更请求 change-pdf 返回 415，超 50 MiB 变更返回 too-large 与 413。
+      - 核对脚本安全边界断言输出：未鉴权或无效 token 返回 401，../escape.pdf 相对越界与越界软链接返回 403，缺失文件返回 404，非 GET/HEAD 方法或目录返回对应拒绝状态，未设置项目路径时显式绝对路径只读返回 200 而相对路径返回 409，退出时临时目录已清理。
+
+  - id: PDF-008
+    name: 桌面 Git Changes 全范围只读预览 PDF 版本与来源标注
+    required: true
+    description: >
+      桌面端在右侧 Preview 的 Changes 视图（未提交、相对主分支、本分支提交及已删除变更）中选择 PDF 文件时，
+      不再提示不支持内容预览，而是按对应 Git 版本流式渲染只读 PDF 并展示版本来源标签。
+    preconditions:
+      - 当前源码的隔离 Desktop 与 Backend 已启动，QA Git 仓库存在未提交（工作区/暂存）、本分支提交及已删除的合法 PDF 变更。
+    steps:
+      - 使用 $toolkit:playwright-cli 切换到右侧 Preview 的 Changes（未提交），点击新增或修改的 .pdf 文件；确认顶部展示“工作区版本”（或“暂存版本”）标签，下方正常渲染只读 PDF 页面、翻页与缩放工具栏，不显示“此文件不支持内容预览”。
+      - 切换到“相对主分支”与“本分支提交”，分别选择包含新增/修改与已删除的 .pdf 变更；确认分别显示“工作区版本”“该提交版本”与“已删除 · 删除前版本”来源标签，并准确渲染对应历史版本页面。
+      - 切换到右侧其他一级工具（如 Browser）后再切回 Preview Changes；确认切出时 PDF 组件卸载释放，切回后恢复渲染。
+
+  - id: PDF-009
+    name: 原生 iOS Git Changes 全范围只读预览 PDF 版本与来源标注
+    required: true
+    description: >
+      原生 iOS 客户端在项目 Changes 列表（未提交、相对主分支、本分支提交及已删除变更）中打开 PDF 变更时，
+      展示对应版本标签并通过系统 PDFKit 只读渲染该版本内容，不展示源码 Diff 或不支持提示。
+    preconditions:
+      - 已按共享设备池规则租用模拟器或连接授权设备并安装当前源码构建的原生 Runweave，已连接隔离 Backend，QA Git 仓库存在工作区/暂存及本分支提交/已删除的合法 PDF 变更。
+    steps:
+      - 使用 $toolkit:agent-device 进入 QA 项目的 Changes 列表，在“未提交”中点击 .pdf 变更；确认顶部展示“工作区版本”（或“暂存版本”），系统 PDFKit 视图正常渲染页面且不显示“编辑”按钮或 Source/Preview 切换条。
+      - 切换到“相对主分支”与“本分支提交”并打开已提交或已删除的 .pdf 变更；确认展示“该提交版本”或“已删除 · 删除前版本”标签并正常浏览对应版本 PDF，关闭后返回 Changes 列表。

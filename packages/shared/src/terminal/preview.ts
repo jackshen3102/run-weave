@@ -267,7 +267,7 @@ export interface TerminalPreviewContentSide {
   source: "head" | "index" | "working" | "merge-base" | "commit-parent" | "commit";
   path: string;
   state: "ready" | "missing" | "too-large" | "unsupported" | "read-failed";
-  contentKind?: "text" | "image" | "binary";
+  contentKind?: "text" | "image" | "pdf" | "binary";
   sizeBytes?: number;
   mimeType?: string;
   /** Digest of the exact bytes returned by the versioned resource endpoint. */
@@ -295,7 +295,7 @@ export interface TerminalPreviewFileDiffResponse {
   oldContent: string;
   newContent: string;
   oldPath?: string;
-  contentKind?: "text" | "image" | "binary";
+  contentKind?: "text" | "image" | "pdf" | "binary";
   diffState?: "available" | "unchanged" | "unavailable";
   oldSide?: TerminalPreviewContentSide;
   newSide?: TerminalPreviewContentSide;

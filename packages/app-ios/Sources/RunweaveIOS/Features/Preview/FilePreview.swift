@@ -61,7 +61,9 @@ struct FilePreview: View {
     diff?.contentKind == "image" || (diff?.contentKind == nil && isPreviewImage(file.path))
   }
   private var isVideo: Bool { file.changeKind == nil && isPreviewVideo(file.path) }
-  private var isPdf: Bool { file.changeKind == nil && isPreviewPdf(file.path) }
+  private var isPdf: Bool {
+    file.changeKind == nil ? isPreviewPdf(file.path) : diff?.contentKind == "pdf"
+  }
   private var canEdit: Bool {
     file.changeKind == nil && !file.readonly && !isImage && !isVideo && !isPdf
       && !loading && failure == nil && payload?.base == "project"
@@ -69,7 +71,7 @@ struct FilePreview: View {
       && loadedAPI != nil && loadedAPI === session.api
   }
   private var canSwitch: Bool {
-    ["md", "markdown", "svg", "html", "htm"].contains(suffix) && !isImage && diff?.problem == nil
+    ["md", "markdown", "svg", "html", "htm"].contains(suffix) && !isImage && !isPdf && diff?.problem == nil
   }
   private var versionLabel: String? {
     guard file.changeKind != nil, let diff else { return nil }
@@ -109,7 +111,7 @@ struct FilePreview: View {
               }
               Button("重新加载") { loadedMode = nil; loadRevision += 1 }.buttonStyle(.bordered)
             }.padding()
-          } else if !isImage, mode == "source", file.changeKind != nil {
+          } else if !isImage, !isPdf, mode == "source", file.changeKind != nil {
             if diff?.diffState == "unchanged" || lines.isEmpty {
               Text(content.isEmpty ? "文件为空" : "无文本内容变化").foregroundColor(.secondary).padding()
             } else {
@@ -323,6 +325,28 @@ struct FilePreview: View {
             } else {
               await loadImage()
             }
+          } else if value.contentKind == "pdf" {
+            guard let side = value.previewSide, let version = side.version else {
+              failure = "PDF 版本不可用，请重新加载"
+              loading = false
+              return
+            }
+            let data = try await session.withConnection {
+              try await $0.changePdf(
+                projectID: projectID,
+                path: file.path,
+                kind: kind,
+                side: value.status == "deleted" ? "old" : "new",
+                version: version,
+                baseOid: file.baseOid,
+                commitOid: file.commitOid
+              )
+            }
+            guard !Task.isCancelled else { return }
+            guard applyDecodedPdf(data) else {
+              loading = false
+              return
+            }
           } else {
             let built = await Task.detached(priority: .userInitiated) {
               DiffBuilder.build(old: value.oldContent, new: value.newContent)
@@ -360,22 +384,10 @@ struct FilePreview: View {
           try await $0.pdf(projectID: projectID, path: file.path)
         }
         guard !Task.isCancelled else { return }
-        guard let document = PDFDocument(data: data) else {
-          failure = "PDF 文件已损坏或无法解析"
+        guard applyDecodedPdf(data) else {
           loading = false
           return
         }
-        if document.isLocked {
-          failure = "此 PDF 受密码保护，暂不支持预览"
-          loading = false
-          return
-        }
-        if document.pageCount <= 0 {
-          failure = "PDF 文件已损坏或无法解析"
-          loading = false
-          return
-        }
-        pdfDocument = document
         didLoad?()
       } else if isVideo {
         let ticket = try await session.withConnection {
@@ -443,5 +455,21 @@ struct FilePreview: View {
       }
       image = decoded
     } catch { if !Task.isCancelled { failure = previewError(error) } }
+  }
+  private func applyDecodedPdf(_ data: Data) -> Bool {
+    guard let document = PDFDocument(data: data) else {
+      failure = "PDF 文件已损坏或无法解析"
+      return false
+    }
+    if document.isLocked {
+      failure = "此 PDF 受密码保护，暂不支持预览"
+      return false
+    }
+    if document.pageCount <= 0 {
+      failure = "PDF 文件已损坏或无法解析"
+      return false
+    }
+    pdfDocument = document
+    return true
   }
 }

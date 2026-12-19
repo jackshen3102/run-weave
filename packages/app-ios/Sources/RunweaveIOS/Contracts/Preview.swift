@@ -141,7 +141,7 @@ struct PreviewDiff: Decodable {
   var previewSide: PreviewContentSide? { status == "deleted" ? oldSide : newSide }
   var previewContent: String { status == "deleted" ? oldContent : newContent }
   var problem: String? {
-    if contentKind == "image" { return previewSide?.problem }
+    if contentKind == "image" || contentKind == "pdf" { return previewSide?.problem }
     return newSide?.problem ?? oldSide?.problem
   }
   var versionLabel: String {
