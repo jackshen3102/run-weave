@@ -18,6 +18,7 @@ import { terminalQueryKeys } from "../../../../features/terminal/queries/keys";
 import {
   getTerminalPreviewFileKind,
   isSupportedTerminalImagePreviewPath,
+  isSupportedTerminalPdfPreviewPath,
   isSupportedTerminalVideoPreviewPath,
 } from "../../../../features/terminal/preview/file-types";
 import { HttpError } from "../../../../services/http";
@@ -171,7 +172,7 @@ export function useTerminalPreviewPanelData({
     (mode === "file" || mode === "explorer") &&
     Boolean(filePreview) &&
     filePreview?.readonly === false &&
-    fileKind !== "image" && fileKind !== "video";
+    fileKind !== "image" && fileKind !== "video" && fileKind !== "pdf";
 
   const setCachedFile = useMemoizedFn(
     (file: TerminalPreviewFileResponse | null) => {
@@ -228,7 +229,7 @@ export function useTerminalPreviewPanelData({
   });
 
   const loadFile = useMemoizedFn(async (filePath: string): Promise<void> => {
-    if (!projectId || (isSupportedTerminalImagePreviewPath(filePath) || isSupportedTerminalVideoPreviewPath(filePath))) {
+    if (!projectId || (isSupportedTerminalImagePreviewPath(filePath) || isSupportedTerminalVideoPreviewPath(filePath) || isSupportedTerminalPdfPreviewPath(filePath))) {
       return;
     }
     await previewQueries.queryClient.fetchQuery({

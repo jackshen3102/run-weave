@@ -14,6 +14,7 @@ export {
   getTerminalProjectPreviewGitBranchChanges,
   getTerminalProjectPreviewGitBranchCommits,
   getTerminalProjectPreviewGitChanges,
+  getTerminalProjectPreviewPdf,
   listTerminalProjectPreviewDirectory,
   renameTerminalProjectPreviewFile,
   refreshTerminalProjectPreviewSearchIndex,

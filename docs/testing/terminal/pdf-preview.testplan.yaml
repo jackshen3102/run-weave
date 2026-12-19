@@ -1,0 +1,96 @@
+version: 1
+name: 终端文件 PDF 跨端只读预览
+description: >
+  验证普通 PDF 文件在桌面/Web 右侧文件预览、原生 iOS 文件预览及跨端终端文件链接中可按需只读渲染、
+  翻页缩放、显式报错恢复与释放资源，不包含任何编辑能力，不覆盖 Git PDF 历史快照对比。
+
+cases:
+  - id: PDF-001
+    name: 桌面右侧文件预览只读浏览、翻页与缩放
+    required: true
+    description: >
+      桌面端从右侧 Preview 打开多页 PDF 后以纯只读模式渲染页面，翻页、缩放和文字选中有效，
+      不请求文本文件接口，也不暴露保存或编辑入口。
+    preconditions:
+      - 当前源码的隔离 Desktop 与 Backend 已启动，存在归属明确的 QA 项目。
+      - QA 项目目录内有一份至少 3 页且包含可复制正文的合法 PDF 文件。
+    steps:
+      - 使用 $toolkit:playwright-cli 在右侧 Preview 的 Explorer 或 Open 中打开该 PDF 文件；确认首屏渲染第 1 页 Canvas 与文本层，顶栏显示 READ ONLY 且无 Save 按钮，未产生 /preview/file 文本接口 415 错误。
+      - 点击下一页、页码跳转与上一页；确认当前页码与总页数准确更新，页面画面随之切换。
+      - 操作放大、缩小与适应宽度，并拖拽调整右侧 Sidecar 宽度；确认 Canvas 渲染尺寸跟随变化且页面文字可选中，无表单或批注编辑控件。
+
+  - id: PDF-002
+    name: 桌面切换工具或文件时卸载释放 PDF 预览
+    required: true
+    description: >
+      当右侧从 Preview 切换到其他一级工具或切换到普通文本文件时，旧 PDF 预览组件卸载释放，
+      返回时重新按需加载。
+    preconditions:
+      - 当前源码的隔离 Desktop 已在右侧 Preview 打开 QA 项目中的合法多页 PDF 文件，且项目内另有普通文本文件。
+    steps:
+      - 使用 $toolkit:playwright-cli 记录当前 PDF 预览容器已挂载；切换到右侧 Browser 工具，确认 PDF 预览容器与 Canvas 已从活动视图卸载。
+      - 切回右侧 Preview；确认 PDF 重新正常渲染第 1 页。
+      - 在 Explorer 中点击项目内普通文本文件；确认 PDF 预览卸载且普通文本内容正常显示。
+
+  - id: PDF-003
+    name: 桌面终端 PDF 文件链接点击直达右侧预览
+    required: true
+    description: >
+      桌面终端输出项目内或绝对路径的 .pdf 文件引用时，点击终端文件链接可直接打开右侧 PDF 只读预览。
+    preconditions:
+      - 当前源码的隔离 Desktop 与 Backend 已启动，QA 项目的活跃终端可正常输出文本，项目内存在合法 PDF 文件。
+    steps:
+      - 在 QA 终端输出该 PDF 的相对路径并等待显示；使用 $toolkit:playwright-cli 点击终端中的 .pdf 路径链接。
+      - 确认右侧自动激活 Preview 并定位到该 PDF 文件，Canvas 正常渲染页面且状态为 READ ONLY。
+
+  - id: PDF-004
+    name: 原生 iOS 文件列表与终端链接只读预览 PDF
+    required: true
+    description: >
+      原生 iOS 客户端可从项目 Files 列表及终端 .pdf 文件链接打开多页 PDF，通过系统 PDFKit 只读浏览与缩放，
+      不展示编辑按钮，关闭后返回原上下文。
+    preconditions:
+      - 已按共享设备池规则租用模拟器或连接授权设备并安装当前源码构建的原生 Runweave，已连接隔离 Backend。
+      - QA 项目目录内有一份多页合法 PDF 文件，且 QA 终端已输出该 PDF 路径。
+    steps:
+      - 使用 $toolkit:agent-device 进入 QA 项目的 Files 列表并点击该 PDF 文件；确认系统 PDFKit 视图加载出实际页面内容，右上角不显示“编辑”按钮，更多菜单中的复制路径可用。
+      - 在 PDF 视图中向上滑动翻页并执行缩放手势，确认多页连续浏览生效；关闭预览确认返回 Files 列表。
+      - 返回 QA 终端，使用 $toolkit:agent-device 点击终端输出中的 .pdf 文件链接；确认直接进入同一 PDF 只读预览页，关闭后返回原终端。
+
+  - id: PDF-005
+    name: 桌面非法或受密码保护 PDF 显式报错与重试恢复
+    required: true
+    description: >
+      桌面端打开伪造内容或受密码保护的 .pdf 文件时显示明确中文错误与重试入口，不弹出原生 prompt 且不循环请求；
+      替换为合法 PDF 后点击重试可恢复预览。
+    preconditions:
+      - 隔离 Desktop 与 Backend 已启动，QA 临时目录可写，已准备合法 PDF 原件与一份加密受密码保护的 PDF 样本。
+    steps:
+      - 在 QA 目录写入非 PDF 文本内容的 fake.pdf，使用 $toolkit:playwright-cli 在右侧 Preview 打开；确认显示格式不支持的明确中文错误与“重试”按钮，无持续重试请求。
+      - 打开受密码保护的 PDF 样本；确认页面直接显示受密码保护暂不支持预览的中文提示与“重试”按钮，未触发阻塞式弹窗。
+      - 将 fake.pdf 覆盖为合法 PDF 原件，切回 fake.pdf 点击“重试”；确认错误消失并渲染出合法 PDF 页面，结束后清理 QA 临时文件。
+
+  - id: PDF-006
+    name: 原生 iOS 非法或受密码保护 PDF 显式报错与重试恢复
+    required: true
+    description: >
+      手机端打开伪造内容或受密码保护的 .pdf 文件时显示明确中文错误与重试入口，替换为合法 PDF 后重试可恢复。
+    preconditions:
+      - 当前源码构建的原生 Runweave 已安装并连接隔离 Backend，QA 临时目录可写，已准备合法 PDF 原件与加密 PDF 样本。
+    steps:
+      - 在 QA 目录写入非 PDF 内容的 fake.pdf，使用 $toolkit:agent-device 从 Files 或终端链接打开；确认显示明确中文错误与重试按钮。
+      - 打开受密码保护的 PDF 样本；确认显示受密码保护暂不支持预览的明确提示，不显示空白页。
+      - 将 fake.pdf 替换为合法 PDF 原件，重新打开或点击重试；确认系统 PDFKit 正常渲染页面且错误提示消失，结束后清理 QA 临时文件。
+
+  - id: PDF-007
+    name: HTTP 流式读取、鉴权、路径边界与魔数大小校验
+    required: true
+    description: >
+      后端 PDF 预览接口仅向已鉴权会话流式返回受控路径下不超过 50 MiB 且具备 %PDF- 魔数的普通文件，
+      正确拒绝越界、伪造、空文件与超限请求。
+    preconditions:
+      - 本地 Node/tsx 运行环境可用，独立 HTTP 集成脚本可创建并清理临时服务与临时目录。
+    steps:
+      - 运行 pnpm --dir backend exec tsx ../scripts/verify/preview-pdf.mts；确认合法 PDF 返回 200、Content-Type 为 application/pdf、携带 no-store 与 nosniff，且响应字节与原文件完全一致。
+      - 核对脚本同次断言输出：未鉴权或无效 token 返回 401，../escape.pdf 相对越界与越界软链接返回 403，缺失文件返回 404，非 GET/HEAD 方法或目录返回对应拒绝状态。
+      - 核对脚本同次断言输出：伪造扩展名文本文件与空文件返回 415，超过 50 MiB 的稀疏 PDF 文件返回 413，未设置项目路径时显式绝对路径只读返回 200 而相对路径返回 409，退出时临时目录已清理。

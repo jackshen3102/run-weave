@@ -1,3 +1,4 @@
+import PDFKit
 import SwiftUI
 import UIKit
 
@@ -18,6 +19,7 @@ struct FilePreview: View {
   @State private var image: UIImage?
   @State private var htmlURL: URL?
   @State private var videoURL: URL?
+  @State private var pdfDocument: PDFDocument?
   @State private var failure: String?
   @State private var loading = true
   @State private var mode = "preview"
@@ -44,7 +46,7 @@ struct FilePreview: View {
     self.targetLine = targetLine
     self.targetColumn = targetColumn
     self.onClose = onClose
-    _mode = State(initialValue: (file.changeKind == nil && targetLine == nil) || isPreviewImage(file.path) ? "preview" : "source")
+    _mode = State(initialValue: (file.changeKind == nil && targetLine == nil) || isPreviewImage(file.path) || isPreviewPdf(file.path) ? "preview" : "source")
   }
 
   private var content: String { diff?.previewContent ?? payload?.content ?? "" }
@@ -59,8 +61,9 @@ struct FilePreview: View {
     diff?.contentKind == "image" || (diff?.contentKind == nil && isPreviewImage(file.path))
   }
   private var isVideo: Bool { file.changeKind == nil && isPreviewVideo(file.path) }
+  private var isPdf: Bool { file.changeKind == nil && isPreviewPdf(file.path) }
   private var canEdit: Bool {
-    file.changeKind == nil && !file.readonly && !isImage && !isVideo
+    file.changeKind == nil && !file.readonly && !isImage && !isVideo && !isPdf
       && !loading && failure == nil && payload?.base == "project"
       && payload?.readonly == false && payload?.mtimeMs != nil
       && loadedAPI != nil && loadedAPI === session.api
@@ -93,7 +96,7 @@ struct FilePreview: View {
         } else if let failure {
           VStack(spacing: 12) {
             Text(failure).foregroundColor(.red).multilineTextAlignment(.center)
-            Button(isVideo ? "重试" : "重新加载") { loadedMode = nil; loadRevision += 1 }
+            Button(isVideo || isPdf ? "重试" : "重新加载") { loadedMode = nil; loadRevision += 1 }
               .buttonStyle(.bordered)
           }.padding()
         } else if (!loading && failure == nil) || retainsMarkdown {
@@ -119,6 +122,8 @@ struct FilePreview: View {
             }
           } else if let image {
             ImagePreview(image: image, onSingleTap: { fullImage = true })
+          } else if isPdf, let pdfDocument {
+            PdfPreview(document: pdfDocument)
           } else if isVideo, let videoURL {
             VideoPreview(url: videoURL, reload: { loadedMode = nil; loadRevision += 1 })
           } else if content.isEmpty {
@@ -214,7 +219,7 @@ struct FilePreview: View {
       }
     }
     .onChange(of: session.api?.connectionID) { _ in
-      loadedAPI = nil; videoURL = nil; loadedMode = nil; loadRevision += 1
+      loadedAPI = nil; videoURL = nil; pdfDocument = nil; loadedMode = nil; loadRevision += 1
     }
     .onChange(of: session.generation) { _ in
       loadedAPI = nil; loadedMode = nil; loadRevision += 1
@@ -252,6 +257,7 @@ struct FilePreview: View {
     image = nil
     htmlURL = nil
     videoURL = nil
+    pdfDocument = nil
     if !retainsMarkdown { diff = nil }
     lines = []
     if file.changeKind == nil, let api = session.api {
@@ -264,7 +270,7 @@ struct FilePreview: View {
           image = decoded
           loading = false
         }
-      } else if !isVideo {
+      } else if !isVideo, !isPdf {
         let saved: PreviewFile? = await api.previewSnapshot(
           projectID: projectID, resource: "file",
           query: ["path": file.path])
@@ -349,6 +355,28 @@ struct FilePreview: View {
           guard !Task.isCancelled else { return }
           if failure == nil { didLoad?() }
         }
+      } else if isPdf {
+        let data = try await session.withConnection {
+          try await $0.pdf(projectID: projectID, path: file.path)
+        }
+        guard !Task.isCancelled else { return }
+        guard let document = PDFDocument(data: data) else {
+          failure = "PDF 文件已损坏或无法解析"
+          loading = false
+          return
+        }
+        if document.isLocked {
+          failure = "此 PDF 受密码保护，暂不支持预览"
+          loading = false
+          return
+        }
+        if document.pageCount <= 0 {
+          failure = "PDF 文件已损坏或无法解析"
+          loading = false
+          return
+        }
+        pdfDocument = document
+        didLoad?()
       } else if isVideo {
         let ticket = try await session.withConnection {
           try await $0.videoPreviewTicket(projectID: projectID, path: file.path)
@@ -383,6 +411,14 @@ struct FilePreview: View {
       if !Task.isCancelled {
         if file.changeKind != nil, case APIError.http(409) = error {
           failure = "文件或变更版本已变化，请重新加载；若变更已消失，请返回刷新列表。"
+        } else if isPdf, case APIError.http(403) = error {
+          failure = "无权预览项目范围外的 PDF 文件"
+        } else if isPdf, case APIError.http(404) = error {
+          failure = "PDF 文件不存在，或电脑版本尚不支持 PDF 预览"
+        } else if isPdf, case APIError.http(413) = error {
+          failure = "PDF 文件超过 50 MiB 上限，暂不支持预览"
+        } else if isPdf, case APIError.http(415) = error {
+          failure = "此文件不是有效的 PDF 格式，或文件为空"
         } else if isVideo, case APIError.http(415) = error {
           failure = "此文件不是受支持的视频格式"
         } else if isVideo, case APIError.http(404) = error {

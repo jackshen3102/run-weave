@@ -7,7 +7,7 @@ import Foundation
 // Mirrors shared/terminal/preview-core.ts isSupportedTerminalFileLinkPath.
 // The Files browser still supports generic text; terminal detection is conservative.
 private let terminalFileLinkExtensions: Set<String> = [
-  "png", "jpg", "jpeg", "gif", "webp", "avif", "mp4", "m4v", "mov", "webm",
+  "png", "jpg", "jpeg", "gif", "webp", "avif", "mp4", "m4v", "mov", "webm", "pdf",
   "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "json", "md", "mdx",
   "css", "scss", "less", "html", "htm", "xml", "svg", "yaml", "yml",
   "py", "pyi", "go", "rs", "rb", "java", "kt", "swift", "c", "cpp", "h", "hpp",

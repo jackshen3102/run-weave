@@ -94,6 +94,10 @@ extension APIClient {
     try await cachedPreview(previewPath(projectID, "asset", ["path": path]), decode: { $0 })
   }
 
+  func pdf(projectID: String, path: String) async throws -> Data {
+    try await authorized(previewPath(projectID, "pdf", ["path": path]), decode: { $0 })
+  }
+
   func mutatePreview(projectID: String, mutation: PreviewMutation) async throws {
     // Invalidate even on transport failure: the server may have applied the write.
     defer { invalidatePreview(projectID: projectID) }

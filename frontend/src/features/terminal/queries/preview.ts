@@ -9,7 +9,11 @@ import type {
   TerminalPreviewGitChangesResponse,
 } from "@runweave/shared/terminal/preview";
 import { useDebouncedValue } from "../../query/use-debounced-value";
-import { isSupportedTerminalImagePreviewPath, isSupportedTerminalVideoPreviewPath } from "../preview/file-types";
+import {
+  isSupportedTerminalImagePreviewPath,
+  isSupportedTerminalPdfPreviewPath,
+  isSupportedTerminalVideoPreviewPath,
+} from "../preview/file-types";
 import {
   getTerminalProjectPreviewFile,
   getTerminalProjectPreviewFileDiff,
@@ -62,7 +66,8 @@ export function useTerminalPreviewQueries(input: {
     Boolean(projectId && selectedFilePath) &&
     (input.mode === "file" || input.mode === "explorer") &&
     !isSupportedTerminalImagePreviewPath(selectedFilePath) &&
-    !isSupportedTerminalVideoPreviewPath(selectedFilePath);
+    !isSupportedTerminalVideoPreviewPath(selectedFilePath) &&
+    !isSupportedTerminalPdfPreviewPath(selectedFilePath);
   const changesEnabled =
     Boolean(projectId && input.hasProjectPath) &&
     (input.mode === null || input.mode === "changes");
