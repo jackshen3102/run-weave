@@ -148,6 +148,12 @@ export interface RollbackAnchorSnapshot {
   cliTarballPath: string | null;
 }
 
+interface InteractionStats {
+  sampleCount: number;
+  p95Ms: number | null;
+  p95ByGroup?: Record<string, number>;
+}
+
 export interface NorthStarMetricsSnapshot {
   computedAt: string;
   date: string;
@@ -156,7 +162,7 @@ export interface NorthStarMetricsSnapshot {
   firstPassSuccessRate: number;
   coreInteractionP95Ms: number | null;
   coreInteractionP95ByGroup?: Record<string, number>;
-  postDeployInteraction?: { since: string; sampleCount: number; p95Ms: number | null; p95ByGroup?: Record<string, number> };
+  postDeployInteraction?: InteractionStats & { since: string; revisionCompatible?: InteractionStats };
   livingEvalCoverageRate: number;
   livingEvalPassRate: number | null;
   mttrMinutes: number | null;

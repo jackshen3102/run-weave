@@ -266,7 +266,7 @@ export interface HealthProbeResult {
   error: string | null;
 }
 
-function revisionMatches(actual: string | null, expected: string): boolean {
+export function revisionMatches(actual: string | null, expected: string): boolean {
   if (!actual || !expected) return false;
   return actual === expected || expected.startsWith(actual) || actual.startsWith(expected);
 }
