@@ -345,7 +345,17 @@ export async function runAel008(tmpRoot: string): Promise<void> {
     assert.equal(mixed.regressed, false);
     ledger.updateDeployment("dep-mix", { preMetrics: { ...baseline, coreInteractionP95ByGroup: undefined } });
     assert.equal((await checkMix()).regressed, false, "replay legacy snapshot");
-    insert.run("ios", 460, iso(2942));
+    // A different revision raises the iOS P95 without implicating this deployment.
+    // The same delay on the target must count.
+    durations.exec("ALTER TABLE operation_durations ADD COLUMN sourceRevision TEXT");
+    const slow = durations.prepare("INSERT INTO operation_durations VALUES ('ios', 'connection_recover', 460, ?, ?)");
+    slow.run(iso(2942), "f".repeat(40));
+    const other = await checkMix();
+    assert.equal(other.postMetrics.coreInteractionP95Ms, 351);
+    assert.equal(other.postMetrics.postDeployInteraction?.p95ByGroup?.["durations:ios:connection_recover"], 460);
+    assert.equal(other.postMetrics.postDeployInteraction?.revisionCompatible?.p95ByGroup?.["durations:ios:connection_recover"], 351);
+    assert.equal(other.regressed, false, "another revision cannot trigger a deployment regression");
+    slow.run(iso(2942), initialSha.slice(0, 12));
     durations.close();
     const slowdown = await checkMix();
     assert.equal(slowdown.postMetrics.postDeployInteraction?.p95ByGroup?.["durations:ios:connection_recover"], 460);
