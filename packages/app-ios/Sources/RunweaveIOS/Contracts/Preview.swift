@@ -222,3 +222,7 @@ func isPreviewImage(_ path: String) -> Bool {
 func isPreviewVideo(_ path: String) -> Bool {
   ["mp4", "m4v", "mov", "webm"].contains((path as NSString).pathExtension.lowercased())
 }
+
+func isPreviewPdf(_ path: String) -> Bool {
+  (path as NSString).pathExtension.lowercased() == "pdf"
+}

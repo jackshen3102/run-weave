@@ -59,6 +59,10 @@ const TerminalHtmlPreview = lazy(() =>
   import("../renderers/html").then((module) => ({ default: module.TerminalHtmlPreview })),
 );
 
+const TerminalPdfPreview = lazy(() =>
+  import("../renderers/pdf").then((module) => ({ default: module.TerminalPdfPreview })),
+);
+
 export function renderPreviewEmpty(
   title: string,
   action?: ReactNode,
@@ -266,6 +270,19 @@ export function TerminalPreviewFileView({
         path={selectedFilePath}
         onAuthExpired={onAuthExpired}
       />
+    ) : null;
+  } else if (fileKind === "pdf" && selectedFilePath && projectId) {
+    fileContent = file.active ? (
+      <Suspense fallback={renderPreviewEmpty("正在加载 PDF 预览…")}>
+        <TerminalPdfPreview
+          key={`${apiBase}:${projectId}:${selectedFilePath}:${token}:${assetRefreshKey}`}
+          apiBase={apiBase}
+          token={token}
+          projectId={projectId}
+          path={selectedFilePath}
+          onAuthExpired={onAuthExpired}
+        />
+      </Suspense>
     ) : null;
   } else if (fileLoading && !filePreview) {
     fileContent = renderPreviewEmpty("Loading preview...");

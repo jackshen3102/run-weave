@@ -4,17 +4,17 @@
 
 ## 代码入口与职责
 
-| 边界                                        | 入口                                                                                                                                                                                                                  |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 工作台与 active Project                     | [Workspace](../../frontend/src/components/terminal/workspace/workspace.tsx)                                                                                                                                           |
-| Preview 数据与操作                          | [Panel](../../frontend/src/components/terminal/preview/panel/index.tsx)                                                                                                                                               |
-| 项目选择、视图与宽度状态                    | [Preview store](../../frontend/src/features/terminal/preview/store.ts)                                                                                                                                                |
-| 文本、Markdown、SVG、图片、视频与 Diff 渲染 | [Renderers](../../frontend/src/components/terminal/preview/renderers/)                                                                                                                                                |
-| 文件与搜索 HTTP 路由                        | [Preview routes](../../backend/src/routes/terminal/preview/)                                                                                                                                                          |
-| 路径权限、文件操作、搜索与 Git              | [Preview service](../../backend/src/terminal/preview/)                                                                                                                                                                |
-| 跨运行时 DTO 与链接解析                     | [Preview types](../../packages/shared/src/terminal/preview.ts)、[纯函数合同](../../packages/shared/src/terminal/preview-core.ts)                                                                                      |
-| 原生 Browser、Profile、CDP 与 Automation    | [Electron Browser](../../electron/src/browser/)                                                                                                                                                                       |
-| Agent 会话正文阅读                          | [Web 阅读页](../../frontend/src/components/terminal/conversation/)、[Backend 归属解析](../../backend/src/terminal/application/conversation.ts)、[App Server 投影](../../app-server/src/agents/conversation-reader.ts) |
+| 边界                                              | 入口                                                                                                                                                                                                                  |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 工作台与 active Project                           | [Workspace](../../frontend/src/components/terminal/workspace/workspace.tsx)                                                                                                                                           |
+| Preview 数据与操作                                | [Panel](../../frontend/src/components/terminal/preview/panel/index.tsx)                                                                                                                                               |
+| 项目选择、视图与宽度状态                          | [Preview store](../../frontend/src/features/terminal/preview/store.ts)                                                                                                                                                |
+| 文本、Markdown、SVG、图片、视频、PDF 与 Diff 渲染 | [Renderers](../../frontend/src/components/terminal/preview/renderers/)                                                                                                                                                |
+| 文件与搜索 HTTP 路由                              | [Preview routes](../../backend/src/routes/terminal/preview/)                                                                                                                                                          |
+| 路径权限、文件操作、搜索与 Git                    | [Preview service](../../backend/src/terminal/preview/)                                                                                                                                                                |
+| 跨运行时 DTO 与链接解析                           | [Preview types](../../packages/shared/src/terminal/preview.ts)、[纯函数合同](../../packages/shared/src/terminal/preview-core.ts)                                                                                      |
+| 原生 Browser、Profile、CDP 与 Automation          | [Electron Browser](../../electron/src/browser/)                                                                                                                                                                       |
+| Agent 会话正文阅读                                | [Web 阅读页](../../frontend/src/components/terminal/conversation/)、[Backend 归属解析](../../backend/src/terminal/application/conversation.ts)、[App Server 投影](../../app-server/src/agents/conversation-reader.ts) |
 
 Preview 是 Terminal 的辅助上下文，提供 Files、Explorer、Review changes 和主分支更新。它支持受限的文件编辑，
 不承担完整 IDE、LSP、扩展宿主、批量文件管理或 Git 提交。终端输出与恢复仍由
@@ -166,6 +166,7 @@ iOS 用 MarkdownUI，Mermaid 代码块由 MermaidKit 离线引擎以 strict 模�
 - 文本读取只接受普通文件，当前上限 1 MiB，二进制、目录和特殊文件拒绝。
   图片走独立 asset 响应，当前上限 5 MiB，检查内容与 MIME，并使用 `no-store`。
   视频使用独立流接口，不沿用文本/图片大小上限，不在客户端或 Backend 整体缓冲。
+  PDF 使用鉴权 `GET /api/terminal/project/:id/preview/pdf` 流接口，当前上限 50 MiB，单句柄校验 `%PDF-` 头部并携带 `no-store`/`nosniff`，不在 Backend 整块缓冲，也不写入 iOS 内存 `previewCache`。
   限制与支持格式以 [文件服务](../../backend/src/terminal/preview/preview.ts) 为准。
 - 读取失败保留可恢复的选择与输入，不能把失败响应当作空文件。Refresh 重读当前对象；Copy path 复制可定位路径，
   优先使用后端绝对路径，缺失时由 Project path 补齐；行引用通过渲染器选择范围产生，不复制整份正文作为路径。
@@ -177,7 +178,7 @@ Web/Electron 的文件名搜索、文本正文和 Diff 查询在没有观察者�
 ## 从终端打开文件
 
 - Desktop 与 Web 的终端文件路径使用 xterm link provider；HTTP(S) 仍由 WebLinksAddon 处理，OSC 8 的 `file://` 链接进入同一文件入口。
-- 文件入口只支持预览已识别的代码/文档扩展名、TXT/LOG/CSV/TSV/INI/CONF 、PNG/JPEG/GIF/WebP/AVIF 图片和 MP4/M4V/MOV/WebM 视频；SVG 沿用预览定义。不自动识别目录、无扩展名文件、压缩包、PDF 或未知格式。Web 和 Backend 复用 `preview-core.ts` 的 `isSupportedTerminalFileLinkPath`，iOS 对照同一列表；后端仍需验证实际目标为普通文件，内容与大小限制由预览读取接口校验。文件树的通用文本读取不受此入口策略限制。
+- 文件入口只支持预览已识别的代码/文档扩展名、TXT/LOG/CSV/TSV/INI/CONF 、PNG/JPEG/GIF/WebP/AVIF 图片、MP4/M4V/MOV/WebM 视频和 PDF 文档；SVG 沿用预览定义。不自动识别目录、无扩展名文件、压缩包或未知格式。Web 和 Backend 复用 `preview-core.ts` 的 `isSupportedTerminalFileLinkPath`，iOS 对照同一列表；后端仍需验证实际目标为普通文件，内容与大小限制由预览读取接口校验。文件树的通用文本读取不受此入口策略限制。
 - 支持上述文件的绝对路径、`~/`（仅当前用户主目录，拒绝 `~user/`）、`./`、`../`、普通相对路径，以及行号尾缀 `:12`、`:12:5`、`:12-34`、`:12–34`、`:12/34`、`#L12`、`#L12C5`、`#L12-L34`（均取起始行）；`.md`/`.mdx` 的 `#标题` 锚点打开文档但不定位行。不支持逗号行号（`:12,34`），逗号仍是多文件分隔符。含 `*`/`?` 的 glob（如 `'*.md'`、`**/AGENTS.md`）不识别为文件。空格路径需引号包围，扩展名不区分大小写。Windows Backend 将 Markdown 或 file URL 中的 `/C:/...` 盘符路径归一化为 `C:/...` 后解析，POSIX Backend 保留原路径。
 - 提取规则在 [shared file-link](../../packages/shared/src/terminal/file-link.ts) 与 iOS 零 SwiftTerm 依赖的 [TerminalFileReference.swift](../../packages/app-ios/Sources/RunweaveIOS/Features/Terminal/TerminalFileReference.swift) 中同构实现：剥离紧贴路径前后的中文全角标点与说明文字（不剥离路径段内部汉字，如 `docs/架构说明.md`）、成对或悬挂的 Markdown 强调符 `**`/`__`。Web link provider 只是 xterm 适配层，按 buffer cell 映射中文与软换行后委托 `collectTerminalFileLinksInWindow`；iOS `TerminalFileTap` 只采集 SwiftTerm 单元格并委托 `extractTerminalFileReference`。tmux 分屏只在 pane 内提取，不跨 pane 合并文字。
 - 跨行归属单一：向下补全由客户端行窗口负责。TUI 用硬换行劈开路径（含扩展名被劈断、独立折行到下一行的 `:行号`/`#L` 尾缀或截断行范围尾数、反引号路径跨行、`750b532:packages/` 这类 commit 前缀）时，普通行上半行末 token 与下方最多 4 行的首 token 拼成同一个链接，窄屏 Markdown 表格单元格内最多支持 10 行（并拦截中间非断词短词与 `./`/`../` 误拼接），点上半截或下半截得到同一完整 token；下行前缀只允许空白或竖线/引用符（`│┃▎▏▌▐>`，`isIgnorableTuiContinuationPrefix`），`-`、`*`、`•` 列表项不拼接；行尾独立分隔符 `/`、全角标点后的纯中文词（如 `。另外`、`，并把`）以及普通文字不拼接。
@@ -191,14 +192,14 @@ Web/Electron 的文件名搜索、文本正文和 Diff 查询在没有观察者�
 - 当前 cwd 不代表历史输出产生时的 cwd；不猜测历史目录，也不扫描项目外目录寻找同名文件。项目外文件需显式绝对路径或 `~/` 路径。
 - 配置项目根时，相对路径仍遵守 realpath 包含检查；项目外文件保持只读。无项目根时，使用 cwd 解析的文件同样只读，文件响应的 `projectPath` 为 null。
 - 解析请求随连接、项目、terminal 或新点击切换取消。打开复用 Preview 的草稿确认、文件选择和行列定位；错误或取消不会替换正在编辑的内容。
-- 原生 iOS 使用 SwiftTerm 同一个单击命中与显示缓冲区快照，调用上述解析接口，复用 FilePreview 展示文本、Markdown、图片和视频；同名候选由用户选择，行列引用定位到原生文本选区。分屏按点击位置匹配实时 pane 几何；布局尺寸不符时提示重新点击。
+- 原生 iOS 使用 SwiftTerm 同一个单击命中与显示缓冲区快照，调用上述解析接口，复用 FilePreview 展示文本、Markdown、图片、视频和 PDF；同名候选由用户选择，行列引用定位到原生文本选区。分屏按点击位置匹配实时 pane 几何；布局尺寸不符时提示重新点击。
 - **OSC 8 断链边界（iOS 与 Web 差异）**：`tmux pipe-pane` 原始字节流取证证实 AGY CLI 输出完整的 OSC 8 `file://...#Lstart-Lend` 区间，但在 `tmux 3.6a` 中带 24-bit RGB 前景色的 `file://` OSC 8 滚入 scrollback 后会被截断为仅首字符带超链接，其余字符仅保留下划线与同色样式（属上游 `tmux 3.6a` 历史格层缺陷，无法通过 Runweave tmux 配置或 SwiftTerm 修复）。原生 iOS 在 `TerminalFileTap.capture` 内做严格受限的同样式延续（连续 `.underline` + 同 `fg`、同 pane/表格列边界、仅在软换行内最多回溯 4 行不跨硬换行、仅延续单格截断的本地 `file://` 不延续已闭合多字符 OSC 8、同行空白后独立 URL 或另一文件）；对白名单外扩展名的本地 `file://` 链接统一走 `TerminalFilePreview` 不支持格式错误页并保留路径复制，目录类 `file://` 静默忽略，均不误落入网页 `.incompleteLink` 弹窗。**Web 端行为**：xterm.js 公开 `IBufferCell` API 不暴露任意单元格的 OSC 8 URI，Web 端非首字符点击走上述纯文本提取与跨行恢复链路（含 `~/` 展开与项目内受控回退），对显示文本与外部目标路径无关的短别名不宣称 Web 支持视觉延续。
 - 回归与留出验证：日常与 CI 回归运行 `pnpm terminal:verify-file-links`（已接入 `.github/workflows/ci.yml`），macOS 同步运行 `pnpm terminal:verify-file-links:ios`（直接编译仓库 iOS 源文件回放语料并经真实 `SwiftTerm.Terminal` 校验 tmux 3.6a OSC 8 与单击路由 [verify-file-link-osc8.swift](../../packages/app-ios/scripts/verify-file-link-osc8.swift)），均基于仓库内脱敏且自包含的 [corpus.json](../../scripts/verify/terminal/fixtures/file-link-tui/corpus.json)（通过 `{{project}}`/`{{home}}` 在临时目录构建文件树，跨机器零本机依赖）；新发 badcase 修复后同步提炼脱敏样本入仓。涉及大改需评估真实泛化指标时，在当前机器用 [capture-file-link-badcase.mts](../../scripts/verify/terminal/capture-file-link-badcase.mts) 对真实 tmux 会话现场执行 `--export-holdout` → 独立盲标 → `--build-holdout` → `--holdout`（强制门禁：≥5 会话、提取与解析各 ≥150 样本、召回与解析率 ≥95%、`wrong_auto_open=0`），原始录屏仅留本机不入仓。验收用例见 [terminal-file-link-tui.testplan.yaml](../testing/terminal/terminal-file-link-tui.testplan.yaml)。
 
 ## 编辑、冲突与 Git
 
 - 项目内已有普通文本/代码文件可在 Files 或 Explorer 显式编辑；响应的 `base`、`readonly` 和 `mtimeMs` 是判断依据。
-  项目外 `base=filesystem`、Changes/Diff、图片、视频、目录和不支持的文件保持只读。
+  项目外 `base=filesystem`、Changes/Diff、图片、视频、PDF、目录和不支持的文件保持只读。
 - Save 或 `Cmd/Ctrl+S` 才写盘，不自动保存。提交 `expectedMtimeMs`；磁盘已变化时返回冲突，
   Reload 重新读取，Overwrite 显式覆盖。失败保留草稿。相关实现见 [文件编辑](../../frontend/src/components/terminal/preview/files/use-editor.ts)。
 - 切换文件、刷新、关闭或改变任务时，涉及丢弃未保存草稿的动作须走现有确认流程。
@@ -225,14 +226,15 @@ iOS 连接旧 Backend 时，新增分支或提交列表路由返回 404 会提�
 
 ## 内容渲染
 
-| 内容          | 当前视图与边界                                                                                                                              |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| 普通文本/代码 | 桌面/Web 使用 Monaco；原生 iOS 使用离线语法高亮与等宽行号视图（跟随深/浅色外观，超限或纯文本降级）；是否可编辑由文件能力决定，Diff 始终只读 |
-| Markdown      | 默认 Preview，可切 Source/Split；沿用文件编辑权限，不创建新的顶层任务                                                                       |
-| 独立 SVG      | 默认 Preview，可切 Source；XML 经净化后在无权限 sandbox iframe 中预览                                                                       |
-| 本地 HTML     | 默认 Preview，可切 Source；短期票据提供同目录静态资源，隔离执行脚本                                                                         |
-| 图片          | 独立 asset 读取；Web 使用公共图片预览与 lightbox，支持缩放和平移                                                                            |
-| 视频          | MP4/M4V/MOV/WebM；Web 使用原生 video，iOS 使用 AVPlayer 系统控制条                                                                          |
+| 内容          | 当前视图与边界                                                                                                                                                                                                                                                  |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 普通文本/代码 | 桌面/Web 使用 Monaco；原生 iOS 使用离线语法高亮与等宽行号视图（跟随深/浅色外观，超限或纯文本降级）；是否可编辑由文件能力决定，Diff 始终只读                                                                                                                     |
+| Markdown      | 默认 Preview，可切 Source/Split；沿用文件编辑权限，不创建新的顶层任务                                                                                                                                                                                           |
+| 独立 SVG      | 默认 Preview，可切 Source；XML 经净化后在无权限 sandbox iframe 中预览                                                                                                                                                                                           |
+| 本地 HTML     | 默认 Preview，可切 Source；短期票据提供同目录静态资源，隔离执行脚本                                                                                                                                                                                             |
+| 图片          | 独立 asset 读取；Web 使用公共图片预览与 lightbox，支持缩放和平移                                                                                                                                                                                                |
+| 视频          | MP4/M4V/MOV/WebM；Web 使用原生 video，iOS 使用 AVPlayer 系统控制条                                                                                                                                                                                              |
+| PDF           | 只读单文件流读取（上限 50 MiB）；Web 按需加载本地 worker 渲染单页翻页、缩放与文本选择（关闭批注/表单并拦截加密弹窗），原生 iOS 使用系统 PDFKit 连续浏览与缩放；Git Changes 仍按二进制降级，验收见 [PDF 预览计划](../testing/terminal/pdf-preview.testplan.yaml) |
 
 Markdown 默认值以 store 为准，不能沿用旧草图中的 Split 默认值。Split 的滚动同步、行引用与选区行为见
 [Markdown renderer](../../frontend/src/components/terminal/preview/renderers/markdown.tsx)。

@@ -1,11 +1,85 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
+import { createReadStream } from "node:fs";
+import { cp, mkdir, stat } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { fileURLToPath, URL } from "node:url";
 
 import { buildInfoDefine } from "../scripts/lib/build-info.mjs";
 import { publishComponentArtifact } from "../scripts/release/component-artifact.mjs";
 import path from "node:path";
+
+const PDFJS_ASSET_DIRS = ["cmaps", "standard_fonts", "wasm"] as const;
+
+function pdfjsStaticAssetsPlugin(packageDirectory: string): Plugin {
+  const pdfjsRoot = path.resolve(packageDirectory, "node_modules/pdfjs-dist");
+  const requireFromFrontend = createRequire(
+    path.join(packageDirectory, "package.json"),
+  );
+  const pdfjsPkg = requireFromFrontend("pdfjs-dist/package.json") as {
+    version: string;
+  };
+  const routePrefix = `/assets/pdfjs-${pdfjsPkg.version}/`;
+  let resolvedOutDir = "";
+
+  return {
+    name: "runweave-pdfjs-static-assets",
+    configResolved(config) {
+      resolvedOutDir = path.resolve(config.root, config.build.outDir);
+    },
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        const rawUrl = req.url?.split("?", 1)[0] ?? "";
+        if (!rawUrl.startsWith(routePrefix)) {
+          next();
+          return;
+        }
+        const remainder = decodeURIComponent(rawUrl.slice(routePrefix.length));
+        const [dir, file, ...extra] = remainder.split("/");
+        if (
+          extra.length > 0 ||
+          !dir ||
+          !file ||
+          file.includes("..") ||
+          !PDFJS_ASSET_DIRS.includes(dir as (typeof PDFJS_ASSET_DIRS)[number])
+        ) {
+          next();
+          return;
+        }
+        const target = path.join(pdfjsRoot, dir, path.basename(file));
+        const info = await stat(target).catch(() => null);
+        if (!info?.isFile()) {
+          next();
+          return;
+        }
+        const ext = path.extname(target).toLowerCase();
+        const contentType =
+          ext === ".wasm"
+            ? "application/wasm"
+            : ext === ".js" || ext === ".mjs"
+              ? "text/javascript"
+              : "application/octet-stream";
+        res.statusCode = 200;
+        res.setHeader("Content-Type", contentType);
+        res.setHeader("Content-Length", String(info.size));
+        createReadStream(target).pipe(res);
+      });
+    },
+    async writeBundle() {
+      const targetRoot = path.join(
+        resolvedOutDir,
+        `assets/pdfjs-${pdfjsPkg.version}`,
+      );
+      await mkdir(targetRoot, { recursive: true });
+      for (const dir of PDFJS_ASSET_DIRS) {
+        await cp(path.join(pdfjsRoot, dir), path.join(targetRoot, dir), {
+          recursive: true,
+        });
+      }
+    },
+  };
+}
 
 const frontendPort = Number(process.env.VITE_DEV_PORT ?? 5173);
 const frontendHost = process.env.VITE_DEV_HOST?.trim() || "0.0.0.0";
@@ -40,6 +114,7 @@ export default defineConfig(({ command }) => {
           ],
         },
       }),
+      pdfjsStaticAssetsPlugin(packageDirectory),
       {
         name: "runweave-component-version",
         apply: "build",

@@ -365,3 +365,21 @@ export function getTerminalVideoPreviewTicket(apiBase: string, token: string, pr
     method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ path }), signal,
   });
 }
+
+export function getTerminalProjectPreviewPdf(
+  apiBase: string,
+  token: string,
+  projectId: string,
+  filePath: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const query = new URLSearchParams({ path: filePath });
+  return requestBlob(
+    apiBase,
+    `/api/terminal/project/${encodeURIComponent(projectId)}/preview/pdf?${query.toString()}`,
+    {
+      headers: { Authorization: `Bearer ${token}` },
+      signal,
+    },
+  );
+}

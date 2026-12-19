@@ -1,4 +1,11 @@
-export type TerminalPreviewFileKind = "markdown" | "svg" | "html" | "image" | "video" | "text";
+export type TerminalPreviewFileKind =
+  | "markdown"
+  | "svg"
+  | "html"
+  | "image"
+  | "video"
+  | "pdf"
+  | "text";
 
 export type MarkdownPreviewHrefResolution =
   | { kind: "preview-file"; path: string; hash?: string }
@@ -15,6 +22,8 @@ export interface TerminalPreviewRequestSequencer {
 }
 
 const VIDEO_PREVIEW_EXTENSIONS = new Set([".mp4", ".m4v", ".mov", ".webm"]);
+
+const PDF_PREVIEW_EXTENSIONS = new Set([".pdf"]);
 
 const IMAGE_PREVIEW_EXTENSIONS = new Set([
   ".png",
@@ -91,6 +100,7 @@ export function isSupportedTerminalFileLinkPath(filePath: string): boolean {
   return (
     IMAGE_PREVIEW_EXTENSIONS.has(extension) ||
     VIDEO_PREVIEW_EXTENSIONS.has(extension) ||
+    PDF_PREVIEW_EXTENSIONS.has(extension) ||
     Object.hasOwn(EXTENSION_LANGUAGE_MAP, extension) ||
     TEXT_PREVIEW_LINK_EXTENSIONS.has(extension)
   );
@@ -113,6 +123,7 @@ const SHORT_LANGUAGE_BADGE_BY_EXTENSION: Record<string, string> = {
   ".go": "GO",
   ".rs": "RS",
   ".sh": "SH",
+  ".pdf": "PDF",
 };
 
 const SAFE_EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
@@ -148,11 +159,16 @@ export function isSupportedTerminalVideoPreviewPath(filePath: string): boolean {
   return VIDEO_PREVIEW_EXTENSIONS.has(terminalPreviewExtensionOf(filePath));
 }
 
+export function isSupportedTerminalPdfPreviewPath(filePath: string): boolean {
+  return PDF_PREVIEW_EXTENSIONS.has(terminalPreviewExtensionOf(filePath));
+}
+
 export function getTerminalPreviewFileKind(
   filePath: string,
   language: string | null | undefined,
 ): TerminalPreviewFileKind {
   if (isSupportedTerminalVideoPreviewPath(filePath)) return "video";
+  if (isSupportedTerminalPdfPreviewPath(filePath)) return "pdf";
   const normalizedLanguage = language?.toLowerCase();
   const extension = terminalPreviewExtensionOf(filePath);
   if (

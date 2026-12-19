@@ -11,7 +11,7 @@ import type { TerminalProjectListItem } from "@runweave/shared/terminal/project"
 import type { TerminalSessionListItem } from "@runweave/shared/terminal/session";
 import {
   getTerminalPreviewFileKind,
-  isSupportedTerminalImagePreviewPath,
+  isSupportedTerminalImagePreviewPath, isSupportedTerminalPdfPreviewPath,
   isSupportedTerminalVideoPreviewPath,
 } from "../../../../features/terminal/preview/file-types";
 import { useTerminalRuntime } from "../../../../features/terminal/queries/provider";
@@ -132,7 +132,7 @@ export function TerminalPreviewPanel({
     selectedFilePath,
     copyPath,
     loadFile: async (filePath) => {
-      if (isSupportedTerminalImagePreviewPath(filePath) || isSupportedTerminalVideoPreviewPath(filePath)) {
+      if (isSupportedTerminalImagePreviewPath(filePath) || isSupportedTerminalVideoPreviewPath(filePath) || isSupportedTerminalPdfPreviewPath(filePath)) {
         setAssetRefreshKey((current) => current + 1);
         return;
       }
