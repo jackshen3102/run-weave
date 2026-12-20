@@ -14,8 +14,8 @@ const TRANSCRIPT_POLL_DELAYS_MS = [0, 40, 80, 120, 160];
 const TRANSCRIPT_POLL_BUDGET_MS = 400;
 const SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4));
 const PENDING_AGY_TOOLS_DIR = path.join(os.tmpdir(), "runweave-agy-pending-tools");
-const PENDING_AGY_TOOL_TTL_MS = 10 * 60 * 1000;
-const PENDING_AGY_TOOL_MAX_ITEMS = 20;
+const PENDING_AGY_TOOL_TTL_MS = 60 * 60 * 1000;
+const PENDING_AGY_TOOL_MAX_ITEMS = 64;
 
 function readAgyIdentity() {
   const options = {
@@ -112,43 +112,9 @@ function hasSubagentReg(brainDir, parentId, childId) {
   }
 }
 
-function isAgySubagentConversation(payload, conversationId) {
-  const id =
-    typeof conversationId === "string" && conversationId.trim()
-      ? conversationId.trim()
-      : typeof payload?.conversationId === "string" && payload.conversationId.trim()
-        ? payload.conversationId.trim()
-        : typeof payload?.conversation_id === "string" && payload.conversation_id.trim()
-          ? payload.conversation_id.trim()
-          : null;
-  if (
-    payload?.isSubagent === true ||
-    payload?.is_subagent === true ||
-    payload?.isSwarmWorker === true ||
-    payload?.is_swarm_worker === true ||
-    (typeof payload?.nestingDepth === "number" && payload.nestingDepth > 0) ||
-    (typeof payload?.nesting_depth === "number" && payload.nesting_depth > 0)
-  ) return true;
-  const parentId =
-    typeof payload?.parentConversationId === "string" && payload.parentConversationId.trim()
-      ? payload.parentConversationId.trim()
-      : typeof payload?.parent_conversation_id === "string" && payload.parent_conversation_id.trim()
-        ? payload.parent_conversation_id.trim()
-        : null;
-  if (parentId) return true;
-  const rootId =
-    typeof payload?.rootConversationId === "string" && payload.rootConversationId.trim()
-      ? payload.rootConversationId.trim()
-      : typeof payload?.root_conversation_id === "string" && payload.root_conversation_id.trim()
-        ? payload.root_conversation_id.trim()
-        : null;
-  if (rootId && id && rootId !== id) return true;
-  if (!id || !UUID_PATTERN.test(id)) return false;
-  const transcriptPath = payload?.transcriptPath ?? payload?.transcript_path;
-  const metaDir = resolveSessionMetaDir(transcriptPath, id);
-  if (!metaDir) return false;
-  const brainDir = path.dirname(metaDir);
+function readAgySessionMessages(metaDir) {
   const messagesDir = path.join(metaDir, ".system_generated", "messages");
+  const parsedMessages = [];
   try {
     const entries = fs.readdirSync(messagesDir, { withFileTypes: true });
     const candidates = [];
@@ -168,62 +134,62 @@ function isAgySubagentConversation(payload, conversationId) {
     }
     candidates.sort((a, b) => a.orderTime - b.orderTime);
     for (const { msgPath } of candidates.slice(0, 500)) {
-      let parsed;
       try {
-        parsed = JSON.parse(fs.readFileSync(msgPath, "utf8"));
+        parsedMessages.push(JSON.parse(fs.readFileSync(msgPath, "utf8")));
       } catch {
         continue;
       }
-      if (typeof parsed?.recipient === "string" && parsed.recipient.trim() !== id) continue;
-      const sender = typeof parsed?.sender === "string" ? parsed.sender.trim() : "";
-      if (hasSubagentReg(brainDir, sender, id)) return true;
-      const metaParent =
-        typeof parsed?.sourceMetadata?.conversationId === "string"
-          ? parsed.sourceMetadata.conversationId.trim()
-          : "";
-      if (hasSubagentReg(brainDir, metaParent, id)) return true;
     }
   } catch {
     // Missing or unreadable messages directory.
+  }
+  return parsedMessages;
+}
+
+function pickTrimmedString(...values) {
+  for (const val of values) {
+    if (typeof val === "string" && val.trim()) return val.trim();
+  }
+  return null;
+}
+
+function isAgySubagentConversation(payload, conversationId) {
+  const id = pickTrimmedString(conversationId, payload?.conversationId, payload?.conversation_id);
+  if (
+    payload?.isSubagent === true || payload?.is_subagent === true ||
+    payload?.isSwarmWorker === true || payload?.is_swarm_worker === true ||
+    (typeof payload?.nestingDepth === "number" && payload.nestingDepth > 0) ||
+    (typeof payload?.nesting_depth === "number" && payload.nesting_depth > 0)
+  ) return true;
+  if (pickTrimmedString(payload?.parentConversationId, payload?.parent_conversation_id)) return true;
+  const rootId = pickTrimmedString(payload?.rootConversationId, payload?.root_conversation_id);
+  if (rootId && id && rootId !== id) return true;
+  if (!id || !UUID_PATTERN.test(id)) return false;
+  const metaDir = resolveSessionMetaDir(payload?.transcriptPath ?? payload?.transcript_path, id);
+  if (!metaDir) return false;
+  const brainDir = path.dirname(metaDir);
+  for (const parsed of readAgySessionMessages(metaDir)) {
+    if (typeof parsed?.recipient === "string" && parsed.recipient.trim() !== id) continue;
+    const sender = pickTrimmedString(parsed?.sender) || "";
+    if (hasSubagentReg(brainDir, sender, id)) return true;
+    const metaParent = pickTrimmedString(parsed?.sourceMetadata?.conversationId) || "";
+    if (hasSubagentReg(brainDir, metaParent, id)) return true;
   }
   return false;
 }
 
 function readAgyContext(payload, eventId) {
-  const conversationId =
-    typeof payload?.conversationId === "string" && payload.conversationId.trim()
-      ? payload.conversationId.trim()
-      : typeof payload?.conversation_id === "string" && payload.conversation_id.trim()
-        ? payload.conversation_id.trim()
-        : null;
+  const conversationId = pickTrimmedString(payload?.conversationId, payload?.conversation_id);
   if (!conversationId || conversationId.length > 256) return null;
   if (isAgySubagentConversation(payload, conversationId)) return null;
   const identity = readAgyIdentity();
   if (!identity) return null;
-  const event = String(payload.hookEventName || payload.hook_event_name || "")
-    .toLowerCase()
-    .replace(/[_\s-]/g, "");
-  const terminationReason =
-    typeof payload.terminationReason === "string" && payload.terminationReason.trim()
-      ? payload.terminationReason.trim()
-      : undefined;
-  const modelName =
-    typeof payload.modelName === "string" && payload.modelName.trim()
-      ? payload.modelName.trim()
-      : undefined;
-  const transcriptPath =
-    typeof payload.transcriptPath === "string" && payload.transcriptPath.trim()
-      ? payload.transcriptPath.trim()
-      : typeof payload.transcript_path === "string" && payload.transcript_path.trim()
-        ? payload.transcript_path.trim()
-        : undefined;
+  const event = String(payload.hookEventName || payload.hook_event_name || "").toLowerCase().replace(/[_\s-]/g, "");
+  const terminationReason = pickTrimmedString(payload.terminationReason) ?? undefined;
+  const modelName = pickTrimmedString(payload.modelName) ?? undefined;
+  const transcriptPath = pickTrimmedString(payload.transcriptPath, payload.transcript_path) ?? undefined;
   return {
-    version: 1,
-    ...identity,
-    observedAt,
-    eventId,
-    conversationId,
-    event: event || "unknown",
+    version: 1, ...identity, observedAt, eventId, conversationId, event: event || "unknown",
     ...(terminationReason ? { terminationReason } : {}),
     ...(typeof payload.fullyIdle === "boolean" ? { fullyIdle: payload.fullyIdle } : {}),
     ...(modelName ? { modelName } : {}),
@@ -232,18 +198,12 @@ function readAgyContext(payload, eventId) {
 }
 
 function resolveSessionMetaDir(transcriptPath, conversationId) {
-  if (typeof transcriptPath !== "string" || !path.isAbsolute(transcriptPath)) {
-    return null;
-  }
+  if (typeof transcriptPath !== "string" || !path.isAbsolute(transcriptPath)) return null;
   const normalized = path.normalize(transcriptPath);
-  const logsSegment = `${path.sep}.system_generated${path.sep}logs${path.sep}`;
-  const idx = normalized.indexOf(logsSegment);
+  const idx = normalized.indexOf(`${path.sep}.system_generated${path.sep}logs${path.sep}`);
   if (idx > 0) {
     const candidate = normalized.slice(0, idx);
-    if (
-      path.basename(path.dirname(candidate)) === "brain" &&
-      (!conversationId || path.basename(candidate) === conversationId)
-    ) {
+    if (path.basename(path.dirname(candidate)) === "brain" && (!conversationId || path.basename(candidate) === conversationId)) {
       return candidate;
     }
   }
@@ -252,34 +212,21 @@ function resolveSessionMetaDir(transcriptPath, conversationId) {
 
 function writeAgySessionMeta(payload) {
   try {
-    const conversationId =
-      typeof payload?.conversationId === "string" && payload.conversationId.trim()
-        ? payload.conversationId.trim()
-        : typeof payload?.conversation_id === "string" && payload.conversation_id.trim()
-          ? payload.conversation_id.trim()
-          : null;
+    const conversationId = pickTrimmedString(payload?.conversationId, payload?.conversation_id);
     if (!conversationId || !UUID_PATTERN.test(conversationId)) return false;
-    const transcriptPath = payload?.transcriptPath ?? payload?.transcript_path;
-    const metaDir = resolveSessionMetaDir(transcriptPath, conversationId);
+    const metaDir = resolveSessionMetaDir(payload?.transcriptPath ?? payload?.transcript_path, conversationId);
     if (!metaDir) return false;
     const workspacePaths = Array.isArray(payload?.workspacePaths)
       ? payload.workspacePaths.filter((p) => typeof p === "string" && path.isAbsolute(p))
       : [];
-    const cwd =
-      typeof payload?.cwd === "string" && path.isAbsolute(payload.cwd)
-        ? payload.cwd
-        : workspacePaths[0] || null;
+    const cwd = typeof payload?.cwd === "string" && path.isAbsolute(payload.cwd) ? payload.cwd : workspacePaths[0] || null;
     if (!cwd) return false;
     const metaPath = path.join(metaDir, ".runweave-agy-meta.json");
     const tmpPath = `${metaPath}.${crypto.randomUUID()}.tmp`;
+    const modelName = pickTrimmedString(payload?.modelName);
     const meta = {
-      conversationId,
-      cwd,
-      workspacePaths: workspacePaths.length > 0 ? workspacePaths : [cwd],
-      ...(typeof payload?.modelName === "string" && payload.modelName.trim()
-        ? { modelName: payload.modelName.trim() }
-        : {}),
-      updatedAt: new Date().toISOString(),
+      conversationId, cwd, workspacePaths: workspacePaths.length > 0 ? workspacePaths : [cwd],
+      ...(modelName ? { modelName } : {}), updatedAt: new Date().toISOString(),
     };
     fs.mkdirSync(metaDir, { recursive: true });
     fs.writeFileSync(tmpPath, `${JSON.stringify(meta, null, 2)}\n`, "utf8");
@@ -382,7 +329,42 @@ function parseAgyHeaderExitCode(content) {
   return Number.isSafeInteger(code) ? code : undefined;
 }
 
-function readTranscriptToolOutcomeOnce(files, stepIdx, toolUseId) {
+function capTranscriptContent(text) {
+  if (typeof text !== "string") return undefined;
+  return text.length <= 32000 ? text : `${text.slice(0, 32000)}\n...[truncated]`;
+}
+
+function parseAgyBackgroundTaskOutcome(filePath, stepIdx) {
+  if (!Number.isSafeInteger(stepIdx) || stepIdx < 0) return null;
+  const metaDir = resolveSessionMetaDir(filePath);
+  if (!metaDir) return null;
+  const convId = path.basename(metaDir);
+  if (!UUID_PATTERN.test(convId)) return null;
+  const taskId = `${convId}/task-${stepIdx}`;
+  const prefix = `Task id "${taskId}"`;
+  const messages = readAgySessionMessages(metaDir);
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (msg?.sender !== taskId || typeof msg?.content !== "string" || !msg.content.startsWith(prefix)) {
+      continue;
+    }
+    const splitIdx = msg.content.indexOf("\n\nCommand output:");
+    const header = splitIdx >= 0 ? msg.content.slice(0, splitIdx) : msg.content.slice(0, 600);
+    const match = /^Command exited with code (-?\d+)\.$/m.exec(header);
+    if (match) {
+      const exitCode = Number.parseInt(match[1], 10);
+      if (Number.isSafeInteger(exitCode)) {
+        return { content: capTranscriptContent(msg.content), exitCode, isError: exitCode !== 0 };
+      }
+    }
+    if (/\b(?:failed with error|killed|terminated)\b/i.test(header)) {
+      return { content: capTranscriptContent(msg.content), isError: true };
+    }
+  }
+  return null;
+}
+
+function readTranscriptToolOutcomeOnce(files, stepIdx, toolUseId, toolName) {
   let anyFileExists = false;
   for (const filePath of files) {
     let fd;
@@ -402,29 +384,57 @@ function readTranscriptToolOutcomeOnce(files, stepIdx, toolUseId) {
         if (stepIdx !== undefined && rec?.step_index === stepIdx) {
           const status = typeof rec.status === "string" ? rec.status.toUpperCase() : "";
           const hasErr = typeof rec.error === "string" && rec.error.trim().length > 0;
-          const content = typeof rec.content === "string"
-            ? (rec.content.length <= 32000 ? rec.content : `${rec.content.slice(0, 32000)}\n...[truncated]`)
-            : undefined;
-          const exitCode = typeof rec.content === "string" ? parseAgyHeaderExitCode(rec.content) : undefined;
+          const content = capTranscriptContent(rec.content);
+          const headerExit = typeof rec.content === "string" ? parseAgyHeaderExitCode(rec.content) : undefined;
+          const exitCode = Number.isSafeInteger(rec.exit_code) ? rec.exit_code : headerExit;
           if (status === "ERROR" || status === "FAILED" || hasErr) {
-            return { found: true, anyFileExists, outcome: { content, exitCode, isError: true } };
+            return { found: true, anyFileExists, outcome: { content, ...(exitCode !== undefined ? { exitCode } : {}), isError: true } };
           }
           if (status === "DONE") {
-            return { found: true, anyFileExists, outcome: { content, exitCode, isError: exitCode !== undefined && exitCode !== 0 } };
+            return { found: true, anyFileExists, outcome: { content, ...(exitCode !== undefined ? { exitCode } : {}), isError: exitCode !== undefined && exitCode !== 0 } };
+          }
+          if (status === "RUNNING") {
+            if (toolName === "schedule") {
+              return { found: true, anyFileExists, outcome: { content, isError: false } };
+            }
+            const bgOutcome = parseAgyBackgroundTaskOutcome(filePath, stepIdx);
+            if (bgOutcome) return { found: true, anyFileExists, outcome: bgOutcome };
+            return { found: false, pendingAsync: true, anyFileExists, outcome: null };
           }
           return { found: false, anyFileExists, outcome: null };
         }
         const item = toolUseId && rec?.type === "event_msg" && rec?.payload?.type === "item_completed" ? rec.payload.item : null;
         if (item && item.id === toolUseId) {
           const exitCode = Number.isSafeInteger(item.exit_code) ? item.exit_code : undefined;
-          const isError = item.status === "failed" || (exitCode !== undefined && exitCode !== 0)
-            ? true : item.status === "completed" || exitCode === 0 ? false : undefined;
-          if (exitCode !== undefined || isError !== undefined) return { found: true, anyFileExists, outcome: { exitCode, isError } };
+          const hasItemErr = Boolean(item.error) || item.status === "failed" || item.status === "error";
+          const isNonShellCompleted =
+            item.status === undefined &&
+            exitCode === undefined &&
+            (item.type === "Extension" || item.type === "ImageView" || item.type === "AgentMessage");
+          const isError = hasItemErr || (exitCode !== undefined && exitCode !== 0)
+            ? true : item.status === "completed" || exitCode === 0 || isNonShellCompleted ? false : undefined;
+          if (exitCode !== undefined || isError !== undefined) {
+            return { found: true, anyFileExists, outcome: { ...(exitCode !== undefined ? { exitCode } : {}), isError } };
+          }
+        }
+        if (toolUseId && rec?.type === "response_item" && (rec?.payload?.call_id === toolUseId || rec?.payload?.id === toolUseId)) {
+          const itemStatus = rec.payload.status;
+          if (itemStatus === "completed" || itemStatus === "failed") {
+            return { found: true, anyFileExists, outcome: { isError: itemStatus === "failed" } };
+          }
         }
       }
     } catch { /* Missing or unflushed transcript is recovered asynchronously. */ } finally {
       if (fd !== undefined) fs.closeSync(fd);
     }
+  }
+  if (stepIdx !== undefined && files[0]) {
+    if (toolName === "schedule") {
+      const metaDir = resolveSessionMetaDir(files[0]);
+      if (metaDir) return { found: true, anyFileExists, outcome: { isError: false } };
+    }
+    const bgOutcome = parseAgyBackgroundTaskOutcome(files[0], stepIdx);
+    if (bgOutcome) return { found: true, anyFileExists, outcome: bgOutcome };
   }
   return { found: false, anyFileExists, outcome: null };
 }
@@ -436,6 +446,7 @@ function readTranscriptToolOutcome(payload, stepIdx, toolUseId, options = {}) {
   const maxAttempts = Number.isInteger(options.maxAttempts) && options.maxAttempts >= 1
     ? Math.min(options.maxAttempts, TRANSCRIPT_POLL_DELAYS_MS.length) : TRANSCRIPT_POLL_DELAYS_MS.length;
   const budgetMs = Number.isFinite(options.budgetMs) ? Math.max(0, options.budgetMs) : TRANSCRIPT_POLL_BUDGET_MS;
+  const toolName = typeof options.toolName === "string" ? options.toolName : undefined;
   const startedAt = Date.now();
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     if (attempt > 0) {
@@ -443,8 +454,9 @@ function readTranscriptToolOutcome(payload, stepIdx, toolUseId, options = {}) {
       if (remaining <= 0) break;
       sleepSyncMs(Math.min(TRANSCRIPT_POLL_DELAYS_MS[attempt] ?? 80, remaining));
     }
-    const probe = readTranscriptToolOutcomeOnce(files, stepIdx, toolUseId);
+    const probe = readTranscriptToolOutcomeOnce(files, stepIdx, toolUseId, toolName);
     if (probe.found && probe.outcome) return probe.outcome;
+    if (probe.pendingAsync) return null;
     if (!probe.anyFileExists && attempt === 0) {
       if (!files.some((f) => { try { return fs.existsSync(path.dirname(f)); } catch { return false; } })) return null;
     }
@@ -526,7 +538,7 @@ async function flushPendingAgyTools(postAgentHook, params) {
   if (!pending.length) return;
   const remaining = [];
   for (const item of pending) {
-    const out = readTranscriptToolOutcome({ transcriptPath: item.transcriptPath }, item.toolStepIndex, item.toolUseId, { maxAttempts: 1, budgetMs: 0 });
+    const out = readTranscriptToolOutcome({ transcriptPath: item.transcriptPath }, item.toolStepIndex, item.toolUseId, { maxAttempts: 1, budgetMs: 0, toolName: item.toolName });
     if (!out || (typeof out.isError !== "boolean" && !Number.isSafeInteger(out.exitCode))) {
       remaining.push(item);
       continue;

@@ -35,20 +35,31 @@ export interface ClonedExperienceStoreHandle {
   cleanup(): void;
 }
 
+function openReadonlySqlite(dbPath: string): Database.Database {
+  const configuredPkg = process.env.RUNWEAVE_BETTER_SQLITE3_PACKAGE_DIR;
+  const configuredBinding = process.env.RUNWEAVE_BETTER_SQLITE3_NATIVE_BINDING;
+  const Driver = require(
+    configuredPkg && existsSync(configuredPkg)
+      ? configuredPkg
+      : "better-sqlite3",
+  ) as typeof Database;
+  return new Driver(dbPath, {
+    readonly: true,
+    fileMustExist: true,
+    timeout: 5000,
+    nativeBinding:
+      configuredBinding && existsSync(configuredBinding)
+        ? configuredBinding
+        : undefined,
+  });
+}
+
 function readDbKnowledgeFingerprint(dbPath: string): {
   fingerprint: string;
   recordCount: number;
   activeCount: number;
 } {
-  const Driver = require(
-    process.env.RUNWEAVE_BETTER_SQLITE3_PACKAGE_DIR ?? "better-sqlite3",
-  ) as typeof Database;
-  const db = new Driver(dbPath, {
-    readonly: true,
-    fileMustExist: true,
-    timeout: 5000,
-    nativeBinding: process.env.RUNWEAVE_BETTER_SQLITE3_NATIVE_BINDING,
-  });
+  const db = openReadonlySqlite(dbPath);
   try {
     const rows = db
       .prepare(
@@ -89,15 +100,7 @@ function readQueueDbFingerprint(dbPath: string): {
   fingerprint: string;
   jobCount: number;
 } {
-  const Driver = require(
-    process.env.RUNWEAVE_BETTER_SQLITE3_PACKAGE_DIR ?? "better-sqlite3",
-  ) as typeof Database;
-  const db = new Driver(dbPath, {
-    readonly: true,
-    fileMustExist: true,
-    timeout: 5000,
-    nativeBinding: process.env.RUNWEAVE_BETTER_SQLITE3_NATIVE_BINDING,
-  });
+  const db = openReadonlySqlite(dbPath);
   try {
     const rows = db
       .prepare(
@@ -122,15 +125,7 @@ async function cloneSqliteFile(
   prodPath: string,
   destPath: string,
 ): Promise<void> {
-  const Driver = require(
-    process.env.RUNWEAVE_BETTER_SQLITE3_PACKAGE_DIR ?? "better-sqlite3",
-  ) as typeof Database;
-  const sourceDb = new Driver(prodPath, {
-    readonly: true,
-    fileMustExist: true,
-    timeout: 5000,
-    nativeBinding: process.env.RUNWEAVE_BETTER_SQLITE3_NATIVE_BINDING,
-  });
+  const sourceDb = openReadonlySqlite(prodPath);
   try {
     await sourceDb.backup(destPath);
   } catch {

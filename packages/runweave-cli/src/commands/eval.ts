@@ -469,9 +469,24 @@ async function delegateToEvalTool(subcommand: DelegatedEvalSubcommand, args: str
   const forwarded = subcommand === "run" ? validateDelegatedRunArgs(cleaned) : cleaned;
   const useInherit = io.stdout === process.stdout && io.stderr === process.stderr;
   return new Promise<number>((resolve, reject) => {
+    const childEnv: NodeJS.ProcessEnv = {
+      ...io.env,
+      PROMPTFOO_DISABLE_TELEMETRY: "1",
+      RUNWEAVE_EVAL_HOME: ctx.evalHome,
+    };
+    for (const key of [
+      "RUNWEAVE_ACTIVITY_WORKER_ENTRY",
+      "RUNWEAVE_EVOLUTION_WORKER_ENTRY",
+      "RUNWEAVE_SCHEDULED_TASKS_WORKER_ENTRY",
+      "RUNWEAVE_BETTER_SQLITE3_PACKAGE_DIR",
+      "RUNWEAVE_BETTER_SQLITE3_NATIVE_BINDING",
+      "RUNWEAVE_NODE_PTY_DIR",
+    ]) {
+      delete childEnv[key];
+    }
     const child = spawn("pnpm", ["--dir", "backend", "exec", "tsx", "../evals/tools/cli.mts", subcommand, ...forwarded], {
       cwd: ctx.repoRoot!,
-      env: { ...io.env, PROMPTFOO_DISABLE_TELEMETRY: "1", RUNWEAVE_EVAL_HOME: ctx.evalHome },
+      env: childEnv,
       stdio: useInherit ? "inherit" : ["inherit", "pipe", "pipe"],
     });
     if (!useInherit) {

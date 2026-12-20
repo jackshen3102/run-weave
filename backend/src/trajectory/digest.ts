@@ -106,48 +106,110 @@ function extractEditedFiles(spans: readonly TrajectorySpan[]): string[] {
   return files;
 }
 
-function extractVerificationCommands(
-  spans: readonly TrajectorySpan[],
+const INTERNAL_REVIEW_PLUMBING_PATTERN = /[/\\]terminal-code-reviews[/\\]/i;
+const LIKELY_VERIFICATION_COMMAND_PATTERN =
+  /\b(?:pnpm|npm|yarn|bun|npx|rw|pytest|cargo|swift|xcodebuild|vitest|jest|playwright|tsc|eslint)\b[^\n]*\b(?:typecheck|lint|test[a-z0-9:_-]*|verify[a-z0-9:_-]*|check[a-z0-9:_-]*|build[a-z0-9:_-]*|audit[a-z0-9:_-]*|validate[a-z0-9:_-]*|eval|gate|doctor)\b|\b(?:tsc|eslint|vitest|jest|pytest)\b/i;
+
+function isFailedVerificationEntry(item: TrajectoryDigestVerificationCommand): boolean {
+  return item.status === "failed" || (item.exitCode !== null && item.exitCode !== 0);
+}
+
+function selectVerificationBudget(
+  candidates: readonly TrajectoryDigestVerificationCommand[],
+  limit: number,
 ): TrajectoryDigestVerificationCommand[] {
-  const raw: TrajectoryDigestVerificationCommand[] = [];
-  for (const span of spans) {
-    const command = span.details?.command?.trim();
-    if (!command) continue;
-    const exitCode =
-      span.details?.exitCode !== undefined ? span.details.exitCode : null;
-    raw.push({
-      command: redactTrajectoryText(command, 140),
-      exitCode,
-      status: span.status,
-      at: span.endedAt ?? span.startedAt,
-    });
-  }
-  if (raw.length <= MAX_VERIFICATION_COMMANDS) {
-    return raw;
-  }
-  // Prefer non-zero / failed runs plus the latest succeeded verification run.
-  const failed = raw.filter(
-    (item) => item.status === "failed" || (item.exitCode !== null && item.exitCode !== 0),
-  );
-  const succeeded = raw.filter(
+  if (candidates.length <= limit) return [...candidates];
+  const failed = candidates.filter(isFailedVerificationEntry);
+  const succeeded = candidates.filter(
     (item) => item.status === "succeeded" || item.exitCode === 0,
   );
   const selected: TrajectoryDigestVerificationCommand[] = [];
   const latestPassed = succeeded.at(-1);
-  const failedBudget = latestPassed
-    ? MAX_VERIFICATION_COMMANDS - 1
-    : MAX_VERIFICATION_COMMANDS;
+  const failedBudget = latestPassed ? Math.max(0, limit - 1) : limit;
   selected.push(...failed.slice(-failedBudget));
-  if (latestPassed) {
-    selected.push(latestPassed);
-  }
-  if (selected.length < MAX_VERIFICATION_COMMANDS) {
+  if (latestPassed) selected.push(latestPassed);
+  if (selected.length < limit) {
     const used = new Set(selected);
-    for (let i = raw.length - 1; i >= 0 && selected.length < MAX_VERIFICATION_COMMANDS; i -= 1) {
-      const candidate = raw[i]!;
+    for (let i = candidates.length - 1; i >= 0 && selected.length < limit; i -= 1) {
+      const candidate = candidates[i]!;
       if (!used.has(candidate)) {
         selected.push(candidate);
         used.add(candidate);
+      }
+    }
+  }
+  return selected;
+}
+
+function extractVerificationCommands(
+  spans: readonly TrajectorySpan[],
+): TrajectoryDigestVerificationCommand[] {
+  const rootTermId = spans.find((s) => s.kind === "root_terminal")?.terminalSessionId;
+  const reviewSpanIds = new Set(
+    spans.filter((s) => s.kind === "code_review").map((s) => s.spanId),
+  );
+  const reviewTermIds = new Set(
+    spans
+      .filter((s) => s.kind === "code_review" && s.terminalSessionId)
+      .map((s) => s.terminalSessionId!),
+  );
+
+  type Candidate = {
+    item: TrajectoryDigestVerificationCommand;
+    isReviewPlumbing: boolean;
+    isVerification: boolean;
+  };
+  const dedupedByKey = new Map<string, Candidate>();
+  for (const span of spans) {
+    const rawCommand = span.details?.command?.trim();
+    if (!rawCommand) continue;
+    const exitCode =
+      span.details?.exitCode !== undefined ? span.details.exitCode : null;
+    const command = redactTrajectoryText(rawCommand, 140);
+    const item: TrajectoryDigestVerificationCommand = {
+      command,
+      exitCode,
+      status: span.status,
+      at: span.endedAt ?? span.startedAt,
+    };
+    const isReviewSpan = Boolean(
+      (span.parentSpanId && reviewSpanIds.has(span.parentSpanId)) ||
+        (span.terminalSessionId &&
+          span.terminalSessionId !== rootTermId &&
+          reviewTermIds.has(span.terminalSessionId)),
+    );
+    const isReviewPlumbing =
+      INTERNAL_REVIEW_PLUMBING_PATTERN.test(rawCommand) || isReviewSpan;
+    const isVerification =
+      !INTERNAL_REVIEW_PLUMBING_PATTERN.test(rawCommand) &&
+      LIKELY_VERIFICATION_COMMAND_PATTERN.test(rawCommand);
+    const bucket = isFailedVerificationEntry(item) ? "fail" : "other";
+    const key = `${command}\0${bucket}`;
+    // Keep latest occurrence per (command, outcomeBucket) so polling loops collapse to 1 entry.
+    dedupedByKey.delete(key);
+    dedupedByKey.set(key, { item, isReviewPlumbing, isVerification });
+  }
+
+  const deduped = [...dedupedByKey.values()];
+  if (deduped.length === 0) return [];
+  const nonPlumbing = deduped.filter((c) => !c.isReviewPlumbing);
+  const pool = nonPlumbing.length > 0 ? nonPlumbing : deduped;
+  if (pool.length <= MAX_VERIFICATION_COMMANDS) {
+    return pool.map((c) => c.item).sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
+  }
+
+  const primary = pool.filter((c) => c.isVerification).map((c) => c.item);
+  const selected = selectVerificationBudget(primary, MAX_VERIFICATION_COMMANDS);
+  if (selected.length < MAX_VERIFICATION_COMMANDS) {
+    const used = new Set(selected);
+    const fallback = selectVerificationBudget(
+      pool.filter((c) => !c.isVerification).map((c) => c.item),
+      MAX_VERIFICATION_COMMANDS - selected.length,
+    );
+    for (const item of fallback) {
+      if (!used.has(item)) {
+        selected.push(item);
+        used.add(item);
       }
     }
   }

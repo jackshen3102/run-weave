@@ -42,14 +42,21 @@ export const suiteModule: EvalSuiteModule = {
     const { prodDbPath } = await resolveProdExperienceDbPath(repoRoot);
     if (!existsSync(prodDbPath)) return [];
 
+    const configuredPkg = process.env.RUNWEAVE_BETTER_SQLITE3_PACKAGE_DIR;
+    const configuredBinding = process.env.RUNWEAVE_BETTER_SQLITE3_NATIVE_BINDING;
     const Driver = require(
-      process.env.RUNWEAVE_BETTER_SQLITE3_PACKAGE_DIR ?? "better-sqlite3",
+      configuredPkg && existsSync(configuredPkg)
+        ? configuredPkg
+        : "better-sqlite3",
     ) as typeof Database;
     const db = new Driver(prodDbPath, {
       readonly: true,
       fileMustExist: true,
       timeout: 5000,
-      nativeBinding: process.env.RUNWEAVE_BETTER_SQLITE3_NATIVE_BINDING,
+      nativeBinding:
+        configuredBinding && existsSync(configuredBinding)
+          ? configuredBinding
+          : undefined,
     });
     try {
       const cutoffIso = new Date(
