@@ -257,7 +257,7 @@ function extractToolHook(payload) {
   let exitCode = [payload?.exit_code, payload?.exitCode, payload?.exit_status, payload?.exitStatus, meta?.exit_code, meta?.exitCode, obj?.exit_code, obj?.exitCode, obj?.exit_status, obj?.exitStatus, objMeta?.exit_code, objMeta?.exitCode].find(Number.isSafeInteger);
   let explicitErr = [payload?.is_error, payload?.isError, meta?.is_error, meta?.isError, obj?.is_error, obj?.isError, objMeta?.is_error, objMeta?.isError].find((v) => typeof v === "boolean");
   if ((toolResult === undefined && toolStepIndex !== undefined) || (isPost && exitCode === undefined && explicitErr === undefined && (toolStepIndex !== undefined || Boolean(toolUseId)))) {
-    const out = readTranscriptToolOutcome(payload, toolStepIndex, toolUseId);
+    const out = readTranscriptToolOutcome(payload, toolStepIndex, toolUseId, { toolName });
     if (out) {
       if (toolResult === undefined && out.content !== undefined) toolResult = out.content;
       if (exitCode === undefined && Number.isSafeInteger(out.exitCode)) exitCode = out.exitCode;

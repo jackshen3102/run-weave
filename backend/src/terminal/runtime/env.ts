@@ -12,6 +12,18 @@ export const INHERITED_OUTER_AGENT_ENV_KEYS = [
   "TERM_SESSION_ID",
 ] as const;
 
+export const PACKAGED_BACKEND_INTERNAL_ENV_KEYS = [
+  "RUNWEAVE_ACTIVITY_WORKER_ENTRY",
+  "RUNWEAVE_EVOLUTION_WORKER_ENTRY",
+  "RUNWEAVE_SCHEDULED_TASKS_WORKER_ENTRY",
+  "RUNWEAVE_BETTER_SQLITE3_PACKAGE_DIR",
+  "RUNWEAVE_BETTER_SQLITE3_NATIVE_BINDING",
+  "RUNWEAVE_NODE_PTY_DIR",
+  "RUNWEAVE_MANAGES_PACKAGED_BACKEND",
+  "RUNWEAVE_RUNTIME_RELEASE_ID",
+  "RUNWEAVE_SOURCE_REVISION",
+] as const;
+
 export function isNpmProcessEnvName(name: string): boolean {
   return name.toLowerCase().startsWith("npm_");
 }
@@ -35,7 +47,10 @@ export function sanitizeTerminalProcessEnv(
   delete sanitized.NO_COLOR;
   delete sanitized.ELECTRON_RUN_AS_NODE;
   delete sanitized.FRONTEND_DIST_DIR;
-  for (const key of INHERITED_OUTER_AGENT_ENV_KEYS) {
+  for (const key of [
+    ...INHERITED_OUTER_AGENT_ENV_KEYS,
+    ...PACKAGED_BACKEND_INTERNAL_ENV_KEYS,
+  ]) {
     delete sanitized[key];
   }
 

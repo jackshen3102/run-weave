@@ -1185,18 +1185,41 @@ async function main() {
     const codexRolloutPath = path.join(tempDir, "codex-rollout.jsonl");
     await writeFile(
       codexRolloutPath,
-      `${JSON.stringify({
-        type: "event_msg",
-        payload: {
-          type: "item_completed",
-          item: {
-            type: "CommandExecution",
-            id: "exec-codex-fail-1",
-            status: "completed",
-            exit_code: 1,
+      [
+        JSON.stringify({
+          type: "event_msg",
+          payload: {
+            type: "item_completed",
+            item: {
+              type: "CommandExecution",
+              id: "exec-codex-fail-1",
+              status: "completed",
+              exit_code: 1,
+            },
           },
-        },
-      })}\n`,
+        }),
+        JSON.stringify({
+          type: "event_msg",
+          payload: {
+            type: "item_completed",
+            item: {
+              type: "Extension",
+              kind: "web.search",
+              id: "exec-codex-webrun-1",
+            },
+          },
+        }),
+        JSON.stringify({
+          type: "event_msg",
+          payload: {
+            type: "item_completed",
+            item: {
+              type: "ImageView",
+              id: "exec-codex-img-1",
+            },
+          },
+        }),
+      ].join("\n") + "\n",
       "utf8",
     );
     const codexTranscriptOutcome = hookPayload.extractToolHook({
@@ -1210,6 +1233,98 @@ async function main() {
       codexTranscriptOutcome.toolExecution,
       { exitCode: 1, isError: true },
       "Codex PostToolUse must recover provider-structured exit_code and isError from rollout transcript",
+    );
+    const codexWebrunOutcome = hookPayload.extractToolHook({
+      hook_event_name: "PostToolUse",
+      tool_use_id: "exec-codex-webrun-1",
+      tool_name: "webrun",
+      transcript_path: codexRolloutPath,
+    });
+    assert.deepEqual(
+      codexWebrunOutcome.toolExecution,
+      { isError: false },
+      "Codex PostToolUse must mark completed Extension items (webrun) as succeeded",
+    );
+    const codexImageViewOutcome = hookPayload.extractToolHook({
+      hook_event_name: "PostToolUse",
+      tool_use_id: "exec-codex-img-1",
+      tool_name: "view_image",
+      transcript_path: codexRolloutPath,
+    });
+    assert.deepEqual(
+      codexImageViewOutcome.toolExecution,
+      { isError: false },
+      "Codex PostToolUse must mark completed ImageView items (view_image) as succeeded",
+    );
+
+    const agyConvId = "c16da03b-7649-4db9-a895-6b2a114e308e";
+    const agyBrainSessionDir = path.join(tempDir, "brain", agyConvId);
+    const agyLogsDir = path.join(agyBrainSessionDir, ".system_generated", "logs");
+    const agyMessagesDir = path.join(agyBrainSessionDir, ".system_generated", "messages");
+    await import("node:fs/promises").then(({ mkdir }) =>
+      Promise.all([mkdir(agyLogsDir, { recursive: true }), mkdir(agyMessagesDir, { recursive: true })]),
+    );
+    const agyAsyncTranscriptPath = path.join(agyLogsDir, "transcript.jsonl");
+    await writeFile(
+      agyAsyncTranscriptPath,
+      [
+        JSON.stringify({
+          step_index: 8,
+          source: "MODEL",
+          type: "GENERIC",
+          status: "RUNNING",
+          content: `Created At: 2026-12-14T07:36:20+08:00\nTool is running as a background task with task id: ${agyConvId}/task-8\nTask Description: gh pr view`,
+        }),
+        JSON.stringify({
+          step_index: 9,
+          source: "MODEL",
+          type: "GENERIC",
+          status: "RUNNING",
+          content: `Created At: 2026-12-14T07:37:00+08:00\nTool is running as a background task with task id: ${agyConvId}/task-9\nTask Description: Timer: 3m 30s`,
+        }),
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    // Before task-8 finishes, PostToolUse must leave toolExecution undefined so pending queue retries later.
+    assert.equal(
+      hookPayload.extractToolHook({
+        hookEventName: "PostToolUse",
+        toolCall: { id: "call-agy-bg-running", name: "run_command" },
+        stepIdx: 8,
+        transcriptPath: agyAsyncTranscriptPath,
+      }).toolExecution,
+      undefined,
+    );
+    // Schedule background timer creation resolves immediately on RUNNING.
+    assert.deepEqual(
+      hookPayload.extractToolHook({
+        hookEventName: "PostToolUse",
+        toolCall: { id: "call-agy-sched-ok", name: "schedule" },
+        stepIdx: 9,
+        transcriptPath: agyAsyncTranscriptPath,
+      }).toolExecution,
+      { isError: false },
+    );
+    // Once AGY delivers the background task completion message, delayed resolution recovers exitCode.
+    await writeFile(
+      path.join(agyMessagesDir, "task-8-done.json"),
+      JSON.stringify({
+        id: "msg-task-8",
+        recipient: agyConvId,
+        sender: `${agyConvId}/task-8`,
+        content: `Task id "${agyConvId}/task-8" finished with result:\nDuration: 8s\nCommand exited with code 3.\n\nCommand output:\nCommand exited with code 0.\n`,
+      }),
+      "utf8",
+    );
+    assert.deepEqual(
+      hookPayload.extractToolHook({
+        hookEventName: "PostToolUse",
+        toolCall: { id: "call-agy-bg-done", name: "run_command" },
+        stepIdx: 8,
+        transcriptPath: agyAsyncTranscriptPath,
+      }).toolExecution,
+      { exitCode: 3, isError: true },
+      "AGY async task recovery must parse header exitCode strictly before Command output:",
     );
 
     const agyTranscriptPath = path.join(tempDir, "transcript.jsonl");
@@ -1332,6 +1447,101 @@ async function main() {
     assert.ok(mdWithFailure.includes("verify:broken` (exit=2)"));
     assert.ok(mdWithFailure.includes("Recent Failures / Dead Ends:"));
     assert.ok(mdWithFailure.includes("(exit_code:2)"));
+
+    // 7d. Verify TrajectoryDigest deduplicates repeated polling commands and filters review plumbing.
+    const noisySpans: TrajectorySpan[] = [
+      {
+        spanId: "span_term_root",
+        trajectoryId: "traj_noisy_digest",
+        kind: "root_terminal",
+        label: "root",
+        terminalSessionId: "root1",
+        startedAt: "2026-12-18T09:00:00.000Z",
+        status: "running",
+        pointer: { authority: "activity", locator: "terminal://root1" },
+      },
+      {
+        spanId: "span_rev_1",
+        parentSpanId: "span_term_root",
+        trajectoryId: "traj_noisy_digest",
+        kind: "code_review",
+        label: "Code Review round 1",
+        terminalSessionId: "rev1",
+        startedAt: "2026-12-18T09:05:00.000Z",
+        status: "succeeded",
+        pointer: { authority: "code_review", locator: "review://rev1" },
+      },
+      {
+        spanId: "span_cmd_tc",
+        parentSpanId: "span_term_root",
+        trajectoryId: "traj_noisy_digest",
+        kind: "tool_exec",
+        label: "Bash: pnpm typecheck && pnpm lint",
+        terminalSessionId: "root1",
+        startedAt: "2026-12-18T09:02:00.000Z",
+        endedAt: "2026-12-18T09:02:10.000Z",
+        status: "succeeded",
+        details: { command: "pnpm typecheck && pnpm lint", exitCode: 0 },
+        pointer: { authority: "activity", locator: "activity://event/tc" },
+      },
+      ...Array.from({ length: 12 }, (_, idx): TrajectorySpan => ({
+        spanId: `span_poll_${idx}`,
+        parentSpanId: "span_term_root",
+        trajectoryId: "traj_noisy_digest",
+        kind: "tool_exec",
+        label: "Bash: D=/tmp/poll; gh pr view 1280",
+        terminalSessionId: "root1",
+        startedAt: `2026-12-18T09:03:${String(idx).padStart(2, "0")}.000Z`,
+        endedAt: `2026-12-18T09:03:${String(idx).padStart(2, "0")}.500Z`,
+        status: "succeeded",
+        details: { command: "D=/tmp/poll; gh pr view 1280", exitCode: 0 },
+        pointer: { authority: "activity", locator: `activity://event/p${idx}` },
+      })),
+      ...Array.from({ length: 12 }, (_, idx): TrajectorySpan => ({
+        spanId: `span_rev_cmd_${idx}`,
+        parentSpanId: "span_rev_1",
+        trajectoryId: "traj_noisy_digest",
+        kind: "tool_exec",
+        label: "Bash: export O=./.runweave/terminal-code-reviews/r1/output",
+        terminalSessionId: "rev1",
+        startedAt: `2026-12-18T09:06:${String(idx).padStart(2, "0")}.000Z`,
+        endedAt: `2026-12-18T09:06:${String(idx).padStart(2, "0")}.500Z`,
+        status: "succeeded",
+        details: {
+          command: "export O=./.runweave/terminal-code-reviews/r1/output; ls -la \"$O\"",
+          exitCode: 0,
+        },
+        pointer: { authority: "activity", locator: `activity://event/rc${idx}` },
+      })),
+    ];
+    const noisyDigest = buildTrajectoryDigest({
+      trajectoryId: "traj_noisy_digest",
+      rootTerminalSessionId: "root1",
+      createdAt: "2026-12-18T09:00:00.000Z",
+      updatedAt: "2026-12-18T09:07:00.000Z",
+      sourceStatus: {
+        activity: "available",
+        tasks: "available",
+        reviews: "available",
+        supervision: "available",
+        experience: "available",
+      },
+      spans: noisySpans,
+    });
+    assert.ok(
+      noisyDigest.verificationCommands.some((c) => c.command.includes("pnpm typecheck && pnpm lint")),
+      "Digest must preserve real author verification commands despite reviewer plumbing and PR polling",
+    );
+    assert.equal(
+      noisyDigest.verificationCommands.some((c) => c.command.includes("terminal-code-reviews")),
+      false,
+      "Digest must filter out reviewer workspace plumbing when author commands exist",
+    );
+    assert.equal(
+      noisyDigest.verificationCommands.filter((c) => c.command.includes("gh pr view 1280")).length,
+      1,
+      "Digest must collapse repeated identical polling commands to a single entry",
+    );
 
     console.log(
       `Stage 1 Trajectory Spine Verification PASS (heavyTree=${(heavyTreeBytes / (1024 * 1024)).toFixed(2)} MB, digest=${heavyDigestBytes} B in ${digestMs.toFixed(1)} ms)`,

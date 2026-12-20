@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -28,12 +28,19 @@ export class InboxStorage {
     mkdirSync(this.directory, { recursive: true, mode: 0o700 });
     chmodSync(this.directory, 0o700);
     const file = path.join(this.directory, "store.sqlite");
+    const configuredPkg = process.env.RUNWEAVE_BETTER_SQLITE3_PACKAGE_DIR;
+    const configuredBinding = process.env.RUNWEAVE_BETTER_SQLITE3_NATIVE_BINDING;
     const Driver = require(
-      process.env.RUNWEAVE_BETTER_SQLITE3_PACKAGE_DIR ?? "better-sqlite3",
+      configuredPkg && existsSync(configuredPkg)
+        ? configuredPkg
+        : "better-sqlite3",
     ) as typeof Database;
     const db = new Driver(file, {
       timeout: 5000,
-      nativeBinding: process.env.RUNWEAVE_BETTER_SQLITE3_NATIVE_BINDING,
+      nativeBinding:
+        configuredBinding && existsSync(configuredBinding)
+          ? configuredBinding
+          : undefined,
     });
     try {
       chmodSync(file, 0o600);
