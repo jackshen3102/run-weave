@@ -361,6 +361,40 @@ export async function runAel008(tmpRoot: string): Promise<void> {
     assert.equal(slowdown.postMetrics.postDeployInteraction?.p95ByGroup?.["durations:ios:connection_recover"], 460);
     assert.match(slowdown.reasons[0]!, /coreInteractionP95Ms regressed/);
 
+    // With 19 paints and one recovery, counting its final stage again moves
+    // nearest-rank P95 from the slowest paint to the recovery stage.
+    const operations = new Sqlite(path.join(qualityDir, "evidence.sqlite"));
+    operations.exec("ALTER TABLE operation_durations ADD COLUMN opKey TEXT");
+    const stages = new Sqlite(path.join(qualityDir, "perf-telemetry.sqlite"));
+    stages.exec("ALTER TABLE perf_records ADD COLUMN sourceRevision TEXT");
+    const addWindow = (minute: number, elapsed: number) => {
+      const addPaint = stages.prepare("INSERT INTO perf_records VALUES ('desktop', 'terminal_output_paint', ?, ?, ?)");
+      for (let i = 0; i < 19; i++) addPaint.run(iso(minute), '{"paintMs":20}', initialSha);
+      operations.prepare("INSERT INTO operation_durations VALUES ('desktop', 'connection_recover', ?, ?, ?, ?)")
+        .run(elapsed, iso(minute), initialSha, `events|launch|connection_recover|${minute}`);
+    };
+    addWindow(4500, 753);
+    addWindow(5941, 1255);
+    const stage = stages.prepare("INSERT INTO perf_records VALUES ('desktop', 'connection_recover_stages', ?, ?, ?)");
+    stage.run(iso(5941), '{"launchId":"launch","operationId":"5941","recoveryMs":183}', initialSha);
+    ledger.createDeployment({
+      ...ledger.getDeployment("dep-ns-1")!, id: "dep-paired", startedAt: iso(5939), finishedAt: iso(5940),
+      preMetrics: computeNorthStarMetrics(ledger, { stateRoot, nowIso: iso(5939) }), postMetrics: null,
+    });
+    const checkPaired = () => evaluatePostDeployNorthStar(ledger, "dep-paired", { stateRoot, nowIso: iso(5942) });
+    const paired = await checkPaired();
+    assert.equal(paired.regressed, false);
+    assert.equal(paired.postMetrics.coreInteractionP95Ms, 20);
+    assert.equal(paired.postMetrics.postDeployInteraction?.sampleCount, 20);
+    assert.equal(paired.postMetrics.coreInteractionP95ByGroup?.["durations:desktop:connection_recover"], 1255);
+    // A stage from a different launch still represents a separate interaction.
+    stage.run(iso(5941), '{"launchId":"other","operationId":"5941","recoveryMs":183}', initialSha);
+    operations.close();
+    stages.close();
+    const distinct = await checkPaired();
+    assert.equal(distinct.postMetrics.coreInteractionP95Ms, 183);
+    assert.equal(distinct.regressed, true);
+
     const abl = await runWeeklyAblation(ledger, {
       repoRoot: repoDir,
       limit: 1,
