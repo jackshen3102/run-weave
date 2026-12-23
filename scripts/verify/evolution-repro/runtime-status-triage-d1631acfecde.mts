@@ -35,6 +35,7 @@ const fixture = `
   import { createTunnelHost } from "${electronSource}tunnels/host-state.ts";
   import { RemoteAccessChannel } from "${electronSource}tunnels/remote-access.ts";
   import { refreshRemoteAccess, stopRemoteAccess } from "${electronSource}tunnels/remote-access-owner.ts";
+  import { classifySshExitError } from "${electronSource}tunnels/ssh-process.ts";
 
   const issue = "rt-status:d1631acfecde4034";
   const relay = { enabled: true, listenAddress: "192.0.2.10", port: 15443 };
@@ -161,16 +162,57 @@ const fixture = `
   equal(host.remote, null);
   equal(stopped.at(-1), midProbeChannel);
 
-  if (afterMidProbeExit.state === "unhealthy") {
+  equal(host.runtime.remoteAccess.state, "reconnecting");
+  equal(afterMidProbeExit.state, "recovering");
+  equal(host.remoteChecked, 0);
+  equal(host.remoteTimeouts, 0);
+  timeout = false;
+  await tick(5_000);
+  equal(status().state, "healthy");
+  equal(host.runtime.remoteAccess.error, null);
+  equal(host.runtime.remoteAccess.address, host.remote.address);
+
+  // External SSH authentication failures (e.g. expired Kerberos/GSSAPI tickets)
+  // require user credential renewal (kinit) and must be reported as blocked, not unhealthy.
+  const gssapiError = classifySshExitError("user@relay.example.invalid: Permission denied (gssapi-with-mic).");
+  const expectedAuthSummary = gssapiError.slice(gssapiError.indexOf(": ") + 2);
+  await stopRemoteAccess(host);
+  startup = Promise.reject(new Error(gssapiError));
+  startup.catch(() => {});
+  await tick();
+  equal(host.runtime.remoteAccess.state, "needs_auth");
+  equal(host.runtime.remoteAccess.error.code, "SSH_GSSAPI_AUTH_FAILED");
+  equal(host.remote, null);
+  const childAuthStatus = status();
+  equal(childAuthStatus.summary, expectedAuthSummary);
+
+  // Host-level SSH authentication failures surfaced by TunnelManager.connect
+  // carry the same SSH auth error code and must also project as blocked.
+  host.runtime.state = "failed";
+  host.runtime.error = { code: "SSH_GSSAPI_AUTH_FAILED", message: expectedAuthSummary };
+  host.runtime.remoteAccess = { state: "waiting", error: null, address: null, checkedAt: null };
+  const hostAuthStatus = status();
+  equal(hostAuthStatus.summary, expectedAuthSummary);
+
+  if (childAuthStatus.state === "unhealthy" || hostAuthStatus.state === "unhealthy") {
     console.log("REPRO_FAILED:" + issue + ":unhealthy");
     process.exitCode = 42;
   } else {
-    equal(host.runtime.remoteAccess.state, "reconnecting");
-    equal(afterMidProbeExit.state, "recovering");
-    equal(host.remoteChecked, 0);
-    equal(host.remoteTimeouts, 0);
+    equal(childAuthStatus.state, "blocked");
+    equal(hostAuthStatus.state, "blocked");
+
+    // Non-auth host failures must still report unhealthy.
+    host.runtime.state = "failed";
+    host.runtime.error = { code: "SSH_DISCONNECTED", message: "服务器不可达或连接中断，请检查网络、VPN 和 SSH 配置" };
+    equal(status().state, "unhealthy");
+
+    // Once credentials are renewed and the host reconnects, the relay recovers to healthy.
+    host.runtime.state = "ready";
+    host.runtime.error = null;
+    host.runtime.remoteAccess = { state: "waiting", error: null, address: null, checkedAt: null };
+    startup = Promise.resolve();
     timeout = false;
-    await tick(5_000);
+    await tick();
     equal(status().state, "healthy");
     equal(host.runtime.remoteAccess.error, null);
     equal(host.runtime.remoteAccess.address, host.remote.address);
