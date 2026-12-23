@@ -11,12 +11,17 @@ import {
   type RuntimeStatusItem,
   type RuntimeStatusReport,
 } from "@runweave/shared/runtime-status";
+import type {
+  RemoteAccessRuntime,
+  TunnelHostRuntime,
+} from "@runweave/shared/tunnels";
 import { getTerminalBrowserProfileRuntimeStates } from "../browser/profile/runtime.js";
 import type { DesktopCompanionAgent } from "../companion/agent.js";
 import { desktopRuntime } from "../desktop/runtime-state.js";
 import { resolveLocalConnectionAddresses } from "../desktop/connection-address.js";
 
 import { getTunnelRuntimeSnapshot } from "../tunnels/ipc.js";
+import { isSshAuthErrorCode } from "../tunnels/ssh-process.js";
 
 const electronInstanceId =
   process.env.RUNWEAVE_DESKTOP_INSTANCE_ID?.trim() ||
@@ -354,6 +359,31 @@ function isNotificationInput(value: unknown): value is {
   );
 }
 
+function tunnelRelayState(
+  runtime: TunnelHostRuntime | undefined,
+  remote: RemoteAccessRuntime | undefined,
+  now: number,
+): RuntimeStatusItem["state"] {
+  if (
+    runtime?.state === "ready" &&
+    remote?.state === "ready" &&
+    now - (remote.checkedAt ?? 0) < 30_000
+  ) {
+    return "healthy";
+  }
+  const hostAuthBlocked =
+    runtime?.state === "failed" && isSshAuthErrorCode(runtime.error?.code);
+  const hostFailed = runtime?.state === "failed" && !hostAuthBlocked;
+  const childAuthBlocked =
+    remote?.state === "needs_auth" ||
+    (remote?.state === "failed" && isSshAuthErrorCode(remote.error?.code));
+  const childFailed = remote?.state === "failed" && !childAuthBlocked;
+  if (hostFailed || childFailed) return "unhealthy";
+  if (hostAuthBlocked || childAuthBlocked) return "blocked";
+  if (runtime?.state === "disconnected") return "disabled";
+  return "recovering";
+}
+
 function remoteAccessItems(now: number): RuntimeStatusItem[] {
   const snapshot = getTunnelRuntimeSnapshot();
   return (snapshot?.config.hosts ?? [])
@@ -361,26 +391,14 @@ function remoteAccessItems(now: number): RuntimeStatusItem[] {
     .map((host) => {
       const runtime = snapshot?.hosts.find((h) => h.hostId === host.id);
       const remote = runtime?.remoteAccess;
-      const failed =
-        runtime?.state === "failed" ||
-        remote?.state === "failed" ||
-        remote?.state === "needs_auth";
-      const healthy =
-        runtime?.state === "ready" &&
-        remote?.state === "ready" &&
-        now - (remote.checkedAt ?? 0) < 30000;
+      const state = tunnelRelayState(runtime, remote, now);
+      const healthy = state === "healthy";
       const disconnected = runtime?.state === "disconnected";
       return {
         ...item(
           `electron.remote-access:${host.id}`,
           `远程访问本机 · ${host.name}`,
-          healthy
-            ? "healthy"
-            : failed
-              ? "unhealthy"
-              : disconnected
-                ? "disabled"
-                : "recovering",
+          state,
           healthy
             ? "中转入口已验证，手机仍需接入相同网络或 VPN"
             : (runtime?.error?.message ??
@@ -408,12 +426,12 @@ function remoteDesktopItems(now: number): RuntimeStatusItem[] {
   return (snapshot?.config.hosts ?? []).filter((h) => h.remoteDesktop?.enabled).map((host) => {
     const runtime = snapshot?.hosts.find((h) => h.hostId === host.id);
     const remote = runtime?.remoteDesktop;
-    const failed = runtime?.state === "failed" || remote?.state === "failed" || remote?.state === "needs_auth";
-    const healthy = runtime?.state === "ready" && remote?.state === "ready" && now - (remote.checkedAt ?? 0) < 30_000;
+    const state = tunnelRelayState(runtime, remote, now);
+    const healthy = state === "healthy";
     const disconnected = runtime?.state === "disconnected";
     return {
       ...item(`electron.remote-desktop:${host.id}`, `RemoteDesk 中转 · ${host.name}`,
-        healthy ? "healthy" : failed ? "unhealthy" : disconnected ? "disabled" : "recovering",
+        state,
         healthy ? "TLS 中转与 Host 证书已验证，画面和控制需在手机确认" :
           (runtime?.error?.message ?? remote?.error?.message ?? (disconnected ? "主机已断开" : "正在检查 RemoteDesk 中转")), now),
       facts: [{ id: `remote-desktop.address:${host.id}`, label: "远控地址",

@@ -247,8 +247,12 @@ export async function remoteFreePort(host: string): Promise<number> {
     command,
   ]);
   let output = "";
+  let stderr = "";
   child.stdout.on("data", (data: Buffer) => {
     output = (output + data.toString()).slice(-2048);
+  });
+  child.stderr.on("data", (data: Buffer) => {
+    stderr = (stderr + data.toString()).slice(-4096);
   });
   const code = await new Promise<number | null>((resolve) => {
     const timer = setTimeout(() => {
@@ -265,9 +269,14 @@ export async function remoteFreePort(host: string): Promise<number> {
     });
   });
   const port = Number(output.trim());
-  if (code !== 0 || !Number.isInteger(port) || port < 1 || port > 65535)
+  if (code !== 0 || !Number.isInteger(port) || port < 1 || port > 65535) {
+    const classified = classifySshExitError(stderr);
+    if (isSshAuthErrorCode(classified.split(": ")[0])) {
+      throw new Error(classified);
+    }
     throw new Error(
       "REMOTE_PORT_FAILED: 无法分配远端通道端口，请确认 SSH 可连接且服务器可执行 node",
     );
+  }
   return port;
 }
