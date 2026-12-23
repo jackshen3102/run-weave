@@ -190,6 +190,11 @@ export function computeNorthStarMetrics(
   }
 
   // 3. Quality evidence & operation durations (readonly production DB, full window without truncation)
+  // Evidence and perf queues have independent source IDs. The launch and
+  // operation IDs identify the same recovery across both queues.
+  const timedRecoveries = new Set<string>();
+  const recoveryKey = (client: string, revision: string | null, launchId: string, operationId: string) =>
+    JSON.stringify([client, revision, launchId, operationId]);
   const evDb = openReadonlySqlite(sources.qualityEvidenceDb);
   if (evDb) {
     try {
@@ -219,12 +224,20 @@ export function computeNorthStarMetrics(
         }
       }
       if (hasTable(evDb, "operation_durations")) {
-        const revision = getTableColumns(evDb, "operation_durations").has("sourceRevision") ? "sourceRevision" : "NULL";
-        for (const d of iterateRows<{ client: string; action: string; elapsedMs: number; at: string; revision: string | null }>(
+        const columns = getTableColumns(evDb, "operation_durations");
+        const revision = columns.has("sourceRevision") ? "sourceRevision" : "NULL";
+        const opKey = columns.has("opKey") ? "opKey" : "NULL";
+        for (const d of iterateRows<{ client: string; action: string; elapsedMs: number; at: string; revision: string | null; opKey: string | null }>(
           evDb,
-          `SELECT client, action, elapsedMs, at, ${revision} AS revision FROM operation_durations WHERE at BETWEEN ? AND ?`,
+          `SELECT client, action, elapsedMs, at, ${revision} AS revision, ${opKey} AS opKey FROM operation_durations WHERE at BETWEEN ? AND ?`,
           sinceIso, nowIso,
         )) {
+          if (d.action === "connection_recover" && d.opKey && Number.isFinite(d.elapsedMs) && d.elapsedMs >= 0) {
+            const [, launchId, action, operationId] = d.opKey.split("|");
+            if (launchId && action === d.action && operationId) {
+              timedRecoveries.add(recoveryKey(d.client, d.revision, launchId, operationId));
+            }
+          }
           if (d.action === "terminal_send" || d.action === "connection_recover" || d.action === "terminal_output_paint") {
             addInteraction(d.at, d.elapsedMs, `durations:${d.client}:${d.action}`, d.revision);
           }
@@ -246,12 +259,14 @@ export function computeNorthStarMetrics(
           `SELECT client, kind, at, body, ${revision} AS revision FROM perf_records WHERE at BETWEEN ? AND ?`,
           sinceIso, nowIso,
         )) {
-          const body = safeJsonParse<{ paintMs?: number; recoveryMs?: number; wsHandshakeMs?: number; writeMs?: number }>(p.body);
+          const body = safeJsonParse<{ paintMs?: number; recoveryMs?: number; launchId?: string; operationId?: string; writeMs?: number }>(p.body);
           if (!body) continue;
           const group = `perf:${p.client}:${p.kind}`;
           if (p.kind === "terminal_output_paint" && typeof body.paintMs === "number") addInteraction(p.at, body.paintMs, group, p.revision);
-          else if (p.kind === "connection_recover_stages" && typeof body.recoveryMs === "number") addInteraction(p.at, body.recoveryMs, group, p.revision);
-          else if (p.kind === "terminal_send" && typeof body.writeMs === "number") addInteraction(p.at, body.writeMs, group, p.revision);
+          else if (p.kind === "connection_recover_stages" && typeof body.recoveryMs === "number") {
+            if (body.launchId && body.operationId && timedRecoveries.has(recoveryKey(p.client, p.revision, body.launchId, body.operationId))) continue;
+            addInteraction(p.at, body.recoveryMs, group, p.revision);
+          } else if (p.kind === "terminal_send" && typeof body.writeMs === "number") addInteraction(p.at, body.writeMs, group, p.revision);
         }
       }
     } finally {
