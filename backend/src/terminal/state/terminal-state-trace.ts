@@ -226,47 +226,36 @@ export class TerminalStateTraceRecorder {
   }
 
   private serializeBoundedSnapshot(): string {
-    const entries = Array.from(this.traces.entries());
-    const buildPayload = (
-      slice: Array<[string, TerminalStateTraceEntry[]]>,
-    ): string => {
-      const sessions: Record<string, TerminalStateTraceEntry[]> = {};
-      for (const [sessionId, list] of slice) {
-        if (list.length > 0) sessions[sessionId] = list;
-      }
-      const snapshot: PersistedTraceSnapshot = {
-        version: 1,
-        updatedAt: new Date().toISOString(),
-        maxSeq: this.seq,
-        sessions,
-      };
-      return JSON.stringify(snapshot);
+    const snapshot: PersistedTraceSnapshot = {
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      maxSeq: this.seq,
+      sessions: {},
     };
+    let remaining =
+      this.maxSnapshotBytes - Buffer.byteLength(JSON.stringify(snapshot));
+    const retained: Array<[string, TerminalStateTraceEntry[]]> = [];
 
-    let current = entries;
-    let json = buildPayload(current);
-    while (
-      Buffer.byteLength(json, "utf8") > this.maxSnapshotBytes &&
-      current.length > 1
-    ) {
-      current = current.slice(1);
-      json = buildPayload(current);
-    }
-    if (
-      Buffer.byteLength(json, "utf8") > this.maxSnapshotBytes &&
-      current.length === 1
-    ) {
-      const [sessionId, list] = current[0]!;
-      let trimmed = list;
-      while (
-        Buffer.byteLength(json, "utf8") > this.maxSnapshotBytes &&
-        trimmed.length > 1
-      ) {
-        trimmed = trimmed.slice(Math.ceil(trimmed.length / 2));
-        json = buildPayload([[sessionId, trimmed]]);
+    // Size the newest suffix once instead of re-encoding all history per eviction.
+    for (const [sessionId, entries] of Array.from(this.traces).reverse()) {
+      if (!entries.length) continue;
+      let list = entries;
+      // Count the escaped key and value, excluding the two outer braces.
+      const memberBytes = () =>
+        Buffer.byteLength(JSON.stringify({ [sessionId]: list })) - 2;
+      let bytes = memberBytes();
+      if (retained.length && bytes > remaining) break;
+      // Only the newest session may be trimmed. Always preserve its last entry.
+      while (bytes > remaining && list.length > 1) {
+        list = list.slice(Math.ceil(list.length / 2));
+        bytes = memberBytes();
       }
+      retained.push([sessionId, list]);
+      if (list !== entries) break; // Trimming happens only after evicting all older sessions.
+      remaining -= bytes + 1; // Reserve the comma before the next member.
     }
-    return json;
+    snapshot.sessions = Object.fromEntries(retained.reverse());
+    return JSON.stringify(snapshot);
   }
 
   async dispose(): Promise<void> {
