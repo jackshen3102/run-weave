@@ -389,11 +389,38 @@ export async function runAel008(tmpRoot: string): Promise<void> {
     assert.equal(paired.postMetrics.coreInteractionP95ByGroup?.["durations:desktop:connection_recover"], 1255);
     // A stage from a different launch still represents a separate interaction.
     stage.run(iso(5941), '{"launchId":"other","operationId":"5941","recoveryMs":183}', initialSha);
-    operations.close();
-    stages.close();
     const distinct = await checkPaired();
     assert.equal(distinct.postMetrics.coreInteractionP95Ms, 183);
     assert.equal(distinct.regressed, true);
+
+    // Two terminals reconnect together. Keep both durations in the trend,
+    // but check whether one shared outage alone pushed recovery above 5%.
+    addWindow(7500, 2902);
+    stages.close();
+    const finish = (offset: number) => new Date(Date.parse(iso(7500)) + offset).toISOString();
+    const reconnect = operations.prepare("INSERT INTO operation_durations VALUES ('desktop', 'connection_recover', ?, ?, ?, ?)");
+    reconnect.run(2926, finish(25), initialSha, "events|launch|connection_recover|second");
+    ledger.createDeployment({
+      ...ledger.getDeployment("dep-paired")!, id: "dep-concurrent", startedAt: iso(7498), finishedAt: iso(7499), postMetrics: null,
+    });
+    const checkConcurrent = () => evaluatePostDeployNorthStar(ledger, "dep-concurrent", { stateRoot, nowIso: iso(7501) });
+    const concurrent = await checkConcurrent();
+    assert.equal(concurrent.postMetrics.coreInteractionP95Ms, 2902);
+    assert.equal(concurrent.postMetrics.postDeployInteraction?.sampleCount, 21);
+    assert.equal(concurrent.regressed, false);
+    assert.deepEqual(concurrent.postMetrics.postDeployInteraction?.byRecoveryBatch, { sampleCount: 20, p95Ms: 20 });
+    // A different launch is independent even at the same time. The slower
+    // member of the first batch must still determine the adjusted P95.
+    reconnect.run(3000, finish(10), initialSha, "events|other|connection_recover|third");
+    const independent = await checkConcurrent();
+    assert.equal(independent.postMetrics.postDeployInteraction?.byRecoveryBatch?.p95Ms, 2926);
+    assert.equal(independent.regressed, true);
+    // Starting after the first completion makes this a new batch even
+    // though it overlaps the second terminal's last 15ms.
+    reconnect.run(3000, finish(3010), initialSha, "events|launch|connection_recover|retry");
+    operations.close();
+    const retry = await checkConcurrent();
+    assert.deepEqual(retry.postMetrics.postDeployInteraction?.byRecoveryBatch, { sampleCount: 22, p95Ms: 3000 });
 
     const abl = await runWeeklyAblation(ledger, {
       repoRoot: repoDir,

@@ -132,7 +132,9 @@ export function computeNorthStarMetrics(
   const postDeploySince = options.deployedAt && (options.deployedAt < sinceIso ? sinceIso : options.deployedAt);
   const postDeploySamples = interactionSamples();
   const compatible = interactionSamples();
-  const addInteraction = (at: string, ms: number, group: string, revision: string | null) => {
+  const batchValues: number[] = [];
+  const batches = new Map<string, { firstEnd: number; index: number }>();
+  const addInteraction = (at: string, ms: number, group: string, revision: string | null, recoveryLaunch?: string) => {
     if (at > nowIso || !Number.isFinite(ms) || ms < 0) return;
     perfSamples.add(group, ms);
     if (!postDeploySince || at < postDeploySince) return;
@@ -144,6 +146,19 @@ export function computeNorthStarMetrics(
       !revisionMatches(revision.toLowerCase(), options.deployedRevision.toLowerCase())
     ) return;
     compatible.add(group, ms);
+    // One disconnect can reconnect many terminals. Durations arrive in end
+    // time order. Require a common overlap at the first completion, so a
+    // chain of overlapping retries cannot absorb the next outage.
+    if (recoveryLaunch && ms > 0) {
+      const end = Date.parse(at);
+      const batch = batches.get(recoveryLaunch);
+      if (batch && end - ms < batch.firstEnd) {
+        batchValues[batch.index] = Math.max(batchValues[batch.index]!, ms);
+        return;
+      }
+      batches.set(recoveryLaunch, { firstEnd: end, index: batchValues.length });
+    }
+    batchValues.push(ms);
   };
 
   // 1. Scheduled runs (readonly production DB, full window without truncation)
@@ -229,17 +244,19 @@ export function computeNorthStarMetrics(
         const opKey = columns.has("opKey") ? "opKey" : "NULL";
         for (const d of iterateRows<{ client: string; action: string; elapsedMs: number; at: string; revision: string | null; opKey: string | null }>(
           evDb,
-          `SELECT client, action, elapsedMs, at, ${revision} AS revision, ${opKey} AS opKey FROM operation_durations WHERE at BETWEEN ? AND ?`,
+          `SELECT client, action, elapsedMs, at, ${revision} AS revision, ${opKey} AS opKey FROM operation_durations WHERE at BETWEEN ? AND ? ORDER BY at`,
           sinceIso, nowIso,
         )) {
+          let recoveryLaunch: string | undefined;
           if (d.action === "connection_recover" && d.opKey && Number.isFinite(d.elapsedMs) && d.elapsedMs >= 0) {
-            const [, launchId, action, operationId] = d.opKey.split("|");
+            const [sourceId, launchId, action, operationId] = d.opKey.split("|");
             if (launchId && action === d.action && operationId) {
               timedRecoveries.add(recoveryKey(d.client, d.revision, launchId, operationId));
+              if (sourceId) recoveryLaunch = JSON.stringify([d.client, d.revision, sourceId, launchId]);
             }
           }
           if (d.action === "terminal_send" || d.action === "connection_recover" || d.action === "terminal_output_paint") {
-            addInteraction(d.at, d.elapsedMs, `durations:${d.client}:${d.action}`, d.revision);
+            addInteraction(d.at, d.elapsedMs, `durations:${d.client}:${d.action}`, d.revision, recoveryLaunch);
           }
         }
       }
@@ -370,6 +387,9 @@ export function computeNorthStarMetrics(
         since: postDeploySince,
         ...postDeploySamples.stats(),
         ...(compatible.values.length !== postDeploySamples.values.length && { revisionCompatible: compatible.stats() }),
+        ...(batchValues.length < compatible.values.length && {
+          byRecoveryBatch: { sampleCount: batchValues.length, p95Ms: nearestRankP95(batchValues) },
+        }),
       },
     }),
     livingEvalCoverageRate: Math.round(livingEvalCoverageRate * 10_000) / 10_000,
@@ -464,7 +484,8 @@ export async function evaluatePostDeployNorthStar(
       typeof observed?.p95Ms === "number" && typeof fresh?.p95Ms === "number"
     ) {
       const ratio = (postMetrics.coreInteractionP95Ms - pooled) / pooled;
-      const freshRatio = (Math.min(observed.p95Ms, fresh.p95Ms) - pooled) / pooled;
+      const batchP95 = observed.byRecoveryBatch?.p95Ms ?? fresh.p95Ms;
+      const freshRatio = (Math.min(observed.p95Ms, fresh.p95Ms, batchP95) - pooled) / pooled;
       if (ratio >= P95_REGRESSION_RATIO && freshRatio >= P95_REGRESSION_RATIO) {
         // More recoveries relative to paints can raise both pooled P95s with no slowdown.
         const baseline = baselineInteractionGroups(ledger, preMetrics, options);
