@@ -133,6 +133,7 @@ export function startSsh(
   let stdout = "",
     stderr = "";
   let control: ChildProcessWithoutNullStreams | null = null;
+  const exited = () => child.exitCode !== null || child.signalCode !== null;
   const ready = new Promise<void>((resolve, reject) => {
     let done = false;
     const finish = (error?: Error) => {
@@ -166,6 +167,7 @@ export function startSsh(
       control.once("error", () =>
         finish(new Error("SSH_START_FAILED: 无法设置 SSH 转发")));
       control.once("exit", (code) => {
+        if (exited()) return;
         if (code === 0) finish();
         else
           finish(new Error(
@@ -180,6 +182,7 @@ export function startSsh(
       15000,
     );
     child.stdout.on("data", (data: Buffer) => {
+      if (exited()) return;
       stdout = (stdout + data.toString()).slice(-4096);
       if (stdout.split(/\r?\n/).includes(marker) && !control && !done)
         applyForwards();
@@ -190,7 +193,8 @@ export function startSsh(
     child.once("error", () =>
       finish(new Error("SSH_START_FAILED: 无法启动系统 SSH")),
     );
-    child.once("exit", () =>
+    // After exit, drain the final SSH diagnostic but never accept a late ready marker.
+    child.once("close", () =>
       finish(new Error(classifySshExitError(stderr))),
     );
   });
@@ -201,8 +205,7 @@ export function startSsh(
     ready,
     stop: async () => {
       control?.kill("SIGTERM");
-      if (!child.pid || child.exitCode !== null || child.signalCode !== null)
-        return;
+      if (!child.pid || exited()) return;
       await new Promise<void>((resolve) => {
         const timer = setTimeout(() => {
           child.kill("SIGKILL");
@@ -259,7 +262,8 @@ export async function remoteFreePort(host: string): Promise<number> {
       child.kill("SIGTERM");
       resolve(null);
     }, 15000);
-    child.once("exit", (c) => {
+    // Wait for both the port output and any authentication diagnostic to drain.
+    child.once("close", (c) => {
       clearTimeout(timer);
       resolve(c);
     });

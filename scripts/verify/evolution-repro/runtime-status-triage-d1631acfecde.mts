@@ -5,6 +5,7 @@ const sharedMonitoring = new URL("../../../packages/shared/src/monitoring/", imp
 const preload = `
   import { registerHooks } from "node:module";
   const stubs = new Map([
+    ["node:child_process", "export const spawn = (...args) => globalThis.spawnSsh(...args);"],
     ["../desktop/config.js", "export const isBetaChannel = false;"],
     ["../desktop/diagnostics.js", "export function logDesktopIncident() {} export function exportDesktopDiagnostics() {}"],
     ["electron", "export const app = { getVersion: () => 'fixture', getAppPath: () => '.' }, BrowserWindow = {}, Notification = {}, clipboard = {}, ipcMain = {};"],
@@ -30,12 +31,14 @@ const preload = `
 const electronSource = new URL("../../../electron/src/", import.meta.url);
 const fixture = `
   import { equal, ok } from "node:assert/strict";
+  import { EventEmitter } from "node:events";
   import { desktopRuntime } from "${electronSource}desktop/runtime-state.ts";
   import { buildElectronRuntimeStatusReport } from "${electronSource}monitoring/runtime-status.ts";
   import { createTunnelHost } from "${electronSource}tunnels/host-state.ts";
   import { RemoteAccessChannel } from "${electronSource}tunnels/remote-access.ts";
   import { refreshRemoteAccess, stopRemoteAccess } from "${electronSource}tunnels/remote-access-owner.ts";
-  import { classifySshExitError } from "${electronSource}tunnels/ssh-process.ts";
+  import { failure } from "${electronSource}tunnels/runtime-state.ts";
+  import { classifySshExitError, remoteFreePort, startSsh } from "${electronSource}tunnels/ssh-process.ts";
 
   const issue = "rt-status:d1631acfecde4034";
   const relay = { enabled: true, listenAddress: "192.0.2.10", port: 15443 };
@@ -174,30 +177,50 @@ const fixture = `
 
   // External SSH authentication failures (e.g. expired Kerberos/GSSAPI tickets)
   // require user credential renewal (kinit) and must be reported as blocked, not unhealthy.
-  const gssapiError = classifySshExitError("user@relay.example.invalid: Permission denied (gssapi-with-mic).");
+  const diagnostic = "user@relay.example.invalid: Permission denied (gssapi-with-mic).";
+  const gssapiError = classifySshExitError(diagnostic);
   const expectedAuthSummary = gssapiError.slice(gssapiError.indexOf(": ") + 2);
+  // Node can deliver the final stderr chunk after exit but before close.
+  globalThis.spawnSsh = (command) => {
+    equal(command, "ssh");
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new EventEmitter(), stderr: new EventEmitter(), kill: () => false,
+      exitCode: null, signalCode: null,
+    });
+    queueMicrotask(() => {
+      child.exitCode = 255;
+      child.emit("exit", 255, null);
+      setImmediate(() => {
+        child.stderr.emit("data", Buffer.from(diagnostic));
+        child.emit("close", 255, null);
+      });
+    });
+    return child;
+  };
   await stopRemoteAccess(host);
-  startup = Promise.reject(new Error(gssapiError));
-  startup.catch(() => {});
+  startup = remoteFreePort(host.config.sshTarget);
   await tick();
-  equal(host.runtime.remoteAccess.state, "needs_auth");
-  equal(host.runtime.remoteAccess.error.code, "SSH_GSSAPI_AUTH_FAILED");
+  const childRuntime = host.runtime.remoteAccess;
   equal(host.remote, null);
   const childAuthStatus = status();
-  equal(childAuthStatus.summary, expectedAuthSummary);
 
   // Host-level SSH authentication failures surfaced by TunnelManager.connect
   // carry the same SSH auth error code and must also project as blocked.
   host.runtime.state = "failed";
-  host.runtime.error = { code: "SSH_GSSAPI_AUTH_FAILED", message: expectedAuthSummary };
+  host.runtime.error = await startSsh(host.config.sshTarget).ready.catch(failure);
   host.runtime.remoteAccess = { state: "waiting", error: null, address: null, checkedAt: null };
   const hostAuthStatus = status();
-  equal(hostAuthStatus.summary, expectedAuthSummary);
 
   if (childAuthStatus.state === "unhealthy" || hostAuthStatus.state === "unhealthy") {
     console.log("REPRO_FAILED:" + issue + ":unhealthy");
     process.exitCode = 42;
   } else {
+    equal(childRuntime.state, "needs_auth");
+    equal(childRuntime.error.code, "SSH_GSSAPI_AUTH_FAILED");
+    equal(host.runtime.error.code, "SSH_GSSAPI_AUTH_FAILED");
+    ok(expectedAuthSummary.includes("kinit"));
+    equal(childAuthStatus.summary, expectedAuthSummary);
+    equal(hostAuthStatus.summary, expectedAuthSummary);
     equal(childAuthStatus.state, "blocked");
     equal(hostAuthStatus.state, "blocked");
 
