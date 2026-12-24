@@ -162,7 +162,11 @@ export interface NorthStarMetricsSnapshot {
   firstPassSuccessRate: number;
   coreInteractionP95Ms: number | null;
   coreInteractionP95ByGroup?: Record<string, number>;
-  postDeployInteraction?: InteractionStats & { since: string; revisionCompatible?: InteractionStats };
+  postDeployInteraction?: InteractionStats & {
+    since: string;
+    revisionCompatible?: InteractionStats;
+    byRecoveryBatch?: Pick<InteractionStats, "sampleCount" | "p95Ms">;
+  };
   livingEvalCoverageRate: number;
   livingEvalPassRate: number | null;
   mttrMinutes: number | null;
