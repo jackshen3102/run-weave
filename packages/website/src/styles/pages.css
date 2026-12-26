@@ -1,21 +1,3 @@
-.hero-image-link {
-  display: block;
-  aspect-ratio: 1536 / 894;
-  border-radius: 8px;
-  overflow: hidden;
-}
-.hero-image-link img {
-  /* Exclude the 130px empty header band from the 1536px-wide artwork. */
-  margin-top: -8.463542%;
-}
-.hero-image-link:focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: 4px;
-}
-.hero-example figcaption {
-  padding-right: 0;
-}
-
 .start-page {
   max-width: 1040px;
 }

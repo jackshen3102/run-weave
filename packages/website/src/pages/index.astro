@@ -2,8 +2,19 @@
 import SiteLayout from "../layouts/SiteLayout.astro";
 import Header from "../components/Header.astro";
 import Hero from "../components/Hero.astro";
+import Features from "../components/Features.astro";
 import Machines from "../components/Machines.astro";
 import Products from "../components/Products.astro";
 import Footer from "../components/Footer.astro";
+import "../styles/home.css";
 ---
-<SiteLayout><Header/><main id="main" class="wrap"><Hero/><Machines/><Products/></main><Footer/></SiteLayout>
+<SiteLayout title="Runweave｜开源、自托管的 AI 编程工作台" description="在自己的电脑上运行 Codex、Claude Code 和 OpenCode。用 iPhone 局域网直连终端，派发多 Agent 子任务、独立审查代码、定时运行脚本。">
+  <Header />
+  <main id="main" class="wrap">
+    <Hero />
+    <Features />
+    <Machines />
+    <Products />
+  </main>
+  <Footer />
+</SiteLayout>
