@@ -50,6 +50,7 @@ export async function refreshRemoteDesktop(h: RemoteDesktopOwner, current: () =>
         h.remoteDesktop = null;
       }
     }
+    const starting = !channel;
     if (!channel) {
       h.runtime.remoteDesktop = { ...childState("starting"), address: null, checkedAt: null };
       publish();
@@ -58,7 +59,14 @@ export async function refreshRemoteDesktop(h: RemoteDesktopOwner, current: () =>
       await channel.start();
     }
     if (!active()) { await channel.stop(); return; }
-    await channel.verify();
+    try {
+      await channel.verify();
+    } catch (error) {
+      // Confirm a first-probe socket failure before tearing down a newly started relay.
+      if (!starting || !active() || !channel.alive || failure(error).code !== "REMOTE_DESKTOP_UNAVAILABLE")
+        throw error;
+      await channel.verify();
+    }
     if (active()) {
       h.remoteDesktopTimeouts = 0;
       h.runtime.remoteDesktop = { ...childState("ready"), address: channel.address, checkedAt: Date.now() };
