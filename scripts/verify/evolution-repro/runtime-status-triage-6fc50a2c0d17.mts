@@ -18,7 +18,8 @@ const relay = {
 // Let the owner create and replace channels normally, without opening SSH or TLS sockets.
 let now = 1_000_000;
 Date.now = () => now;
-let probeError: string | undefined;
+let probeError: string | string[] | undefined;
+let probes = 0;
 let exitDuringProbe = false;
 const stopped: RemoteDesktopChannel[] = [];
 RemoteDesktopChannel.prototype.start = async function () {
@@ -26,8 +27,10 @@ RemoteDesktopChannel.prototype.start = async function () {
   Object.defineProperty(this, "alive", { get: () => alive });
   this.verify = async () => {
     ok(alive);
+    probes++;
     if (exitDuringProbe) alive = false;
-    if (probeError) throw new Error(probeError);
+    const error = Array.isArray(probeError) ? probeError.shift() : probeError;
+    if (error) throw new Error(error);
   };
   this.stop = async () => {
     alive = false;
@@ -46,8 +49,9 @@ const host = createTunnelHost({
 });
 host.runtime.state = "ready";
 
-async function refresh(error?: string, ms = 15_000) {
+async function refresh(error?: string | string[], ms = 15_000) {
   probeError = error;
+  probes = 0;
   now += ms;
   await refreshRemoteDesktop(host, () => true, () => {});
   const remote = host.runtime.remoteDesktop;
@@ -59,16 +63,12 @@ async function expectRebuild(probeError: string) {
   const channel = host.remoteDesktop;
   ok(channel);
   const remote = await refresh(probeError);
+  equal(probes, 1);
   equal(host.runtime.state, "ready");
   equal(`${remote.error?.code}: ${remote.error?.message}`, probeError);
   equal(remote.address, null);
   equal(host.remoteDesktop, null);
   equal(stopped.at(-1), channel);
-  // The Electron reporter maps a failed RemoteDesk child on a ready SSH host to unhealthy.
-  if (remote.state === "failed") {
-    console.log(`REPRO_FAILED:${issue}:unhealthy`);
-    process.exit(42);
-  }
   equal(remote.state, "reconnecting");
   equal(host.remoteDesktopTimeouts, 0);
   equal(host.remoteDesktopChecked, 0); // Eligible on the next manager tick.
@@ -96,6 +96,7 @@ exitDuringProbe = false;
 
 // A freshly built channel that never verified still reports genuine timeouts as failed.
 const fresh = await refresh(timeout, 5_000);
+equal(probes, 1);
 equal(fresh.state, "failed");
 equal(fresh.error?.code, "REMOTE_DESKTOP_TIMEOUT");
 equal(host.remoteDesktop, null);
@@ -106,22 +107,48 @@ ok(host.remoteDesktopChecked > 0);
 equal((await refresh()).state, "ready");
 await expectRebuild(unavailable);
 
-const recovered = await refresh(undefined, 5_000);
+// The replacement's first socket fails, but the same live relay accepts the next probe.
+const stopsBeforeRetry = stopped.length;
+const recovered = await refresh([unavailable], 5_000);
+equal(host.runtime.state, "ready");
+if (recovered.state === "failed") {
+  // Electron reports this failed child on a ready SSH host as unhealthy.
+  equal(`${recovered.error?.code}: ${recovered.error?.message}`, unavailable);
+  equal(probes, 1);
+  equal(host.remoteDesktop, null);
+  console.log(`REPRO_FAILED:${issue}:unhealthy`);
+  process.exit(42);
+}
+equal(probes, 2);
+equal(stopped.length, stopsBeforeRetry);
 equal(recovered.state, "ready");
 equal(recovered.error, null);
 equal(recovered.address, rebuilt.address);
+equal(recovered.checkedAt, now);
 
 // A repeated socket error on the replacement must surface and respect back-off.
 await expectRebuild(unavailable);
 const persistent = await refresh(unavailable, 5_000);
+equal(probes, 2);
 equal(persistent.state, "failed");
 equal(persistent.error?.code, "REMOTE_DESKTOP_UNAVAILABLE");
 equal(host.remoteDesktop, null);
 equal(await refresh(undefined, 5_000), persistent);
 
-// A certificate mismatch is never eligible for expedited recovery.
+// A dead SSH process cannot carry another probe.
+exitDuringProbe = true;
+equal((await refresh(unavailable)).state, "failed");
+equal(probes, 1);
+exitDuringProbe = false;
+
+// A certificate mismatch on a new relay must fail immediately.
+const identityError = "REMOTE_DESKTOP_IDENTITY_MISMATCH: Invalid certificate";
+equal((await refresh(identityError)).state, "failed");
+equal(probes, 1);
+
+// A certificate mismatch on a verified relay is never eligible for expedited recovery.
 equal((await refresh()).state, "ready");
-const mismatch = await refresh("REMOTE_DESKTOP_IDENTITY_MISMATCH: Invalid certificate");
+const mismatch = await refresh(identityError);
 equal(mismatch.state, "failed");
 equal(host.remoteDesktop, null);
 ok(host.remoteDesktopChecked > 0);
