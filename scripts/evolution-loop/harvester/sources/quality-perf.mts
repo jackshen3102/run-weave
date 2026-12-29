@@ -36,6 +36,7 @@ interface QualityLedgerIssue {
   status?: string; summary?: string; cause?: string; impact?: string; evidenceIds?: number[];
 }
 interface PerfBody {
+  launchId?: string; operationId?: string;
   kind?: string; paintMs?: number; writeMs?: number; maxLongTaskMs?: number; recoveryMs?: number; wsHandshakeMs?: number;
 }
 
@@ -307,7 +308,13 @@ function harvestPerfDb(
         id: `qw-perf:${row.id}`, source: "quality-workflow:perf", suite: "runtime-quality",
         fingerprint: fp, severity, isHealthy: !regressed, sourceRevision: row.sourceRevision ?? null,
         occurredAt: row.at ?? nowIso, payloadRef: `perf-telemetry.sqlite#perf_records:${row.id}`,
-        metadata: { kind: row.kind, client: row.client, metricMs, thresholdMs },
+        metadata: {
+          kind: row.kind, client: row.client, metricMs, thresholdMs,
+          // The budget uses max(handshake, recovery). Replay needs the actual stage and its identity.
+          ...(row.kind === "connection_recover_stages" && typeof body.recoveryMs === "number" && {
+            recoveryMs: body.recoveryMs, launchId: body.launchId, operationId: body.operationId,
+          }),
+        },
       };
       if (regressed) {
         pushFaultRecord(out, stat, {
