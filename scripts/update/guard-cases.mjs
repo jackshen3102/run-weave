@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { publishComponentArtifact } from "../release/component-artifact.mjs";
 import { parseRunweaveUpdateArgs } from "./core.mjs";
 import {
   DEFERRED_BUSY_EXIT_CODE,
@@ -13,6 +14,64 @@ import {
 import { createDesktopLaunchEnv } from "./system.mjs";
 
 export const guardCases = [
+  {
+    name: "Stable accepts a registered standalone rw without trusting modified or conflicting commands",
+    async run() {
+      const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "rw-cli-")));
+      const bin = path.join(root, "bin");
+      const prefix = path.join(root, "npm");
+      const probe = (registry = root) => spawnSync(process.execPath, ["--input-type=module", "-e", `
+        import { planCliUpdate } from "./scripts/update/cli.mjs";
+        const plan = await planCliUpdate({ sourceRoot: process.cwd(), channel: "stable" });
+        console.log(JSON.stringify(plan));
+      `], {
+        encoding: "utf8",
+        env: {
+          HOME: root,
+          SHELL: "/bin/sh",
+          PATH: [bin, path.dirname(process.execPath), "/usr/bin", "/bin"].join(path.delimiter),
+          npm_config_prefix: prefix,
+          RUNWEAVE_COMPONENT_RELEASE_REGISTRY: registry,
+        },
+      });
+      try {
+        const directory = path.join(root, "bundle");
+        await fs.mkdir(directory);
+        await fs.copyFile(import.meta.filename, path.join(directory, "index.js"));
+        const { version } = await publishComponentArtifact({
+          component: "cli-node",
+          packageDirectory: path.resolve("packages/runweave-cli"),
+          roots: [{ name: "cli", directory }],
+          metadataFile: path.join(directory, "build-info.json"),
+          registryRoot: root,
+        });
+        const target = path.join(root, "share", "runweave-cli", version);
+        await fs.mkdir(path.dirname(target), { recursive: true });
+        await fs.rename(directory, target);
+        const entry = path.join(target, "index.js");
+        await fs.chmod(entry, 0o755);
+        await fs.mkdir(bin);
+        const commandPath = path.join(bin, "rw");
+        await fs.symlink(entry, commandPath);
+        const result = probe();
+        assert.equal(result.status, 0, result.stderr);
+        const plan = JSON.parse(result.stdout);
+        assert.equal(plan.action, "sync");
+        assert.equal(plan.commandPath, path.join(prefix, "bin", "rw"));
+        assert.deepEqual(plan.shellCommand, { kind: "standalone", commandPath, version });
+        const rejected = /outside the active npm global package/;
+        assert.match(probe(path.join(root, "empty")).stderr, rejected);
+        await fs.mkdir(path.join(prefix, "bin"), { recursive: true });
+        await fs.symlink(entry, plan.commandPath);
+        assert.match(probe().stderr, rejected);
+        await fs.unlink(plan.commandPath);
+        await fs.truncate(entry);
+        assert.match(probe().stderr, rejected);
+      } finally {
+        await fs.rm(root, { recursive: true, force: true });
+      }
+    },
+  },
   {
     name: "desktop launch env strips npm and Electron node-mode variables",
     run() {

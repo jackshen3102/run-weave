@@ -190,6 +190,10 @@ async function main() {
     console.log(
       `[runweave-update] shell rw: ${cliPlan.shellCommand.commandPath} (instance ${cliPlan.shellCommand.instanceId}; binding preserved automatically)`,
     );
+  if (cliPlan.shellCommand?.kind === "standalone")
+    console.log(
+      `[runweave-update] shell rw: ${cliPlan.shellCommand.commandPath} (standalone ${cliPlan.shellCommand.version}; pinned version preserved)`,
+    );
   console.log(
     `[runweave-update] desktop verification: ${desktopVerification ? desktopVerification.statusPath : "disabled"}`,
   );
