@@ -273,7 +273,7 @@ Windows PTY 的 Codex / TraeX 在使用 Enter 提交的 `line`、`prompt_paste` 
 
 仅当 macOS arm64 或 Linux x64/arm64 的 `agy` 报 `Eligibility check failed`，且 Google 流量的
 海外代理出口正常时使用。Google 流量的出口应以该流量的实际出口为准，出口为 `CN` 时先修代理。
-本流程实测于 macOS `agy 1.5.18`、`1.5.19`、`1.5.25` 和 Linux `agy 1.5.25`。
+本流程实测于 macOS `agy 1.5.18`、`1.5.19`、`1.5.25`、`1.6.4` 和 Linux `agy 1.5.25`。
 `1.5.25` 将地区判断移到 `authclient.checkFreeTierEligibility`，守门器会匹配该函数的
 `free-tier` 分支，macOS 会在签名校验后修补。其他版本只在只读分析返回
 `status: unpatched` 并安全命中已知资格分支时继续。
