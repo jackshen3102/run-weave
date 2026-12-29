@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { readJsonFile, runCapture, runCaptureChecked, runChecked } from "./system.mjs";
 import { createUpdateSourceGuard } from "./source-identity.mjs";
+import { verifyStandaloneCli } from "../release/component-artifact.mjs";
 import {
   installCliArtifact,
   withCliReleaseLock,
@@ -46,8 +47,22 @@ async function inspectShellCommand(sourceRoot, expectedEntry) {
   const commandPath = await resolveCommand(sourceRoot);
   if (!commandPath) return null;
   const installedEntry = await realpathOrNull(expectedEntry);
-  if (installedEntry && (await realpathOrNull(commandPath)) === installedEntry)
+  const commandEntry = await realpathOrNull(commandPath);
+  if (installedEntry && commandEntry === installedEntry)
     return { kind: "global", commandPath };
+
+  // A standalone bin/rw link pins a local CLI independently of npm.
+  if (commandEntry && path.basename(commandEntry) === "index.js") {
+    const directory = path.dirname(commandEntry);
+    const version = path.basename(directory);
+    const prefix = path.dirname(path.dirname(commandPath));
+    if (
+      commandPath === path.join(prefix, "bin", "rw") &&
+      directory === path.join(prefix, "share", "runweave-cli", version) &&
+      (await verifyStandaloneCli(directory))
+    )
+      return { kind: "standalone", commandPath, version };
+  }
 
   // Backend-generated wrappers deliberately precede npm on a Runweave terminal's
   // PATH. Read their binding without executing it or changing the caller's PATH.

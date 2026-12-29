@@ -9,6 +9,7 @@ export function componentContentHash(
   roots: ArtifactRoot[],
   descriptor?: object,
 ): Promise<string>;
+export function verifyStandaloneCli(directory: string): Promise<boolean>;
 export function publishComponentArtifact(options: {
   component: string;
   packageDirectory: string;
