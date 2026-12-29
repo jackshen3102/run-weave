@@ -49,7 +49,9 @@ function seedEvidenceAndPerf(stateRoot: string): void {
   insEv.run("be", "s1", 1, NOW_ISO, JSON.stringify({ action: "backend_incident", stage: "failed", failureCode: "backend.event_loop.stalled", status: 503, client: "backend", sourceRevision: "abc1234", at: NOW_ISO, message: "stalled with token sk-secret1234567890123456" }));
   insEv.run("dt", "s2", 1, NOW_ISO, JSON.stringify({ action: "terminal_send", stage: "unknown", failureCode: "terminal_state_stuck", client: "desktop", sourceRevision: "abc1234", at: NOW_ISO }));
   insEv.run("dt", "s2", 2, NOW_ISO, JSON.stringify({ action: "terminal_send", stage: "confirmed", elapsedMs: 120, client: "desktop", sourceRevision: "abc1234", at: NOW_ISO }));
-  evDb.prepare("INSERT INTO operation_durations VALUES ('op1','desktop','connection_recover','1.0','b1','abc1234','clean',6500,1,?)").run(NOW_ISO);
+  const recovery = evDb.prepare("INSERT INTO operation_durations VALUES (?,'desktop','connection_recover','1.0','b1','abc1234','clean',?,?,?)");
+  recovery.run("events|launch|connection_recover|op1", 6500, 1, NOW_ISO);
+  recovery.run("events|launch|connection_recover|op3", 1255, 3, NOW_ISO);
   evDb.prepare("INSERT INTO operation_durations VALUES ('op2','desktop','terminal_send','1.0','b1','abc1234','clean',110,2,?)").run(NOW_ISO);
   evDb.close();
 
@@ -59,6 +61,12 @@ function seedEvidenceAndPerf(stateRoot: string): void {
   insPerf.run(1, "terminal_output_paint", NOW_ISO, JSON.stringify({ kind: "terminal_output_paint", writeMs: 20, paintMs: 420 }));
   insPerf.run(2, "terminal_render_jank", NOW_ISO, JSON.stringify({ kind: "terminal_render_jank", maxLongTaskMs: 650, countInWindow: 3 }));
   insPerf.run(3, "terminal_output_paint", NOW_ISO, JSON.stringify({ kind: "terminal_output_paint", writeMs: 12, paintMs: 45 }));
+  insPerf.run(4, "connection_recover_stages", NOW_ISO, JSON.stringify({ launchId: "launch", operationId: "op1", recoveryMs: 635 }));
+  insPerf.run(5, "connection_recover_stages", NOW_ISO, JSON.stringify({ launchId: "other", operationId: "op1", recoveryMs: 183, wsHandshakeMs: 394 }));
+  insPerf.run(6, "connection_recover_stages", NOW_ISO, JSON.stringify({ wsHandshakeMs: 537 }));
+  insPerf.run(7, "terminal_output_paint", NOW_ISO, JSON.stringify({ paintMs: 0 }));
+  // At 40 interactions P95 is the third slowest, below both full recoveries.
+  for (let seq = 8; seq <= 40; seq++) insPerf.run(seq, "terminal_output_paint", NOW_ISO, '{"paintMs":16}');
   perfDb.close();
 }
 
@@ -386,6 +394,16 @@ function verifyAel002And003(tmpRoot: string): void {
   // Verify disabled runtime-status item and non-fault guardrails did NOT generate fault issues in ledger.
   const checkDisabledLedger = openEvolutionLedger(res1.ledgerPath);
   try {
+    // Once the source databases expire, replay must count the same interactions.
+    const options = { nowIso: NOW_ISO, deployedAt: NOW_ISO };
+    const live = computeNorthStarMetrics(checkDisabledLedger, { ...options, stateRoot });
+    const replay = computeNorthStarMetrics(checkDisabledLedger, { ...options, stateRoot: path.join(tmpRoot, "expired") });
+    assert.equal(live.sampleCounts.perfSamples, 40);
+    assert.equal(live.coreInteractionP95Ms, 420);
+    assert.equal(live.postDeployInteraction?.byRecoveryBatch?.sampleCount, 39);
+    assert.equal(live.coreInteractionP95ByGroup?.["perf:desktop:connection_recover_stages"], 183);
+    assert.equal(replay.coreInteractionP95Ms, live.coreInteractionP95Ms);
+    assert.deepEqual(replay.postDeployInteraction, live.postDeployInteraction);
     const allIssues = checkDisabledLedger.listIssues();
     const disabledIssues = allIssues.filter((i) => i.rootCauseKey.includes("whistle.proxy"));
     assert.equal(disabledIssues.length, 0, "disabled runtime-status item must not create fault issue");

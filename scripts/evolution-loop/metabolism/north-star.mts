@@ -210,6 +210,25 @@ export function computeNorthStarMetrics(
   const timedRecoveries = new Set<string>();
   const recoveryKey = (client: string, revision: string | null, launchId: string, operationId: string) =>
     JSON.stringify([client, revision, launchId, operationId]);
+  const addDuration = (client: string, action: string, ms: number, at: string, revision: string | null, opKey: string | null) => {
+    if (action !== "terminal_send" && action !== "connection_recover" && action !== "terminal_output_paint") return;
+    let recoveryLaunch: string | undefined;
+    if (action === "connection_recover" && opKey && Number.isFinite(ms) && ms >= 0) {
+      const [sourceId, launchId, opAction, operationId] = opKey.split("|");
+      if (launchId && opAction === action && operationId) {
+        timedRecoveries.add(recoveryKey(client, revision, launchId, operationId));
+        if (sourceId) recoveryLaunch = JSON.stringify([client, revision, sourceId, launchId]);
+      }
+    }
+    addInteraction(at, ms, `durations:${client}:${action}`, revision, recoveryLaunch);
+  };
+  const addStage = (client: string, at: string, revision: string | null, body: Record<string, unknown>) => {
+    const { recoveryMs, launchId, operationId } = body;
+    if (typeof recoveryMs !== "number") return;
+    if (typeof launchId === "string" && typeof operationId === "string" &&
+      timedRecoveries.has(recoveryKey(client, revision, launchId, operationId))) return;
+    addInteraction(at, recoveryMs, `perf:${client}:connection_recover_stages`, revision);
+  };
   const evDb = openReadonlySqlite(sources.qualityEvidenceDb);
   if (evDb) {
     try {
@@ -247,17 +266,7 @@ export function computeNorthStarMetrics(
           `SELECT client, action, elapsedMs, at, ${revision} AS revision, ${opKey} AS opKey FROM operation_durations WHERE at BETWEEN ? AND ? ORDER BY at`,
           sinceIso, nowIso,
         )) {
-          let recoveryLaunch: string | undefined;
-          if (d.action === "connection_recover" && d.opKey && Number.isFinite(d.elapsedMs) && d.elapsedMs >= 0) {
-            const [sourceId, launchId, action, operationId] = d.opKey.split("|");
-            if (launchId && action === d.action && operationId) {
-              timedRecoveries.add(recoveryKey(d.client, d.revision, launchId, operationId));
-              if (sourceId) recoveryLaunch = JSON.stringify([d.client, d.revision, sourceId, launchId]);
-            }
-          }
-          if (d.action === "terminal_send" || d.action === "connection_recover" || d.action === "terminal_output_paint") {
-            addInteraction(d.at, d.elapsedMs, `durations:${d.client}:${d.action}`, d.revision, recoveryLaunch);
-          }
+          addDuration(d.client, d.action, d.elapsedMs, d.at, d.revision, d.opKey);
         }
       }
     } finally {
@@ -276,14 +285,12 @@ export function computeNorthStarMetrics(
           `SELECT client, kind, at, body, ${revision} AS revision FROM perf_records WHERE at BETWEEN ? AND ?`,
           sinceIso, nowIso,
         )) {
-          const body = safeJsonParse<{ paintMs?: number; recoveryMs?: number; launchId?: string; operationId?: string; writeMs?: number }>(p.body);
+          const body = safeJsonParse<Record<string, unknown>>(p.body);
           if (!body) continue;
           const group = `perf:${p.client}:${p.kind}`;
           if (p.kind === "terminal_output_paint" && typeof body.paintMs === "number") addInteraction(p.at, body.paintMs, group, p.revision);
-          else if (p.kind === "connection_recover_stages" && typeof body.recoveryMs === "number") {
-            if (body.launchId && body.operationId && timedRecoveries.has(recoveryKey(p.client, p.revision, body.launchId, body.operationId))) continue;
-            addInteraction(p.at, body.recoveryMs, group, p.revision);
-          } else if (p.kind === "terminal_send" && typeof body.writeMs === "number") addInteraction(p.at, body.writeMs, group, p.revision);
+          else if (p.kind === "connection_recover_stages") addStage(p.client, p.at, p.revision, body);
+          else if (p.kind === "terminal_send" && typeof body.writeMs === "number") addInteraction(p.at, body.writeMs, group, p.revision);
         }
       }
     } finally {
@@ -295,7 +302,7 @@ export function computeNorthStarMetrics(
   let negationDeductions = 0;
   const fallbackToLedgerCounts = totalRuns === 0 && !sources.qualityEvidenceDb && !sources.scheduledTasksDb;
   const fallbackToLedgerPerf = perfSamples.values.length === 0;
-  const consumeLedgerSignal = (source: string, isHealthy: boolean, meta: Record<string, unknown>, occurredAt: string, revision: string | null) => {
+  const consumeLedgerSignal = (id: string, source: string, isHealthy: boolean, meta: Record<string, unknown>, occurredAt: string, revision: string | null) => {
     if (meta.oracleKind === "implicit_user_feedback") {
       negationDeductions += 1;
     }
@@ -306,33 +313,41 @@ export function computeNorthStarMetrics(
       totalRuns += 1;
       if (!isHealthy) failedRuns += 1;
     }
-    if (fallbackToLedgerPerf && (source === "quality-workflow:perf" || source === "quality-workflow:durations")) {
-      const ms = Number(meta.metricMs ?? meta.elapsedMs);
-      const group = source === "quality-workflow:perf"
-        ? `perf:${meta.client}:${meta.kind}`
-        : `durations:${meta.client}:${meta.action}`;
-      if (ms > 0) addInteraction(occurredAt, ms, group, revision);
+    if (!fallbackToLedgerPerf || typeof meta.client !== "string") return;
+    if (source === "quality-workflow:durations" && typeof meta.action === "string" && typeof meta.elapsedMs === "number") {
+      const opKey = id.startsWith("qw-dur:") ? id.slice("qw-dur:".length) : null;
+      addDuration(meta.client, meta.action, meta.elapsedMs, occurredAt, revision, opKey);
+    } else if (source === "quality-workflow:perf") {
+      if (meta.kind === "terminal_output_paint" && typeof meta.metricMs === "number") {
+        addInteraction(occurredAt, meta.metricMs, `perf:${meta.client}:terminal_output_paint`, revision);
+      } else if (meta.kind === "connection_recover_stages") {
+        addStage(meta.client, occurredAt, revision, meta);
+      }
     }
   };
   const ledgerRo = openReadonlySqlite(ledger.ledgerPath);
   if (ledgerRo) {
     try {
       if (hasTable(ledgerRo, "signals")) {
-        for (const row of iterateRows<{ source: string; is_healthy: number; metadata_json: string; occurred_at: string; source_revision: string | null }>(
+        // Replay durations in completion order before perf stages, just like the source databases.
+        const order = fallbackToLedgerPerf ? " ORDER BY source, occurred_at" : "";
+        for (const row of iterateRows<{ id: string; source: string; is_healthy: number; metadata_json: string; occurred_at: string; source_revision: string | null }>(
           ledgerRo,
-          "SELECT source, is_healthy, metadata_json, occurred_at, source_revision FROM signals WHERE occurred_at BETWEEN ? AND ?",
+          "SELECT id, source, is_healthy, metadata_json, occurred_at, source_revision FROM signals WHERE occurred_at BETWEEN ? AND ?" + order,
           sinceIso, nowIso,
         )) {
-          consumeLedgerSignal(row.source, Number(row.is_healthy) === 1, safeJsonParse<Record<string, unknown>>(row.metadata_json) ?? {}, row.occurred_at, row.source_revision);
+          consumeLedgerSignal(row.id, row.source, Number(row.is_healthy) === 1, safeJsonParse<Record<string, unknown>>(row.metadata_json) ?? {}, row.occurred_at, row.source_revision);
         }
       }
     } finally {
       ledgerRo.close();
     }
   } else {
-    for (const sig of ledger.listRecentSignals(sinceIso, 1_000_000)) {
+    const signals = ledger.listRecentSignals(sinceIso, 1_000_000);
+    if (fallbackToLedgerPerf) signals.sort((a, b) => a.source.localeCompare(b.source) || a.occurredAt.localeCompare(b.occurredAt));
+    for (const sig of signals) {
       if (sig.occurredAt > nowIso) continue;
-      consumeLedgerSignal(sig.source, sig.isHealthy, sig.metadata ?? {}, sig.occurredAt, sig.sourceRevision);
+      consumeLedgerSignal(sig.id, sig.source, sig.isHealthy, sig.metadata ?? {}, sig.occurredAt, sig.sourceRevision);
     }
   }
   if (negationDeductions > 0 && firstPassEligible > 0) {
