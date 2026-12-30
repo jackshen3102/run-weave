@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { publishComponentArtifact } from "../release/component-artifact.mjs";
+import { tsxImport, writeVerificationConfiguration } from "../verify/recovery/configuration.mjs";
 import { parseRunweaveUpdateArgs } from "./core.mjs";
 import {
   DEFERRED_BUSY_EXIT_CODE,
@@ -14,6 +15,36 @@ import {
 import { createDesktopLaunchEnv } from "./system.mjs";
 
 export const guardCases = [
+  {
+    name: "Stable plans with the configured App Server home and rejects a conflicting override before installation",
+    async run() {
+      const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "rw-update-home-")));
+      try {
+        const home = path.join(root, "custom-server");
+        await writeVerificationConfiguration(root, { "appServer.stateDirectory": home }, "stable");
+        const plan = (...args) => spawnSync(process.execPath, [
+          "--import", tsxImport, "scripts/verify/recovery/bootstrap.mjs",
+          root, process.cwd(), path.resolve("scripts/update/index.mjs"),
+          "--dry-run", "--instance", "stable", "--config-dir", root, ...args,
+        ], {
+          encoding: "utf8",
+          env: {
+            HOME: root, SHELL: "/bin/sh",
+            PATH: [path.dirname(process.execPath), "/usr/bin", "/bin"].join(path.delimiter),
+            npm_config_prefix: path.join(root, "npm"),
+          },
+        });
+        const result = plan();
+        assert.equal(result.status, 0, result.stderr);
+        assert.ok(result.stdout.split("\n").includes(`[runweave-update] app-server home: ${home}`));
+        const conflict = plan("--app-server-home", path.join(root, "app-server"));
+        assert.equal(conflict.status, 1);
+        assert.match(conflict.stderr, /CONFIG_APP_SERVER_ROOT_MISMATCH/);
+      } finally {
+        await fs.rm(root, { recursive: true, force: true });
+      }
+    },
+  },
   {
     name: "Stable accepts a registered standalone rw without trusting modified or conflicting commands",
     async run() {
