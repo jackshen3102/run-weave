@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { configurationLibrary } from "../lib/configuration.mjs";
+import { configureMacOSBuild } from "../lib/macos-toolchain.mjs";
 import { copyNativeLockRuntime } from "../../packages/config-node/scripts/native-runtime.mjs";
 import {
   cpSync,
@@ -79,6 +80,7 @@ const shellVersion =
   process.argv.find((arg) => arg.startsWith("--shell-version="))?.slice(16) ??
   readPackageVersion(path.join(repoRoot, "electron", "package.json"));
 
+configureMacOSBuild();
 const isolatedBuildRoot = process.env.RUNWEAVE_RUNTIME_BUILD_ROOT?.trim();
 const frontendDist = isolatedBuildRoot
   ? path.join(path.resolve(isolatedBuildRoot), "frontend", "dist")
