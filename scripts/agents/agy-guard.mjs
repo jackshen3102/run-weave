@@ -26,7 +26,7 @@ import {
 
 const schemaVersion = 1;
 const repository = "https://github.com/cli117/antigravity-hakimi.git";
-const pinnedCommit = "714b5363135ba703c034b1c99fe1b3ebfbbee84d";
+const pinnedCommit = "6ecc340c118e9d37d1e8f3ac2322934d4ba81f2c";
 const launchAgentLabel = "com.runweave.agy-guard";
 const shellBlockStart = "### Runweave AGY upgrade guard";
 const shellBlockEnd = "### end Runweave AGY upgrade guard";
