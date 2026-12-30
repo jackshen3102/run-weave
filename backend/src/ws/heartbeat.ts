@@ -1,5 +1,7 @@
 import type { WebSocket } from "ws";
 
+const HEARTBEAT_INTERVAL_MS = 15_000;
+
 export interface HeartbeatState {
   heartbeatTimer: NodeJS.Timeout | null;
   isAlive: boolean;
@@ -15,20 +17,27 @@ export function createHeartbeatController(
   markAlive: () => void;
 } {
   const start = (): void => {
+    let firstPingAt: number | undefined;
     state.heartbeatTimer = setInterval(() => {
       if (socket.readyState !== 1) {
         return;
       }
 
-      if (!state.isAlive) {
+      const now = Date.now();
+      // After suspend, an overdue timer can run before a queued pong.
+      const skippedTick =
+        firstPingAt !== undefined && now - firstPingAt >= 2 * HEARTBEAT_INTERVAL_MS;
+      if (!state.isAlive && !skippedTick) {
         onTimeout?.();
         socket.terminate();
         return;
       }
 
+      // Only the first ping after a pong gets a retry, even across repeated stalls.
+      firstPingAt = state.isAlive ? now : undefined;
       state.isAlive = false;
       socket.ping();
-    }, 15_000);
+    }, HEARTBEAT_INTERVAL_MS);
     state.heartbeatTimer.unref?.();
   };
 
