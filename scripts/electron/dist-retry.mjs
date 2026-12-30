@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { configureMacOSBuild } from "../lib/macos-toolchain.mjs";
 import { publishComponentArtifact } from "../release/component-artifact.mjs";
 
 const ROOT = process.cwd();
@@ -350,7 +349,6 @@ function isolatedBuilderIdentity(baseBuilderConfig) {
 }
 
 async function main() {
-  configureMacOSBuild();
   const parsedBuilder = takeBuilderConfig(process.argv.slice(2));
   const builderArgs = parsedBuilder.remaining;
   if (process.env.RUNWEAVE_LOCAL_UPDATE_APP_NAME) {

@@ -11959,22 +11959,6 @@
     "reason": "构建期间从目标包清单读取产品版本并固化到产物，不在运行时读取工作区或用户设置。"
   },
   {
-    "file": "scripts/lib/macos-toolchain.mjs",
-    "kind": "environment",
-    "expression": "process.env.DEVELOPER_DIR",
-    "count": 2,
-    "category": "build",
-    "reason": "保留显式选择的 Apple 工具链，仅在默认 macOS SDK 不可用时为当前构建进程选择独立命令行工具。"
-  },
-  {
-    "file": "scripts/lib/macos-toolchain.mjs",
-    "kind": "environment-forward",
-    "expression": "...process.env",
-    "count": 1,
-    "category": "build",
-    "reason": "为 xcrun 子进程临时指定独立命令行工具目录，验证备用 macOS SDK 是否可用。"
-  },
-  {
     "file": "scripts/performance/backend-bench.mjs",
     "kind": "file-io",
     "expression": "writeFile(outPath)",
