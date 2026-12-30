@@ -1,0 +1,17 @@
+# Include INSIDE stream {} in nginx.conf. Requires stream_ssl_preread.
+# Use a dedicated 443 listener. Nginx never terminates either TLS session.
+map $ssl_preread_server_name $runweave_destination {
+    default         "";
+    hub.example.com 127.0.0.1:29444;
+    mac.example.com 127.0.0.1:29443;
+}
+limit_conn_zone $binary_remote_addr zone=runweave_ip:1m;
+server {
+    listen 443;
+    ssl_preread on;
+    preread_timeout 5s;
+    limit_conn runweave_ip 48;
+    proxy_connect_timeout 2s;
+    proxy_timeout 180s;
+    proxy_pass $runweave_destination;
+}

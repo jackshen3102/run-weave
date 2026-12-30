@@ -49,12 +49,15 @@ final class ConnectionRouteResolver: ObservableObject {
     let old = computer
     computer = next
     let activeChanged = client.map { api in
-      !next.routes.contains(where: { $0.id == activeRouteID && $0.url == api.baseURL.absoluteString })
+      !next.routes.contains(where: { $0.id == activeRouteID && $0.url == api.baseURL.absoluteString && $0.link == api.publicLink })
     } ?? false
     let loginChanged = old.bootstrapURL != next.bootstrapURL
     let modeChanged = old.automatic != next.automatic || old.fixedRouteID != next.fixedRouteID
     let fixesCurrent = !next.automatic && next.fixedRouteID == activeRouteID && !activeChanged
-    if selection != nil || activeChanged || loginChanged || (modeChanged && !fixesCurrent) {
+    let addedLink = next.automatic && next.routes.contains { route in
+      route.link != nil && !old.routes.contains(where: { $0.id == route.id })
+    }
+    if selection != nil || activeChanged || loginChanged || addedLink || (modeChanged && !fixesCurrent) {
       client?.suspendTransport()
       cancel()
       onInvalidated?()
@@ -69,7 +72,8 @@ final class ConnectionRouteResolver: ObservableObject {
     guard Self.foreground else { throw APIError.offline }
     if !force, let selection { return try await selection.value }
     if !force, let client, let route = currentRoute, route.url == client.baseURL.absoluteString,
-      (computer.automatic || computer.fixedRouteID == route.id),
+      (computer.automatic || computer.fixedRouteID == route.id), client.publicLink == route.link,
+      (!computer.automatic || !computer.routes.contains { $0.link != nil } || route.url.hasPrefix("https://")),
       client.authenticationConnectionID == (try? APIClient.diagnosticConnectionID(base: APIClient.normalize(computer.bootstrapURL), id: computer.id)) {
       let cachedRevision = revision
       if !(await client.isClosed()) {
@@ -97,7 +101,14 @@ final class ConnectionRouteResolver: ObservableObject {
     let task = Task<APIClient, Error> { [self] in
       // close waits for any rotating refresh response before destroying its transport.
       await old?.close()
-      let candidates = snapshot.automatic ? snapshot.routes : snapshot.routes.filter { $0.id == snapshot.fixedRouteID }
+      let hasLink = snapshot.routes.contains { $0.link != nil }
+      var candidates = snapshot.routes.filter { route in
+        if !snapshot.automatic { return route.id == snapshot.fixedRouteID }
+        return !hasLink || route.url.hasPrefix("https://")
+      }
+      if snapshot.automatic && hasLink {
+        candidates = candidates.filter { $0.isPinnedLAN } + candidates.filter { !$0.isPinnedLAN }
+      }
       guard !candidates.isEmpty else { throw ConnectionIdentityFailure.selectRoute }
       let credentials = try ComputerCredentialSession.shared(account: snapshot.credentialAccount)
       var lastFailure: Error = APIError.offline
@@ -109,17 +120,17 @@ final class ConnectionRouteResolver: ObservableObject {
         do {
           let base = try APIClient.normalize(route.url)
           if let trust = await credentials.trust() {
-            try await ConnectionIdentityClient.verify(base: base, trust: trust)
+            try await ConnectionIdentityClient.verify(base: base, trust: trust, link: route.link)
           } else {
             // An arbitrary added URL can never bootstrap trust using an existing token.
-            guard route.url == snapshot.bootstrapURL else { throw ConnectionIdentityFailure.loginRequired(url: route.url) }
+            guard route.link == nil, route.url == snapshot.bootstrapURL else { throw ConnectionIdentityFailure.loginRequired(url: route.url) }
             let health = await DeviceHealthService.check(base: base,
               connectionID: APIClient.diagnosticConnectionID(base: base, id: snapshot.id))
             guard health.status == .online else { throw RouteHealthFailure(message: health.message) }
           }
           try check(epoch)
           lastVerifiedURL = route.url
-          let api = try APIClient(base: route.url, connectionID: snapshot.id, credentialAccount: snapshot.credentialAccount, loginBase: snapshot.bootstrapURL)
+          let api = try APIClient(base: route.url, connectionID: snapshot.id, credentialAccount: snapshot.credentialAccount, loginBase: snapshot.bootstrapURL, link: route.link)
           candidate = api
           if await api.hasCredentials() {
             try await api.verify()
@@ -153,6 +164,25 @@ final class ConnectionRouteResolver: ObservableObject {
   private func check(_ epoch: Int) throws {
     guard revision == epoch, Self.foreground, !Task.isCancelled else { throw CancellationError() }
   }
+  // A Wi-Fi path change alone must not interrupt a working socket. First
+  // challenge the local candidate without credentials, then let the normal
+  // selection flow switch transports and reconnect the existing terminal.
+  func localRouteAvailable() async -> Bool {
+    guard Self.foreground, computer.automatic, let currentRoute, !currentRoute.isPinnedLAN,
+          let pair = currentRoute.link,
+          let local = computer.routes.first(where: { $0.isPinnedLAN && $0.link == pair }),
+          let base = try? APIClient.normalize(local.url),
+          let credentials = try? ComputerCredentialSession.shared(account: computer.credentialAccount)
+    else { return false }
+    let epoch = revision
+    guard let trust = await credentials.trust() else { return false }
+    do {
+      try await ConnectionIdentityClient.verify(base: base, trust: trust, link: pair)
+      try check(epoch)
+      return computer.automatic && activeRouteID == currentRoute.id && computer.routes.contains(local)
+    } catch { return false }
+  }
+
   func validateCurrent() async throws -> DeviceHealthSnapshot {
     guard Self.foreground, let client, let route = currentRoute else { throw APIError.offline }
     if needsValidation {
@@ -196,11 +226,11 @@ final class ConnectionRouteResolver: ObservableObject {
     let started = ProcessInfo.processInfo.systemUptime
     let credentials = try ComputerCredentialSession.shared(account: computer.credentialAccount)
     if let trust = await credentials.trust() {
-      try await ConnectionIdentityClient.verify(base: client.baseURL, trust: trust)
+      try await ConnectionIdentityClient.verify(base: client.baseURL, trust: trust, link: route.link)
       return DeviceHealthSnapshot(status: .online,
         latencyMilliseconds: Int((ProcessInfo.processInfo.systemUptime - started) * 1000), message: "电脑在线")
     }
-    guard route.url == computer.bootstrapURL else { throw ConnectionIdentityFailure.loginRequired(url: route.url) }
+    guard route.link == nil, route.url == computer.bootstrapURL else { throw ConnectionIdentityFailure.loginRequired(url: route.url) }
     let health = await DeviceHealthService.check(base: client.baseURL, connectionID: client.connectionID)
     guard health.status == .online else { throw RouteHealthFailure(message: health.message) }
     return health

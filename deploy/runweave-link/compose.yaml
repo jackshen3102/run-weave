@@ -1,0 +1,21 @@
+services:
+  hub:
+    build:
+      context: ../../go/link
+      dockerfile: Dockerfile.hub
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: 256m
+    ports:
+      - "127.0.0.1:29444:29444"
+      - "127.0.0.1:29443:29443"
+    volumes:
+      - type: bind
+        source: /etc/runweave-link
+        target: /etc/runweave
+        read_only: true
+        bind:
+          create_host_path: false

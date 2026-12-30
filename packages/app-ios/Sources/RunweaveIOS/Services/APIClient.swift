@@ -9,6 +9,11 @@ public actor APIClient {
   public nonisolated let authenticationConnectionID: String
   let credentials: ComputerCredentialSession
   private let session: URLSession
+  private nonisolated let socketSession: URLSession
+  nonisolated let publicLink: PublicLinkRoute?
+  nonisolated func terminalSocket(with request: URLRequest) -> URLSessionWebSocketTask {
+    socketSession.webSocketTask(with: request)
+  }
   private var closed = false
   private nonisolated let transportAccess = ConnectionTransportAccess()
   nonisolated func suspendTransport() { transportAccess.set(false) }
@@ -38,7 +43,16 @@ public actor APIClient {
   }
 
   public init(base: String, connectionID: String, credentialAccount: String? = nil, loginBase: String? = nil) throws {
+    try self.init(base: base, connectionID: connectionID, credentialAccount: credentialAccount, loginBase: loginBase, link: nil)
+  }
+
+  init(base: String, connectionID: String, credentialAccount: String?, loginBase: String?, link: PublicLinkRoute?) throws {
     baseURL = try Self.normalize(base)
+    if let link {
+      try link.validate()
+      guard link.includes(baseURL.absoluteString) else { throw APIError.invalidURL }
+    }
+    publicLink = link
     self.connectionID = Self.diagnosticConnectionID(base: baseURL, id: connectionID)
     let loginURL = try loginBase.map(Self.normalize) ?? baseURL
     authenticationConnectionID = Self.diagnosticConnectionID(base: loginURL, id: connectionID)
@@ -47,10 +61,16 @@ public actor APIClient {
     config.timeoutIntervalForRequest = 20
     config.timeoutIntervalForResource = 30
     config.httpCookieStorage = nil
-    session = URLSession(configuration: config, delegate: ConnectionRedirectGuard(), delegateQueue: nil)
+    session = URLSession(configuration: config, delegate: ConnectionRedirectGuard(route: link), delegateQueue: nil)
+    let sockets = URLSessionConfiguration.ephemeral
+    sockets.httpCookieStorage = nil
+    socketSession = URLSession(configuration: sockets, delegate: ConnectionRedirectGuard(route: link), delegateQueue: nil)
   }
 
-  deinit { session.invalidateAndCancel() }
+  deinit {
+    session.invalidateAndCancel()
+    socketSession.invalidateAndCancel()
+  }
 
   static func diagnosticConnectionID(base: URL, id: String) -> String {
     id + ":" + SHA256.hash(data: Data(base.absoluteString.utf8))
@@ -67,10 +87,12 @@ public actor APIClient {
     await credentials.settle()
     previewCache.clear()
     session.invalidateAndCancel()
+    socketSession.invalidateAndCancel()
     await DiagnosticStore.shared.flush()
   }
 
   public func login(username: String, password: String) async throws {
+    guard publicLink == nil else { throw MobileLoginFailure(message: "请切回可信的本地线路登录。") }
     guard !closed else { throw CancellationError() }
     await credentials.settle()
     previewCache.clear()
@@ -366,6 +388,7 @@ public actor APIClient {
     return request
   }
   func localBrowserSocketRequest() async throws -> URLRequest {
+    guard publicLink == nil else { throw APIError.invalidURL }
     guard !closed, transportAccess.enabled, !importingMobileLogin else { throw CancellationError() }
     let initial = try await credentials.snapshot()
     guard var current = initial.tokens else { throw APIError.credentialsUnavailable }
@@ -491,7 +514,7 @@ public actor APIClient {
         config.httpCookieStorage = nil
         config.timeoutIntervalForRequest = timeout
         config.timeoutIntervalForResource = timeout
-        extendedSession = URLSession(configuration: config, delegate: ConnectionRedirectGuard(), delegateQueue: nil)
+        extendedSession = URLSession(configuration: config, delegate: ConnectionRedirectGuard(route: publicLink), delegateQueue: nil)
         request.timeoutInterval = timeout
         request.cachePolicy = .reloadIgnoringLocalCacheData
       }

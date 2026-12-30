@@ -1,0 +1,106 @@
+version: 1
+name: Runweave Hub 公网访问 Mac 的端到端验收
+description: >
+  针对 Hub 模式。仅使用隔离的测试 Hub、授权域名和非生产 Mac profile，禁止操作现有个人隧道。
+  iOS 操作用 toolkit:agent-device，桌面联动用 computer-use。每例独立创建和释放自己的连接与测试凭据。
+cases:
+  - id: MACLINK-001
+    name: 蜂窝网络操作已有终端
+    required: true
+    description: 已登录手机在没有 SSH 通道和组网 VPN 的场景下，经 Hub 完成一次真实输入和回显。
+    preconditions:
+      - 专用 iPhone 已在可信线路绑定测试 Mac，Mac 保持唤醒，测试 Backend 已有可记录终端 ID 的空闲 shell。
+      - 独占 Hub 使用受支持的公网入口，Mac Link 已接入，测试环境无反向 SSH 或备用公网线路。
+    steps:
+      - 在原电脑下扫码增加外网线路并固定，使用仅蜂窝联网的 iPhone 打开原终端，核对电脑和终端 ID。
+      - 执行输出本次随机标记的无副作用命令，在 Mac 上确认一次执行，手机收到对应结果，Hub 记录匹配时段的已配对流。
+  - id: MACLINK-002
+    name: 云端转交密文
+    required: true
+    description: 数据 WSS 解包后转交的是内层 TLS 数据，云端进程无需持有手机入口私钥。
+    preconditions:
+      - 专用 Hub 可在隔离环境记录数据 WSS 解帧后的短暂测试样本，手机入口私钥只在测试 Mac。
+      - 已配对的测试手机与 Mac 可使用独立公网线路和专属空闲终端，数据均为合成内容。
+    steps:
+      - 用手机新建到该终端的连接并回显长随机标记，确认两端收到同一标记。
+      - 对应流的解帧样本应以 TLS 握手开始并包含加密应用记录，核对 Hub 未加载手机域名私钥，样本和日志不出现明文标记或票据，立即销毁测试样本。
+  - id: MACLINK-003
+    name: 公网线路拒绝错误公钥
+    required: true
+    description: 即使系统认可域名证书，已绑定线路仍须拒绝非绑定密钥。
+    preconditions:
+      - 独立测试域名有两张同域名不同公钥的有效证书，手机已通过第一把公钥绑定专用外网线路。
+      - 测试入口可以独立统计应用请求数，iPhone 没有其他候选线路。
+    steps:
+      - 在隔离的测试入口换为第二张证书并强制新建连接，手机重新选路，确认显示信任失败。
+      - 确认错误入口收到的业务凭据和应用请求计数均为零，未自动替换原绑定。
+  - id: MACLINK-004
+    name: 旧连接代次不能接管新流
+    required: true
+    description: 相同设备重连后，只有当前代次能消费分配给该代次的待配对流。
+    preconditions:
+      - 隔离 Hub 配有一个测试设备及可保持、切换两代控制连接的协议驱动，可观测流生命周期。
+    steps:
+      - 让同一设备再次注册，确认旧控制连接被关闭，从模拟手机触发一条新连接并记录新代次的待配对流。
+      - 由驱动带旧代次提交该流，确认被拒且待配对状态仍在。用新代次接入，确认只交付一次。
+  - id: MACLINK-005
+    name: Hub 重启后恢复原终端
+    required: true
+    description: 仅丢失云上连接状态时，原终端与草稿保持，手机不会重新执行旧命令。
+    preconditions:
+      - iPhone 仅使用本例测试 Hub，专用唤醒 Mac 上的测试 shell 记录了原终端 ID、一次无害命令的执行次数，手机留有未发送草稿。
+      - 测试 Hub 可独立重启，设备授权配置持久，Mac Backend 在整个用例中保持运行。
+    steps:
+      - 重启本例 Hub，观察 iPhone 离线或进入恢复状态并重新获取当前进程与连接代次。
+      - 待 Mac 重新注册，核对手机前台恢复到原终端并接收新输出，草稿仍在，先前命令执行次数不变。
+  - id: MACLINK-006
+    name: 关闭公网访问立即终止已有流
+    required: true
+    description: 关闭 Mac Link 后，手机固定公网线路的存量与后续请求均无法再到达终端。
+    preconditions:
+      - 独立 Mac 与 Hub 已配对，iPhone 固定公网线路并正在读取持续输出的测试终端，另有可信局域网观察端。
+    steps:
+      - 在桌面关闭本例公网开关，确认 Hub 映射归零，手机停止接收输出。
+      - 用固定外网线路再次连接，确认无法恢复，局域网观察端仍能读取该终端的新输出。
+  - id: MACLINK-007
+    name: 只开放已批准的应用路由
+    required: true
+    description: 有效的普通测试会话通过 Hub 也不能调用本机专用能力。
+    preconditions:
+      - 实现已在独立 Hub 和隔离 Mac profile 启用，测试请求端具备有效测试会话和证书绑定，能读取本例后端请求计数。
+    steps:
+      - 经公网入口请求已授权的首页概览，确认可读取本例数据。
+      - 对同一入口尝试只读的本地管理请求以及未开放的浏览器 WebSocket 升级，确认网关拒绝且后端对应请求计数不变。
+  - id: MACLINK-008
+    name: Backend 异常退出后 Go Link 不残留
+    required: true
+    description: 独立的 Go Link 只服务启动它的 Backend，父进程消失时停止中转。
+    preconditions:
+      - 本例专属 Mac 使用包含已签名 Go Link 的候选包，隔离 Backend 已连接独占测试 Hub，记录归属明确的父子进程 ID 和连接代次。
+      - 本例无自动重启 Backend 的外部管理器，独立测试手机已通过该通道读取测试终端。
+    steps:
+      - 只让本例测试 Backend 异常退出，确认 Go Link 收到控制管道关闭后自行结束，无需操作其他进程。
+      - 确认旧代次的活动流已清空，手机无法再经该进程访问终端，等待两个心跳周期后仍未出现旧进程重连。
+
+  - id: MACLINK-009
+    name: 自动使用局域网并在离开后回退 Hub
+    required: true
+    description: 已配对的手机只在确认电脑身份后使用加密局域网地址，切换网络时保留原终端。
+    preconditions:
+      - 独立 Mac 配置 lanOrigin 并接入测试 Hub，手机已在原 IP 线路登录，存在本例专属终端。
+      - 测试手机在相同 Wi-Fi 下扫码保存线路并启用自动选择。
+    steps:
+      - 确认当前为加密直连，向原终端输入随机标记，记录一次回显。
+      - 切换到蜂窝网络，等待使用 Hub，检查终端 ID 不变，发送第二个标记并核对两次输入各自执行一次。
+      - 回到原 Wi-Fi，确认恢复直连。固定 Hub 后再次切换网络，确认仍使用固定线路。
+      - 关闭 Link，手动指定原局域网 IP，确认仍能访问同一台 Mac。
+  - id: MACLINK-010
+    name: 相同内网地址上的其他主机不能取得凭据
+    required: true
+    description: 验证非受信任的内网端点无法接收登录态。
+    preconditions:
+      - 在两张隔离网络中为不同设备设置相同的私有 IP，第二台设备持有另一把公钥。
+      - 手机在第一张网络中已配对首台 Mac 的加密直连和 Hub，第二张网络中 Hub 仍可用。
+    steps:
+      - 手机加入第二张网络，等待重新选路并检查新主机未收到 Bearer、刷新令牌或票据。
+      - 确认仍可通过原 Hub 查看测试终端，且没有自动降级至明文 HTTP。

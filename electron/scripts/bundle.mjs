@@ -1,4 +1,5 @@
 import { buildDevResources } from "../../scripts/dev-resources/build.mjs";
+import { buildRunweaveLink } from "../../backend/scripts/build-runweave-link.mjs";
 import { buildResourceSampler } from "../../backend/scripts/build-resource-sampler.mjs";
 import { buildTmuxOutputWriter } from "../../backend/scripts/build-tmux-output-writer.mjs";
 import { copyNativeLockRuntime } from "../../packages/runweave-cli/scripts/native-lock-runtime.mjs";
@@ -118,6 +119,7 @@ await build({
   outExtension: { ".js": ".cjs" },
 });
 
+buildRunweaveLink(path.resolve(outputDir, "backend"));
 buildResourceSampler(path.resolve(outputDir, "backend"));
 buildTmuxOutputWriter(path.resolve(outputDir, "backend"));
 await buildDevResources(path.resolve(outputDir, "backend"));

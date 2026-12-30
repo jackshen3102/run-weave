@@ -3,7 +3,7 @@ import { Button } from "../../components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../../components/ui/dialog";
 import type { useMobileLogin } from "./use-mobile-login";
 
-function QrCanvas({ payload }: { payload: string }) {
+export function QrCanvas({ payload }: { payload: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -16,7 +16,7 @@ function QrCanvas({ payload }: { payload: string }) {
     return () => { cancelled = true; };
   }, [payload]);
   return failed ? <p role="alert">地址过长，无法显示二维码。请使用较短的连接地址或手动登录。</p> :
-    <canvas ref={canvas} width={320} height={320} className="mx-auto min-h-[320px] min-w-[320px] bg-white" aria-label="用 Runweave iOS 扫描登录二维码" />;
+    <canvas ref={canvas} width={320} height={320} className="mx-auto min-h-[320px] min-w-[320px] bg-white" aria-label="用 Runweave iOS 扫描二维码" />;
 }
 
 const labels = {

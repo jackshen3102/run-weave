@@ -37,6 +37,7 @@ extraResources:
     filter:
       - "index.cjs"
       - "resource-sampler"
+      - "runweave-link"
       - "tmux-output-writer"
       - "dev-resources/**/*"
       - "ios-simulators/**/*"

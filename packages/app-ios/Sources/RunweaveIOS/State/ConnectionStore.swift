@@ -5,6 +5,8 @@ struct ConnectionRoute: Codable, Identifiable, Equatable {
   let id: String
   var name: String
   var url: String
+  var link: PublicLinkRoute? = nil
+  var isPinnedLAN: Bool { link?.lanOrigin == url }
 }
 
 struct BackendConnection: Codable, Identifiable, Equatable {
@@ -53,7 +55,13 @@ struct BackendConnection: Codable, Identifiable, Equatable {
     guard Set(routes.map(\.id)).count == routes.count,
       Set(routes.map(\.url)).count == routes.count,
       fixedRouteID == nil || routes.contains(where: { $0.id == fixedRouteID }) else { throw APIError.invalidResponse }
-    for route in routes { _ = try APIClient.normalize(route.url) }
+    for route in routes {
+      _ = try APIClient.normalize(route.url)
+      if let link = route.link {
+        try link.validate()
+        guard link.includes(route.url) else { throw APIError.invalidURL }
+      } else if route.id.hasPrefix("hub-") { throw ConnectionIdentityFailure.invalidProof }
+    }
   }
   func encode(to encoder: Encoder) throws {
     var values = encoder.container(keyedBy: CodingKeys.self)
@@ -67,7 +75,9 @@ struct BackendConnection: Codable, Identifiable, Equatable {
     try await ConnectionRouteResolver.forComputer(self).resolve()
   }
   func loginClient(url: String? = nil) throws -> APIClient {
-    try APIClient(base: url ?? bootstrapURL, connectionID: id, credentialAccount: credentialAccount)
+    let base = url ?? bootstrapURL
+    return try APIClient(base: base, connectionID: id, credentialAccount: credentialAccount,
+      loginBase: nil, link: routes.first { $0.url == base }?.link)
   }
 }
 
@@ -84,10 +94,11 @@ final class ConnectionStore: ObservableObject {
   var active: BackendConnection? { connections.first { $0.id == activeID } }
 
   init() {
-    guard let data = DevicePreferences.connectionsV2 else { return }
+    let current = DevicePreferences.connectionsV3
+    guard let data = current ?? DevicePreferences.connectionsV2 else { return }
     do {
       let stored = try JSONDecoder().decode(Stored.self, from: data)
-      guard stored.schemaVersion == 2,
+      guard stored.schemaVersion == (current == nil ? 2 : 3),
         Set(stored.connections.map(\.id)).count == stored.connections.count else { throw APIError.invalidResponse }
       connections = stored.connections
       activeID = stored.activeID
@@ -129,13 +140,36 @@ final class ConnectionStore: ObservableObject {
     guard !label.isEmpty, label.count <= 128 else { throw MobileLoginFailure(message: "请填写线路名称（最多 128 字）") }
     guard !computer.routes.contains(where: { $0.id != routeID && $0.url == normalized }) else { throw MobileLoginFailure(message: "此地址已在当前电脑的线路中") }
     if let routeID, let index = computer.routes.firstIndex(where: { $0.id == routeID }) {
+      guard computer.routes[index].link == nil else { throw APIError.invalidURL }
       computer.routes[index].name = label; computer.routes[index].url = normalized
     } else { computer.routes.append(ConnectionRoute(id: UUID().uuidString, name: label, url: normalized)) }
     try update(computer)
   }
+  func addLink(_ link: PublicLinkRoute, computerID: String) async throws {
+    try link.validate()
+    guard let original = connections.first(where: { $0.id == computerID }) else { throw APIError.invalidURL }
+    let credentials = try ComputerCredentialSession.shared(account: original.credentialAccount)
+    guard let trust = await credentials.trust(), await credentials.hasCredentials() else {
+      throw MobileLoginFailure(message: "请先在可信线路登录这台电脑。")
+    }
+    try await ConnectionIdentityClient.verify(base: APIClient.normalize(link.origin), trust: trust, link: link)
+    try Task.checkCancellation()
+    guard var current = connections.first(where: { $0.id == computerID }), current == original,
+      !current.routes.contains(where: { link.includes($0.url) }) else {
+      throw MobileLoginFailure(message: "线路已存在或配置已改变，请核对后再试。")
+    }
+    let route = ConnectionRoute(id: "hub-" + UUID().uuidString, name: "外网 · Hub", url: link.origin, link: link)
+    current.routes.insert(route, at: 0)
+    if let lan = link.lanOrigin {
+      current.routes.insert(ConnectionRoute(id: "hub-" + UUID().uuidString, name: "局域网 · 加密直连", url: lan, link: link), at: 0)
+    }
+    current.automatic = true
+    current.fixedRouteID = nil
+    try update(current)
+  }
   func confirmLogin(computerID: String, url: String) throws {
     guard var computer = connections.first(where: { $0.id == computerID }),
-      computer.routes.contains(where: { $0.url == url }) else {
+      computer.routes.contains(where: { $0.url == url && $0.link == nil }) else {
       throw MobileLoginFailure(message: "线路已改变，请重新选择线路后登录。")
     }
     guard computer.bootstrapURL != url else { return }
@@ -155,6 +189,9 @@ final class ConnectionStore: ObservableObject {
     guard storageError == nil else { throw APIError.invalidResponse }
     let url = try MobileLoginQR.validatedBase(base).absoluteString
     if let existing = connections.first(where: { $0.routes.contains(where: { $0.url == url }) }) {
+      guard !existing.routes.contains(where: { $0.url == url && $0.link != nil }) else {
+        throw MobileLoginFailure(message: "请在可信的本地线路登录。")
+      }
       return PreparedMobileConnection(connection: existing, existing: existing)
     }
     return PreparedMobileConnection(connection: BackendConnection(id: UUID().uuidString, name: name, url: url, createdAt: Date()), existing: nil)
@@ -178,12 +215,22 @@ final class ConnectionStore: ObservableObject {
   }
   private func persist(_ next: [BackendConnection], active: String?) throws {
     guard storageError == nil else { throw APIError.invalidResponse }
-    let data = try JSONEncoder().encode(Stored(connections: next, activeID: active))
-    let previous = DevicePreferences.connectionsV2
-    DevicePreferences.connectionsV2 = data
-    guard DevicePreferences.connectionsV2 == data else {
-      DevicePreferences.connectionsV2 = previous
-      throw MobileLoginFailure(message: "本地连接保存失败，请检查存储后重试。")
+    let v3 = DevicePreferences.connectionsV3 != nil || next.contains { $0.routes.contains { $0.link != nil } }
+    let data = try JSONEncoder().encode(Stored(schemaVersion: v3 ? 3 : 2, connections: next, activeID: active))
+    if v3 {
+      let previous = DevicePreferences.connectionsV3
+      DevicePreferences.connectionsV3 = data
+      guard DevicePreferences.connectionsV3 == data else {
+        DevicePreferences.connectionsV3 = previous
+        throw MobileLoginFailure(message: "保存外网线路失败。")
+      }
+    } else {
+      let previous = DevicePreferences.connectionsV2
+      DevicePreferences.connectionsV2 = data
+      guard DevicePreferences.connectionsV2 == data else {
+        DevicePreferences.connectionsV2 = previous
+        throw MobileLoginFailure(message: "本地连接保存失败，请检查存储后重试。")
+      }
     }
     connections = next; activeID = active
     for connection in next { ConnectionRouteResolver.register(connection) }

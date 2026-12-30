@@ -75,6 +75,7 @@ extension AppSession {
       if let recovery = self.routeRecoveryTask { await recovery.value }
       guard self.foreground, !self.routeLoginRequired, !Task.isCancelled else { return }
       let epoch = self.generation
+      if await self.preferLocalRoute(epoch: epoch) { return }
       await self.probe(epoch: epoch)
       guard self.generation == epoch, self.foreground, self.authenticated,
         self.health.status == .online, !Task.isCancelled else { return }
@@ -84,6 +85,14 @@ extension AppSession {
       async let terminalCheck: Void? = self.terminalController?.recoverAfterNetworkChange()
       _ = await (eventsCheck, terminalCheck)
     }
+  }
+
+  func preferLocalRoute(epoch: Int) async -> Bool {
+    guard let path = networkPath, path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet),
+      !writing, !replacingTransport, await routeResolver?.localRouteAvailable() == true,
+      !Task.isCancelled, foreground, generation == epoch, !writing, !replacingTransport else { return false }
+    await reconnectRoutes()
+    return true
   }
 
   func recordConnection(_ message: String, _ details: [String: String] = [:]) {

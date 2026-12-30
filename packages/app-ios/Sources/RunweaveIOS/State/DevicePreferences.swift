@@ -26,6 +26,11 @@ enum DevicePreferences {
     }
   }
 
+  static var connectionsV3: Data? {
+    get { store.data(forKey: "native.connections.v3") }
+    set { store.set(newValue, forKey: "native.connections.v3") }
+  }
+
   static var connectionsV2: Data? {
     get { store.data(forKey: "native.connections.v2") }
     set {
