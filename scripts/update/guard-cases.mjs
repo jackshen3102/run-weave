@@ -14,6 +14,17 @@ import {
 } from "./scheduled-task-guard.mjs";
 import { createDesktopLaunchEnv } from "./system.mjs";
 
+// Keep login profiles and global rw installs out of the fixture's command lookup.
+async function createFixtureShell(root) {
+  const shell = path.join(root, "fixture-shell");
+  await fs.writeFile(
+    shell,
+    '#!/bin/sh\nPATH="$HOME/bin" exec /bin/sh -c "$2"\n',
+    { mode: 0o755 },
+  );
+  return shell;
+}
+
 export const guardCases = [
   {
     name: "Stable plans with the configured App Server home and rejects a conflicting override before installation",
@@ -22,6 +33,7 @@ export const guardCases = [
       try {
         const home = path.join(root, "custom-server");
         await writeVerificationConfiguration(root, { "appServer.stateDirectory": home }, "stable");
+        const shell = await createFixtureShell(root);
         const plan = (...args) => spawnSync(process.execPath, [
           "--import", tsxImport, "scripts/verify/recovery/bootstrap.mjs",
           root, process.cwd(), path.resolve("scripts/update/index.mjs"),
@@ -29,7 +41,7 @@ export const guardCases = [
         ], {
           encoding: "utf8",
           env: {
-            HOME: root, SHELL: "/bin/sh",
+            HOME: root, SHELL: shell,
             PATH: [path.dirname(process.execPath), "/usr/bin", "/bin"].join(path.delimiter),
             npm_config_prefix: path.join(root, "npm"),
           },
@@ -51,6 +63,7 @@ export const guardCases = [
       const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "rw-cli-")));
       const bin = path.join(root, "bin");
       const prefix = path.join(root, "npm");
+      let shell;
       const probe = (registry = root) => spawnSync(process.execPath, ["--input-type=module", "-e", `
         import { planCliUpdate } from "./scripts/update/cli.mjs";
         const plan = await planCliUpdate({ sourceRoot: process.cwd(), channel: "stable" });
@@ -59,13 +72,14 @@ export const guardCases = [
         encoding: "utf8",
         env: {
           HOME: root,
-          SHELL: "/bin/sh",
+          SHELL: shell,
           PATH: [bin, path.dirname(process.execPath), "/usr/bin", "/bin"].join(path.delimiter),
           npm_config_prefix: prefix,
           RUNWEAVE_COMPONENT_RELEASE_REGISTRY: registry,
         },
       });
       try {
+        shell = await createFixtureShell(root);
         const directory = path.join(root, "bundle");
         await fs.mkdir(directory);
         await fs.copyFile(import.meta.filename, path.join(directory, "index.js"));
