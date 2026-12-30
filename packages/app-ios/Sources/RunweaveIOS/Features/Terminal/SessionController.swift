@@ -222,9 +222,10 @@ public final class SessionController: ObservableObject {
         } catch {
           guard self.generation == epoch, !Task.isCancelled, !self.stopped else { return }
           let closeCode = self.socket?.closeCode.rawValue
-          if !self.connected {
-            action.stage(.failed, error: error, failureCode: QualityDiagnosticsUploader.connectionFailureCode(closeCode: closeCode, error: error))
-          }
+          // A send failure can clear connected after this attempt was already confirmed.
+          self.connectionDiagnostics?.stage(.failed, error: error,
+            failureCode: QualityDiagnosticsUploader.connectionFailureCode(closeCode: closeCode, error: error))
+          self.connectionDiagnostics = nil
           self.connected = false
           var details: [String: Any] = DiagnosticRecord.errorFields(error).mapValues { $0 as Any }
           details["attemptId"] = attemptID
