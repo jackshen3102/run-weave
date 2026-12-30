@@ -331,7 +331,7 @@ export async function runDetachedDeployment(
       waitDrainSeconds: options.waitDrainSeconds ?? 60,
       runtimeHome: options.runtimeHome,
       appPath: options.appPath,
-      appServerHome: options.appServerHome,
+      appServerHome: anchor.appServerHome,
       updateStatePath: options.updateStatePath,
     });
 

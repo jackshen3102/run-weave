@@ -78,6 +78,9 @@ async function restartAppServer(anchor) {
     "restart",
     "--home",
     anchor.appServerHome,
+    "--instance",
+    "stable",
+    ...(anchor.configDir ? ["--config-dir", anchor.configDir] : []),
   ]);
 }
 

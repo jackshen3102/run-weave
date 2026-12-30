@@ -139,6 +139,7 @@ export interface RollbackAnchorSnapshot {
   desktopRuntimeReleaseExists: boolean;
   desktopAppPath: string;
   desktopAppBackupPath: string;
+  configDir?: string;
   appServerCurrentPath: string;
   appServerCurrentJson: string | null;
   appServerHome: string;

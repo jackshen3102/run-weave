@@ -1,6 +1,5 @@
 import { configurationLibrary } from "../lib/configuration.mjs";
 import { existsSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { planCliUpdate, runCliUpdate } from "./cli.mjs";
 import { createUpdateSourceGuard } from "./source-identity.mjs";
@@ -75,11 +74,9 @@ async function main() {
   const runtimeHome = path.resolve(
     args.runtimeHome ?? ambientRuntimeHome ?? resolveDefaultRuntimeHome(),
   );
-  const appServerHome = path.resolve(
-    args.appServerHome ??
-      ambientAppServerHome ??
-      path.join(os.homedir(), ".runweave", "app-server"),
-  );
+  const appServerHome = configurationLibrary.resolveAppServerHomeDir({
+    homeDir: args.appServerHome ?? ambientAppServerHome,
+  });
   const statePath = path.resolve(
     args.statePath ?? ambientStatePath ?? resolveDefaultUpdateStatePath(),
   );

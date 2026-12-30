@@ -113,7 +113,7 @@ pnpm runweave:update --dry-run
 ```text
 [runweave-update] selected mode: runtime|app
 [runweave-update] selected app-server action: update|skip
-[runweave-update] app-server home: ~/.runweave/app-server
+[runweave-update] app-server home: /实例配置根/data/app-server
 [runweave-update] selected cli action: sync|skip
 [runweave-update] cli command: /npm全局命令路径/rw
 [runweave-update] cli npm prefix: /实际全局安装前缀
@@ -151,18 +151,17 @@ Runweave 终端的 `rw` 自动绑定当前实例，并优先进入该终端的 P
 可以显式控制 app-server 组件：
 
 ```bash
-pnpm runweave:update --app-server=update
-pnpm runweave:update --app-server=skip
-pnpm runweave:update --app-server-home=$HOME/.runweave/app-server-test
+pnpm runweave:update --instance stable --app-server=update
+pnpm runweave:update --instance stable --app-server=skip
 ```
 
 `--no-restart` 只表示不重启桌面端，不能和 `app-server action=update` 组合。
 如果只想安装 Desktop Runtime 且不重启任何本地服务，必须显式使用
 `--app-server=skip --no-restart`。
 
-`--app-server-home` 用于测试 channel。正式更新默认使用
-`~/.runweave/app-server`；测试更新必须使用独立 home，例如
-`~/.runweave/app-server-test`，避免污染正式 singleton。
+更新器和自动部署的回滚快照使用目标实例的 `appServer.stateDirectory`，默认位于配置根目录下的
+`data/app-server`。显式传入的 `--app-server-home` 必须与实例配置一致，否则更新器在构建前报
+`CONFIG_APP_SERVER_ROOT_MISMATCH`。可用 `--dry-run` 核对实际目录。
 
 ## 可选 launchd 任务
 

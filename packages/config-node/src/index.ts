@@ -1,4 +1,5 @@
 export * from "./context";
+export { resolveAppServerHomeDir } from "./app-server/paths";
 export * from "./errors";
 export * from "./store";
 export * from "./validation";

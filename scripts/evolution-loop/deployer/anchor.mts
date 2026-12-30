@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { configurationLibrary } from "../../lib/configuration.mjs";
 import {
   assertOutsideGitRepo,
   resolveEvolutionRepoRoot,
@@ -67,7 +68,12 @@ export function resolveDefaultStablePaths(stateRoot: string, homeDir = os.homedi
   return {
     runtimeHome: path.join(homeDir, "Library", "Application Support", "@runweave", "electron", "runtime"),
     appPath: "/Applications/Runweave.app",
-    appServerHome: path.join(stateRoot, "app-server"),
+    get appServerHome() {
+      configurationLibrary.initializeConfiguration(
+        configurationLibrary.resolveConfigurationContext({ args: ["--instance", "stable", "--config-dir", stateRoot] }),
+      );
+      return configurationLibrary.resolveAppServerHomeDir();
+    },
     updateStatePath: path.join(homeDir, "Library", "Application Support", "RunweaveLocalUpdate", "state.json"),
   };
 }
@@ -126,6 +132,7 @@ export function captureRollbackAnchor(
     desktopRuntimeReleaseExists,
     desktopAppPath,
     desktopAppBackupPath,
+    configDir: stateRoot,
     appServerCurrentPath,
     appServerCurrentJson,
     appServerHome,
