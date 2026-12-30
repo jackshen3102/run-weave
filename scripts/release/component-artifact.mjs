@@ -50,11 +50,7 @@ function contentBytes(name, bytes) {
     return Buffer.from(bytes.toString("utf8").replace(htmlHeader, ""));
   return bytes;
 }
-export function componentContentHash(roots, descriptor = {}) {
-  return hashComponent(roots, descriptor);
-}
-
-async function hashComponent(roots, descriptor, installedEntry) {
+export async function componentContentHash(roots, descriptor = {}) {
   const hash = createHash("sha256").update(JSON.stringify(descriptor));
   let count = 0;
   async function visit(root, relative = "") {
@@ -111,10 +107,8 @@ async function hashComponent(roots, descriptor, installedEntry) {
         name,
         await fs.readFile(path.join(root.directory, name)),
       );
-      const file = path.join(root.directory, name);
-      // Standalone installation adds execute permission to the bundled CLI.
       const executable =
-        file === installedEntry ? 0 : (await fs.stat(file)).mode & 0o111;
+        (await fs.stat(path.join(root.directory, name))).mode & 0o111;
       hash
         .update(`${root.name}/${name}\0${executable}\0${bytes.length}\0`)
         .update(bytes);
@@ -157,29 +151,6 @@ async function writeIdentity(file, info, html = false) {
   }
 }
 
-function componentRegistryRoot() {
-  return process.env.RUNWEAVE_COMPONENT_RELEASE_REGISTRY ??
-    path.join(os.homedir(), ".runweave", "component-releases");
-}
-
-export async function verifyStandaloneCli(directory) {
-  const version = path.basename(directory);
-  if (!versionPattern.test(version)) return false;
-  const build = await readJson(path.join(directory, "build-info.json"), null);
-  if (build?.version !== version) return false;
-  const ledger = await readJson(
-    path.join(componentRegistryRoot(), "cli-node", "releases.json"),
-    null,
-  );
-  if (ledger?.schemaVersion !== 1 || !Array.isArray(ledger.releases))
-    return false;
-  const release = ledger.releases.find((item) => item.version === version);
-  if (!release || release.contentSha256 !== build.contentSha256) return false;
-  const roots = [{ name: "cli", directory }];
-  const digest = await hashComponent(roots, {}, path.join(directory, "index.js"));
-  return digest === build.contentSha256;
-}
-
 /** Finalize a successful build as an immutable, locally versioned artifact.
  * Installers ship this identity unchanged; starting a process never allocates it.
  */
@@ -192,7 +163,8 @@ export async function publishComponentArtifact({
   htmlEntries = [],
   descriptor = {},
   minimumVersion,
-  registryRoot = componentRegistryRoot(),
+  registryRoot = process.env.RUNWEAVE_COMPONENT_RELEASE_REGISTRY ??
+    path.join(os.homedir(), ".runweave", "component-releases"),
 }) {
   if (!/^[a-z][a-z0-9-]*$/.test(component))
     throw new Error("Invalid component name");
