@@ -59,7 +59,7 @@ export async function requestText(
 
 export type HttpRequestInit = RequestInit & {
   priority?: "high" | "low" | "auto";
-  /** Replay a safe request once after an offline fetch failure. Requires a lifetime signal. */
+  /** Replay a safe request once on fetch failure, waiting for connectivity if offline. Requires a lifetime signal. */
   retryWhenOnline?: boolean;
 };
 
@@ -85,10 +85,11 @@ export async function requestJson<T>(
   try {
     response = await fetch(url, init);
   } catch (error) {
-    if (!init?.retryWhenOnline || !init.signal || !(error instanceof TypeError) || navigator.onLine !== false) {
+    if (!init?.retryWhenOnline || !init.signal || !(error instanceof TypeError)) {
       throw error;
     }
-    await waitForOnline(init.signal);
+    // A dropped connection can fail fetch without changing the browser's online state.
+    if (navigator.onLine === false) await waitForOnline(init.signal);
     init.signal.throwIfAborted();
     response = await fetch(url, init);
   }
