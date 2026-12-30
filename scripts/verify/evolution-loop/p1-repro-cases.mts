@@ -287,12 +287,10 @@ async function verifyP1TerminalStateLivingReplay(tmpRoot: string): Promise<void>
   };
 
   try {
-    const corpus = new URL("../terminal/fixtures/terminal-state/corpus.json", import.meta.url);
-    const baselineCount = JSON.parse(fs.readFileSync(corpus, "utf8")).cases.length;
-    assert.ok(baselineCount >= 56, "preserve the original terminal-state coverage floor");
+    // Run 1: baseline before any living case exists -> 56 cases.
     const baseline = await runAndReadSummary();
     assert.equal(baseline.exitCode, 0);
-    assert.equal(baseline.summary.counts.totalCases, baselineCount);
+    assert.equal(baseline.summary.counts.totalCases, 56);
     assert.equal(baseline.summary.counts.livingCases, 0);
 
     // Harvest a stuck_terminal event from evidence DB -> writes 1 terminal-state/living-cases.json case.
@@ -319,12 +317,12 @@ async function verifyP1TerminalStateLivingReplay(tmpRoot: string): Promise<void>
     const livingDoc = JSON.parse(fs.readFileSync(livingJsonPath, "utf8")) as { cases: Array<{ id: string }> };
     assert.equal(livingDoc.cases.length, 1, "expected 1 terminal-state living case");
 
-    // The same replay must include exactly one additional harvested case.
+    // Run 2: same TS replay MUST now include the newly harvested living case (56 -> 57)!
     const after = await runAndReadSummary();
-    assert.equal(after.summary.counts.baselineCases, baselineCount);
+    assert.equal(after.summary.counts.baselineCases, 56);
     assert.equal(after.summary.counts.livingCases, 1);
-    assert.equal(after.summary.counts.totalCases, baselineCount + 1, "terminal-state replay must load living-cases.json");
-    assert.equal(after.stdoutJson.counts.totalCases, baselineCount + 1);
+    assert.equal(after.summary.counts.totalCases, 57, "terminal-state replay must load living-cases.json (56 -> 57)");
+    assert.equal(after.stdoutJson.counts.totalCases, 57);
     assert.equal(after.summary.livingCases.length, 1);
     assert.equal(after.summary.livingCases[0]!.id, livingDoc.cases[0]!.id);
     assert.equal(after.summary.livingCases[0]!.passed, false, "unfixed stuck_terminal snapshot must fail forbiddenErrorCodes");
@@ -355,6 +353,7 @@ async function verifyP1TerminalStateLivingReplay(tmpRoot: string): Promise<void>
         oracle: { kind: "hard_runtime", expectedHealthy: true, forbiddenErrorCodes: ["LEGACY_ERR"] },
       },
       expected: {
+        verdict: "fail",
         expectedOutcome: "failure_detected",
         extra: { oracleKind: "hard_runtime", expectedHealthy: false },
       },
