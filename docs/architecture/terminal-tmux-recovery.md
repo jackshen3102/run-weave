@@ -160,6 +160,8 @@ Windows hosted PTY 的同一入口与状态边界见 [PTY Host](./windows-pty-ho
   未协商 `normalized-v1` 时沿用该兼容路径，不依赖 Backend 与客户端一起升级；未知协议版本也不启用新消息。
 - 已恢复运行时但原 tmux 会话丢失等非致命提示，通过 terminal WS 的 `notice` 消息展示；
   `error` 留给失败。Web 与原生 iOS 收到 `notice` 后继续处理连接、快照和输出。
+- Web 申请终端会话的 WebSocket 票据时，若网络中断导致请求失败，浏览器仍在线则立即重试一次，
+  离线则等恢复在线后重试一次。请求已取消或服务端已返回 HTTP 错误时，不触发这次重试。
 - Web 对建连早期的异常断线也执行有上限的退避重连；连接存活时间只决定重置重试预算。
   正常关闭、鉴权拒绝、已退出会话及 1013 背压/恢复失败仍不自动重连。
 - 原生 iOS 的 [SessionController](../../packages/app-ios/Sources/RunweaveIOS/Features/Terminal/SessionController.swift)
@@ -170,6 +172,7 @@ Windows hosted PTY 的同一入口与状态边界见 [PTY Host](./windows-pty-ho
 - 悬浮输入框等待 HTTP 输入确认后才清空，20 秒未收到确认则回到可操作状态；结果未确认时保留按终端和分屏隔离的草稿，
   显示提示并由用户检查终端后决定是否再次发送，不自动重放。HTTP 成功仅表示输入已交付，
   不表示 Agent 已执行或完成任务。tmux 的 `prompt_replace` 在目标分屏退出回看模式后才写入。
+- iOS 只在连接尚待确认时上报本次恢复失败。连接确认后再发生收发错误，不追记为本次恢复失败。
 - iOS 手动重连可在离线状态发起新的健康检查；检查成功后重接终端。离线写入仍被禁止。
 
 ## 历史与显式关闭
