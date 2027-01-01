@@ -3,7 +3,10 @@ import type { ExperienceLearningStatus } from "@runweave/shared/experience";
 import type { ActivityStore } from "../activity/recording/store";
 import type { ExperienceService } from "./service";
 import { ExperienceError } from "./errors";
-import { ExperienceLearningAnalysis } from "./learning-analysis";
+import {
+  AgyAuthenticationRequired,
+  ExperienceLearningAnalysis,
+} from "./learning-analysis";
 import { ExperienceLearningQueue, digest } from "./learning-queue";
 import { LearningDeferred } from "./learning-segments";
 import { readLearningFacts, type LearningFact } from "./learning-source";
@@ -237,9 +240,11 @@ export class ExperienceLearningRuntime {
         }
         throw updateError;
       }
+      // Preserve the failed job and checkpoints for manual retry after sign-in.
       if (
         !this.stopping &&
         !(error instanceof LearningDeferred) &&
+        !(error instanceof AgyAuthenticationRequired) &&
         !skippable
       )
         this.onError(error);

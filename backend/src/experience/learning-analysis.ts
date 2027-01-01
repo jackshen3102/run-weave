@@ -6,6 +6,7 @@ import type {
   ExperienceCandidate,
   ExperienceLearningFailureReceipt,
 } from "@runweave/shared/experience";
+import { ProviderProcessError } from "../evolution/providers/output";
 import type { EvolutionProviderAdapter } from "../evolution/providers/types";
 import {
   boundAnalysisText,
@@ -102,6 +103,12 @@ supported 只能引用候选已经归档的本轮 evidenceIds 和所列历史证
 
 const yieldToEventLoop = (): Promise<void> =>
   new Promise((resolve) => setImmediate(resolve));
+
+export class AgyAuthenticationRequired extends Error {
+  constructor() {
+    super("provider_agy_auth_required");
+  }
+}
 
 export class ExperienceLearningAnalysis {
   constructor(
@@ -480,7 +487,19 @@ export class ExperienceLearningAnalysis {
         try {
           output = (await activeBinding.provider.run(request)).output;
           return schema.parse(output);
-        } catch (error) {
+        } catch (cause) {
+          // A headless job cannot complete interactive login. Discard the login URL
+          // before persisting any diagnostics, including on successful fallback.
+          const error =
+            activeBinding.provider.provider === "agy" &&
+            cause instanceof ProviderProcessError &&
+            (cause.message === "provider_exit_nonzero" ||
+              cause.message === "provider_timeout") &&
+            /^Authentication required\. Please visit the URL to log in:/imu.test(
+              cause.raw,
+            )
+              ? new AgyAuthenticationRequired()
+              : cause;
           if (!signal.aborted) {
             try {
               this.queue.recordFailure(
@@ -504,35 +523,33 @@ export class ExperienceLearningAnalysis {
         }
       };
       try {
-        return await run();
+        // The single schema repair can also encounter an unavailable provider.
+        return await run().catch(async (error: unknown) => {
+          const malformed =
+            error instanceof z.ZodError ||
+            (error instanceof Error &&
+              error.message === "provider_output_invalid_json");
+          if (signal.aborted || !malformed) throw error;
+          await rm(path.join(directory, "last-message.json"), { force: true });
+          request.prompt +=
+            "\n上次输出未通过 JSON schema 校验；请严格遵循 schema，只返回完整 JSON。";
+          return run();
+        });
       } catch (error) {
-        if (signal.aborted) throw error;
-        // If auto-selected Agy hits timeout, argv limit, or non-zero exit (e.g. geo/auth),
-        // perform one fallback call via Codex.
         if (
+          !signal.aborted &&
           !this.providerOverride &&
           isExperienceProviderAutoMode() &&
           activeBinding.provider.provider === "agy" &&
-          shouldFallbackExperienceAgyError(error)
+          (error instanceof AgyAuthenticationRequired ||
+            shouldFallbackExperienceAgyError(error))
         ) {
           await rm(path.join(directory, "last-message.json"), { force: true });
           activeBinding = createCodexExperienceBinding();
           request = makeRequest(activeBinding);
           return await run();
         }
-        // Repair one malformed structured response, never replay completed stages.
-        if (
-          !(
-            error instanceof z.ZodError ||
-            (error instanceof Error &&
-              error.message === "provider_output_invalid_json")
-          )
-        )
-          throw error;
-        await rm(path.join(directory, "last-message.json"), { force: true });
-        request.prompt +=
-          "\n上次输出未通过 JSON schema 校验；请严格遵循 schema，只返回完整 JSON。";
-        return await run();
+        throw error;
       }
     } finally {
       await rm(directory, { recursive: true, force: true });
