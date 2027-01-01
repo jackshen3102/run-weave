@@ -43,6 +43,7 @@ function resolveCommandFromPath(
 }
 
 const DEFAULT_PROBE_TIMEOUT_MS = 3_000;
+const CATALOG_RETRY_TIMEOUT_MS = 5_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 16 * 1_024;
 
 export const BASE_CLI_ENV_ALLOWLIST = [
@@ -229,12 +230,20 @@ export class CliProbeRunner {
     env: NodeJS.ProcessEnv,
     options: { cwd?: string; timeoutMs?: number; maxOutputBytes?: number } = {},
   ): Promise<string> {
-    const res = await this.run(binary, args, env, {
+    const runOptions = {
       cwd: options.cwd,
       timeoutMs: options.timeoutMs ?? 15_000,
       maxOutputBytes: options.maxOutputBytes ?? 8 * 1024 * 1024,
       captureStderr: true,
-    });
+    };
+    let res = await this.run(binary, args, env, runOptions);
+    // Retry only the timed-out read-only catalog command, after its child has exited.
+    if (res.reason === "probe_timeout" && !this.closed && !this.cleanupFailed) {
+      res = await this.run(binary, args, env, {
+        ...runOptions,
+        timeoutMs: Math.min(runOptions.timeoutMs, CATALOG_RETRY_TIMEOUT_MS),
+      });
+    }
     if (res.reason === "cli_missing") {
       const error = new Error(`spawn ${binary} ENOENT`) as NodeJS.ErrnoException;
       error.code = "ENOENT";
