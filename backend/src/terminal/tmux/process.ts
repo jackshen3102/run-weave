@@ -36,6 +36,58 @@ import {
 
 const execFileAsync = promisify(nodeExecFile) as TmuxExecFile;
 const MAX_CONCURRENT_TMUX_COMMANDS = 8;
+const DISPLAY_MESSAGE_VALUE_FLAGS = new Set(["c", "d", "F", "t"]);
+const CAPTURE_PANE_VALUE_FLAGS = new Set(["b", "E", "S", "t"]);
+
+function hasStdoutPrintFlag(
+  args: string[],
+  valueFlags: ReadonlySet<string>,
+): boolean {
+  for (let index = 1; index < args.length; index += 1) {
+    const arg = args[index]!;
+    if (arg === "--" || !arg.startsWith("-") || arg === "-" || arg.startsWith("--")) {
+      return false;
+    }
+    for (let charIndex = 1; charIndex < arg.length; charIndex += 1) {
+      const flag = arg[charIndex]!;
+      if (flag === "p") {
+        return true;
+      }
+      if (valueFlags.has(flag)) {
+        if (charIndex === arg.length - 1) {
+          index += 1;
+        }
+        break;
+      }
+    }
+  }
+  return false;
+}
+
+function isRetryableReadOnlyTmuxCommand(args: string[]): boolean {
+  if (args.length === 0 || args.includes(";")) {
+    return false;
+  }
+  const command = args[0]!;
+  if (command === "-V") {
+    return args.length === 1;
+  }
+  switch (command) {
+    case "has-session":
+    case "list-clients":
+    case "list-panes":
+    case "list-sessions":
+    case "show-environment":
+    case "show-options":
+      return true;
+    case "display-message":
+      return hasStdoutPrintFlag(args, DISPLAY_MESSAGE_VALUE_FLAGS);
+    case "capture-pane":
+      return hasStdoutPrintFlag(args, CAPTURE_PANE_VALUE_FLAGS);
+    default:
+      return false;
+  }
+}
 
 export abstract class TmuxProcess {
   readonly execFileImpl: TmuxExecFile;
@@ -181,13 +233,15 @@ export abstract class TmuxProcess {
     await new Promise<void>((resolve) => {
       this.tmuxCommandWaiters.push(resolve);
     });
-    this.activeTmuxCommands += 1;
   }
 
   private releaseTmuxSlot(): void {
-    this.activeTmuxCommands = Math.max(0, this.activeTmuxCommands - 1);
     const next = this.tmuxCommandWaiters.shift();
-    if (next) next();
+    if (next) {
+      next();
+      return;
+    }
+    this.activeTmuxCommands = Math.max(0, this.activeTmuxCommands - 1);
   }
 
   protected buildServerArgs(socketPath: string): string[] {
@@ -366,30 +420,37 @@ export abstract class TmuxProcess {
       ? this.buildServerArgs(target.socketPath)
       : this.buildServerArgs(this.socketPath);
     const normalizedArgs = args[0] === "-V" ? args : [...serverArgs, ...args];
-    await this.acquireTmuxSlot();
-    try {
-      return await this.execFileImpl(this.binary, normalizedArgs, {
-        env: this.env,
-        timeout: TmuxCommandTimeoutMs,
-        // tmux can handle SIGTERM by exiting successfully, hiding the timeout.
-        // Kill only this command client so timeout remains an infrastructure error.
-        killSignal: "SIGKILL",
-        maxBuffer: 10 * 1024 * 1024,
-      });
-    } catch (error) {
-      if (isTimeoutError(error)) {
-        tmuxLogger.error("terminal.tmux.command.timeout", {
-          message: "Tmux command timed out",
-          commandCategory: categorizeTmuxCommand(args),
-          sessionName: target?.sessionName,
-          socketPath: target?.socketPath ?? this.socketPath,
-          timeoutMs: TmuxCommandTimeoutMs,
-          ...(options?.sensitiveOutput ? {} : { error }),
+    const maxAttempts = isRetryableReadOnlyTmuxCommand(args) ? 2 : 1;
+    for (let attempt = 1; ; attempt += 1) {
+      await this.acquireTmuxSlot();
+      try {
+        return await this.execFileImpl(this.binary, normalizedArgs, {
+          env: this.env,
+          timeout: TmuxCommandTimeoutMs,
+          // tmux can handle SIGTERM by exiting successfully, hiding the timeout.
+          // Kill only this command client so timeout remains an infrastructure error.
+          killSignal: "SIGKILL",
+          maxBuffer: 10 * 1024 * 1024,
         });
+      } catch (error) {
+        if (isTimeoutError(error)) {
+          // Retry side-effect-free queries once before surfacing a timeout incident.
+          if (attempt < maxAttempts) {
+            continue;
+          }
+          tmuxLogger.error("terminal.tmux.command.timeout", {
+            message: "Tmux command timed out",
+            commandCategory: categorizeTmuxCommand(args),
+            sessionName: target?.sessionName,
+            socketPath: target?.socketPath ?? this.socketPath,
+            timeoutMs: TmuxCommandTimeoutMs,
+            ...(options?.sensitiveOutput ? {} : { error }),
+          });
+        }
+        throw error;
+      } finally {
+        this.releaseTmuxSlot();
       }
-      throw error;
-    } finally {
-      this.releaseTmuxSlot();
     }
   }
 }
