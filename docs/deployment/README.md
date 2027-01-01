@@ -20,6 +20,7 @@
 | 推送服务 Lightsail / Docker Compose 部署 | [push-gateway.md](./push-gateway.md)                                                               |
 | Evolution 仓库身份升级与恢复             | [evolution-repository-migration.md](./evolution-repository-migration.md)                           |
 | 官网静态构建、发布、回滚与 SEO           | [官网指南](../../packages/website/README.md#构建环境)                                              |
+| iPhone 通过 Hub 访问 Mac 已有终端        | [Runweave Link 单机部署](../../deploy/runweave-link/README.md)                                     |
 | 公网终端快照托管                         | [snapshot-share.md](./snapshot-share.md)                                                           |
 
 涉及 Electron 时读 `../../electron/AGENTS.md`；涉及 Dev Session / Beta Pool 时读
