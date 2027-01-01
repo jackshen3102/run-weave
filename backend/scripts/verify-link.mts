@@ -52,6 +52,19 @@ const app = express();
 app.use(express.json());
 app.use("/api/connection", createConnectionIdentityRouter(identity, auth));
 app.use("/api/auth", createAuthRouter(auth));
+// Mirror the two PATCH operations used while opening an iOS attention row.
+// Echo bodies so the test also catches a gateway that consumes the stream.
+const qaSession = "/api/terminal/session/abc12345";
+const qaPanel = "31cf97ad-45d3-4951-933f-2d8b61fce4ca";
+app.use(qaSession, (req, res) => {
+  if (
+    !auth.verifyToken((req.get("Authorization") ?? "").replace(/^Bearer /, ""))
+  ) {
+    res.sendStatus(401);
+    return;
+  }
+  res.json({ method: req.method, path: req.path, body: req.body });
+});
 const backend = http.createServer(app);
 const events = new TerminalEventService();
 const upgrades = createHttpUpgradeRouter(backend);
@@ -177,14 +190,19 @@ try {
     }),
   ]);
   const ca = readFileSync(join(work, "mac.pem"));
-  const get = (path: string, body?: object, bearer?: string) =>
+  const get = (
+    path: string,
+    body?: object,
+    bearer?: string,
+    method = body ? "POST" : "GET",
+  ) =>
     new Promise<{ status: number; body: string }>((ok, fail) => {
       const req = https.request(
         origin + path,
         {
           ca,
           agent: false,
-          method: body ? "POST" : "GET",
+          method,
           signal: AbortSignal.timeout(8000),
           headers: {
             "X-Auth-Client": "app",
@@ -229,6 +247,56 @@ try {
     403,
   );
   assert.equal((await get("/api/auth/login", {})).status, 403);
+  const pane = qaSession + "/panels/" + qaPanel;
+  const patch = (url: string, body: object) =>
+    get(url, body, session.accessToken, "PATCH");
+  const ack = { acknowledgedCompletionRevision: 5 };
+  const focus = { focus: true };
+  for (const route of [pane, pane.replaceAll("-", "%2D")]) {
+    const result = await patch(route, focus);
+    assert.equal(result.status, 200);
+    assert.deepEqual(JSON.parse(result.body), {
+      method: "PATCH",
+      path: "/panels/" + qaPanel,
+      body: focus,
+    });
+  }
+  assert.deepEqual(JSON.parse((await patch(qaSession, ack)).body).body, ack);
+  assert.equal((await get(qaSession, ack, undefined, "PATCH")).status, 401);
+  assert.equal(
+    (
+      await get(
+        qaSession + "/completion-viewed",
+        { completionRevision: 5, panelIds: [qaPanel] },
+        session.accessToken,
+      )
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await get(
+        qaSession + "/questions?panelId=" + qaPanel,
+        undefined,
+        session.accessToken,
+      )
+    ).status,
+    200,
+  );
+  for (const result of [
+    await patch(qaSession, { ...ack, alias: "unexpected" }),
+    await patch(qaSession, { pinned: true }),
+    await patch(qaSession, { acknowledgedCompletionRevision: -1 }),
+    await patch(pane, { ...focus, alias: "unexpected" }),
+    await patch(pane + "?extra=1", focus),
+    await patch(pane.replace("/panels/", "/panels%2F"), focus),
+    await patch(qaSession + "/panels", focus),
+    await get(qaSession, undefined, session.accessToken, "DELETE"),
+  ])
+    assert.equal(result.status, 403);
+  console.log(
+    "PASS: iOS panel focus, completion and question reads, restricted mutations",
+  );
   const rotated = await get("/api/auth/refresh", {
     refreshToken: session.refreshToken,
   });

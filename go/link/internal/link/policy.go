@@ -1,6 +1,8 @@
 package link
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -27,15 +29,59 @@ var fixed = map[string]string{
 	"GET /ws/terminal-events":                  "token after deviceStatus",
 }
 var sessionRoute = regexp.MustCompile(`^/api/terminal/session/[a-zA-Z0-9_-]+(/.*)?$`)
+var focusPanel = regexp.MustCompile(`^/panels/[a-zA-Z0-9_-]+$`)
+var acknowledgement = regexp.MustCompile(`^\{"acknowledgedCompletionRevision":[0-9]+\}$`)
 var actions = map[string]string{
 	"GET ": "includeScrollback", "GET /history": "", "GET /scrollback/ansi": "panelId",
 	"GET /conversation": "panelId expectedThreadId metricsOnly", "GET /panels": "",
+	"GET /questions": "panelId", "POST /completion-viewed": "",
 	"GET /agent-settings": "", "POST /ws-ticket": "", "POST /input": "", "POST /interrupt": "",
+}
+
+// Opening an attention item first focuses its pane, then acknowledges the
+// revision. PATCH on the session also edits project, alias and panel metadata,
+// so only forward the exact single-field JSON emitted by the mobile client.
+func terminalPatch(r *http.Request, suffix string) bool {
+	focus := focusPanel.MatchString(suffix)
+	if (!focus && suffix != "") || r.URL.RawQuery != "" || r.Header.Get("Upgrade") != "" ||
+		!strings.EqualFold(strings.TrimSpace(strings.SplitN(r.Header.Get("Content-Type"), ";", 2)[0]), "application/json") ||
+		r.Header.Get("Content-Encoding") != "" || r.Body == nil {
+		return false
+	}
+	// Swift escapes UUID hyphens. Do not accept encoded separators or
+	// alternate spellings of the route itself.
+	if raw := r.URL.RawPath; raw != "" {
+		if !focus || strings.NewReplacer("%2D", "-", "%2d", "-").Replace(raw) != r.URL.Path {
+			return false
+		}
+		r.URL.RawPath = ""
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1025))
+	if err != nil || len(body) > 1024 {
+		return false
+	}
+	var compact bytes.Buffer
+	if json.Compact(&compact, body) != nil {
+		return false
+	}
+	if focus && compact.String() != `{"focus":true}` || !focus && !acknowledgement.Match(compact.Bytes()) {
+		return false
+	}
+	r.Body.Close()
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return true
 }
 
 func allowed(r *http.Request) bool {
 	p := r.URL.Path
-	if r.URL.IsAbs() || r.URL.RawPath != "" || strings.Contains(p, "%") || r.Header.Get("Origin") != "" {
+	if r.URL.IsAbs() || strings.Contains(p, "%") || r.Header.Get("Origin") != "" {
+		return false
+	}
+	if r.Method == http.MethodPatch {
+		sub := sessionRoute.FindStringSubmatch(p)
+		return sub != nil && terminalPatch(r, sub[1])
+	}
+	if r.URL.RawPath != "" {
 		return false
 	}
 	fields, ok := fixed[r.Method+" "+p]
