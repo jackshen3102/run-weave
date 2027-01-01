@@ -1,6 +1,7 @@
 import { prepareLinuxSqlite } from "./linux-native-runtime.mjs";
 import { prepareWindowsPty } from "./windows-native-pty.mjs";
 import { buildDevResources } from "../../scripts/dev-resources/build.mjs";
+import { buildRunweaveLink } from "../../backend/scripts/build-runweave-link.mjs";
 import { buildResourceSampler } from "../../backend/scripts/build-resource-sampler.mjs";
 import { buildTmuxOutputWriter } from "../../backend/scripts/build-tmux-output-writer.mjs";
 import { copyNativeLockRuntime } from "../../packages/runweave-cli/scripts/native-lock-runtime.mjs";
@@ -94,6 +95,7 @@ function sha256(file) {
 
 rmSync(releaseDir, { recursive: true, force: true });
 mkdirSync(backendDir, { recursive: true });
+buildRunweaveLink(backendDir);
 buildResourceSampler(backendDir);
 buildTmuxOutputWriter(backendDir);
 await buildDevResources(backendDir);

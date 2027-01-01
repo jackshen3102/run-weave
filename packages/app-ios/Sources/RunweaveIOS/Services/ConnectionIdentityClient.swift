@@ -3,13 +3,39 @@ import Security
 
 /// Identity, credentials and tickets never follow a server-controlled redirect.
 final class ConnectionRedirectGuard: NSObject, URLSessionTaskDelegate {
+  private let route: PublicLinkRoute?
+  init(route: PublicLinkRoute? = nil) { self.route = route; super.init() }
+
+  func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+    guard let route else { completionHandler(.performDefaultHandling, nil); return }
+    let protection = challenge.protectionSpace
+    guard protection.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+      let trust = protection.serverTrust, route.accepts(trust, host: protection.host) else {
+      completionHandler(.cancelAuthenticationChallenge, nil); return
+    }
+    completionHandler(.useCredential, URLCredential(trust: trust))
+  }
+
+  // Foundation can dispatch server trust to either delegate for a task.
+  func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+    urlSession(session, didReceive: challenge, completionHandler: completionHandler)
+  }
+
   func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
     completionHandler(nil)
   }
 }
 enum ConnectionIdentityClient {
-  static func verify(base: URL, trust: ConnectionIdentity) async throws {
+  static func verify(base: URL, trust: ConnectionIdentity, link: PublicLinkRoute? = nil) async throws {
+    if let link {
+      try link.validate()
+      guard link.includes(base.absoluteString), link.identityId == trust.identityId else {
+        throw ConnectionIdentityFailure.identityMismatch
+      }
+    }
     var random = [UInt8](repeating: 0, count: 32)
     guard SecRandomCopyBytes(kSecRandomDefault, random.count, &random) == errSecSuccess else { throw ConnectionIdentityFailure.invalidProof }
     let nonce = Data(random).base64URL
@@ -17,7 +43,7 @@ enum ConnectionIdentityClient {
     config.httpCookieStorage = nil
     config.timeoutIntervalForRequest = 2.5
     config.timeoutIntervalForResource = 2.5
-    let session = URLSession(configuration: config, delegate: ConnectionRedirectGuard(), delegateQueue: nil)
+    let session = URLSession(configuration: config, delegate: ConnectionRedirectGuard(route: link), delegateQueue: nil)
     defer { session.invalidateAndCancel() }
     var request = URLRequest(url: base.appendingPathComponent("api/connection/probe"))
     request.httpMethod = "POST"

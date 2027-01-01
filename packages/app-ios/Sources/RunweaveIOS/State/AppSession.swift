@@ -458,6 +458,7 @@ final class AppSession: ObservableObject {
       resumeTask?.cancel()
       resumeTask = Task { [weak self] in
         guard let self else { return }
+        if await self.preferLocalRoute(epoch: epoch) { return }
         await self.refresh()
         guard self.generation == epoch, self.foreground, !Task.isCancelled else { return }
         if self.health.status == .online { self.terminalController?.connect() }

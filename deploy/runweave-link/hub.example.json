@@ -1,0 +1,9 @@
+{
+  "deviceId": "personal-mac",
+  "publicOrigin": "https://mac.example.com",
+  "credentialHash": "REPLACE_WITH_SHA256_HEX",
+  "controlAddr": "0.0.0.0:29444",
+  "ingressAddr": "0.0.0.0:29443",
+  "certificate": "/etc/runweave/hub.pem",
+  "key": "/etc/runweave/hub.key"
+}

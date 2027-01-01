@@ -1,3 +1,4 @@
+import { PublicLink } from "../../tunnels/public-link";
 import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import { ChangePasswordForm } from "../../../components/terminal/workspace/change-password-dialog";
@@ -38,10 +39,13 @@ export default function Access() {
         items={[
           ["password", "修改密码"],
           ["mobile", "连接手机"],
+          ["public-link", "外网访问"],
         ]}
         active={section}
       />
-      {section === "mobile" ? (
+      {section === "public-link" ? (
+        <PublicLink key={t.apiBase} base={t.apiBase} token={t.auth.token!} />
+      ) : section === "mobile" ? (
         t.connection ? (
           <Phone />
         ) : (

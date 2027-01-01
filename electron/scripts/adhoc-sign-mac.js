@@ -62,6 +62,10 @@ export default async function adhocSignMac(context) {
   }
   execFileSync("xattr", ["-cr", appPath], { stdio: "inherit" });
   const identity = process.env.RUNWEAVE_CODESIGN_IDENTITY?.trim() || "-";
+  const linkPath = path.join(appPath, "Contents", "Resources", "backend", "runweave-link");
+  chmodSync(linkPath, 0o755);
+  execFileSync("codesign", ["--force", "--sign", identity, linkPath]);
+  execFileSync("codesign", ["--verify", "--strict", linkPath]);
   execFileSync("codesign", ["--force", "--deep", "--sign", identity, appPath], {
     stdio: "inherit",
   });

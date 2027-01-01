@@ -13,6 +13,7 @@
     "./server-management": "./src/server-management.ts",
     "./side-chat": "./src/side-chat.ts",
     "./scheduled-tasks": "./src/scheduled-tasks/index.ts",
+    "./link": "./src/link/index.ts",
     "./connection-identity": "./src/auth/connection-identity.ts",
     "./mobile-login": "./src/auth/mobile-login.ts",
     "./terminal-browser-assistance": "./src/browser/assistance.ts",

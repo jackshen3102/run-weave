@@ -57,7 +57,6 @@ public final class SessionController: ObservableObject {
   private var commandTask: Task<Void, Error>?
   private var noticeTask: Task<Void, Never>?
   private var socket: URLSessionWebSocketTask?
-  private let networking = URLSession(configuration: .ephemeral)
   private var connected = false { didSet { updateCanSend() } }
   private var hasSnapshot = false { didSet { updateCanSend() } }
   private var stopped = true { didSet { updateCanSend() } }
@@ -189,7 +188,7 @@ public final class SessionController: ObservableObject {
           let ticket = try await self.api.terminalTicket(id: self.terminalID)
           guard self.generation == epoch, !Task.isCancelled else { return }
           self.record("ticket.acquired")
-          let ws = self.networking.webSocketTask(
+          let ws = self.api.terminalSocket(
             with: self.api.connectionSocketRequest(try self.api.webSocketURL(
               terminalID: self.terminalID, ticket: ticket, resumeClientID: self.resumeClientID,
               resumeStreamID: self.committedCursor?.streamId,
@@ -393,7 +392,6 @@ public final class SessionController: ObservableObject {
     disconnect()
     localHistory.dispose()
     surface.dispose()
-    networking.invalidateAndCancel()
   }
 
   private func consume(_ message: TerminalMessage, attemptID: String) throws {

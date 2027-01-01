@@ -8,7 +8,6 @@ final class EventStream {
   var onConnected: (() -> Void)?
   var onFailure: ((Error) async -> Bool)?
   private let api: APIClient
-  private let network = URLSession(configuration: .ephemeral)
   private var task: Task<Void, Never>?
   private var socket: URLSessionWebSocketTask?
   private var generation = 0
@@ -49,7 +48,7 @@ final class EventStream {
             self.resetCursor()
           }
           self.streamID = ticket.streamId
-          let ws = self.network.webSocketTask(
+          let ws = self.api.terminalSocket(
             with: self.api.connectionSocketRequest(try self.api.eventSocketURL(
               ticket: ticket.ticket, after: self.cursor ?? ticket.baselineEventId), attemptID: attemptID))
           ws.maximumMessageSize = 2 * 1024 * 1024
@@ -164,6 +163,5 @@ final class EventStream {
     onResync = nil
     onConnected = nil
     onFailure = nil
-    network.invalidateAndCancel()
   }
 }

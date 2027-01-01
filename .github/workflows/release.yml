@@ -57,6 +57,12 @@ jobs:
       - name: Require Apple Silicon runner
         run: test "$(uname -m)" = "arm64"
 
+      - name: Setup Go for Runweave Link
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go/link/go.mod
+          cache-dependency-path: go/link/go.sum
+
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         with:

@@ -1,0 +1,12 @@
+FROM golang:1.27-alpine AS builder
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download && go mod verify
+COPY cmd/runweave-hub ./cmd/runweave-hub
+COPY internal ./internal
+RUN CGO_ENABLED=0 go build -trimpath -mod=readonly -o /out/runweave-hub ./cmd/runweave-hub
+
+FROM scratch
+COPY --from=builder /out/runweave-hub /runweave-hub
+USER 65532:65532
+ENTRYPOINT ["/runweave-hub", "/etc/runweave/hub.json"]

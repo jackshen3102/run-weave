@@ -226,6 +226,24 @@
     "reason": "进程状态、业务数据、构建产物或显式迁移源文件，不作为 settings.yaml 的业务配置替代；readFile(filePath)"
   },
   {
+    "file": "backend/scripts/build-runweave-link.mjs",
+    "kind": "environment",
+    "expression": "process.env.RUNWEAVE_CODESIGN_IDENTITY",
+    "count": 1,
+    "line": 38,
+    "category": "build",
+    "reason": "读取当前 macOS 打包任务指定的签名身份，用于签署 Runweave Link 可执行文件。"
+  },
+  {
+    "file": "backend/scripts/build-runweave-link.mjs",
+    "kind": "environment-forward",
+    "expression": "...process.env",
+    "count": 1,
+    "line": 28,
+    "category": "build",
+    "reason": "为 Go 编译子进程保留构建工具路径和缓存环境，目标固定为 macOS arm64 并禁用 CGO。"
+  },
+  {
     "file": "backend/src/activity/database/connection.ts",
     "kind": "environment-forward",
     "expression": "...process.env",
@@ -1080,6 +1098,24 @@
     "count": 1,
     "category": "runtime-context",
     "reason": "RUNWEAVE_BETTER_SQLITE3_PACKAGE_DIR：绑定实例的启动/进程上下文；不作为持久配置默认值；作用仅限此调用点。"
+  },
+  {
+    "file": "backend/src/link/supervisor.ts",
+    "kind": "file-io",
+    "expression": "readFileSync(file)",
+    "count": 1,
+    "line": 117,
+    "category": "device-adapter",
+    "reason": "校验目录权限及文件归属后读取本机 Link 配对资料，仅包含设备标识和连接地址。"
+  },
+  {
+    "file": "backend/src/link/supervisor.ts",
+    "kind": "file-io",
+    "expression": "writeFileSync(this.marker)",
+    "count": 1,
+    "line": 96,
+    "category": "device-adapter",
+    "reason": "保存当前 Mac 的 Link 启用偏好，使用仅归属用户可读写的空标记文件供下次启动恢复。"
   },
   {
     "file": "backend/src/logging/logger.ts",

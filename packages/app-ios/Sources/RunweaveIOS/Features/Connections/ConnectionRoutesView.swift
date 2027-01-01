@@ -74,6 +74,7 @@ struct ConnectionRoutesView: View {
           Button(editMode == .active ? "完成" : "编辑") { editMode = editMode == .active ? .inactive : .active }
         }
       } footer: {
+        if computer.automatic && computer.routes.contains(where: { $0.link != nil }) { Text("优先尝试扫码添加的加密局域网线路，其他 HTTPS 线路按顺序尝试。原 HTTP 地址可手动指定。") }
         if computer.routes.isEmpty { Text("添加这台电脑的连接地址。电脑登录与未发送草稿会保留。") }
         else if editMode == .active { Text("排序在下次选择线路时生效。") }
       }
@@ -181,8 +182,8 @@ struct ConnectionRoutesView: View {
 
       Menu {
         Button("固定使用此线路") { pin(route) }
-        Button("编辑线路") { editor = RouteEditorSelection(route: route) }
-        if session.connection?.id == computer.id {
+        if route.link == nil { Button("编辑线路") { editor = RouteEditorSelection(route: route) } }
+        if route.link == nil, session.connection?.id == computer.id {
           Button("重新登录此地址") { reauthenticating = route }
         }
         Button("上移") { move(route, by: -1) }

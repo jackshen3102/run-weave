@@ -252,6 +252,7 @@ async function prepareIsolatedBuild(buildRoot, baseBuilderConfig, env) {
             filter: [
               "index.cjs",
               "resource-sampler",
+              "runweave-link",
               "tmux-output-writer",
               "dev-resources/**/*",
               "ios-simulators/**/*",

@@ -1,3 +1,6 @@
+import { attachLifecycleHandlers } from "./bootstrap/lifecycle";
+import { LinkSupervisor } from "./link/supervisor";
+import { linkRoutes } from "./routes/link";
 import { createSessionSearchRouter } from "./routes/session-search";
 import { createQualityWorkflowRouter, installQualityWorkflowBodyParsers } from "./routes/diagnostics/quality-workflow";
 import { createScreenRecordingAnalysisRouter } from "./routes/screen-recording-analysis";
@@ -126,6 +129,7 @@ function createHttpApp(
   services: RuntimeServices,
   tunnelAuthConfig: TunnelAuthConfig | null,
   backendIdentity?: { backendId: string },
+  link?: LinkSupervisor,
 ): express.Express {
   const app = express();
   const requireAuth = createRequireAuth(services.authService);
@@ -155,6 +159,7 @@ function createHttpApp(
   app.use("/html-preview", requireTunnelAuth, createHtmlPreviewRouter(services.terminalSessionManager, services.authService));
   app.use("/video-preview", requireTunnelAuth, createVideoPreviewRouter(services.terminalSessionManager, services.authService));
 
+  if (link) app.use("/api/local/link", requireTunnelAuth, requireAuth, linkRoutes(link));
   registerConnectionRoutes(app, services.connectionIdentity, services.authService, requireTunnelAuth, backendIdentity);
   // Internal endpoint for Electron to propagate CDP proxy endpoint in dev mode.
   // In production, the env is inherited via child process spawn.
@@ -421,47 +426,6 @@ function setFrontendStaticHeaders(
   }
 }
 
-function attachLifecycleHandlers(resources: ResourceScope): void {
-  let shuttingDown = false;
-
-  const shutdown = async (): Promise<void> => {
-    if (shuttingDown) {
-      return;
-    }
-
-    shuttingDown = true;
-    logger.info("backend.shutdown.started", {
-      component: "backend",
-      message: "Backend shutdown started",
-    });
-    try {
-      await resources.dispose();
-      logger.info("backend.shutdown.completed", {
-        component: "backend",
-        message: "Backend shutdown completed",
-      });
-      await flushAndCloseLogger();
-      process.exit(0);
-    } catch (error) {
-      logger.error("backend.shutdown.failed", {
-        component: "backend",
-        message: "Backend shutdown failed",
-        error,
-      });
-      await flushAndCloseLogger();
-      process.exit(1);
-    }
-  };
-
-  process.on("SIGINT", () => {
-    void shutdown();
-  });
-
-  process.on("SIGTERM", () => {
-    void shutdown();
-  });
-}
-
 async function startRuntime(): Promise<void> {
   let stage: BackendStartStage = "runtime-config";
   const resources = new ResourceScope();
@@ -491,10 +455,14 @@ async function startRuntime(): Promise<void> {
       try { config.requireDomain(domain); config.markApplied(domain); } catch { config.reportError(domain); }
     }
     stage = "http-app";
+    const link = process.platform === "darwin" && config.context.kind === "stable" && !tunnelAuthConfig
+      ? new LinkSupervisor(storagePaths.browserProfileDir, services.connectionIdentity.identity()?.identityId ?? "")
+      : undefined;
     const app = createHttpApp(
       services,
       tunnelAuthConfig,
       profileLock.getOwner(),
+      link,
     );
     const server = http.createServer(app);
     const transport = new TransportRuntime(server);
@@ -552,6 +520,10 @@ async function startRuntime(): Promise<void> {
     await initializeAppServerEventIntegration(services, controlPlaneBaseUrl);
     await reconcileHostedTerminals(services.terminalSessionManager, services.terminalRuntimeRegistry);
     services.start(controlPlaneBaseUrl);
+    if (link) {
+      resources.defer("mac-link", () => link.dispose());
+      link.start(port);
+    }
 
     stage = "lifecycle-handlers";
     attachLifecycleHandlers(resources);
