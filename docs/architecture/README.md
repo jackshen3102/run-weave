@@ -95,6 +95,23 @@ HTML 与资源整版原子发布和回退，不使用 SPA 首页 fallback。
 
 ## 按任务阅读
 
+### Runweave Link
+
+已在可信网络登录并绑定 Mac 的 iPhone 可以通过 Hub 访问该 Mac 的已有终端。
+Mac 需要保持唤醒，外网访问默认关闭。扫码为原电脑添加线路，不授予登录权限。
+配置加密局域网线路后，自动选路优先直连，失败时尝试 Hub。有 Hub 线路时自动模式
+只尝试 HTTPS，使用原有 HTTP 线路需手动固定。
+
+Backend 管理本机 Go Link 子进程。Link 主动向 Hub 建立控制和数据连接，Hub 配对流并
+转发密文。手机的 TLS 在 Mac 终止，iOS 校验证书、公钥指纹和电脑身份，Backend
+继续校验应用凭据和终端票据。Hub 在线只表明控制通道已建立。
+
+Link 按白名单转发请求。iOS 可以聚焦目标面板并确认已查看的完成版本，不能借这两类
+请求改写项目或别名。公网入口不开放密码登录、新建终端、浏览器代理或远控。
+已有终端仍可执行命令，断线后应先核实输入结果再决定是否重发。
+
+参阅[单机部署与回滚](../../deploy/runweave-link/README.md)和[蜂窝网络与切换验收](../testing/app/ios-public-mac-link.testplan.yaml)。
+
 ### 系统与跨端
 
 关键操作阶段、Clarity 回放关联与本地诊断导出见[客户端操作诊断](./client-action-diagnostics.md)。
