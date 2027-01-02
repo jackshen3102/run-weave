@@ -17,8 +17,8 @@ struct FilePreview: View {
   @State private var diff: PreviewDiff?
   @State private var lines: [DiffLine] = []
   @State private var image: UIImage?
-  @State private var htmlURL: URL?
-  @State private var videoURL: URL?
+  @State private var html: PreviewResource?
+  @State private var video: (resource: PreviewResource, ticket: VideoPreviewTicket)?
   @State private var pdfDocument: PDFDocument?
   @State private var failure: String?
   @State private var loading = true
@@ -126,14 +126,14 @@ struct FilePreview: View {
             ImagePreview(image: image, onSingleTap: { fullImage = true })
           } else if isPdf, let pdfDocument {
             PdfPreview(document: pdfDocument)
-          } else if isVideo, let videoURL {
-            VideoPreview(url: videoURL, reload: { loadedMode = nil; loadRevision += 1 })
+          } else if isVideo, let video {
+            VideoPreview(resource: video.resource, ticket: video.ticket, reload: { loadedMode = nil; loadRevision += 1 })
           } else if content.isEmpty {
             Text("文件为空").foregroundColor(.secondary).padding()
           } else if mode == "preview", suffix == "svg" {
             SVGPreview(content: content)
-          } else if mode == "preview", ["html", "htm"].contains(suffix), let htmlURL {
-            HtmlPreview(url: htmlURL)
+          } else if mode == "preview", ["html", "htm"].contains(suffix), let html {
+            HtmlPreview(resource: html).id(html.url)
           } else if mode == "preview", ["md", "markdown"].contains(suffix) {
             MarkdownPreview(session: session, projectID: projectID, path: file.path, content: content)
           } else {
@@ -221,7 +221,7 @@ struct FilePreview: View {
       }
     }
     .onChange(of: session.api?.connectionID) { _ in
-      loadedAPI = nil; videoURL = nil; pdfDocument = nil; loadedMode = nil; loadRevision += 1
+      loadedAPI = nil; video = nil; pdfDocument = nil; loadedMode = nil; loadRevision += 1
     }
     .onChange(of: session.generation) { _ in
       loadedAPI = nil; loadedMode = nil; loadRevision += 1
@@ -257,8 +257,8 @@ struct FilePreview: View {
     loading = true
     failure = nil
     image = nil
-    htmlURL = nil
-    videoURL = nil
+    html = nil
+    video = nil
     pdfDocument = nil
     if !retainsMarkdown { diff = nil }
     lines = []
@@ -359,21 +359,12 @@ struct FilePreview: View {
                 loading = false
                 return
               }
-              let ticket = try await session.withConnection {
-                try await $0.htmlPreviewTicket(
-                  projectID: projectID,
-                  path: file.path,
-                  changeKind: kind,
-                  version: version,
-                  baseOid: file.baseOid,
-                  commitOid: file.commitOid
-                )
+              html = try await session.withConnection { api in
+                let ticket = try await api.htmlPreviewTicket(
+                  projectID: projectID, path: file.path, changeKind: kind,
+                  version: version, baseOid: file.baseOid, commitOid: file.commitOid)
+                return try PreviewResource(api: api, path: ticket.path, prefix: "/html-preview/")
               }
-              guard !Task.isCancelled else { return }
-              if let api = session.api {
-                htmlURL = URL(string: api.baseURL.absoluteString + ticket.path)
-              }
-              if htmlURL == nil { throw APIError.invalidURL }
             }
           }
           guard !Task.isCancelled else { return }
@@ -390,14 +381,10 @@ struct FilePreview: View {
         }
         didLoad?()
       } else if isVideo {
-        let ticket = try await session.withConnection {
-          try await $0.videoPreviewTicket(projectID: projectID, path: file.path)
+        video = try await session.withConnection { api in
+          let ticket = try await api.videoPreviewTicket(projectID: projectID, path: file.path)
+          return (try PreviewResource(api: api, path: ticket.path, prefix: "/video-preview/"), ticket)
         }
-        guard !Task.isCancelled else { return }
-        guard let api = session.api, let url = URL(string: api.baseURL.absoluteString + ticket.path) else {
-          throw APIError.invalidURL
-        }
-        videoURL = url
         didLoad?()
       } else if isPreviewImage(file.path) {
         await loadImage()
@@ -409,14 +396,10 @@ struct FilePreview: View {
         payload = value
         loadedAPI = api
         if mode == "preview", ["html", "htm"].contains(suffix) {
-          let ticket = try await session.withConnection {
-            try await $0.htmlPreviewTicket(projectID: projectID, path: file.path)
+          html = try await session.withConnection { api in
+            let ticket = try await api.htmlPreviewTicket(projectID: projectID, path: file.path)
+            return try PreviewResource(api: api, path: ticket.path, prefix: "/html-preview/")
           }
-          guard !Task.isCancelled else { return }
-          if let api = session.api {
-            htmlURL = URL(string: api.baseURL.absoluteString + ticket.path)
-          }
-          if htmlURL == nil { throw APIError.invalidURL }
         }
       }
     } catch {

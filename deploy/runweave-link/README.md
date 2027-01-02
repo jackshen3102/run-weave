@@ -1,6 +1,6 @@
 # Runweave Link 单机部署
 
-目标是让已在可信网络登录的 iPhone 访问一台保持唤醒的 Mac 上已有的 Runweave 终端。首版限一台 Mac，默认关闭。Hub 不接收手机登录密码、Mac 私钥或 Backend 登录凭据。手机连接的 TLS 在 Mac 结束，Hub 可以看到时序、地址和流量大小。
+已在可信线路登录的 iPhone 可通过 Hub 和加密局域网线路访问 Mac，应用权限与 IP 直连一致。首版限一台 Mac，默认关闭。Hub 不接收手机登录密码、Mac 私钥或 Backend 登录凭据。手机连接的 TLS 在 Mac 结束，Hub 可以看到时序、地址和流量大小。
 
 ## 上线前提
 
@@ -53,7 +53,13 @@ node backend/scripts/build-runweave-link.mjs
 pnpm --dir backend exec tsx scripts/verify-link.mts
 ```
 
-「已连接 Hub」只代表控制通道可用。「手机已验证」表示本轮有客户端通过应用凭据校验。最终按[真机验收计划](../../docs/testing/app/ios-public-mac-link.testplan.yaml)关闭 Wi-Fi，确认蜂窝网络收发、恢复和断开。首版不支持公网密码登录、浏览器代理、远控或新建终端。即使限制了 HTTP 接口，已登录用户仍有终端本身具备的执行权限。
+「已连接 Hub」只代表控制通道可用。「手机已验证」表示本轮有客户端通过应用凭据校验。最终按[真机验收计划](../../docs/testing/app/ios-public-mac-link.testplan.yaml)关闭 Wi-Fi，确认蜂窝网络收发、恢复和断开。
 
+## 权限边界
+
+- 首次登录和凭据失效后的重新登录使用可信线路。Hub 二维码只绑定线路，公网拒绝密码登录、扫码登录、内部接口和本机管理。独立 RemoteDesk 仍按原有配对方式连接。
+- Mac Link 只转到本机固定 Backend。已登录手机可以读写文件、执行指令、创建终端和访问电脑本地网页，具体权限由 IP 直连使用的 Backend 路由决定。请将手机登录态视为可执行命令的凭据。转发请求始终标记为远程，无法代替电脑授予本机专属许可。
+- 新增业务接口复用受鉴权的 `/api/` 路由，无需在 Link 登记路径、参数和请求体。身份探测和令牌刷新使用独立校验。终端和事件 WebSocket 使用短票，电脑本地网页连接要求应用会话，HTML 和视频预览使用资源票据。新增传输类型或请求头时运行上面的验证命令，CI 会核对 iOS 源码中的接口域、请求头和 WebSocket。
+- 同步升级 Mac Backend 和随包 Link，更新 iOS 以使用浏览器和固定证书的媒体预览。Hub 转发协议和已保存的配对信息不变。
 - 更新证书后重启对应端。Mac 先关闭外网访问，再替换文件并开启。更换 Mac 公钥后需删除手机旧 Hub 线路及其配套加密直连线路并重新扫码。控制凭据轮换需同步替换云端摘要和 Mac 的 token。
 - 停用时先关闭桌面开关并验证存量连接断开，再撤销服务器入口并执行 `docker compose -f deploy/runweave-link/compose.yaml down`。遗失手机时同时撤销 Backend 登录会话。仅删除手机上的线路无法撤销已发放凭据。

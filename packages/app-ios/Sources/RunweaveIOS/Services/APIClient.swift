@@ -388,7 +388,6 @@ public actor APIClient {
     return request
   }
   func localBrowserSocketRequest() async throws -> URLRequest {
-    guard publicLink == nil else { throw APIError.invalidURL }
     guard !closed, transportAccess.enabled, !importingMobileLogin else { throw CancellationError() }
     let initial = try await credentials.snapshot()
     guard var current = initial.tokens else { throw APIError.credentialsUnavailable }

@@ -119,11 +119,11 @@ struct ConnectionDetailView: View {
       defer { checking = false }
       do {
         if isCurrent { await session.refresh(); return }
-        let base = try APIClient.normalize(connection.url)
-        let snapshot = await DeviceHealthService.check(
-          base: base, connectionID: APIClient.diagnosticConnectionID(base: base, id: connection.id))
-        checkedStatus = snapshot.status == .online
-          ? "电脑在线 · \(snapshot.latencyMilliseconds ?? 0) ms" : snapshot.message
+        let resolver = ConnectionRouteResolver.forComputer(connection)
+        let previous = resolver.client
+        let client = try await resolver.resolve()
+        let latency = client === previous ? try await resolver.validateCurrent().latencyMilliseconds : resolver.latency
+        checkedStatus = "电脑在线 · \(latency ?? 0) ms"
       } catch { failure = displayError(error) }
     }
   }

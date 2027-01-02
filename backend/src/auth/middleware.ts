@@ -29,3 +29,13 @@ export function createRequireAuth(authService: AuthService): RequestHandler {
 export function readBearerToken(request: Request): string | null {
   return getBearerToken(request);
 }
+
+// The Mac Link marks business requests, excluding probes and token refresh.
+// Authenticate before parsing large bodies, even on newly registered routes.
+// The marker can only add a check. Normal route permissions always apply.
+export function requireLinkAuth(requireAuth: RequestHandler): RequestHandler {
+  return (req, res, next) => {
+    if (req.headers["x-runweave-link"] === "1") requireAuth(req, res, next);
+    else next();
+  };
+}

@@ -124,7 +124,6 @@ private final class BrowserLocalStream {
   private var input: Task<Void, Never>?
   private var deadline: Task<Void, Never>?
   private var ws: URLSessionWebSocketTask?
-  private let session: URLSession
   private var closed = false
   private var requested = false
   private var inputEOF = false
@@ -132,10 +131,6 @@ private final class BrowserLocalStream {
 
   init(incoming: NWConnection, api: APIClient, previewURL: URL, password: String, open: BrowserLocalOpen) {
     self.incoming = incoming; self.api = api; self.previewURL = previewURL; self.password = password; self.open = open
-    let config = URLSessionConfiguration.ephemeral
-    config.httpCookieStorage = nil
-    config.timeoutIntervalForRequest = 20
-    session = URLSession(configuration: config)
   }
 
   func start() {
@@ -173,7 +168,7 @@ private final class BrowserLocalStream {
         requested = true
         let request = try await api.localBrowserSocketRequest()
         try Task.checkCancellation()
-        let socket = session.webSocketTask(with: request)
+        let socket = api.terminalSocket(with: request)
         socket.maximumMessageSize = 65536
         ws = socket; socket.resume()
         try await socket.send(.string(String(data: JSONEncoder().encode(open), encoding: .utf8)!))
@@ -244,7 +239,7 @@ private final class BrowserLocalStream {
     closed = true
     deadline?.cancel(); task?.cancel(); input?.cancel()
     ws?.cancel(with: .goingAway, reason: nil)
-    incoming.cancel(); session.invalidateAndCancel()
+    incoming.cancel()
     onClose?(); onClose = nil; onFailure = nil
   }
 }

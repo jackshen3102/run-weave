@@ -3,7 +3,8 @@ import SwiftUI
 
 /// Use the system transport controls, including fullscreen and scrubbing.
 struct VideoPreview: View {
-  let url: URL
+  let resource: PreviewResource
+  let ticket: VideoPreviewTicket
   let reload: () -> Void
   @Environment(\.scenePhase) private var scenePhase
   @StateObject private var model = VideoPreviewPlayer()
@@ -21,7 +22,7 @@ struct VideoPreview: View {
         }
       }
     }
-    .task(id: url) { model.open(url) }
+    .task(id: resource.url) { model.open(resource, ticket: ticket) }
     .onChange(of: scenePhase) { phase in
       if phase != .active { model.player?.pause() }
     }
@@ -54,15 +55,25 @@ private final class VideoPreviewPlayer: ObservableObject {
   @Published var loading = true
   private var observation: NSKeyValueObservation?
   private var loadedURL: URL?
-  func open(_ url: URL) {
+  private var loader: LinkVideoLoader?
+  func open(_ resource: PreviewResource, ticket: VideoPreviewTicket) {
+    let url = resource.url
     // SwiftUI restarts the task when AVKit returns from fullscreen.
     guard loadedURL != url || player?.currentItem == nil else { return }
     stop()
     loadedURL = url
     failure = nil
     loading = true
-    let item = AVPlayerItem(url: url)
+    let item: AVPlayerItem
+    if let link = resource.link {
+      let loader = LinkVideoLoader(url: url, link: link, ticket: ticket)
+      self.loader = loader
+      item = AVPlayerItem(asset: loader.asset)
+    } else {
+      item = AVPlayerItem(url: url)
+    }
     player = AVPlayer(playerItem: item)
+    if loader != nil { player?.automaticallyWaitsToMinimizeStalling = false }
     observation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
       let status = item.status
       Task { @MainActor [weak self] in
@@ -81,5 +92,6 @@ private final class VideoPreviewPlayer: ObservableObject {
     player?.pause()
     player?.replaceCurrentItem(with: nil)
     player = nil
+    loader?.stop(); loader = nil
   }
 }

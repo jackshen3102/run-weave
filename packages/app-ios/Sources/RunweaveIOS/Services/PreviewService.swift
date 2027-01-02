@@ -1,5 +1,18 @@
 import Foundation
 
+/// Bind a short-lived ticket to the same transport that issued it.
+struct PreviewResource {
+  let url: URL
+  let link: PublicLinkRoute?
+
+  init(api: APIClient, path: String, prefix: String) throws {
+    guard path.hasPrefix(prefix), let url = URL(string: api.baseURL.absoluteString + path)
+    else { throw APIError.invalidURL }
+    self.url = url
+    link = api.publicLink
+  }
+}
+
 extension APIClient {
   private nonisolated func previewPath(
     _ projectID: String, _ resource: String, _ query: [String: String] = [:]

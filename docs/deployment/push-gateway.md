@@ -59,8 +59,9 @@ Keys 创建启用 Apple Push Notifications service 的密钥；授权范围需�
 Apple 私钥只可下载一次，应同时保存受保护的备份。
 操作入口见 [Apple 创建私钥说明](https://developer.apple.com/help/account/keys/create-a-private-key)。
 
-当前 Debug/Profile 真机构建使用 sandbox，Release 使用 production。开发者账号付费不会把
-Debug 自动变成 production；以实际安装包的签名 entitlement 为准。
+按安装包签名的 `aps-environment` 选择授权环境，development 对应 sandbox，production 对应 production。
+[真机直装脚本](../../packages/app-ios/scripts/update/pipeline.mjs)使用开发签名，Release 直装也走 sandbox。
+同时核对 Info.plist 中的 `RunweaveAPNsEnvironment`。
 
 ## 3. 安装 Docker 并构建镜像
 
@@ -185,44 +186,40 @@ health 预期返回 `{"ok":true}`，公网 `/admin/status` 预期为 `404`。
 取得目标 profile 的 hostId。在 Lightsail 上暂时停止网关，再运行一次性管理容器，替换真实 hostId：
 
 ```bash
-push_compose stop gateway
-umask 077
-push_compose run --rm --no-deps -T gateway src/admin.ts add-host YOUR_HOST_UUID sandbox > "$HOME/runweave-sender-credential.txt"
-push_compose up -d --wait gateway
+(
+  set -eu
+  umask 077
+  sender_file=$(mktemp "$HOME/runweave-sender.XXXXXXXX")
+  printf '凭据文件 %s\n' "$sender_file"
+  trap 'push_compose start gateway' EXIT
+  push_compose stop gateway
+  push_compose run --rm --no-deps -T gateway src/admin.ts add-host YOUR_HOST_UUID sandbox --instance stable --config-dir /config > "$sender_file"
+)
 ```
 
 管理容器使用相同镜像、挂载目录和秘密文件，不发布宿主端口。写入操作只允许在网关停止时执行，避免争用数据库独占锁。
 
-确认授权命令成功；输出文件只显示一次凭据。把以下配置保存到目标 Backend 的
-`<browserProfileDir>/device-monitor/push.json`，目录权限 `700`、文件权限 `600`。
-hostId 使用该 Backend 的 `/api/device/status` 返回值，不复制其他安装的身份或凭据：
+确认授权成功并核对网关健康状态。凭据文件末行是发送凭据，通过安全通道传到目标 Mac。
+换机或新建实例后，从已认证的 `GET /api/device/status` 读取新 hostId 并单独授权，保留旧设备身份。
+以新凭据请求网关 `GET /v1/sender`，核对 hostId 和 environments 后，将以下字段合并到目标实例已有
+`settings.yaml`（Stable 为 `~/.runweave/settings.yaml`，目录 0700，文件 0600），保留其他配置。
 
-```json
-{
-  "hostId": "YOUR_HOST_UUID",
-  "gatewayURL": "https://push.example.com",
-  "senderToken": "YOUR_HOST_SENDER_TOKEN"
-}
+```yaml
+services:
+  pushSender:
+    hostId: YOUR_HOST_UUID
+    gatewayURL: https://push.example.com
+    senderToken: YOUR_HOST_SENDER_TOKEN
 ```
 
-Backend 每次启动直接读取该文件，开机、Dock、命令行和更新重启使用相同路径，不依赖工作目录
-或启动包装脚本。配置独立于 App 和 runtime 安装目录，升级保留；修改后重启 Backend 生效。
-缺少文件表示未配置；格式错误、非 HTTPS origin 或 hostId 不匹配时关闭推送并记录不含凭据的警告，
-不影响电量展示和终端。Stable、Beta 和其他 profile 各自保存配置，不自动共用发送凭据。
+三项须一起保存。旧 `device-monitor/push.json` 和环境变量只用于显式迁移或导入。
+按[实例配置 CLI](../cli/configuration.md)执行 `rw config reload --instance stable --profile local --json`，
+确认 `consumers["services.pushSender"]` 为 `applied` 且版本匹配。确认保存后删除凭据临时文件。
+APNs 私钥仅留在网关，凭据不进命令参数、日志或仓库。
 
-临时运行或部署注入仍可成对提供环境变量，优先于文件：
-
-```dotenv
-RUNWEAVE_PUSH_GATEWAY_URL=https://push.example.com
-RUNWEAVE_PUSH_SENDER_TOKEN=YOUR_HOST_SENDER_TOKEN
-```
-
-只提供其中一个或提供空值属于配置错误，不与文件拼接，也不静默回退。环境变量不会自动写回文件。
-旧部署的 `private/backend.env` 需一次性转存到上述 profile 配置；仅在终端 export 无法保障下次
-从 Dock 启动。采用公开证书后，不再需要为该网关指定本机私有 CA。`.p8` 留在云端网关，
-Mac 只保存发送凭据，个人配置与凭据不得提交到仓库。
-
-手机在连接管理中可手动启用“低电量提醒”。已登录的连接会自动注册定时任务提醒；授予系统通知权限后，手机完成对应订阅确认。
+在 iPhone 上把已登录的 Runweave 切到前台，允许通知。手机自动注册任务、终端回复、未读角标和提问提醒。
+检查 `terminal-reply` 已同步并确认，再[从手机提交一轮终端输入](../architecture/terminal-completion-notifications.md#手机输入的回复推送)验证横幅。
+低电量提醒独立手动开启。
 如果之前绑定了本机试运行网关，先在旧网关可达时关闭提醒，完成撤销，再切换 URL 并重新启用；
 无需迁移试运行数据。完成后停止旧试运行网关的自动启动，避免误用旧地址。
 
@@ -232,7 +229,7 @@ Backend 将订阅同步状态绑定到网关 HTTPS origin。切换 origin 后，
 相同 origin 的正常重启不重复注册。此保护不撤销旧网关上的订阅，不能替代上面的旧网关撤销流程；
 相同 origin 下替换或清空网关数据库也不属于地址变更，仍须按部署恢复流程处理。
 
-Debug/Profile 使用 sandbox，Release 使用 production，须分别核对签名、Apple 密钥授权及 sender 环境。
+须分别核对签名、Apple 密钥授权及 sender 环境。
 真实设备需验证锁屏横幅、前台接收与点击路由，见[电量推送验收计划](../testing/app/mac-battery-alerts.testplan.yaml)。
 不要通过改正式 profile 的电量样本或去重记录来制造告警。
 其他业务的接入方式见[通用通知接口](../../packages/push-gateway/README.md#接入其他通知业务)。

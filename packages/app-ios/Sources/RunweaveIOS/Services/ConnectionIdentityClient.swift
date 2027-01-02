@@ -8,6 +8,11 @@ final class ConnectionRedirectGuard: NSObject, URLSessionTaskDelegate {
 
   func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+    Self.respond(to: challenge, route: route, completionHandler: completionHandler)
+  }
+
+  static func respond(to challenge: URLAuthenticationChallenge, route: PublicLinkRoute?,
+    completionHandler: (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
     guard let route else { completionHandler(.performDefaultHandling, nil); return }
     let protection = challenge.protectionSpace
     guard protection.authenticationMethod == NSURLAuthenticationMethodServerTrust,

@@ -18,19 +18,25 @@ func Binary(ctx context.Context, ws *websocket.Conn) net.Conn {
 
 func Pipe(ctx context.Context, client net.Conn, ws *websocket.Conn) {
 	peer := Binary(ctx, ws)
-	done := make(chan struct{}, 2)
+	done := make(chan bool, 2)
 	copyTo := func(dst, src net.Conn) {
-		_, _ = io.CopyBuffer(dst, src, make([]byte, 32<<10))
-		done <- struct{}{}
+		_, err := io.CopyBuffer(dst, src, make([]byte, 32<<10))
+		done <- dst == peer && err == nil
 	}
 	go copyTo(client, peer)
 	go copyTo(peer, client)
+	var sentEOF bool
 	select {
 	case <-ctx.Done():
-	case <-done:
+	case sentEOF = <-done:
 	}
-	// A WebSocket has no TCP half-close. End both pumps as one lifetime.
 	client.Close()
-	ws.CloseNow()
+	// After clean outbound EOF, let the far end consume the last TLS records
+	// before tearing down WSS. Cancellation and broken streams still abort.
+	if sentEOF && ctx.Err() == nil {
+		ws.Close(websocket.StatusNormalClosure, "")
+	} else {
+		ws.CloseNow()
+	}
 	peer.Close()
 }
