@@ -3,9 +3,9 @@ import SwiftUI
 import WebKit
 
 struct HtmlPreview: UIViewRepresentable {
-  let url: URL
+  let resource: PreviewResource
 
-  func makeCoordinator() -> Coordinator { Coordinator(url: url) }
+  func makeCoordinator() -> Coordinator { Coordinator(resource) }
 
   func makeUIView(context: Context) -> WKWebView {
     let configuration = WKWebViewConfiguration()
@@ -14,15 +14,11 @@ struct HtmlPreview: UIViewRepresentable {
     let view = WKWebView(frame: .zero, configuration: configuration)
     ClaritySDK.maskView(view)
     view.navigationDelegate = context.coordinator
-    view.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+    view.load(URLRequest(url: resource.url, cachePolicy: .reloadIgnoringLocalCacheData))
     return view
   }
 
-  func updateUIView(_ view: WKWebView, context: Context) {
-    guard context.coordinator.url != url else { return }
-    context.coordinator.url = url
-    view.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
-  }
+  func updateUIView(_ view: WKWebView, context: Context) {}
 
   static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
     view.stopLoading()
@@ -30,12 +26,18 @@ struct HtmlPreview: UIViewRepresentable {
   }
 
   final class Coordinator: NSObject, WKNavigationDelegate {
-    var url: URL
-    init(url: URL) { self.url = url }
+    let resource: PreviewResource
+    init(_ resource: PreviewResource) { self.resource = resource }
+
+    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                 completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+      ConnectionRedirectGuard.respond(to: challenge, route: resource.link, completionHandler: completionHandler)
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
       let target = navigationAction.request.url
-      decisionHandler(target == url ? .allow : .cancel)
+      decisionHandler(target == resource.url ? .allow : .cancel)
     }
   }
 }

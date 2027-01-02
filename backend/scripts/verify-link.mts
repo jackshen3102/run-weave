@@ -21,6 +21,12 @@ import WebSocket, { WebSocketServer } from "ws";
 import { spawn as spawnPty } from "node-pty";
 import { attachTerminalUpgradeHandler } from "../src/ws/terminal-upgrade";
 import { ConnectionIdentityService } from "../src/auth/connection-identity";
+import { createRequireAuth, requireLinkAuth } from "../src/auth/middleware";
+import { attachLocalBrowserWebSocketServer } from "../src/ws/browser-local-server";
+import {
+  mountMobileRoutes,
+  verifyMobileAccess,
+} from "./verify-link-mobile.mts";
 import { AuthService } from "../src/auth/service";
 import { createAuthRouter } from "../src/routes/auth";
 import { createConnectionIdentityRouter } from "../src/routes/connection-identity";
@@ -42,14 +48,18 @@ const auth = new AuthService({
   jwtSecret: token(),
   refreshCookieName: "qa",
   secureCookies: true,
-  accessTokenTtlMs: 60000,
+  accessTokenTtlMs: 300000,
   refreshTokenTtlMs: 600000,
 });
-const session = await auth.login("qa", password, { clientType: "app" });
+const session = await auth.login("qa", password, {
+  clientType: "app",
+  connectionId: "qa",
+});
 assert(session);
 const identity = await ConnectionIdentityService.load(root);
 const app = express();
-app.use(express.json());
+app.use(requireLinkAuth(createRequireAuth(auth)));
+app.use(express.json({ limit: "4mb" }));
 app.use("/api/connection", createConnectionIdentityRouter(identity, auth));
 app.use("/api/auth", createAuthRouter(auth));
 // Mirror the two PATCH operations used while opening an iOS attention row.
@@ -65,9 +75,16 @@ app.use(qaSession, (req, res) => {
   }
   res.json({ method: req.method, path: req.path, body: req.body });
 });
+const mobile = await mountMobileRoutes(app, root, auth);
 const backend = http.createServer(app);
 const events = new TerminalEventService();
 const upgrades = createHttpUpgradeRouter(backend);
+const browser = attachLocalBrowserWebSocketServer(
+  upgrades,
+  mobile.browser,
+  auth,
+  null,
+);
 const wss = attachTerminalEventsWebSocketServer(upgrades, auth, events);
 // Exercise both directions with a real PTY running a fixed text transform.
 // No shell, production terminal state, or user input is involved.
@@ -164,11 +181,12 @@ try {
     keyRef: "mac.key",
     hubCA: "hub.pem",
   };
-  link = spawn(join(root, "link"), [], {
+  const child = spawn(join(root, "link"), [], {
     cwd: work,
     stdio: ["pipe", "pipe", "inherit"],
   });
-  const lines = createInterface({ input: link.stdout });
+  link = child;
+  const lines = createInterface({ input: child.stdout });
   let generation = "";
   const ready = new Promise<void>((ok, fail) => {
     lines.on("line", (raw) => {
@@ -179,7 +197,7 @@ try {
         ok();
       }
     });
-    link.once("exit", () => fail(new Error("Link exited before ready")));
+    child.once("exit", () => fail(new Error("Link exited before ready")));
   });
   link.stdin.write(JSON.stringify(start) + "\n");
   const limit = AbortSignal.timeout(12000);
@@ -195,16 +213,19 @@ try {
     body?: object,
     bearer?: string,
     method = body ? "POST" : "GET",
+    headers: Record<string, string> = {},
+    direct = false,
   ) =>
     new Promise<{ status: number; body: string }>((ok, fail) => {
-      const req = https.request(
-        origin + path,
+      const req = (direct ? http : https).request(
+        (direct ? start.backendOrigin : origin) + path,
         {
           ca,
           agent: false,
           method,
           signal: AbortSignal.timeout(8000),
           headers: {
+            ...headers,
             "X-Auth-Client": "app",
             "Content-Type": "application/json",
             ...(bearer ? { Authorization: "Bearer " + bearer } : {}),
@@ -257,7 +278,7 @@ try {
     assert.equal(result.status, 200);
     assert.deepEqual(JSON.parse(result.body), {
       method: "PATCH",
-      path: "/panels/" + qaPanel,
+      path: route.slice(qaSession.length),
       body: focus,
     });
   }
@@ -283,20 +304,17 @@ try {
     ).status,
     200,
   );
-  for (const result of [
-    await patch(qaSession, { ...ack, alias: "unexpected" }),
-    await patch(qaSession, { pinned: true }),
-    await patch(qaSession, { acknowledgedCompletionRevision: -1 }),
-    await patch(pane, { ...focus, alias: "unexpected" }),
-    await patch(pane + "?extra=1", focus),
-    await patch(pane.replace("/panels/", "/panels%2F"), focus),
-    await patch(qaSession + "/panels", focus),
-    await get(qaSession, undefined, session.accessToken, "DELETE"),
-  ])
-    assert.equal(result.status, 403);
-  console.log(
-    "PASS: iOS panel focus, completion and question reads, restricted mutations",
-  );
+  for (const path of [
+    "/api/server/status",
+    "/internal/cdp-endpoint",
+    "/test",
+    "/api/auth/mobile-login",
+    "/api/Auth/login/",
+  ]) {
+    assert.equal((await get(path, {}, session.accessToken)).status, 403);
+  }
+  assert.equal((await patch(qaSession, { pinned: true })).status, 200);
+  await verifyMobileAccess(get, session.accessToken, origin, ca, addr.port);
   const rotated = await get("/api/auth/refresh", {
     refreshToken: session.refreshToken,
   });
@@ -314,7 +332,7 @@ try {
   );
   assert.equal(
     (await get("/api/terminal/session", {}, newAuth.accessToken)).status,
-    403,
+    201,
   );
   const ticket = auth.issueTemporaryToken({
     sessionId: session.sessionId,
@@ -421,8 +439,10 @@ try {
   ws?.terminate();
   link?.kill();
   hub?.kill();
+  browser.close();
   wss.close();
   backend.closeAllConnections();
   backend.close();
+  await mobile.dispose();
   rmSync(root, { recursive: true, force: true });
 }

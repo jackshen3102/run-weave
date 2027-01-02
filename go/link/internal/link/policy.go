@@ -1,130 +1,96 @@
 package link
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"io"
 	"log"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"regexp"
 	"strings"
 )
 
-// Keep the authenticated mobile surface narrow. In particular no generic proxy,
-// password login, browser control, settings, or local-only management APIs.
-var fixed = map[string]string{
-	"POST /api/connection/probe":               "",
-	"GET /api/auth/verify":                     "",
-	"POST /api/auth/refresh":                   "",
-	"POST /api/auth/logout":                    "",
-	"GET /api/app/home/overview":               "",
-	"GET /api/attention/slots":                 "",
-	"POST /api/app/home/conversation-previews": "",
-	"POST /api/app/home/branch-status":         "",
-	"POST /api/terminal/events/ws-ticket":      "",
-	"GET /ws/terminal":                         "terminalSessionId token resumeClientId resumeStreamId resumeOffset cols rows",
-	"GET /ws/terminal-events":                  "token after deviceStatus",
-}
-var sessionRoute = regexp.MustCompile(`^/api/terminal/session/[a-zA-Z0-9_-]+(/.*)?$`)
-var focusPanel = regexp.MustCompile(`^/panels/[a-zA-Z0-9_-]+$`)
-var acknowledgement = regexp.MustCompile(`^\{"acknowledgedCompletionRevision":[0-9]+\}$`)
-var actions = map[string]string{
-	"GET ": "includeScrollback", "GET /history": "", "GET /scrollback/ansi": "panelId",
-	"GET /conversation": "panelId expectedThreadId metricsOnly", "GET /panels": "",
-	"GET /questions": "panelId", "POST /completion-viewed": "",
-	"GET /agent-settings": "", "POST /ws-ticket": "", "POST /input": "", "POST /interrupt": "",
-}
-
-// Opening an attention item first focuses its pane, then acknowledges the
-// revision. PATCH on the session also edits project, alias and panel metadata,
-// so only forward the exact single-field JSON emitted by the mobile client.
-func terminalPatch(r *http.Request, suffix string) bool {
-	focus := focusPanel.MatchString(suffix)
-	if (!focus && suffix != "") || r.URL.RawQuery != "" || r.Header.Get("Upgrade") != "" ||
-		!strings.EqualFold(strings.TrimSpace(strings.SplitN(r.Header.Get("Content-Type"), ";", 2)[0]), "application/json") ||
-		r.Header.Get("Content-Encoding") != "" || r.Body == nil {
-		return false
-	}
-	// Swift escapes UUID hyphens. Do not accept encoded separators or
-	// alternate spellings of the route itself.
-	if raw := r.URL.RawPath; raw != "" {
-		if !focus || strings.NewReplacer("%2D", "-", "%2d", "-").Replace(raw) != r.URL.Path {
-			return false
-		}
-		r.URL.RawPath = ""
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1025))
-	if err != nil || len(body) > 1024 {
-		return false
-	}
-	var compact bytes.Buffer
-	if json.Compact(&compact, body) != nil {
-		return false
-	}
-	if focus && compact.String() != `{"focus":true}` || !focus && !acknowledgement.Match(compact.Bytes()) {
-		return false
-	}
-	r.Body.Close()
-	r.Body = io.NopCloser(bytes.NewReader(body))
-	return true
+// Link enforces the transport boundary. Backend owns authorization, query
+// contracts and body limits for every authenticated API, just as on LAN.
+func preAuth(r *http.Request) bool {
+	return r.Method == http.MethodPost && r.URL.RawQuery == "" &&
+		(r.URL.Path == "/api/connection/probe" || r.URL.Path == "/api/auth/refresh")
 }
 
 func allowed(r *http.Request) bool {
 	p := r.URL.Path
-	if r.URL.IsAbs() || strings.Contains(p, "%") || r.Header.Get("Origin") != "" {
+	if r.URL.IsAbs() || r.URL.Host != "" || strings.Contains(p, "\\") || strings.ContainsRune(p, 0) {
 		return false
 	}
-	if r.Method == http.MethodPatch {
-		sub := sessionRoute.FindStringSubmatch(p)
-		return sub != nil && terminalPatch(r, sub[1])
-	}
-	if r.URL.RawPath != "" {
-		return false
-	}
-	fields, ok := fixed[r.Method+" "+p]
-	if !ok {
-		sub := sessionRoute.FindStringSubmatch(p)
-		if sub == nil {
-			return false
-		}
-		fields, ok = actions[r.Method+" "+sub[1]]
-		if !ok {
+	for segment := range strings.SplitSeq(p, "/") {
+		if segment == "." || segment == ".." {
 			return false
 		}
 	}
-	q, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
+	// Browser subresources can carry Origin. They are scoped by a preview
+	// ticket, never cookies or the app's access token.
+	if strings.HasPrefix(r.URL.EscapedPath(), "/html-preview/") || strings.HasPrefix(r.URL.EscapedPath(), "/video-preview/") {
+		return (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.ContentLength == 0 && r.Header.Get("Upgrade") == ""
+	}
+	if len(r.Header.Values("Origin")) != 0 {
 		return false
 	}
-	for k, v := range q {
-		if len(v) != 1 || k == "" || strings.ContainsAny(k, " \t\n") || !strings.Contains(" "+fields+" ", " "+k+" ") {
+	if upgrade := r.Header.Get("Upgrade"); upgrade != "" {
+		if r.Method != http.MethodGet || r.ContentLength != 0 || !strings.EqualFold(upgrade, "websocket") || r.URL.RawPath != "" {
 			return false
 		}
+		switch p {
+		case "/ws/terminal", "/ws/terminal-events":
+			return r.URL.Query().Get("token") != ""
+		case "/ws/browser-local":
+			return r.URL.RawQuery == "" && strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ")
+		}
+		return false
 	}
-	if strings.HasPrefix(p, "/ws/") {
-		return strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && q.Get("token") != ""
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+	default:
+		return false
 	}
-	return r.Header.Get("Upgrade") == ""
+	// Keep the namespace literal. Swift percent-encodes punctuation inside
+	// resource IDs (including UUIDs and worktree IDs); forward those untouched.
+	api, ok := strings.CutPrefix(r.URL.EscapedPath(), "/api/")
+	domain, _, _ := strings.Cut(api, "/")
+	if !ok || domain == "" || strings.Contains(domain, "%") {
+		return false
+	}
+	switch strings.ToLower(domain) {
+	case "local", "server":
+		return false
+	case "auth":
+		return preAuth(r) || (r.URL.RawQuery == "" &&
+			(r.Method == http.MethodGet && p == "/api/auth/verify" ||
+				r.Method == http.MethodPost && p == "/api/auth/logout"))
+	}
+	return true
 }
 
 func gateway(target *url.URL, public string, verified func()) http.Handler {
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.SetURL(target)
+			p.Out.URL.RawQuery = p.In.URL.RawQuery
 			h := p.Out.Header
 			for name := range h {
 				switch http.CanonicalHeaderKey(name) {
 				case "Authorization", "Content-Type", "Accept", "Accept-Encoding", "Connection", "Upgrade",
 					"Sec-Websocket-Key", "Sec-Websocket-Version", "Sec-Websocket-Protocol", "Sec-Websocket-Extensions",
-					"X-Connection-Id", "X-Connection-Attempt-Id", "X-Auth-Client", "User-Agent":
+					"Idempotency-Key", "X-Runweave-Task-Context-Version", "X-Runweave-Installation-Id",
+					"Range", "If-Range", "X-Connection-Id", "X-Connection-Attempt-Id", "X-Auth-Client", "User-Agent":
 				default:
 					delete(h, name)
 				}
 			}
+			// A loopback hop must never confer local-only permissions.
 			h.Set("X-Forwarded-Proto", "https")
+			if strings.HasPrefix(p.In.URL.Path, "/api/") && !preAuth(p.In) {
+				h.Set("X-Runweave-Link", "1")
+			}
 		},
 		ModifyResponse: func(r *http.Response) error {
 			r.Header.Del("Set-Cookie")
@@ -143,7 +109,13 @@ func gateway(target *url.URL, public string, verified func()) http.Handler {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+		if preAuth(r) {
+			if r.ContentLength > 16<<10 {
+				w.WriteHeader(http.StatusRequestEntityTooLarge)
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+		}
 		proxy.ServeHTTP(w, r)
 	})
 }

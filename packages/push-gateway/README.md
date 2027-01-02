@@ -141,12 +141,12 @@ pnpm --filter @runweave/push-gateway start -- --instance stable
 先通过该 Mac 已鉴权的 `GET /api/device/status` 获取 `hostId`。暂时停止网关，再执行：
 
 ```bash
-pnpm --filter @runweave/push-gateway admin add-host <hostId> sandbox
+pnpm --filter @runweave/push-gateway admin add-host <hostId> sandbox --instance stable
 ```
 
 正式分发使用 `production`，两种环境分别授权。命令仅显示一次新发送凭据；把网关 HTTPS origin、
-发送凭据与 hostId 保存到对应 Backend profile 的 `device-monitor/push.json`（权限 0600），
-随后启动网关并重启 Backend。文件格式和配置优先级见[持久配置](../../docs/deployment/push-gateway.md#6-授权-mac-和启用手机)。
+发送凭据与 hostId 一起保存到对应 Backend 实例的 `settings.yaml` 的 `services.pushSender`（权限 0600），
+随后启动网关并重载 Backend 配置。换机授权和验证步骤见[持久配置](../../docs/deployment/push-gateway.md#6-授权-mac-和启用手机)。
 
 Backend 会核对凭据绑定的 hostId，不能将正式安装的凭据复用到新的 Dev/Beta profile。没有配置时只关闭提醒能力，
 电量和终端仍可用。同一 profile 重启保持 hostId；复制状态目录会复制安装身份，因此新安装必须使用独立目录。
@@ -159,8 +159,8 @@ revokeToken 撤销记录。管理员写操作要求停止服务，避免与在�
 
 原生远程推送需要具备 Push Notifications 能力的 Apple Developer Program 团队；免费 Personal Team 无法签发该权限。
 保留 Bundle ID `com.runweave.app.native`，在 Apple Developer 的对应 App ID 启用 Push Notifications，
-使用包含该能力的签名 profile。工程 Debug/Profile 配置 `aps-environment=development`、API 环境 `sandbox`；
-Release 配置 `production`。导出或重新签名时须再次检查实际产物，不能仅凭构建配置推断最终 entitlement：
+使用包含该能力的签名 profile。开发签名对应 `sandbox`，包括仓库脚本的 Release 真机直装。
+正式分发使用 `production`。导出或重新签名时须再次检查实际产物，不能仅凭构建配置推断最终 entitlement：
 
 ```bash
 codesign -d --entitlements :- /path/to/RunweaveNative.app

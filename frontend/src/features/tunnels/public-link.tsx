@@ -95,8 +95,8 @@ export function PublicLink({ base, token }: { base: string; token: string }) {
     <section className="max-w-lg space-y-4 rounded-lg border border-border p-5">
       <h2 className="font-medium">从外网访问这台 Mac</h2>
       <p className="text-sm text-muted-foreground">
-        Mac 保持唤醒并运行 Backend 时，已登录的手机可通过 Hub
-        访问现有终端。关闭后外网连接会断开。
+        Mac 保持唤醒并运行 Backend 时，已登录的手机通过 Hub
+        享有与局域网直连相同的应用权限，包括读写文件和运行指令。关闭后外网连接会断开。
       </p>
       {error && (
         <p role="alert" className="text-sm text-red-500">

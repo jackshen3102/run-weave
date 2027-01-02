@@ -31,7 +31,7 @@ import path from "node:path";
 import express from "express";
 import { ResourceScope } from "./bootstrap/resource-scope";
 import { TransportRuntime } from "./server/transport-runtime";
-import { createRequireAuth } from "./auth/middleware";
+import { createRequireAuth, requireLinkAuth } from "./auth/middleware";
 import { initializeAppServerEventIntegration } from "./app-server/integration";
 import { diagnosticLogRecorder } from "./diagnostic-logs/recorder";
 import {
@@ -137,6 +137,7 @@ function createHttpApp(
   // Only the central Host serves snapshots. Reject legacy local links before logging or SPA.
   app.use("/share/terminal", (_req, res) => { res.status(404).set("Cache-Control", "no-store").end(); });
   app.use(createRequestContextMiddleware());
+  app.use(requireLinkAuth(requireAuth));
   app.use(createWorkspaceServiceHttpProxy(services.workspaceServiceManager));
   app.use("/api/device/notifications", express.json({ limit: "8kb" }));
   app.use("/api/connection", express.json({ limit: "1kb" }));

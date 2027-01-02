@@ -73,7 +73,7 @@ Backend 持久化待发记录，首次发送前固定通知内容与发生时间
 终态的运行记录，只为终态发生前已确认的任务订阅生成待发记录。任务运行 ID 作为稳定 eventId；
 Backend 持久化投递状态，明确可重试错误最多尝试四次，结果未知时不盲目重发。
 通知只包含任务名和成败提示，具体结果在应用中查看；skipped 与 cancelled 不作为成败通知。
-Backend 从本 profile 的 `device-monitor/push.json` 读取持久推送配置，成对显式环境变量可覆盖。
+Backend 从实例 `settings.yaml` 的 `services.pushSender` 读取推送配置，支持热重载。
 配置加载不依赖桌面启动方式；文件中的 hostId 必须匹配当前安装，详见[部署配置](../deployment/push-gateway.md#6-授权-mac-和启用手机)。
 
 点击通知只按已保存 hostId 选择连接，不使用 payload URL，不发送终端输入。冷启动先初始化本地状态，再消费待定位电脑，

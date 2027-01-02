@@ -73,9 +73,10 @@ HTTP、修订与幂等结果在一个 PostgreSQL 事务提交。同键唯一约�
 # 真实 serverId/ownerId 来自已验证的服务身份；父目录存在，输出目录必须是新绝对路径。
 pnpm --filter @runweave/suiji-server mcp:credential --name Mac --server-id <UUID> --owner-id <UUID> --output-dir /absolute/new-device
 # 在服务器上执行，沿用真实 deployment env、project 和全部 Compose 文件（含 override）。
-docker compose --env-file /absolute/deployment.env --project-name <project> -f deploy/suiji/compose.yaml run --rm -T admin mcp-credentials register < /absolute/registration.json
-docker compose --env-file /absolute/deployment.env --project-name <project> -f deploy/suiji/compose.yaml run --rm -T admin mcp-credentials list
-docker compose --env-file /absolute/deployment.env --project-name <project> -f deploy/suiji/compose.yaml run --rm -T admin mcp-credentials revoke --id <UUID>
+# 先确认 db 已运行且健康。使用 --no-deps 避免 Compose 因配置差异重建数据库容器。
+docker compose --env-file /absolute/deployment.env --project-name <project> -f deploy/suiji/compose.yaml run --rm --no-deps -T admin mcp-credentials register < /absolute/registration.json
+docker compose --env-file /absolute/deployment.env --project-name <project> -f deploy/suiji/compose.yaml run --rm --no-deps -T admin mcp-credentials list
+docker compose --env-file /absolute/deployment.env --project-name <project> -f deploy/suiji/compose.yaml run --rm --no-deps -T admin mcp-credentials revoke --id <UUID>
 ```
 
 本地目录权限 0700，`client.env` 和 `registration.json` 为 0600。前者含原文，始终留在设备上；
